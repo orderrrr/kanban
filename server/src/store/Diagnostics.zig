@@ -117,6 +117,8 @@ test "a record already made is kept" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
 
+    // SQLite has words on this connection, so only the earlier record can keep
+    // them out.
     const failure = database.exec("CREATE TABLE;");
     try std.testing.expectError(error.Other, failure);
 
