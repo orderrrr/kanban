@@ -8,7 +8,8 @@ const board = @import("board");
 const store = @import("store");
 const column_cursor = @import("column_cursor.zig");
 
-const Json = std.json.Stringify;
+/// The JSON writer every answer goes through.
+pub const Json = std.json.Stringify;
 const Ticket = store.Ticket;
 const TicketCard = store.TicketCard;
 const Comment = store.Comment;

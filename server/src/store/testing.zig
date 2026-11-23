@@ -12,6 +12,9 @@ const Comment = @import("Comment.zig");
 const comments = @import("comments.zig");
 const time = @import("time.zig");
 
+/// A temporary directory for one test's file.
+pub const temporary_directory = sqlite.testing.temporary_directory;
+
 /// The time the tests make every change at.
 pub const now: time.Time = "2026-11-23T10:00:00.000Z".*;
 

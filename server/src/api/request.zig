@@ -5,10 +5,12 @@
 const std = @import("std");
 const board = @import("board");
 const log = @import("log");
+const store = @import("store");
 const checks = @import("checks.zig");
 const limits = @import("limits.zig");
 const status = @import("status.zig");
 const Route = @import("route.zig").Route;
+const routes = @import("routes.zig");
 const Worker = @import("Worker.zig");
 
 /// The longest refused answer's body, `{"code":"..."}` with the longest code.
@@ -21,9 +23,15 @@ const code_json_bytes_max: u32 = longest: {
 };
 
 /// Serves the one request on `in`, answering on `out`, with `worker`'s
-/// memory, for a server on `port`. It never fails: a fault is answered, or
-/// logged when it cannot be.
-pub fn handle(port: u16, worker: *Worker, in: *std.Io.Reader, out: *std.Io.Writer) void {
+/// memory and the thread's own `reader`, for a server on `port`. It never
+/// fails: a fault is answered, or logged when it cannot be.
+pub fn handle(
+    port: u16,
+    reader: *store.Connection,
+    worker: *Worker,
+    in: *std.Io.Reader,
+    out: *std.Io.Writer,
+) void {
     std.debug.assert(port >= 1);
     std.debug.assert(in.buffer.len >= 1);
     var server: std.http.Server = .init(in, out);
@@ -35,21 +43,20 @@ pub fn handle(port: u16, worker: *Worker, in: *std.Io.Reader, out: *std.Io.Write
             return;
         },
     };
-    handle_route(port, worker, &request) catch |cause| handle_fail(&request, cause);
+    handle_route(port, reader, worker, &request) catch |cause| handle_fail(&request, cause);
 }
 
-/// What a request's checks and its route can fail with.
-const Error = status.Known || error{
-    /// The client left while its answer was written.
-    WriteFailed,
-    /// The route is not served yet.
-    RouteNotBuilt,
-};
+const Error = routes.Error;
 
 /// The checks every request passes, in order, then its body and its route.
 /// Strings in the head are valid only until the body is read, so everything
 /// that reads them comes first.
-fn handle_route(port: u16, worker: *Worker, request: *std.http.Server.Request) Error!void {
+fn handle_route(
+    port: u16,
+    reader: *store.Connection,
+    worker: *Worker,
+    request: *std.http.Server.Request,
+) Error!void {
     const target = try handle_route_target_copy(request.head.target, &worker.target_buffer);
     const headers = try HandleRouteHeaders.read(request);
     try checks.host(headers.host, port);
@@ -59,8 +66,13 @@ fn handle_route(port: u16, worker: *Worker, request: *std.http.Server.Request) E
     const body = try handle_route_body_read(worker, request);
     std.debug.assert(target.len <= limits.target_bytes_max);
     std.debug.assert(body.len <= limits.body_bytes_max);
-    _ = parsed;
-    return error.RouteNotBuilt;
+    const query = &parsed.query;
+    switch (parsed.route) {
+        .level => |level| try routes.level(reader, worker, request, query, level.parent),
+        .column => |column| try routes.column(reader, worker, request, query, &column),
+        .ticket_get => |id| try routes.ticket_get(reader, worker, request, query, id),
+        else => return error.RouteNotBuilt,
+    }
 }
 
 /// `target` copied into `buffer`, as reading the body reuses the head's
@@ -111,6 +123,13 @@ fn handle_route_body_read(worker: *Worker, request: *std.http.Server.Request) Er
         else => {
             if (request.head.transfer_encoding != .none) return error.Malformed;
             if ((request.head.content_length orelse 0) != 0) return error.Malformed;
+            // With no body there is nothing to continue to, and the answer
+            // must not say "100 Continue"; an expectation the server does not
+            // know is still the client's fault.
+            if (request.head.expect) |expect| {
+                if (!std.mem.eql(u8, expect, "100-continue")) return error.Malformed;
+            }
+            request.head.expect = null;
             return "";
         },
     }
@@ -185,64 +204,7 @@ fn handle_head_refuse(out: *std.Io.Writer) void {
     out.flush() catch return;
 }
 
-const test_http = struct {
-    const port: u16 = 4180;
-    const host = "Host: 127.0.0.1:4180\r\n";
-    const json = "Content-Type: application/json\r\n";
-    const continue_line = "HTTP/1.1 100 Continue\r\n\r\n";
-
-    /// An answer as a test reads it: whether a "100 Continue" came first,
-    /// then the final status and body.
-    const Answer = struct { continued: bool, status: u16, body: []const u8 };
-
-    /// Serves `request_text` and reads back the answer.
-    fn serve(request_text: []const u8, answer_buffer: []u8) !Answer {
-        const worker = try std.testing.allocator.create(Worker);
-        defer std.testing.allocator.destroy(worker);
-
-        var in: std.Io.Reader = .fixed(request_text);
-        var out: std.Io.Writer = .fixed(answer_buffer);
-        handle(port, worker, &in, &out);
-        var written = out.buffered();
-        const continued = std.mem.startsWith(u8, written, continue_line);
-        if (continued) written = written[continue_line.len..];
-        // "HTTP/1.1 200 OK\r\n..." then a blank line, then the body.
-        if (written.len < "HTTP/1.1 200".len) return error.NoAnswer;
-        const code = try std.fmt.parseInt(u16, written["HTTP/1.1 ".len.."HTTP/1.1 200".len], 10);
-        const head_end = std.mem.indexOf(u8, written, "\r\n\r\n") orelse return error.NoAnswer;
-        const head = written[0..head_end];
-        try std.testing.expect(std.mem.indexOf(u8, head, "connection: close") != null);
-        return .{ .continued = continued, .status = code, .body = written[head_end + 4 ..] };
-    }
-
-    fn expect_status(expected: u16, request_text: []const u8) !void {
-        var answer_buffer: [4096]u8 = undefined;
-        const answer = serve(request_text, &answer_buffer) catch |cause| {
-            std.debug.print("request: {s}\n", .{request_text});
-            return cause;
-        };
-        std.testing.expectEqual(expected, answer.status) catch |cause| {
-            std.debug.print("request: {s}\n", .{request_text});
-            return cause;
-        };
-        // A fault in the request has no body, and no "100 Continue" first.
-        try std.testing.expectEqualStrings("", answer.body);
-        try std.testing.expect(!answer.continued);
-    }
-
-    /// Checks that `request_text` passes every check: no 400, 403 or 413.
-    fn expect_passes(request_text: []const u8) !Answer {
-        var answer_buffer: [4096]u8 = undefined;
-        const answer = try serve(request_text, &answer_buffer);
-        for ([_]u16{ 400, 403, 413 }) |refused| {
-            std.testing.expect(answer.status != refused) catch |cause| {
-                std.debug.print("request: {s}\n", .{request_text});
-                return cause;
-            };
-        }
-        return answer;
-    }
-};
+const test_http = @import("test_http.zig");
 
 // Each check in the order `handle` runs them: the head, the Host, the Origin,
 // the route, the Content-Type, then the body.

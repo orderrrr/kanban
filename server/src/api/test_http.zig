@@ -1,0 +1,112 @@
+//! What the API's tests share: requests as raw HTTP, served in memory on a
+//! store on a new file, and their answers read back.
+
+const std = @import("std");
+const store = @import("store");
+const request = @import("request.zig");
+const Worker = @import("Worker.zig");
+
+pub const port: u16 = 4180;
+pub const host = "Host: 127.0.0.1:4180\r\n";
+pub const json = "Content-Type: application/json\r\n";
+const continue_line = "HTTP/1.1 100 Continue\r\n\r\n";
+
+/// An answer as a test reads it: whether a "100 Continue" came first, then
+/// the final status, head and body.
+pub const Answer = struct {
+    continued: bool,
+    status: u16,
+    head: []const u8,
+    body: []const u8,
+
+    /// Whether the head has the line `line`, in any case.
+    pub fn has_header(answer: *const Answer, line: []const u8) bool {
+        var lines = std.mem.splitSequence(u8, answer.head, "\r\n");
+        while (lines.next()) |given| {
+            if (std.ascii.eqlIgnoreCase(given, line)) return true;
+        }
+        return false;
+    }
+
+    /// Whether the head has a header named `name`.
+    pub fn has_header_named(answer: *const Answer, name: []const u8) bool {
+        var lines = std.mem.splitSequence(u8, answer.head, "\r\n");
+        while (lines.next()) |given| {
+            if (given.len <= name.len) continue;
+            const named = std.ascii.eqlIgnoreCase(given[0..name.len], name);
+            if (named and given[name.len] == ':') return true;
+        }
+        return false;
+    }
+};
+
+/// Serves `request_text` on `reader` and reads back the answer, which must
+/// close the connection.
+pub fn serve_on(
+    reader: *store.Connection,
+    request_text: []const u8,
+    answer_buffer: []u8,
+) !Answer {
+    const worker = try std.testing.allocator.create(Worker);
+    defer std.testing.allocator.destroy(worker);
+
+    var in: std.Io.Reader = .fixed(request_text);
+    var out: std.Io.Writer = .fixed(answer_buffer);
+    request.handle(port, reader, worker, &in, &out);
+    var written = out.buffered();
+    const continued = std.mem.startsWith(u8, written, continue_line);
+    if (continued) written = written[continue_line.len..];
+    // "HTTP/1.1 200 OK\r\n..." then a blank line, then the body.
+    if (written.len < "HTTP/1.1 200".len) return error.NoAnswer;
+    const code = try std.fmt.parseInt(u16, written["HTTP/1.1 ".len.."HTTP/1.1 200".len], 10);
+    const head_end = std.mem.indexOf(u8, written, "\r\n\r\n") orelse return error.NoAnswer;
+    const answer: Answer = .{
+        .continued = continued,
+        .status = code,
+        .head = written[0..head_end],
+        .body = written[head_end + 4 ..],
+    };
+    try std.testing.expect(answer.has_header("connection: close"));
+    return answer;
+}
+
+/// Serves `request_text` on a store with no tickets.
+pub fn serve(request_text: []const u8, answer_buffer: []u8) !Answer {
+    var directory = store.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var board_store: store.Store = undefined;
+    try store.testing.store_open(&board_store, &directory);
+    defer board_store.close();
+
+    return serve_on(&board_store.readers[0], request_text, answer_buffer);
+}
+
+/// Checks that `request_text` gets `expected`, with no body and no
+/// "100 Continue" first, as a fault in the request has neither.
+pub fn expect_status(expected: u16, request_text: []const u8) !void {
+    var answer_buffer: [4096]u8 = undefined;
+    const answer = serve(request_text, &answer_buffer) catch |cause| {
+        std.debug.print("request: {s}\n", .{request_text});
+        return cause;
+    };
+    std.testing.expectEqual(expected, answer.status) catch |cause| {
+        std.debug.print("request: {s}\n", .{request_text});
+        return cause;
+    };
+    try std.testing.expectEqualStrings("", answer.body);
+    try std.testing.expect(!answer.continued);
+}
+
+/// Checks that `request_text` passes every check: no 400, 403 or 413.
+pub fn expect_passes(request_text: []const u8) !Answer {
+    var answer_buffer: [4096]u8 = undefined;
+    const answer = try serve(request_text, &answer_buffer);
+    for ([_]u16{ 400, 403, 413 }) |refused| {
+        std.testing.expect(answer.status != refused) catch |cause| {
+            std.debug.print("request: {s}\n", .{request_text});
+            return cause;
+        };
+    }
+    return answer;
+}

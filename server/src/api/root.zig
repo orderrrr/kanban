@@ -9,6 +9,7 @@ pub const limits = @import("limits.zig");
 pub const Query = @import("Query.zig");
 pub const request = @import("request.zig");
 pub const Route = @import("route.zig").Route;
+pub const routes = @import("routes.zig");
 pub const status = @import("status.zig");
 pub const Worker = @import("Worker.zig");
 
