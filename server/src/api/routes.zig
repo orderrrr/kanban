@@ -468,7 +468,7 @@ fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
 /// Answers `204` with no body, and so no length either (RFC 9110).
 fn respond_empty(request: *Request) RouteError!void {
     std.debug.assert(request.head.expect == null);
-    const head = respond.options(.no_content, .none, &respond.headers_empty);
+    const head = respond.options(.no_content, .until_close, &respond.headers_empty);
     request.respond("", head) catch |cause| switch (cause) {
         error.WriteFailed => return error.WriteFailed,
         // The expectation was met or refused before the route ran.
@@ -498,8 +498,7 @@ fn respond_json_start(
     answer_status: std.http.Status,
 ) error{WriteFailed}!std.http.BodyWriter {
     std.debug.assert(@backingInt(answer_status) < 300);
-    const head = respond.options(answer_status, .none, &respond.headers_json);
-    return respond.streaming(request, &.{}, null, head);
+    return respond.streaming(request, &.{}, answer_status, &respond.headers_json, null);
 }
 
 const test_routes = struct {
@@ -548,23 +547,22 @@ const test_routes = struct {
         /// `method target` with the JSON `json_body`, or no body when null.
         fn send(
             board_test: *Board,
-            method: []const u8,
+            method: std.http.Method,
             target: []const u8,
             json_body: ?[]const u8,
         ) !test_http.Answer {
             const allocator = std.testing.allocator;
-            const buffer_bytes = 512 + if (json_body) |json| json.len else 0;
+            const json_bytes: u32 = if (json_body) |json| @intCast(json.len) else 0;
+            const buffer_bytes = test_http.request_head_bytes_max + json_bytes;
             const request_buffer = try allocator.alloc(u8, buffer_bytes);
             defer allocator.free(request_buffer);
 
-            const port = test_http.port;
-            const text = try test_http.request_format(
-                request_buffer,
-                port,
-                method,
-                target,
-                json_body,
-            );
+            const text = try test_http.request_format(request_buffer, .{
+                .port = test_http.port,
+                .method = method,
+                .target = target,
+                .json_body = json_body,
+            });
             return board_test.serve(text);
         }
 
@@ -778,7 +776,7 @@ test "each ticket change answers with the ticket" {
     defer board_test.destroy();
 
     const top = "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
-    const created = try board_test.send("POST", "/api/tickets",
+    const created = try board_test.send(.POST, "/api/tickets",
         \\{"name":" Login ","schedule":null,"parent":null}
     );
     try std.testing.expectEqual(201, created.status);
@@ -786,7 +784,7 @@ test "each ticket change answers with the ticket" {
     const created_json = "{\"id\":\"TL-1\",\"name\":\"Login\",\"column\":\"backlog\"," ++ top;
     try std.testing.expectEqualStrings(created_json, created.body);
 
-    const sub = try board_test.send("POST", "/api/tickets",
+    const sub = try board_test.send(.POST, "/api/tickets",
         \\{"name":"Form","schedule":{"start":"2026-11-23","due":"2026-12-01"},"parent":"TL-1"}
     );
     try std.testing.expectEqual(201, sub.status);
@@ -795,36 +793,37 @@ test "each ticket change answers with the ticket" {
         "\"parent\":\"TL-1\",\"description\":\"\"}";
     try std.testing.expectEqualStrings(sub_json, sub.body);
 
-    const renamed = try board_test.send("PUT", "/api/tickets/TL-1/name",
+    const renamed = try board_test.send(.PUT, "/api/tickets/TL-1/name",
         \\{"name":"Sign in"}
     );
     try std.testing.expectEqual(200, renamed.status);
     const renamed_json = "{\"id\":\"TL-1\",\"name\":\"Sign in\",\"column\":\"backlog\"," ++ top;
     try std.testing.expectEqualStrings(renamed_json, renamed.body);
 
-    const cleared = try board_test.send("PUT", "/api/tickets/TL-2/schedule",
+    const cleared = try board_test.send(.PUT, "/api/tickets/TL-2/schedule",
         \\{"schedule":null}
     );
     try std.testing.expectEqual(200, cleared.status);
     try std.testing.expect(std.mem.indexOf(u8, cleared.body, "\"schedule\":null") != null);
 
-    const described = try board_test.send("PUT", "/api/tickets/TL-1/description",
+    const described = try board_test.send(.PUT, "/api/tickets/TL-1/description",
         \\{"description":"Line\nnext"}
     );
     try std.testing.expectEqual(200, described.status);
     const description_json = "\"description\":\"Line\\nnext\"";
     try std.testing.expect(std.mem.indexOf(u8, described.body, description_json) != null);
 
-    const moved = try board_test.send("PUT", "/api/tickets/TL-1/place",
+    const moved = try board_test.send(.PUT, "/api/tickets/TL-1/place",
         \\{"column":"done","index":0}
     );
     try std.testing.expectEqual(200, moved.status);
     try std.testing.expect(std.mem.indexOf(u8, moved.body, "\"column\":\"done\"") != null);
 
-    const removed = try board_test.send("DELETE", "/api/tickets/TL-2", null);
+    const removed = try board_test.send(.DELETE, "/api/tickets/TL-2", null);
     try std.testing.expectEqual(204, removed.status);
     try std.testing.expectEqualStrings("", removed.body);
     try std.testing.expect(!removed.has_header_named("content-length"));
+    try std.testing.expect(removed.has_header("x-content-type-options: nosniff"));
     const gone = try board_test.get("/api/tickets/TL-2");
     try std.testing.expectEqual(404, gone.status);
 }
@@ -838,16 +837,16 @@ test "a repeated PUT changes nothing" {
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(null, "Form");
     const place = "{\"column\":\"todo\",\"index\":0}";
-    const second_moved = try board_test.send("PUT", "/api/tickets/TL-2/place", place);
+    const second_moved = try board_test.send(.PUT, "/api/tickets/TL-2/place", place);
     try std.testing.expectEqual(200, second_moved.status);
-    const first_moved = try board_test.send("PUT", "/api/tickets/TL-1/place", place);
+    const first_moved = try board_test.send(.PUT, "/api/tickets/TL-1/place", place);
     try std.testing.expectEqual(200, first_moved.status);
 
     const before = try board_test.get("/api/levels/top");
     const before_body = try std.testing.allocator.dupe(u8, before.body);
     defer std.testing.allocator.free(before_body);
 
-    const again = try board_test.send("PUT", "/api/tickets/TL-1/place", place);
+    const again = try board_test.send(.PUT, "/api/tickets/TL-1/place", place);
     try std.testing.expectEqual(200, again.status);
     const after = try board_test.get("/api/levels/top");
     try std.testing.expectEqualStrings(before_body, after.body);
@@ -855,7 +854,7 @@ test "a repeated PUT changes nothing" {
 
 /// One refused change: its method, target, body (or none), status and code
 /// (empty for a malformed request).
-const Refusal = struct { []const u8, []const u8, ?[]const u8, u16, []const u8 };
+const Refusal = struct { std.http.Method, []const u8, ?[]const u8, u16, []const u8 };
 
 /// Sends each of `refusals` and checks its status and its `{ "code" }`.
 fn expect_refusals(board_test: *test_routes.Board, refusals: []const Refusal) !void {
@@ -863,9 +862,10 @@ fn expect_refusals(board_test: *test_routes.Board, refusals: []const Refusal) !v
         const method, const target, const json, const status_expected, const code = refusal;
         const got = try board_test.send(method, target, json);
         std.testing.expectEqual(status_expected, got.status) catch |cause| {
-            std.debug.print("case: {s} {s} {?s}\n", .{ method, target, json });
+            std.debug.print("case: {t} {s} {?s}\n", .{ method, target, json });
             return cause;
         };
+        try std.testing.expect(got.has_header("x-content-type-options: nosniff"));
         if (code.len == 0) {
             try std.testing.expectEqualStrings("", got.body);
         } else {
@@ -888,12 +888,12 @@ test "a rename refuses in the error order" {
     const long_name: [board.limits.name_chars_max + 1]u8 = @splat('a');
     const too_long = "{\"name\":\"" ++ long_name ++ "\"}";
     try expect_refusals(board_test, &.{
-        .{ "PUT", "/api/tickets/tl-1/name", "{\"name\":7}", 400, "" },
-        .{ "PUT", "/api/tickets/tl-1/name?x=1", "{\"name\":\"A\"}", 400, "" },
-        .{ "PUT", "/api/tickets/tl-1/name", blank, 422, "invalid_id" },
-        .{ "PUT", "/api/tickets/TL-9/name", blank, 404, "not_found" },
-        .{ "PUT", "/api/tickets/TL-1/name", blank, 422, "blank" },
-        .{ "PUT", "/api/tickets/TL-1/name", too_long, 422, "too_long" },
+        .{ .PUT, "/api/tickets/tl-1/name", "{\"name\":7}", 400, "" },
+        .{ .PUT, "/api/tickets/tl-1/name?x=1", "{\"name\":\"A\"}", 400, "" },
+        .{ .PUT, "/api/tickets/tl-1/name", blank, 422, "invalid_id" },
+        .{ .PUT, "/api/tickets/TL-9/name", blank, 404, "not_found" },
+        .{ .PUT, "/api/tickets/TL-1/name", blank, 422, "blank" },
+        .{ .PUT, "/api/tickets/TL-1/name", too_long, 422, "too_long" },
     });
 }
 
@@ -911,10 +911,10 @@ test "a create refuses in the error order" {
     const blank_under_missing = "{\"name\":\"\",\"schedule\":null,\"parent\":\"TL-99\"}";
     const bad_schedule = "{\"name\":\"A\",\"parent\":null," ++ bad_dates ++ "}";
     try expect_refusals(board_test, &.{
-        .{ "POST", "/api/tickets", name_only ++ "\"x\"}", 422, "invalid_id" },
-        .{ "POST", "/api/tickets", blank_under_missing, 404, "not_found" },
-        .{ "POST", "/api/tickets", bad_schedule, 422, "bad_schedule" },
-        .{ "POST", "/api/tickets", name_only ++ "\"TL-32\"}", 422, "depth_limit" },
+        .{ .POST, "/api/tickets", name_only ++ "\"x\"}", 422, "invalid_id" },
+        .{ .POST, "/api/tickets", blank_under_missing, 404, "not_found" },
+        .{ .POST, "/api/tickets", bad_schedule, 422, "bad_schedule" },
+        .{ .POST, "/api/tickets", name_only ++ "\"TL-32\"}", 422, "depth_limit" },
     });
     // The count and the last number are set together, as with no removals:
     // more tickets than numbers given would be a damaged file.
@@ -923,7 +923,7 @@ test "a create refuses in the error order" {
             "UPDATE sqlite_sequence SET seq = 1000000 WHERE name = 'ticket'",
     );
     try expect_refusals(board_test, &.{
-        .{ "POST", "/api/tickets", name_only ++ "null}", 422, "ticket_limit" },
+        .{ .POST, "/api/tickets", name_only ++ "null}", 422, "ticket_limit" },
     });
 }
 
@@ -937,10 +937,10 @@ test "a schedule and a description refuse in the error order" {
     const long_text: [board.limits.description_chars_max + 1]u8 = @splat('a');
     const too_long = "{\"description\":\"" ++ long_text ++ "\"}";
     try expect_refusals(board_test, &.{
-        .{ "PUT", "/api/tickets/TL-9/schedule", backwards, 404, "not_found" },
-        .{ "PUT", "/api/tickets/TL-1/schedule", backwards, 422, "bad_schedule" },
-        .{ "PUT", "/api/tickets/TL-9/description", too_long, 404, "not_found" },
-        .{ "PUT", "/api/tickets/TL-1/description", too_long, 422, "too_long" },
+        .{ .PUT, "/api/tickets/TL-9/schedule", backwards, 404, "not_found" },
+        .{ .PUT, "/api/tickets/TL-1/schedule", backwards, 422, "bad_schedule" },
+        .{ .PUT, "/api/tickets/TL-9/description", too_long, 404, "not_found" },
+        .{ .PUT, "/api/tickets/TL-1/description", too_long, 422, "too_long" },
     });
 }
 
@@ -953,12 +953,12 @@ test "a move refuses in the error order" {
     try board_test.add_ticket(null, "Login");
     const done_at = "{\"column\":\"done\",\"index\":";
     try expect_refusals(board_test, &.{
-        .{ "PUT", "/api/tickets/tl-1/place", done_at ++ "1.5}", 400, "" },
-        .{ "PUT", "/api/tickets/tl-1/place", done_at ++ "-1}", 422, "invalid_id" },
-        .{ "PUT", "/api/tickets/TL-9/place", done_at ++ "-1}", 404, "not_found" },
-        .{ "PUT", "/api/tickets/TL-1/place", done_at ++ "-1}", 422, "bad_position" },
-        .{ "PUT", "/api/tickets/TL-1/place", done_at ++ "9007199254740991}", 422, "bad_position" },
-        .{ "PUT", "/api/tickets/TL-1/place", done_at ++ "1}", 422, "bad_position" },
+        .{ .PUT, "/api/tickets/tl-1/place", done_at ++ "1.5}", 400, "" },
+        .{ .PUT, "/api/tickets/tl-1/place", done_at ++ "-1}", 422, "invalid_id" },
+        .{ .PUT, "/api/tickets/TL-9/place", done_at ++ "-1}", 404, "not_found" },
+        .{ .PUT, "/api/tickets/TL-1/place", done_at ++ "-1}", 422, "bad_position" },
+        .{ .PUT, "/api/tickets/TL-1/place", done_at ++ "9007199254740991}", 422, "bad_position" },
+        .{ .PUT, "/api/tickets/TL-1/place", done_at ++ "1}", 422, "bad_position" },
     });
 }
 
@@ -970,10 +970,10 @@ test "a removal refuses in the error order" {
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(1, "Form");
     try expect_refusals(board_test, &.{
-        .{ "DELETE", "/api/tickets/tl-1?x=1", null, 400, "" },
-        .{ "DELETE", "/api/tickets/C-1", null, 422, "invalid_id" },
-        .{ "DELETE", "/api/tickets/TL-9", null, 404, "not_found" },
-        .{ "DELETE", "/api/tickets/TL-1", null, 409, "has_sub_tickets" },
+        .{ .DELETE, "/api/tickets/tl-1?x=1", null, 400, "" },
+        .{ .DELETE, "/api/tickets/C-1", null, 422, "invalid_id" },
+        .{ .DELETE, "/api/tickets/TL-9", null, 404, "not_found" },
+        .{ .DELETE, "/api/tickets/TL-1", null, 409, "has_sub_tickets" },
     });
 }
 
@@ -986,7 +986,7 @@ test "a comment is added, listed up its trail, and removed" {
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(1, "Form");
     const text = "{\"text\":\" Looks good \"}";
-    const added = try board_test.send("POST", "/api/tickets/TL-2/comments", text);
+    const added = try board_test.send(.POST, "/api/tickets/TL-2/comments", text);
     try std.testing.expectEqual(201, added.status);
     try std.testing.expect(added.has_header("content-type: application/json"));
     const comment_json = "{\"id\":\"C-1\",\"ticketId\":\"TL-2\",\"text\":\"Looks good\"," ++
@@ -1000,7 +1000,7 @@ test "a comment is added, listed up its trail, and removed" {
     const above = try board_test.get("/api/tickets/TL-1/comments");
     try std.testing.expectEqualStrings(page_json, above.body);
 
-    const removed = try board_test.send("DELETE", "/api/comments/C-1", null);
+    const removed = try board_test.send(.DELETE, "/api/comments/C-1", null);
     try std.testing.expectEqual(204, removed.status);
     try std.testing.expectEqualStrings("", removed.body);
     const empty = try board_test.get("/api/tickets/TL-1/comments");
@@ -1065,31 +1065,31 @@ test "the comment routes refuse in the error order" {
     const long_text: [board.limits.comment_chars_max + 1]u8 = @splat('a');
     const too_long = "{\"text\":\"" ++ long_text ++ "\"}";
     try expect_refusals(board_test, &.{
-        .{ "GET", "/api/tickets/tl-1/comments?before=C-0", null, 400, "" },
-        .{ "GET", "/api/tickets/tl-1/comments?before=TL-1", null, 400, "" },
-        .{ "GET", "/api/tickets/tl-1/comments?after=C-1", null, 400, "" },
-        .{ "GET", "/api/tickets/tl-1/comments", null, 422, "invalid_id" },
-        .{ "GET", "/api/tickets/TL-9/comments?before=C-1", null, 404, "not_found" },
-        .{ "POST", "/api/tickets/tl-1/comments?before=C-1", blank, 400, "" },
-        .{ "POST", "/api/tickets/tl-1/comments", "{\"text\":1}", 400, "" },
-        .{ "POST", "/api/tickets/tl-1/comments", blank, 422, "invalid_id" },
-        .{ "POST", "/api/tickets/TL-9/comments", blank, 404, "not_found" },
-        .{ "POST", "/api/tickets/TL-1/comments", blank, 422, "blank" },
-        .{ "POST", "/api/tickets/TL-1/comments", too_long, 422, "too_long" },
-        .{ "DELETE", "/api/comments/c-1?x=1", null, 400, "" },
-        .{ "DELETE", "/api/comments/TL-1", null, 422, "invalid_id" },
-        .{ "DELETE", "/api/comments/C-9", null, 404, "not_found" },
+        .{ .GET, "/api/tickets/tl-1/comments?before=C-0", null, 400, "" },
+        .{ .GET, "/api/tickets/tl-1/comments?before=TL-1", null, 400, "" },
+        .{ .GET, "/api/tickets/tl-1/comments?after=C-1", null, 400, "" },
+        .{ .GET, "/api/tickets/tl-1/comments", null, 422, "invalid_id" },
+        .{ .GET, "/api/tickets/TL-9/comments?before=C-1", null, 404, "not_found" },
+        .{ .POST, "/api/tickets/tl-1/comments?before=C-1", blank, 400, "" },
+        .{ .POST, "/api/tickets/tl-1/comments", "{\"text\":1}", 400, "" },
+        .{ .POST, "/api/tickets/tl-1/comments", blank, 422, "invalid_id" },
+        .{ .POST, "/api/tickets/TL-9/comments", blank, 404, "not_found" },
+        .{ .POST, "/api/tickets/TL-1/comments", blank, 422, "blank" },
+        .{ .POST, "/api/tickets/TL-1/comments", too_long, 422, "too_long" },
+        .{ .DELETE, "/api/comments/c-1?x=1", null, 400, "" },
+        .{ .DELETE, "/api/comments/TL-1", null, 422, "invalid_id" },
+        .{ .DELETE, "/api/comments/C-9", null, 404, "not_found" },
     });
     // The board full of comments, set by SQL with the last number to match,
     // after one comment so the comment sequence has its row.
-    const added = try board_test.send("POST", "/api/tickets/TL-1/comments", "{\"text\":\"A\"}");
+    const added = try board_test.send(.POST, "/api/tickets/TL-1/comments", "{\"text\":\"A\"}");
     try std.testing.expectEqual(201, added.status);
     try board_test.store.writer.database.exec(
         "UPDATE totals SET comments = 10000000; " ++
             "UPDATE sqlite_sequence SET seq = 10000000 WHERE name = 'comment'",
     );
     try expect_refusals(board_test, &.{
-        .{ "POST", "/api/tickets/TL-1/comments", "{\"text\":\"A\"}", 422, "comment_limit" },
+        .{ .POST, "/api/tickets/TL-1/comments", "{\"text\":\"A\"}", 422, "comment_limit" },
     });
 }
 
@@ -1184,8 +1184,8 @@ test "the whole-board routes take no query" {
     defer board_test.destroy();
 
     try expect_refusals(board_test, &.{
-        .{ "GET", "/api/board?x=1", null, 400, "" },
-        .{ "GET", "/api/comments?x=1", null, 400, "" },
+        .{ .GET, "/api/board?x=1", null, 400, "" },
+        .{ .GET, "/api/comments?x=1", null, 400, "" },
     });
 }
 

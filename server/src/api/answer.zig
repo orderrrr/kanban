@@ -234,12 +234,14 @@ fn text(json: *Json, value: []const u8) Json.Error!void {
 
 fn ticket_id(json: *Json, number: u32) Json.Error!void {
     std.debug.assert(number >= 1);
+    std.debug.assert(number <= board.limits.generated_number_max);
     var buffer: [board.ticket_id.id_bytes_max]u8 = undefined;
     try json.write(board.ticket_id.format(number, &buffer));
 }
 
 fn comment_id(json: *Json, number: u32) Json.Error!void {
     std.debug.assert(number >= 1);
+    std.debug.assert(number <= board.limits.generated_number_max);
     var buffer: [board.comment_id.id_bytes_max]u8 = undefined;
     try json.write(board.comment_id.format(number, &buffer));
 }
@@ -271,9 +273,9 @@ const testing = struct {
         @memcpy(made.description_buffer[0..description.len], description);
     }
 
-    fn card_make(number: u32, parent: ?u32, rank: []const u8) TicketCard {
+    fn card_make(made: *TicketCard, number: u32, parent: ?u32, rank: []const u8) void {
         const name = "Card";
-        var made: TicketCard = .{
+        made.* = .{
             .number = number,
             .parent = parent,
             .stage = .backlog,
@@ -287,7 +289,6 @@ const testing = struct {
         };
         @memcpy(made.name_buffer[0..name.len], name);
         @memcpy(made.rank_buffer[0..rank.len], rank);
-        return made;
     }
 
     fn comment_make(made: *Comment, number: u32, ticket_number: u32, words: []const u8) void {
@@ -301,14 +302,13 @@ const testing = struct {
         @memcpy(made.text_buffer[0..words.len], words);
     }
 
-    fn trail_make(steps: []const struct { u32, []const u8 }) Trail {
-        var made: Trail = .{ .steps = undefined, .step_count = @intCast(steps.len) };
+    fn trail_make(made: *Trail, steps: []const struct { u32, []const u8 }) void {
+        made.* = .{ .steps = undefined, .step_count = @intCast(steps.len) };
         for (steps, made.steps[0..steps.len]) |given, *step| {
             step.number = given[0];
             step.name_bytes = @intCast(given[1].len);
             @memcpy(step.name_buffer[0..given[1].len], given[1]);
         }
-        return made;
     }
 
     /// Writes with `write_answer` into a fixed buffer and checks the text.
@@ -341,7 +341,8 @@ test "a ticket is written as types.ts's Ticket, its text escaped" {
 test "a ticket with its trail lists the tickets above it, top first" {
     var sub: Ticket = undefined;
     testing.ticket_make(&sub, 12, 4, "Form", "");
-    const trail = testing.trail_make(&.{ .{ 1, "Login" }, .{ 4, "Page" } });
+    var trail: Trail = undefined;
+    testing.trail_make(&trail, &.{ .{ 1, "Login" }, .{ 4, "Page" } });
     const Context = struct { ticket: *const Ticket, trail: *const Trail };
     const write = struct {
         fn write(json: *Json, context: Context) Json.Error!void {
@@ -364,7 +365,7 @@ test "a comment is written as types.ts's TicketComment" {
 
 test "a column page gives its cards and the cursor past them" {
     var page: levels.ColumnPage = .{ .cards = undefined, .card_count = 1, .next = null };
-    page.cards[0] = testing.card_make(7, 4, "V0V");
+    testing.card_make(&page.cards[0], 7, 4, "V0V");
     const card_json = "{\"id\":\"TL-7\",\"name\":\"Card\",\"column\":\"backlog\"," ++
         "\"schedule\":{\"start\":\"2026-11-23\",\"due\":\"2026-12-01\"},\"parent\":\"TL-4\"," ++
         "\"progress\":{\"backlog\":1,\"todo\":0,\"in_progress\":3,\"done\":0}," ++
@@ -409,9 +410,10 @@ test "a comment page gives its comments and the ID to read before" {
 test "a level gives its trail, its parent and each column in stage order" {
     var given: levels.Level = .{
         .parent = null,
-        .trail = testing.trail_make(&.{}),
+        .trail = undefined,
         .columns = undefined,
     };
+    testing.trail_make(&given.trail, &.{});
     for (std.enums.values(board.Stage)) |stage| {
         const page: levels.LevelColumn = .{
             .count = 0,
@@ -424,10 +426,10 @@ test "a level gives its trail, its parent and each column in stage order" {
         ",\"todo\":" ++ empty ++ ",\"in_progress\":" ++ empty ++ ",\"done\":" ++ empty ++ "}}";
     try testing.expect_json(top_json, &given, level);
 
-    var parent: Ticket = undefined;
-    testing.ticket_make(&parent, 4, null, "Page", "");
-    given.parent = parent;
-    given.trail = testing.trail_make(&.{.{ 4, "Page" }});
+    // A non-null parent, filled in place.
+    given.parent = @as(Ticket, undefined);
+    testing.ticket_make(&given.parent.?, 4, null, "Page", "");
+    testing.trail_make(&given.trail, &.{.{ 4, "Page" }});
     given.columns.getPtr(.done).count = 120;
     const parent_json = "{\"id\":\"TL-4\",\"name\":\"Page\",\"column\":\"todo\"," ++
         "\"schedule\":null,\"parent\":null,\"description\":\"\"}";

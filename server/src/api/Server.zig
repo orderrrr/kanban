@@ -112,6 +112,10 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
 /// queued, and waits for every thread. Once only.
 pub fn stop(server: *Server) void {
     const io = server.site.io;
+    // `stop` runs on its caller's thread, which may be an io task: no cancel
+    // may end it half done (its sleep below cannot fail).
+    const cancel_protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(cancel_protection);
     const reader_count = server.changes.store.reader_count;
     std.debug.assert(server.workers.len == reader_count);
     std.debug.assert(!server.stopping.swap(true, .acq_rel));
@@ -129,8 +133,7 @@ pub fn stop(server: *Server) void {
             break;
         } else |cause| {
             log.Logger.err("server cannot wake its accept thread: {t}", .{cause}, @src());
-            // The server's threads are `std.Thread`s, not io tasks: nothing
-            // cancels this sleep.
+            // Cancels are blocked above.
             io.sleep(.fromMilliseconds(stop_wake_pause_ms), .awake) catch unreachable;
         }
     } else {
@@ -199,8 +202,9 @@ fn accept_loop(server: *Server) void {
                 error.ConnectionAborted => {},
                 else => {
                     log.Logger.err("accept failed: {t}", .{cause}, @src());
-                    // A cancel would end the thread; `stop` still joins it.
-                    io.sleep(.fromMilliseconds(accept_retry_pause_ms), .awake) catch return;
+                    // The accept thread is a `std.Thread`, not an io task:
+                    // nothing cancels this sleep.
+                    io.sleep(.fromMilliseconds(accept_retry_pause_ms), .awake) catch unreachable;
                 },
             }
             continue;

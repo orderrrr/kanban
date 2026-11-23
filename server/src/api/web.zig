@@ -47,8 +47,8 @@ pub fn serve(
     };
     // A file streams from the body buffer into the parse buffer, which a
     // `GET` does not use; a file needs a body writer with a buffer of its own.
-    const head = respond.options(.ok, null, &headers);
-    var body_writer = try respond.streaming(request, &worker.parse_buffer, stat.size, head);
+    const buffer = &worker.parse_buffer;
+    var body_writer = try respond.streaming(request, buffer, .ok, &headers, stat.size);
     var file_reader = file.reader(site.io, &worker.body_buffer);
     file_reader.interface.streamExact64(&body_writer.writer, stat.size) catch |cause| {
         switch (cause) {
@@ -73,6 +73,8 @@ fn serve_open(
     name: []const u8,
 ) error{ WebNotFound, WebFileUnreadable }!std.Io.File {
     std.debug.assert(name.len >= 1);
+    std.debug.assert(name[0] != '/');
+    std.debug.assert(name[0] != '.');
     return directory.openFile(site.io, name, .{
         .mode = .read_only,
         // A directory is no file to serve.

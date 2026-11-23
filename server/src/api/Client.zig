@@ -31,6 +31,23 @@ const finish_read_timeout_ms: u32 = 100;
 const finish_read_count_max: u32 = 16;
 const finish_read_bytes: u32 = limits.body_bytes_max / finish_read_count_max;
 
+/// The reader reads the socket; for the rest, std's own buffering, named here
+/// so a change in std's defaults cannot change it unseen.
+const reader_vtable: std.Io.Reader.VTable = .{
+    .stream = stream,
+    .discard = std.Io.Reader.defaultDiscard,
+    .readVec = std.Io.Reader.defaultReadVec,
+    .rebase = std.Io.Reader.defaultRebase,
+};
+/// The writer writes the socket; for the rest, std's own buffering, named
+/// here as the reader's is. No file is sent straight to the socket.
+const writer_vtable: std.Io.Writer.VTable = .{
+    .drain = drain,
+    .sendFile = std.Io.Writer.unimplementedSendFile,
+    .flush = std.Io.Writer.defaultFlush,
+    .rebase = std.Io.Writer.defaultRebase,
+};
+
 comptime {
     std.debug.assert(finish_read_count_max * finish_read_bytes == limits.body_bytes_max);
 }
@@ -62,23 +79,6 @@ pub fn init(
         .writer = .{ .vtable = &writer_vtable, .buffer = write_buffer, .end = 0 },
     };
 }
-
-/// The reader reads the socket; for the rest, std's own buffering, named here
-/// so a change in std's defaults cannot change it unseen.
-const reader_vtable: std.Io.Reader.VTable = .{
-    .stream = stream,
-    .discard = std.Io.Reader.defaultDiscard,
-    .readVec = std.Io.Reader.defaultReadVec,
-    .rebase = std.Io.Reader.defaultRebase,
-};
-/// The writer writes the socket; for the rest, std's own buffering, named
-/// here as the reader's is. No file is sent straight to the socket.
-const writer_vtable: std.Io.Writer.VTable = .{
-    .drain = drain,
-    .sendFile = std.Io.Writer.unimplementedSendFile,
-    .flush = std.Io.Writer.defaultFlush,
-    .rebase = std.Io.Writer.defaultRebase,
-};
 
 /// Ends the connection well after the answer: it sends what is left, says it
 /// sends no more, then drops what the client still sends, briefly (at most

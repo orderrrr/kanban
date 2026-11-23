@@ -222,8 +222,11 @@ fn handle_fail(request: *std.http.Server.Request, cause: Error) void {
         &respond.headers_json
     else
         &respond.headers_empty;
-    request.respond(code_json, respond.options(failure.status, null, headers)) catch {
-        return; // The client left.
+    const head = respond.options(failure.status, .length, headers);
+    request.respond(code_json, head) catch |respond_error| switch (respond_error) {
+        error.WriteFailed => return, // The client left.
+        // `expect` was cleared above: no "100 Continue" is due.
+        error.HttpExpectationFailed => unreachable,
     };
 }
 
@@ -240,6 +243,8 @@ const test_http = @import("test_http.zig");
 // target's length, then the route.
 test "each refused request gets its status and no body" {
     const host = test_http.host;
+    // A target too long for a route: refused only after the Host and Origin.
+    const target_long: [limits.target_bytes_max]u8 = @splat('a');
     const Case = struct { status: u16, request: []const u8 };
     const cases = [_]Case{
         // A head that is not HTTP.
@@ -248,6 +253,10 @@ test "each refused request gets its status and no body" {
         .{ .status = 403, .request = "GET /api/board HTTP/1.1\r\n\r\n" },
         .{ .status = 403, .request = "GET /api/board HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n" },
         .{ .status = 403, .request = "GET /api/board HTTP/1.1\r\nHost: localhost:80\r\n\r\n" },
+        .{
+            .status = 403,
+            .request = "GET /" ++ target_long ++ " HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n",
+        },
         .{ .status = 400, .request = "GET /api/board HTTP/1.1\r\n" ++ host ++ host ++ "\r\n" },
         // Origin: another page, `null`, or twice.
         .{

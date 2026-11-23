@@ -88,11 +88,16 @@ const TestServer = struct {
     fn request_text(
         test_server: *const TestServer,
         buffer: []u8,
-        method: []const u8,
+        method: std.http.Method,
         target: []const u8,
         json: ?[]const u8,
     ) ![]const u8 {
-        return test_http.request_format(buffer, test_server.server.port(), method, target, json);
+        return test_http.request_format(buffer, .{
+            .port = test_server.server.port(),
+            .method = method,
+            .target = target,
+            .json_body = json,
+        });
     }
 
     /// Sends `text` on a new connection and reads the whole answer.
@@ -141,8 +146,6 @@ fn read_all(stream: Stream, answer_buffer: []u8) ![]const u8 {
     unreachable; // Each pass read a byte, and the buffer is full by now.
 }
 
-const status_of = test_http.status_of;
-
 // A server on a free port answers one request over TCP, then stops.
 test "the server answers a request over TCP and stops" {
     const test_server = try TestServer.start(1, limits.socket_timeout_ms);
@@ -150,7 +153,7 @@ test "the server answers a request over TCP and stops" {
 
     var request_buffer: [512]u8 = undefined;
     var answer_buffer: [4096]u8 = undefined;
-    const text = try test_server.request_text(&request_buffer, "GET", "/api/board", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
     const answer = try test_server.exchange(text, &answer_buffer);
     try std.testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 200 OK\r\n"));
     try std.testing.expect(std.mem.endsWith(u8, answer, "\r\n\r\n[]"));
@@ -170,11 +173,11 @@ const ClientThread = struct {
         defer std.testing.allocator.free(answer_buffer);
 
         const create = "{\"name\":\"Card\",\"schedule\":null,\"parent\":null}";
-        const Step = struct { []const u8, []const u8, ?[]const u8, u16 };
+        const Step = struct { std.http.Method, []const u8, ?[]const u8, u16 };
         const steps = [_]Step{
-            .{ "POST", "/api/tickets", create, 201 },
-            .{ "GET", "/api/levels/top", null, 200 },
-            .{ "GET", "/api/board", null, 200 },
+            .{ .POST, "/api/tickets", create, 201 },
+            .{ .GET, "/api/levels/top", null, 200 },
+            .{ .GET, "/api/board", null, 200 },
         };
         for (0..round_count) |_| {
             for (steps) |step| {
@@ -186,7 +189,7 @@ const ClientThread = struct {
                     _ = failures.fetchAdd(1, .monotonic);
                     continue;
                 };
-                const got = status_of(answer) catch {
+                const got = test_http.status_of(answer) catch {
                     _ = failures.fetchAdd(1, .monotonic);
                     continue;
                 };
@@ -222,7 +225,7 @@ test "requests at once on every thread are all answered" {
     const answer_buffer = try std.testing.allocator.alloc(u8, 256 * 1024);
     defer std.testing.allocator.free(answer_buffer);
 
-    const text = try test_server.request_text(&request_buffer, "GET", "/api/levels/top", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
     const answer = try test_server.exchange(text, answer_buffer);
     const ticket_count = client_count * ClientThread.round_count;
     const count_text = std.fmt.comptimePrint("\"count\":{d}", .{ticket_count});
@@ -251,7 +254,7 @@ test "a full queue gives 503" {
     defer refused.close(io);
     var answer_buffer: [512]u8 = undefined;
     const answer = try read_all(refused, &answer_buffer);
-    try std.testing.expectEqual(503, try status_of(answer));
+    try std.testing.expectEqual(503, try test_http.status_of(answer));
 }
 
 // A client that sends half a head is cut off after the timeout with no
@@ -266,9 +269,9 @@ test "a client that sends half a head is cut off and its thread serves again" {
 
     var request_buffer: [512]u8 = undefined;
     var answer_buffer: [4096]u8 = undefined;
-    const text = try test_server.request_text(&request_buffer, "GET", "/api/board", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
     const answer = try test_server.exchange(text, &answer_buffer);
-    try std.testing.expectEqual(200, try status_of(answer));
+    try std.testing.expectEqual(200, try test_http.status_of(answer));
 
     var half_buffer: [512]u8 = undefined;
     try std.testing.expectEqualStrings("", try read_all(half, &half_buffer));
@@ -288,16 +291,16 @@ test "a client that never reads a large answer is cut off by the write timeout" 
     const small: c_int = 4096;
     try socket_option_set(stalled, std.c.SO.RCVBUF, std.mem.asBytes(&small));
     var request_buffer: [512]u8 = undefined;
-    try send(stalled, try test_server.request_text(&request_buffer, "GET", "/api/board", null));
+    try send(stalled, try test_server.request_text(&request_buffer, .GET, "/api/board", null));
 
-    const text = try test_server.request_text(&request_buffer, "GET", "/api/levels/top", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
     const answer_buffer = try std.testing.allocator.alloc(u8, 2 * 1024 * 1024);
     defer std.testing.allocator.free(answer_buffer);
 
     const answer = try test_server.exchange(text, answer_buffer);
-    try std.testing.expectEqual(200, try status_of(answer));
+    try std.testing.expectEqual(200, try test_http.status_of(answer));
     const stalled_answer = try read_all(stalled, answer_buffer);
-    try std.testing.expectEqual(200, try status_of(stalled_answer));
+    try std.testing.expectEqual(200, try test_http.status_of(stalled_answer));
     try std.testing.expect(!std.mem.endsWith(u8, stalled_answer, "]"));
 }
 
@@ -313,16 +316,16 @@ test "a client that closes mid-answer does not stop the server" {
         const leaving = try test_server.connect();
         defer leaving.close(io);
 
-        try send(leaving, try test_server.request_text(&request_buffer, "GET", "/api/board", null));
+        try send(leaving, try test_server.request_text(&request_buffer, .GET, "/api/board", null));
         var first: [1024]u8 = undefined;
         _ = try std.posix.read(leaving.socket.handle, &first);
     }
-    const text = try test_server.request_text(&request_buffer, "GET", "/api/levels/top", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
     const answer_buffer = try std.testing.allocator.alloc(u8, 64 * 1024);
     defer std.testing.allocator.free(answer_buffer);
 
     const answer = try test_server.exchange(text, answer_buffer);
-    try std.testing.expectEqual(200, try status_of(answer));
+    try std.testing.expectEqual(200, try test_http.status_of(answer));
 }
 
 // A head over 16 KiB is `400`, as the head buffer cannot hold it.
@@ -337,7 +340,7 @@ test "a head over its limit is 400" {
     const text = try std.fmt.bufPrint(&request_buffer, format, .{ port, &long });
     var answer_buffer: [512]u8 = undefined;
     const answer = try test_server.exchange(text, &answer_buffer);
-    try std.testing.expectEqual(400, try status_of(answer));
+    try std.testing.expectEqual(400, try test_http.status_of(answer));
 }
 
 /// The deepest parent: its cards are at the deepest level.
@@ -392,8 +395,9 @@ test "the deepest paths fit a request thread's stack" {
 
     var request_buffer: [512]u8 = undefined;
     const level_target = std.fmt.comptimePrint("/api/levels/TL-{d}", .{parent_deepest});
-    const level = try test_server.request_text(&request_buffer, "GET", level_target, null);
-    try std.testing.expectEqual(200, try status_of(try test_server.exchange(level, answer_buffer)));
+    const level = try test_server.request_text(&request_buffer, .GET, level_target, null);
+    const level_answer = try test_server.exchange(level, answer_buffer);
+    try std.testing.expectEqual(200, try test_http.status_of(level_answer));
 
     const description = try std.testing.allocator.alloc(u8, description_bytes);
     defer std.testing.allocator.free(description);
@@ -406,9 +410,11 @@ test "the deepest paths fit a request thread's stack" {
     defer std.testing.allocator.free(put_buffer);
 
     const target = "/api/tickets/TL-1/description";
-    const put = try test_server.request_text(put_buffer, "PUT", target, writer.buffered());
-    try std.testing.expectEqual(200, try status_of(try test_server.exchange(put, answer_buffer)));
+    const put = try test_server.request_text(put_buffer, .PUT, target, writer.buffered());
+    const put_answer = try test_server.exchange(put, answer_buffer);
+    try std.testing.expectEqual(200, try test_http.status_of(put_answer));
 
-    const whole = try test_server.request_text(&request_buffer, "GET", "/api/board", null);
-    try std.testing.expectEqual(200, try status_of(try test_server.exchange(whole, answer_buffer)));
+    const whole = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
+    const whole_answer = try test_server.exchange(whole, answer_buffer);
+    try std.testing.expectEqual(200, try test_http.status_of(whole_answer));
 }
