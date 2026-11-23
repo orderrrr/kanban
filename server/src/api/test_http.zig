@@ -152,15 +152,15 @@ pub fn status_of(answer: []const u8) !u16 {
 pub const request_head_bytes_max: u32 = limits.target_bytes_max + 256;
 
 comptime {
-    // The JSON head's fixed text, the longest method, a port and a length fit
-    // the 256 bytes.
-    const head_fixed = "  HTTP/1.1\r\nHost: 127.0.0.1:\r\n" ++
-        "Content-Type: application/json\r\nContent-Length: \r\n\r\n";
-    const port_digits_max = 5;
-    const length_digits_max = 20;
-    const method_bytes_max = "OPTIONS".len;
-    std.debug.assert(head_fixed.len + method_bytes_max + port_digits_max + length_digits_max <=
-        request_head_bytes_max - limits.target_bytes_max);
+    // The JSON head, with the longest method, port and length and no target,
+    // fits the 256 bytes.
+    var method_longest: []const u8 = "";
+    for (std.meta.fieldNames(std.http.Method)) |name| {
+        if (name.len > method_longest.len) method_longest = name;
+    }
+    const arguments = .{ method_longest, "", std.math.maxInt(u16), std.math.maxInt(u64), "" };
+    const head_bytes = std.fmt.count(TestRequest.format_json, arguments);
+    std.debug.assert(head_bytes <= request_head_bytes_max - limits.target_bytes_max);
 }
 
 /// A test's request: `method target` for a server on `port`, with the JSON
@@ -171,16 +171,18 @@ pub const TestRequest = struct {
     target: []const u8,
     json_body: ?[]const u8,
 
+    /// A request with a JSON body: method, target, port, length, body.
+    const format_json = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
+        "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
+
     /// Writes the request as raw HTTP in `buffer`.
     pub fn format(request_test: *const TestRequest, buffer: []u8) ![]const u8 {
         std.debug.assert(std.mem.startsWith(u8, request_test.target, "/"));
         std.debug.assert(request_test.target.len <= limits.target_bytes_max);
         const method = @tagName(request_test.method);
         if (request_test.json_body) |body| {
-            const text_format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
-                "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
             const arguments = .{ method, request_test.target, request_test.port, body.len, body };
-            const text = try std.fmt.bufPrint(buffer, text_format, arguments);
+            const text = try std.fmt.bufPrint(buffer, format_json, arguments);
             std.debug.assert(std.mem.endsWith(u8, text, body));
             return text;
         }

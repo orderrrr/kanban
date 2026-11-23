@@ -80,7 +80,7 @@ pub fn streaming(
     content_length_known: ?u64,
 ) error{WriteFailed}!std.http.BodyWriter {
     std.debug.assert(request.head.expect == null);
-    const framing: Framing = if (content_length_known == null) .until_close else .length;
+    const framing: Framing = if (content_length_known) |_| .length else .until_close;
     const head = options(status, framing, extra_headers);
     // With neither a length nor `.none`, std would send chunks.
     if (content_length_known) |_| {
