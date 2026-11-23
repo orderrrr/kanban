@@ -204,3 +204,131 @@ test "a comment is refused for a missing ticket, then for its text, in order" {
     const top_card: TestCard = .{ .parent = level_top, .number = 1 };
     try std.testing.expectEqual(1, try test_comment_count(&store, top_card));
 }
+
+/// The counts a limit test sets by SQL, named as `add` names them: the
+/// board's comments, the last comment number, and ticket 1's own comments.
+const TestCounts = struct {
+    comment_count: u32,
+    comment_number_last: u32,
+    ticket_comment_count: u32,
+
+    /// SQL that sets these counts. They stay consistent as the store keeps
+    /// them, or `add` would find them `Corrupt`: the last number is at least
+    /// the board's count, which is at least ticket 1's, which holds the one
+    /// comment `test_limit_store_open` adds.
+    fn sql(comptime counts: TestCounts) [:0]const u8 {
+        std.debug.assert(counts.ticket_comment_count >= 1);
+        std.debug.assert(counts.ticket_comment_count <= counts.comment_count);
+        std.debug.assert(counts.comment_count <= counts.comment_number_last);
+        return std.fmt.comptimePrint(
+            "UPDATE totals SET comments = {d}; " ++
+                "UPDATE sqlite_sequence SET seq = {d} WHERE name = 'comment'; " ++
+                "UPDATE ticket SET comment_count = {d} WHERE number = 1",
+            .{ counts.comment_count, counts.comment_number_last, counts.ticket_comment_count },
+        );
+    }
+};
+
+/// Opens a store with tickets 1 and 2 and one comment on ticket 1, so the
+/// comment sequence has its row, for the limit tests.
+fn test_limit_store_open(store: *Store, directory: *std.testing.TmpDir) !void {
+    try testing.store_open(store, directory);
+    errdefer store.close();
+
+    var made: Ticket = undefined;
+    for (0..2) |_| {
+        const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
+        try tickets.create(store, &new, &testing.now, &made);
+    }
+    try std.testing.expectEqual(2, made.number);
+    var comment: Comment = undefined;
+    try add(store, 1, "First", &testing.now, &comment);
+    try std.testing.expectEqual(1, comment.number);
+    try std.testing.expectEqual(1, comment.ticket);
+}
+
+/// Checks that a comment breaking one of the limits and a text rule too is
+/// refused for the text, which comes first in the order, on ticket `number`.
+fn test_expect_text_first(store: *Store, number: u32) !void {
+    var comment: Comment = undefined;
+    const too_long = comptime testing.repeated("x", board.limits.comment_chars_max + 1);
+    const long_first = testing.first_in_order(&.{ error.CommentLimit, error.TooLong });
+    try std.testing.expectError(long_first, add(store, number, too_long, &testing.now, &comment));
+    const blank_first = testing.first_in_order(&.{ error.CommentLimit, error.Blank });
+    try std.testing.expectError(blank_first, add(store, number, " ", &testing.now, &comment));
+}
+
+// The counts are set by SQL, so the test needs no ten million adds. On the
+// full board a comment is refused for its text before the limit.
+test "the 10,000,000th comment is added and the next is refused, after its text" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_limit_store_open(&store, &directory);
+    defer store.close();
+
+    const below = board.limits.comment_count_max - 1;
+    const counts_sql = comptime TestCounts.sql(.{
+        .comment_count = below,
+        .comment_number_last = below,
+        .ticket_comment_count = 1,
+    });
+    try store.writer.database.exec(counts_sql);
+    var comment: Comment = undefined;
+    try add(&store, 2, "The last", &testing.now, &comment);
+    try std.testing.expectEqual(board.limits.comment_count_max, comment.number);
+    const more = add(&store, 2, "One more", &testing.now, &comment);
+    try std.testing.expectError(error.CommentLimit, more);
+    try test_expect_text_first(&store, 2);
+}
+
+// Ticket 1's own count is set by SQL to one below its limit: it takes one more
+// comment and refuses the next, while ticket 2 still takes them. At the limit
+// a comment is refused for its text first.
+test "a ticket's 10,000th comment is added and the next is refused, after its text" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_limit_store_open(&store, &directory);
+    defer store.close();
+
+    const below = board.limits.ticket_comment_count_max - 1;
+    const counts_sql = comptime TestCounts.sql(.{
+        .comment_count = below,
+        .comment_number_last = below,
+        .ticket_comment_count = below,
+    });
+    try store.writer.database.exec(counts_sql);
+    var comment: Comment = undefined;
+    try add(&store, 1, "The last", &testing.now, &comment);
+    try std.testing.expectEqual(1, comment.ticket);
+    try std.testing.expectEqual(board.limits.ticket_comment_count_max, comment.number);
+    const more = add(&store, 1, "One more", &testing.now, &comment);
+    try std.testing.expectError(error.CommentLimit, more);
+    try add(&store, 2, "Elsewhere", &testing.now, &comment);
+    try std.testing.expectEqual(2, comment.ticket);
+    try test_expect_text_first(&store, 1);
+}
+
+// The last number is set by SQL to one below the largest. With the numbers
+// used up, a comment is refused for its text first.
+test "comment number 99,999,999 is given and the next is refused, after its text" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_limit_store_open(&store, &directory);
+    defer store.close();
+
+    const counts_sql = comptime TestCounts.sql(.{
+        .comment_count = 1,
+        .comment_number_last = board.limits.generated_number_max - 1,
+        .ticket_comment_count = 1,
+    });
+    try store.writer.database.exec(counts_sql);
+    var comment: Comment = undefined;
+    try add(&store, 2, "The last", &testing.now, &comment);
+    try std.testing.expectEqual(board.limits.generated_number_max, comment.number);
+    const more = add(&store, 2, "One more", &testing.now, &comment);
+    try std.testing.expectError(error.CommentLimit, more);
+    try test_expect_text_first(&store, 2);
+}
