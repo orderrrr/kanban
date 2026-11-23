@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const sqlite = @import("sqlite");
+const board = @import("board");
 const Store = @import("Store.zig");
 const Diagnostics = @import("Diagnostics.zig");
 const tickets = @import("tickets.zig");
@@ -27,6 +28,16 @@ pub fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.l
     for (0..count) |index| @memcpy(text[index * piece.len ..][0..piece.len], piece);
     const result = text;
     return &result;
+}
+
+/// Of the refusals a request breaks, the one the board gives: the first in
+/// `board.refusal.order`.
+pub fn first_in_order(refusals: []const board.refusal.Refusal) board.refusal.Refusal {
+    std.debug.assert(refusals.len >= 1);
+    for (board.refusal.order) |refusal| {
+        if (std.mem.indexOfScalar(board.refusal.Refusal, refusals, refusal) != null) return refusal;
+    }
+    unreachable; // Every refusal is in the order.
 }
 
 /// The tables a statement may read whole: each holds a row or two.

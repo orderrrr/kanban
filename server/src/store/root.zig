@@ -11,6 +11,7 @@ pub const Store = @import("Store.zig");
 pub const Ticket = @import("Ticket.zig");
 pub const TicketCard = @import("TicketCard.zig");
 pub const tickets = @import("tickets.zig");
+pub const comments = @import("comments.zig");
 pub const levels = @import("levels.zig");
 pub const Trail = @import("Trail.zig");
 

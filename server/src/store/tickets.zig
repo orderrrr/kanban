@@ -610,16 +610,6 @@ test "a ticket is made at the top level and under a parent" {
     try testing.expect_counts(&store);
 }
 
-/// Of the refusals a request breaks, the one the board gives: the first in
-/// `board.refusal.order`.
-fn first_in_order(refusals: []const board.refusal.Refusal) board.refusal.Refusal {
-    std.debug.assert(refusals.len >= 1);
-    for (board.refusal.order) |refusal| {
-        if (std.mem.indexOfScalar(board.refusal.Refusal, refusals, refusal) != null) return refusal;
-    }
-    unreachable; // Every refusal is in the order.
-}
-
 // One case for each refusal `create` can give before the limits, which have
 // their own tests, and one for each pair of neighbours in the error order:
 // the refusal expected is the first in `board.refusal.order` of those broken.
@@ -664,7 +654,7 @@ test "a ticket is refused for a missing parent, its name or its schedule, in ord
     };
     var ticket: Ticket = undefined;
     for (&cases) |*case| {
-        const refusal = first_in_order(case.broken);
+        const refusal = testing.first_in_order(case.broken);
         try std.testing.expectError(refusal, create(&store, &case.new, &testing.now, &ticket));
     }
     // Nothing refused was made, and no number was used.
@@ -770,7 +760,7 @@ test "a ticket is made at depth 32 and refused at depth 33, after the other limi
     try std.testing.expectError(error.DepthLimit, create(&store, &deeper, &testing.now, &ticket));
     const bad_dates: Dates = .{ .start = "2026-02-30", .due = "2026-03-01" };
     const both: New = .{ .parent = parent, .name = "Level", .dates = bad_dates };
-    const schedule_first = first_in_order(&.{ error.DepthLimit, error.BadSchedule });
+    const schedule_first = testing.first_in_order(&.{ error.DepthLimit, error.BadSchedule });
     try std.testing.expectError(schedule_first, create(&store, &both, &testing.now, &ticket));
 
     // A full board: the last number is set too, as more tickets than numbers
@@ -778,9 +768,13 @@ test "a ticket is made at depth 32 and refused at depth 33, after the other limi
     const full = board.limits.ticket_count_max;
     try store.writer.database.exec(comptime test_set_ticket_count(full));
     try store.writer.database.exec(comptime test_set_number_last(full));
-    const limit_first = first_in_order(&.{ error.DepthLimit, error.TicketLimit });
+    const limit_first = testing.first_in_order(&.{ error.DepthLimit, error.TicketLimit });
     try std.testing.expectError(limit_first, create(&store, &deeper, &testing.now, &ticket));
-    const all_three = first_in_order(&.{ error.DepthLimit, error.TicketLimit, error.BadSchedule });
+    const all_three = testing.first_in_order(&.{
+        error.DepthLimit,
+        error.TicketLimit,
+        error.BadSchedule,
+    });
     try std.testing.expectError(all_three, create(&store, &both, &testing.now, &ticket));
 
     // A board out of numbers, but not full.
@@ -838,7 +832,7 @@ test "a rename is refused for a missing ticket, then for the name" {
         .{ .number = 2, .name = too_long, .broken = &.{ error.TooLong, error.NotFound } },
     };
     for (&cases) |*case| {
-        const refusal = first_in_order(case.broken);
+        const refusal = testing.first_in_order(case.broken);
         const renamed = rename(&store, case.number, case.name, &testing.now, &ticket);
         try std.testing.expectError(refusal, renamed);
     }
@@ -897,7 +891,7 @@ test "a schedule is refused for a missing ticket, then for its dates" {
         .{ .number = 2, .dates = &bad_dates, .broken = &.{ error.BadSchedule, error.NotFound } },
     };
     for (&cases) |*case| {
-        const refusal = first_in_order(case.broken);
+        const refusal = testing.first_in_order(case.broken);
         const scheduled = set_schedule(&store, case.number, case.dates, &testing.now, &ticket);
         try std.testing.expectError(refusal, scheduled);
     }
@@ -950,7 +944,7 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
         .{ .number = 2, .text = too_long, .broken = &.{ error.TooLong, error.NotFound } },
     };
     for (&cases) |*case| {
-        const refusal = first_in_order(case.broken);
+        const refusal = testing.first_in_order(case.broken);
         const described = set_description(&store, case.number, case.text, &testing.now, &ticket);
         try std.testing.expectError(refusal, described);
     }
@@ -1106,7 +1100,7 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
         } },
     };
     for (&cases) |*case| {
-        const refusal = first_in_order(case.broken);
+        const refusal = testing.first_in_order(case.broken);
         const moved = move(&store, case.number, case.position, &testing.now, &ticket);
         try std.testing.expectError(refusal, moved);
     }
