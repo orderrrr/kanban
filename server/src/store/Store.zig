@@ -59,11 +59,17 @@ pub fn open(
         .reader_count = 0,
         .schema_version_opened = 0,
     };
+
     var writer_database = try sqlite.Database.open(path, .read_write_create);
-    store.open_writer(&writer_database, diagnostics) catch |open_error| {
+    store.schema_version_opened = open_writer(
+        &store.writer,
+        &writer_database,
+        diagnostics,
+    ) catch |open_error| {
         // SQLite's own words, read before the connection closes.
         diagnostics.record_sqlite_failure(&writer_database, open_error, null);
         writer_database.close();
+        store.* = undefined;
         return open_error;
     };
     errdefer store.writer.deinit();
@@ -82,16 +88,20 @@ pub fn open(
 }
 
 /// Checks the writer's file, sets the writer up, migrates the file, and builds
-/// `store.writer` from `database` with its statements. A file from a newer
+/// `writer` from `database` with its statements. Gives the file's schema
+/// version before the migrations: 0 for a new file. A file from a newer
 /// binary, or a file another program made, is refused before anything in it
 /// changes, even its journal mode. On a failure the caller still owns
 /// `database`.
-fn open_writer(store: *Store, database: *sqlite.Database, diagnostics: *Diagnostics) Error!void {
-    std.debug.assert(store.reader_count == 0);
+fn open_writer(
+    writer: *Connection,
+    database: *sqlite.Database,
+    diagnostics: *Diagnostics,
+) Error!u31 {
     std.debug.assert(!database.in_transaction());
-    store.schema_version_opened = try migrations.schema_version(database);
-    if (store.schema_version_opened > migrations.all.len) return error.SchemaNewer;
-    if (store.schema_version_opened == 0) {
+    const schema_version_opened = try migrations.schema_version(database);
+    if (schema_version_opened > migrations.all.len) return error.SchemaNewer;
+    if (schema_version_opened == 0) {
         // Version 0 is a new board only while the file is empty. A schema with no
         // version is not this server's to change, so the file is left alone.
         if (try open_writer_has_schema_objects(database)) {
@@ -107,7 +117,8 @@ fn open_writer(store: *Store, database: *sqlite.Database, diagnostics: *Diagnost
     }
     try settings.apply_writer(database);
     try migrations.migrate(database, &migrations.all, diagnostics);
-    try Connection.init(&store.writer, database.*);
+    try Connection.init(writer, database.*);
+    return schema_version_opened;
 }
 
 /// Sets a reader up and builds `reader` from `database` with its statements.
@@ -119,10 +130,10 @@ fn open_reader(reader: *Connection, database: *sqlite.Database) Error!void {
 }
 
 /// Whether the file holds any schema object: a table, index, view or trigger.
-fn open_writer_has_schema_objects(writer: *sqlite.Database) sqlite.Error!bool {
-    std.debug.assert(!writer.in_transaction());
+fn open_writer_has_schema_objects(database: *sqlite.Database) sqlite.Error!bool {
+    std.debug.assert(!database.in_transaction());
 
-    var objects = try writer.prepare("SELECT count(*) FROM sqlite_schema");
+    var objects = try database.prepare("SELECT count(*) FROM sqlite_schema");
     defer objects.finalize();
 
     const first = try objects.step();

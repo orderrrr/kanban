@@ -873,15 +873,16 @@ test "changes last after the store is closed and opened again" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try testing.store_open(&store, &directory);
-    errdefer store.close();
-
-    try test_backlog(&store, 3);
     var made: Ticket = undefined;
-    try tickets.move(&store, 2, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
-    try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
-    try tickets.remove(&store, 3);
-    store.close();
+    {
+        try testing.store_open(&store, &directory);
+        defer store.close();
+
+        try test_backlog(&store, 3);
+        try tickets.move(&store, 2, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
+        try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
+        try tickets.remove(&store, 3);
+    }
 
     try testing.store_open(&store, &directory);
     defer store.close();
