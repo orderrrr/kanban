@@ -167,7 +167,7 @@ test "a statement with a mistake is refused with SQLite's message" {
     defer database.close();
 
     try std.testing.expectError(error.Other, database.prepare("SELECT value FROM missing"));
-    try std.testing.expect(std.mem.indexOf(u8, database.message(), "no such table") != null);
+    try std.testing.expect(std.mem.indexOf(u8, database.message().?, "no such table") != null);
 }
 
 test "a bound integer, text and null are stored as given" {
@@ -287,7 +287,7 @@ test "a failed step gives its error and SQLite's message, and a reset runs it ag
 
     try insert.bind(1, &.{ .integer = 1 });
     try std.testing.expectError(error.Constraint, insert.step());
-    try std.testing.expect(std.mem.indexOf(u8, database.message(), "UNIQUE") != null);
+    try std.testing.expect(std.mem.indexOf(u8, database.message().?, "UNIQUE") != null);
     insert.reset();
     try insert.bind(1, &.{ .integer = 2 });
     try std.testing.expectEqual(.done, try insert.step());

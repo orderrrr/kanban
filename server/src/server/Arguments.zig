@@ -19,7 +19,7 @@ pub const usage = std.fmt.comptimePrint(
 );
 
 /// The most arguments `parse` reads: two flags, each with one value.
-pub const arguments_max = 4;
+pub const argument_count_max = 4;
 
 const Arguments = @This();
 
@@ -31,10 +31,10 @@ comptime {
 /// Reads the arguments after the program's name. Each flag is given once and
 /// takes one value; `--db` is required.
 pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
-    if (arguments.len > arguments_max) return error.Usage;
+    if (arguments.len > argument_count_max) return error.Usage;
     // Flags and values come in pairs.
     if (arguments.len % 2 == 1) return error.Usage;
-    std.debug.assert(arguments.len <= arguments_max);
+    std.debug.assert(arguments.len <= argument_count_max);
     var path: ?[:0]const u8 = null;
     var reader_count: ?u8 = null;
     var index: u8 = 0;

@@ -154,11 +154,10 @@ pub fn in_transaction(database: *const Database) bool {
 }
 
 /// SQLite's message about the most recent call on this connection, for the
-/// log. Read it straight after the failed call: the next call on the connection
-/// replaces it.
-pub fn message(database: *const Database) []const u8 {
-    // After a call that worked there is no failure to describe.
-    std.debug.assert(c.sqlite3_errcode(database.handle) != c.SQLITE_OK);
+/// log, or null when that call worked. Read it straight after the failed call:
+/// the next call on the connection replaces it.
+pub fn message(database: *const Database) ?[]const u8 {
+    if (c.sqlite3_errcode(database.handle) == c.SQLITE_OK) return null;
     const text = std.mem.span(c.sqlite3_errmsg(database.handle));
     std.debug.assert(text.len > 0);
     return text;
@@ -248,7 +247,7 @@ test "exec refuses bad SQL and keeps SQLite's message" {
     defer database.close();
 
     try std.testing.expectError(error.Other, database.exec("CREATE TABLE;"));
-    try std.testing.expect(std.mem.indexOf(u8, database.message(), "syntax error") != null);
+    try std.testing.expect(std.mem.indexOf(u8, database.message().?, "syntax error") != null);
 }
 
 test "a rolled-back transaction leaves nothing behind" {

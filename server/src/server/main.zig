@@ -9,7 +9,7 @@ const Arguments = @import("Arguments.zig");
 
 /// The argument buffer holds one more than `parse` reads, so that too many
 /// arguments still reach it and are refused there with the usage text.
-const argument_buffer_count = Arguments.arguments_max + 1;
+const argument_buffer_count = Arguments.argument_count_max + 1;
 
 comptime {
     std.debug.assert(argument_buffer_count <= std.math.maxInt(u8));
@@ -47,13 +47,14 @@ fn run(arguments: []const [:0]const u8) u8 {
     std.debug.assert(given.path.len > 0);
 
     var board: store.Store = undefined;
-    board.open(given.path, given.reader_count) catch |open_error| {
-        run_log_open_error(given.path, open_error);
+    var diagnostics: store.Diagnostics = .{};
+    board.open(given.path, given.reader_count, &diagnostics) catch |open_error| {
+        run_log_open_error(given.path, open_error, diagnostics.text());
         return 1;
     };
     defer board.close();
 
-    const schema_version = store.migrations.version(&board.writer) catch |version_error| {
+    const schema_version = store.migrations.schema_version(&board.writer) catch |version_error| {
         log.Logger.err("cannot read the schema version of {s}: {t}", .{
             given.path,
             version_error,
@@ -62,8 +63,16 @@ fn run(arguments: []const [:0]const u8) u8 {
     };
     // `open` migrated the file to the newest schema.
     std.debug.assert(schema_version == store.migrations.all.len);
-    log.Logger.info("{s} is ready: schema version {d}, {d} readers, SQLite {s}", .{
+    // A new file is said plainly, so a mistyped `--db` is seen at once.
+    const opened = if (board.schema_version_opened == 0)
+        "made a new board"
+    else if (board.schema_version_opened < schema_version)
+        "migrated"
+    else
+        "opened";
+    log.Logger.info("{s} is ready ({s}): schema version {d}, {d} readers, SQLite {s}", .{
         given.path,
+        opened,
         schema_version,
         given.reader_count,
         sqlite.Database.linked_version(),
@@ -71,29 +80,25 @@ fn run(arguments: []const [:0]const u8) u8 {
     return 0;
 }
 
-/// Says why the store did not open, and what the operator can do about it.
-fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error) void {
+/// Says why the store did not open, what the store found (`found`, if any), and
+/// what the operator can do about it.
+fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: ?[]const u8) void {
     std.debug.assert(path.len > 0);
-    switch (open_error) {
-        error.CopyExists => log.Logger.err(
-            "cannot migrate {s}: move the copy named above away and start again",
-            .{path},
-            @src(),
-        ),
-        error.SchemaNewer => log.Logger.err(
-            "cannot open {s}: its schema version is above this server's ({d}); " ++
-                "use a newer server",
-            .{ path, store.migrations.all.len },
-            @src(),
-        ),
-        error.SchemaUnknown => log.Logger.err(
-            "cannot open {s}: its schema version is not one this server writes; " ++
-                "check what else writes to the file",
-            .{path},
-            @src(),
-        ),
-        else => log.Logger.err("cannot open {s}: {t}", .{ path, open_error }, @src()),
-    }
+    const advice = switch (open_error) {
+        error.CopyExists => "move that copy away and start again",
+        error.SchemaNewer => "its schema version is above this server's; use a newer server",
+        error.SchemaUnknown => "its schema version is not one this server writes; " ++
+            "check what else writes to the file",
+        else => "",
+    };
+    log.Logger.err("cannot open {s}: {t}{s}{s}{s}{s}", .{
+        path,
+        open_error,
+        if (found == null) "" else ": ",
+        found orelse "",
+        if (advice.len == 0) "" else "; ",
+        advice,
+    }, @src());
 }
 
 test "the server migrates a new file and succeeds" {
@@ -107,7 +112,8 @@ test "the server migrates a new file and succeeds" {
     var database = try sqlite.Database.open(path, .read_only);
     defer database.close();
 
-    try std.testing.expectEqual(store.migrations.all.len, try store.migrations.version(&database));
+    const schema_version = try store.migrations.schema_version(&database);
+    try std.testing.expectEqual(store.migrations.all.len, schema_version);
 }
 
 test "the server fails on wrong arguments" {
