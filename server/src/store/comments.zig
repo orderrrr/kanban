@@ -441,3 +441,67 @@ test "a remove of a comment under damaged counts is Corrupt and deletes nothing"
     }
     try remove(&store, 1);
 }
+
+// A sub-ticket with two comments is removed: its comments are gone (removing
+// one is `NotFound`), and the board counts them no more. The board total is
+// set by SQL to its limit; the remove takes the two off it, so exactly two
+// more comments fit.
+test "a ticket removed with its comments takes them from the board's count" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const chain = [_]tickets.New{
+        .{ .parent = null, .name = "Login", .dates = null },
+        .{ .parent = 1, .name = "Form", .dates = null },
+    };
+    for (&chain) |*new| try tickets.create(&store, new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try add(&store, 2, "First", &testing.now, &comment);
+    try add(&store, 2, "Second", &testing.now, &comment);
+    try add(&store, 1, "On the parent", &testing.now, &comment);
+    const full = board.limits.comment_count_max;
+    const counts_sql = comptime TestCounts.sql(.{
+        .comment_count = full,
+        .comment_number_last = full,
+        .ticket_comment_count = 1,
+    });
+    try store.writer.database.exec(counts_sql);
+
+    try tickets.remove(&store, 2);
+    try std.testing.expectError(error.NotFound, remove(&store, 1));
+    try std.testing.expectError(error.NotFound, remove(&store, 2));
+    const level_top: ?u32 = null;
+    const parent_card: TestCard = .{ .parent = level_top, .number = 1 };
+    try std.testing.expectEqual(1, try test_comment_count(&store, parent_card));
+    // Two places again, and no more.
+    try add(&store, 1, "Room", &testing.now, &comment);
+    try add(&store, 1, "Room", &testing.now, &comment);
+    try std.testing.expectError(error.CommentLimit, add(&store, 1, "Full", &testing.now, &comment));
+}
+
+// The board's count set by SQL below a ticket's own two comments: removing
+// the ticket is `Corrupt` rather than store a negative count, and deletes
+// nothing: the ticket and its comments are still there after.
+test "a ticket remove under a board count below its own comments is Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try add(&store, 1, "First", &testing.now, &comment);
+    try add(&store, 1, "Second", &testing.now, &comment);
+    try store.writer.database.exec("UPDATE totals SET comments = 1");
+    try std.testing.expectError(error.Corrupt, tickets.remove(&store, 1));
+    const level_top: ?u32 = null;
+    const card: TestCard = .{ .parent = level_top, .number = 1 };
+    try std.testing.expectEqual(2, try test_comment_count(&store, card));
+}

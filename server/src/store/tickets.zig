@@ -528,15 +528,23 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     const column_count = try writer.count_or_null(.stage_count, &column) orelse 0;
     if (column_count == 0) return error.Corrupt;
     if (try writer.count(.totals_tickets, &.{}) == 0) return error.Corrupt;
+    // Its comments go with it, so the board counts them no more. The count is
+    // read before the delete, which takes the ticket's row and its count with
+    // it. The board counts at least the ticket's own.
+    const ticket_comment_count = try writer.count(.ticket_comment_count, &.{
+        .{ .integer = number },
+    });
+    if (ticket_comment_count > try writer.count(.totals_comments, &.{})) return error.Corrupt;
 
     // The ticket was found in this transaction, so the delete takes it alone.
     const deleted = try writer.count_or_null(.ticket_delete, &.{.{ .integer = number }});
     if (deleted != number) return error.Corrupt;
     try writer.run(.stage_count_add, &(column ++ [1]sqlite.Statement.Value{.{ .integer = -1 }}));
-    // Its own counts, all 0 now that it has no sub-tickets. Its comments go
-    // by the schema's cascade; the comments' total is kept by comment code.
+    // Its own counts, all 0 now that it has no sub-tickets. Its comments and
+    // their roll-up rows go by the schema's cascades.
     try writer.run(.stage_counts_delete, &.{.{ .integer = number }});
     try writer.run(.totals_tickets_add, &.{.{ .integer = -1 }});
+    try writer.run(.totals_comments_add, &.{.{ .integer = -@as(i64, ticket_comment_count) }});
 }
 
 /// The schedule `dates` give: none when null, or real dates in order.
