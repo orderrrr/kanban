@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const board = @import("board");
+const log = @import("log");
 const store = @import("store");
 const answer = @import("answer.zig");
 const column_cursor = @import("column_cursor.zig");
@@ -17,7 +18,7 @@ const test_http = @import("test_http.zig");
 const Request = std.http.Server.Request;
 
 /// What a request's checks and its route can fail with.
-pub const Error = status.Known || store.Connection.Error || error{
+pub const RouteError = status.Known || store.Connection.Error || error{
     /// The client left while its answer was written.
     WriteFailed,
     /// The route is not served yet.
@@ -31,7 +32,7 @@ pub fn level(
     request: *Request,
     query: *const Query,
     parent_id: ?[]const u8,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const parent = try ticket_number(parent_id);
     worker.result = .{ .level = undefined };
@@ -53,7 +54,7 @@ pub fn column(
     request: *Request,
     query: *const Query,
     given: *const Route.Column,
-) Error!void {
+) RouteError!void {
     var cursor_buffer: [Query.value_bytes_max]u8 = undefined;
     const cursor_text = try query.required(.after, &cursor_buffer);
     const after = try column_cursor.parse(cursor_text);
@@ -76,7 +77,7 @@ pub fn ticket_get(
     request: *Request,
     query: *const Query,
     id: []const u8,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const number = try board.ticket_id.parse(id);
     std.debug.assert(number >= 1);
@@ -107,7 +108,7 @@ pub fn ticket_create(
     request: *Request,
     query: *const Query,
     body_text: []const u8,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Create, body_text, &worker.parse_buffer);
     const new: store.tickets.New = .{
@@ -136,7 +137,7 @@ pub fn ticket_name(
     request: *Request,
     query: *const Query,
     change: *const Change,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Name, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
@@ -160,7 +161,7 @@ pub fn ticket_schedule(
     request: *Request,
     query: *const Query,
     change: *const Change,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Schedule, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
@@ -185,7 +186,7 @@ pub fn ticket_description(
     request: *Request,
     query: *const Query,
     change: *const Change,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Description, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
@@ -225,7 +226,7 @@ pub fn ticket_place(
     request: *Request,
     query: *const Query,
     change: *const Change,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Place, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
@@ -252,7 +253,7 @@ pub fn ticket_remove(
     request: *Request,
     query: *const Query,
     id: []const u8,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const number = try board.ticket_id.parse(id);
     std.debug.assert(number >= 1);
@@ -275,7 +276,7 @@ pub fn comment_list(
     request: *Request,
     query: *const Query,
     id: []const u8,
-) Error!void {
+) RouteError!void {
     var before_buffer: [Query.value_bytes_max]u8 = undefined;
     const before_text = try query.value(.before, &before_buffer);
     // `before` is a cursor the server gave: one that is not a comment's ID
@@ -313,7 +314,7 @@ pub fn comment_add(
     request: *Request,
     query: *const Query,
     change: *const Change,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Comment, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
@@ -339,7 +340,7 @@ pub fn comment_remove(
     request: *Request,
     query: *const Query,
     id: []const u8,
-) Error!void {
+) RouteError!void {
     try query.expect_empty();
     const number = try board.comment_id.parse(id);
     std.debug.assert(number >= 1);
@@ -353,6 +354,112 @@ pub fn comment_remove(
     try respond_empty(request);
 }
 
+/// `GET /api/board`: every ticket on the board, in board order, as
+/// `Ticket[]`. A temporary route, for the page until it reads levels.
+pub fn board_tickets(
+    reader: *store.Connection,
+    request: *Request,
+    query: *const Query,
+) RouteError!void {
+    try query.expect_empty();
+    var stream: BoardStream = .{ .request = request };
+    store.levels.list_all_tickets(BoardStream, reader, &stream) catch |cause| {
+        return stream.fail(cause);
+    };
+    try stream.finish();
+}
+
+/// `GET /api/comments`: every comment on the board, oldest first, as
+/// `TicketComment[]`. A temporary route, as `board_tickets` is.
+pub fn board_comments(
+    reader: *store.Connection,
+    request: *Request,
+    query: *const Query,
+) RouteError!void {
+    try query.expect_empty();
+    var stream: BoardStream = .{ .request = request };
+    store.levels.list_all_comments(BoardStream, reader, &stream) catch |cause| {
+        return stream.fail(cause);
+    };
+    try stream.finish();
+}
+
+/// A whole-board answer, written a row at a time from inside the store's
+/// read transaction. Its `200` and `[` go out with the first row, or with
+/// `[]` when there is none, so a refusal before any row can still be its own
+/// answer (`503`).
+const BoardStream = struct {
+    request: *Request,
+    /// The answer, once it has begun; it must not move after.
+    begun: ?Begun = null,
+    /// The rows written, at most `whole_board_count_max`, as the store reads.
+    row_count: u32 = 0,
+    /// The last comment written: comments come oldest first.
+    comment_number_last: u32 = 0,
+
+    /// What writing a row can fail with: the client left.
+    pub const Error = error{WriteFailed};
+
+    /// An answer that has begun: its body and the JSON array it writes.
+    const Begun = struct { body_writer: std.http.BodyWriter, json: answer.Json };
+
+    /// Writes `given` as the next element, beginning the answer first.
+    pub fn ticket(stream: *BoardStream, given: *const store.Ticket) Error!void {
+        std.debug.assert(given.number >= 1);
+        const begun = try stream.begin();
+        stream.row_count += 1;
+        std.debug.assert(stream.row_count <= board.limits.whole_board_count_max);
+        try answer.ticket(&begun.json, given);
+    }
+
+    /// Writes `given` as the next element, beginning the answer first.
+    pub fn comment(stream: *BoardStream, given: *const store.Comment) Error!void {
+        std.debug.assert(given.number > stream.comment_number_last);
+        const begun = try stream.begin();
+        stream.row_count += 1;
+        stream.comment_number_last = given.number;
+        std.debug.assert(stream.row_count <= board.limits.whole_board_count_max);
+        try answer.comment(&begun.json, given);
+    }
+
+    /// Ends the array and the answer, beginning it first when no row came.
+    fn finish(stream: *BoardStream) Error!void {
+        std.debug.assert(stream.row_count <= board.limits.whole_board_count_max);
+        const begun = try stream.begin();
+        try begun.json.endArray();
+        try begun.body_writer.end();
+    }
+
+    /// Passes a failure before the answer began on, to be answered on its
+    /// own. After it began, it cannot be taken back: the answer stays cut
+    /// short (no closing `]`), which the client sees as a fault when the
+    /// connection closes, and the failure is logged, unless the client left.
+    fn fail(stream: *BoardStream, cause: RouteError) RouteError!void {
+        if (stream.begun) |_| {
+            // The store refuses a board over its limit before any row.
+            std.debug.assert(cause != error.BoardTooLarge);
+            if (cause == error.WriteFailed) {
+                // The client left: no one to tell, and no fault to log.
+            } else {
+                log.Logger.err("whole-board answer cut short: {t}", .{cause}, @src());
+            }
+        } else {
+            return cause;
+        }
+    }
+
+    /// The answer, beginning it with its head and `[` the first time.
+    fn begin(stream: *BoardStream) Error!*Begun {
+        if (stream.begun) |*begun| return begun;
+        const body_writer = try respond_json_start(stream.request, .ok);
+        stream.begun = .{ .body_writer = body_writer, .json = undefined };
+        const begun = &stream.begun.?;
+        begun.json = .{ .writer = &begun.body_writer.writer, .options = answer.options };
+        try begun.json.beginArray();
+        return begun;
+    }
+};
+
 /// The ticket `id` names, or null for no ID (the top level).
 fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
     const text = id orelse return null;
@@ -362,7 +469,7 @@ fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
 }
 
 /// Answers `204` with no body, and so no length either (RFC 9110).
-fn respond_empty(request: *Request) Error!void {
+fn respond_empty(request: *Request) RouteError!void {
     std.debug.assert(request.head.expect == null);
     request.respond("", .{
         .version = .@"HTTP/1.1",
@@ -386,11 +493,23 @@ fn respond_json(
     answer_status: std.http.Status,
     value: anytype,
     comptime write: fn (*answer.Json, @TypeOf(value)) answer.Json.Error!void,
-) Error!void {
+) RouteError!void {
+    var body_writer = try respond_json_start(request, answer_status);
+    var json: answer.Json = .{ .writer = &body_writer.writer, .options = answer.options };
+    try write(&json, value);
+    try body_writer.end();
+}
+
+/// Writes the head of a JSON answer with `answer_status` and gives its body's
+/// writer: no length or chunks, as the connection closes after it.
+fn respond_json_start(
+    request: *Request,
+    answer_status: std.http.Status,
+) error{WriteFailed}!std.http.BodyWriter {
     std.debug.assert(@backingInt(answer_status) < 300);
     std.debug.assert(request.head.expect == null);
     const json_type: std.http.Header = .{ .name = "content-type", .value = "application/json" };
-    var body_writer = request.respondStreaming(&.{}, .{
+    return request.respondStreaming(&.{}, .{
         .content_length = null,
         .respond_options = .{
             .version = .@"HTTP/1.1",
@@ -405,9 +524,6 @@ fn respond_json(
         // The expectation was met or refused before the route ran.
         error.HttpExpectationFailed => unreachable,
     };
-    var json: answer.Json = .{ .writer = &body_writer.writer, .options = answer.options };
-    try write(&json, value);
-    try body_writer.end();
 }
 
 const test_routes = struct {
@@ -999,4 +1115,116 @@ test "the comment routes refuse in the error order" {
     try expect_refusals(board_test, &.{
         .{ "POST", "/api/tickets/TL-1/comments", "{\"text\":\"A\"}", 422, "comment_limit" },
     });
+}
+
+// Every ticket in board order, and every comment oldest first, as JSON
+// arrays; an empty board gives two empty arrays.
+test "the whole board is read as two arrays" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    const empty_tickets = try board_test.get("/api/board");
+    try std.testing.expectEqual(200, empty_tickets.status);
+    try std.testing.expectEqualStrings("[]", empty_tickets.body);
+    const empty_comments = try board_test.get("/api/comments");
+    try std.testing.expectEqual(200, empty_comments.status);
+    try std.testing.expectEqualStrings("[]", empty_comments.body);
+
+    try board_test.create(null, "Login");
+    try board_test.create(1, "Form");
+    var made: store.Comment = undefined;
+    try store.comments.add(&board_test.store, 2, "First", &store.testing.now, &made);
+    try store.comments.add(&board_test.store, 1, "Second", &store.testing.now, &made);
+
+    const tickets = try board_test.get("/api/board");
+    try std.testing.expectEqual(200, tickets.status);
+    try std.testing.expect(tickets.has_header("content-type: application/json"));
+    const top = "{\"id\":\"TL-1\",\"name\":\"Login\",\"column\":\"backlog\",\"schedule\":null," ++
+        "\"parent\":null,\"description\":\"\"}";
+    const sub = "{\"id\":\"TL-2\",\"name\":\"Form\",\"column\":\"backlog\",\"schedule\":null," ++
+        "\"parent\":\"TL-1\",\"description\":\"\"}";
+    try std.testing.expectEqualStrings("[" ++ top ++ "," ++ sub ++ "]", tickets.body);
+
+    const comments = try board_test.get("/api/comments");
+    try std.testing.expectEqual(200, comments.status);
+    const at = ",\"at\":\"2026-11-23T10:00:00.000Z\"}";
+    const first = "{\"id\":\"C-1\",\"ticketId\":\"TL-2\",\"text\":\"First\"" ++ at;
+    const second = "{\"id\":\"C-2\",\"ticketId\":\"TL-1\",\"text\":\"Second\"" ++ at;
+    try std.testing.expectEqualStrings("[" ++ first ++ "," ++ second ++ "]", comments.body);
+}
+
+// A board at the whole-board limit is read; one more is `503` with no body,
+// as the refusal comes before any row. The counts are set by SQL.
+test "a whole-board read over its limit is refused before any row" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    var made: store.Comment = undefined;
+    try store.comments.add(&board_test.store, 1, "Note", &store.testing.now, &made);
+    const database = &board_test.store.writer.database;
+
+    const limit = board.limits.whole_board_count_max;
+    const format = "UPDATE totals SET tickets = {d}, comments = {d}";
+    try database.exec(std.fmt.comptimePrint(format, .{ limit, limit }));
+    try std.testing.expectEqual(200, (try board_test.get("/api/board")).status);
+    try std.testing.expectEqual(200, (try board_test.get("/api/comments")).status);
+
+    try database.exec(std.fmt.comptimePrint(format, .{ limit + 1, limit + 1 }));
+    for ([_][]const u8{ "/api/board", "/api/comments" }) |target| {
+        const refused = try board_test.get(target);
+        try std.testing.expectEqual(503, refused.status);
+        try std.testing.expectEqualStrings("", refused.body);
+    }
+}
+
+// A damaged file found after the first row: the answer has begun, so it is
+// cut short (no closing `]`) and the connection closes, rather than a second
+// answer after the first. The count is set below the rows by SQL.
+test "a whole-board read that fails after its first row is cut short" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    try board_test.create(null, "Form");
+    var made: store.Comment = undefined;
+    try store.comments.add(&board_test.store, 1, "First", &store.testing.now, &made);
+    try store.comments.add(&board_test.store, 1, "Second", &store.testing.now, &made);
+    try board_test.store.writer.database.exec("UPDATE totals SET tickets = 1, comments = 1");
+
+    for ([_][]const u8{ "/api/board", "/api/comments" }) |target| {
+        const cut = try board_test.get(target);
+        try std.testing.expectEqual(200, cut.status);
+        try std.testing.expect(std.mem.startsWith(u8, cut.body, "[{"));
+        try std.testing.expect(!std.mem.endsWith(u8, cut.body, "]"));
+        // No second answer (a `500`) follows the first.
+        try std.testing.expectEqual(0, std.mem.count(u8, cut.body, "HTTP/1.1"));
+    }
+}
+
+test "the whole-board routes take no query" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try expect_refusals(board_test, &.{
+        .{ "GET", "/api/board?x=1", null, 400, "" },
+        .{ "GET", "/api/comments?x=1", null, 400, "" },
+    });
+}
+
+// A client that stops reading partway: the answer's buffer fills after a few
+// rows and the write fails. The answer stays cut short, with no second
+// answer after it.
+test "a whole-board answer to a client that leaves is cut short" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    for (0..20) |_| try board_test.create(null, "Card");
+    const request_text = "GET /api/board HTTP/1.1\r\n" ++ test_http.host ++ "\r\n";
+    var answer_buffer: [512]u8 = undefined;
+    const reader = &board_test.store.readers[0];
+    const cut = try test_http.serve_on(&board_test.changes, reader, request_text, &answer_buffer);
+    try std.testing.expectEqual(200, cut.status);
+    try std.testing.expect(std.mem.startsWith(u8, cut.body, "[{"));
+    try std.testing.expectEqual(0, std.mem.count(u8, cut.body, "HTTP/1.1"));
 }

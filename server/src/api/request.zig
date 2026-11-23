@@ -51,7 +51,7 @@ pub fn handle(
     };
 }
 
-const Error = routes.Error;
+const Error = routes.RouteError;
 
 /// The checks every request passes, in order, then its body and its route.
 /// Strings in the head are valid only until the body is read, so everything
@@ -101,6 +101,8 @@ fn handle_route(
             try routes.comment_add(changes, worker, request, query, &change);
         },
         .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
+        .board_tickets => try routes.board_tickets(reader, request, query),
+        .board_comments => try routes.board_comments(reader, request, query),
         else => return error.RouteNotBuilt,
     }
 }
@@ -353,10 +355,10 @@ test "a request from the server's own page passes the checks" {
 }
 
 // The target is copied before the body is read, so one over its buffer is
-// refused, and one that fills it passes.
+// refused, and one that fills it passes (a web file's path).
 test "a request target over its limit is malformed, and one at it passes" {
     const allocator = std.testing.allocator;
-    const path = "/api/board?";
+    const path = "/";
     for ([_]u32{ limits.target_bytes_max, limits.target_bytes_max + 1 }) |target_bytes| {
         var target: [limits.target_bytes_max + 1]u8 = @splat('a');
         @memcpy(target[0..path.len], path);
