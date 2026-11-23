@@ -7,6 +7,7 @@ pub const checks = @import("checks.zig");
 pub const column_cursor = @import("column_cursor.zig");
 pub const limits = @import("limits.zig");
 pub const Query = @import("Query.zig");
+pub const request = @import("request.zig");
 pub const Route = @import("route.zig").Route;
 pub const status = @import("status.zig");
 pub const Worker = @import("Worker.zig");

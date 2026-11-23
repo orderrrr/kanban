@@ -15,7 +15,9 @@ head_buffer: [limits.head_bytes_max]u8,
 target_buffer: [limits.target_bytes_max]u8,
 /// The request's body.
 body_buffer: [limits.body_bytes_max]u8,
-/// The memory the body's JSON parse may use.
+/// The memory the body's JSON parse may use. Until the body is read, it is
+/// also the body reader's transfer buffer: the body is copied out whole
+/// before any parse.
 parse_buffer: [limits.parse_bytes_max]u8,
 /// The socket writer's buffer. A streamed answer goes through it straight:
 /// `respondStreaming` with an empty buffer of its own and no transfer
