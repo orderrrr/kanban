@@ -16,6 +16,15 @@ const Connection = @This();
 /// A failure this connection's helpers can give: SQLite's, or a damaged file.
 pub const Error = sqlite.Error || error{Corrupt};
 
+/// Takes `database`, set up and at the newest schema, and prepares every
+/// statement on it. On a failure the caller still owns `database`, with
+/// SQLite's words on it.
+pub fn init(database: sqlite.Database) sqlite.Error!Connection {
+    var connection: Connection = .{ .database = database, .statements = undefined };
+    try connection.statements.prepare(&connection.database);
+    return connection;
+}
+
 /// Finalizes the statements, then closes the connection: SQLite refuses to
 /// close a connection that still has a statement.
 pub fn close(connection: *Connection) void {
@@ -30,6 +39,7 @@ pub fn run(
     name: Statements.Name,
     values: []const sqlite.Statement.Value,
 ) Error!void {
+    std.debug.assert(connection.database.in_transaction());
     const statement = connection.statements.get(name);
     defer statement.reset();
     try statement.bind_all(values);
@@ -45,6 +55,7 @@ pub fn count_or_null(
     name: Statements.Name,
     values: []const sqlite.Statement.Value,
 ) Error!?u32 {
+    std.debug.assert(connection.database.in_transaction());
     const statement = connection.statements.get(name);
     defer statement.reset();
     try statement.bind_all(values);
@@ -63,10 +74,12 @@ pub fn count(
     return try connection.count_or_null(name, values) orelse error.Corrupt;
 }
 
-/// Runs `locked` in one transaction, as `locked(connection, arguments...)`,
-/// which must return `E!void` and commit. On any failure the transaction is
-/// rolled back and the failure returned. The connection is passed in here
-/// alone, so the work and its transaction are always on the same connection.
+/// Runs `locked` in one write transaction, as `locked(connection,
+/// arguments...)`, which must return `E!void`, then commits. On any failure,
+/// the commit included, the transaction is rolled back and the failure
+/// returned, so the connection is always ready for the next change. The
+/// connection is passed in here alone, so the work and its transaction are
+/// always on the same connection.
 pub fn change(
     connection: *Connection,
     comptime locked: anytype,
@@ -77,6 +90,10 @@ pub fn change(
     @call(.auto, locked, .{connection} ++ arguments) catch |change_error| {
         connection.rollback(change_error);
         return change_error;
+    };
+    connection.database.commit() catch |commit_error| {
+        connection.rollback(commit_error);
+        return commit_error;
     };
     std.debug.assert(!connection.database.in_transaction());
 }

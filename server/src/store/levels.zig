@@ -13,6 +13,7 @@ const Connection = @import("Connection.zig");
 const TicketCard = @import("TicketCard.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
+const lookup = @import("lookup.zig");
 const testing = @import("testing.zig");
 
 /// What a read of one ticket, or the level under one, can refuse, and its
@@ -115,8 +116,7 @@ fn list_column_snapshot(
 ) ReadError!void {
     std.debug.assert(reader.database.in_transaction());
     if (column.parent) |number| {
-        const depth = try reader.count_or_null(.ticket_depth, &.{.{ .integer = number }});
-        if (depth == null) return error.NotFound;
+        if (try lookup.depth_of(reader, number) == null) return error.NotFound;
     }
     var key_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const after_key = try list_column_cursor_key(reader, column, after, &key_buffer);
@@ -137,14 +137,12 @@ fn list_column_cursor_key(
 ) Connection.Error![]const u8 {
     std.debug.assert(reader.database.in_transaction());
     if (try rekey_count_of(reader, column) == cursor.rekey_count) return cursor.rank();
-    const statement = reader.statements.get(.ticket_place);
-    defer statement.reset();
-    try statement.bind_all(&.{.{ .integer = cursor.number }});
-    if (try statement.step() == .done) return cursor.rank();
-    const parent = try row.parent(statement, 0, cursor.number);
-    const stage = try row.stage(statement, 1);
-    const in_column = std.meta.eql(parent, column.parent) and stage == column.stage;
-    if (in_column) return buffer[0..try row.rank(statement, 2, buffer)];
+    const location = try lookup.location_of(reader, cursor.number, buffer) orelse {
+        return cursor.rank();
+    };
+    if (std.meta.eql(location.parent, column.parent)) {
+        if (location.stage == column.stage) return location.rank;
+    }
     return cursor.rank();
 }
 

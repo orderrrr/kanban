@@ -11,10 +11,8 @@ const levels = @import("levels.zig");
 const Connection = @import("Connection.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
+const lookup = @import("lookup.zig");
 const testing = @import("testing.zig");
-
-/// A failure any change can give: SQLite's, or a damaged file.
-pub const Failure = Connection.Error;
 
 /// A UTC time as `Date.toISOString` writes it: `2026-11-23T10:00:00.000Z`.
 /// The caller gives the time of each change, so tests can fix it.
@@ -41,7 +39,7 @@ pub const CreateError = error{
     BadSchedule,
     TicketLimit,
     DepthLimit,
-} || Failure;
+} || Connection.Error;
 
 /// Makes a ticket at the end of Backlog under `new.parent`, at time `now`, and
 /// gives it back in `ticket`. Refused, in order: a parent not on the board
@@ -54,7 +52,7 @@ pub fn create(store: *Store, new: *const New, now: *const Time, ticket: *Ticket)
     try store.writer.change(create_locked, .{ new, now, ticket });
 }
 
-/// The part of `create` inside its transaction, the commit included.
+/// The part of `create` inside its transaction.
 fn create_locked(
     writer: *Connection,
     new: *const New,
@@ -120,11 +118,10 @@ fn create_locked(
         .{ .integer = 1 },
     });
     try writer.run(.totals_tickets_add, &.{.{ .integer = 1 }});
-    try writer.database.commit();
 }
 
 /// What `rename` can refuse, and its failures.
-pub const RenameError = error{ NotFound, Blank, TooLong } || Failure;
+pub const RenameError = error{ NotFound, Blank, TooLong } || Connection.Error;
 
 /// Renames ticket `number` to `name` at time `now`, and gives it back in
 /// `ticket`. Refused, in order: a ticket not on the board (`NotFound`), then
@@ -141,7 +138,7 @@ pub fn rename(
     try store.writer.change(rename_locked, .{ number, name, now, ticket });
 }
 
-/// The part of `rename` inside its transaction, the commit included.
+/// The part of `rename` inside its transaction.
 fn rename_locked(
     writer: *Connection,
     number: u32,
@@ -160,11 +157,10 @@ fn rename_locked(
     }, ticket);
     std.debug.assert(ticket.number == number);
     std.debug.assert(std.mem.eql(u8, ticket.name(), name_clean));
-    try writer.database.commit();
 }
 
 /// What `set_schedule` can refuse, and its failures.
-pub const SetScheduleError = error{ NotFound, BadSchedule } || Failure;
+pub const SetScheduleError = error{ NotFound, BadSchedule } || Connection.Error;
 
 /// Schedules ticket `number` from `dates.start` to `dates.due`, or clears its
 /// schedule when `dates` is null, at time `now`, and gives it back in
@@ -182,7 +178,7 @@ pub fn set_schedule(
     try store.writer.change(set_schedule_locked, .{ number, dates, now, ticket });
 }
 
-/// The part of `set_schedule` inside its transaction, the commit included.
+/// The part of `set_schedule` inside its transaction.
 fn set_schedule_locked(
     writer: *Connection,
     number: u32,
@@ -203,11 +199,10 @@ fn set_schedule_locked(
     }, ticket);
     std.debug.assert(ticket.number == number);
     std.debug.assert(std.meta.eql(ticket.schedule, schedule));
-    try writer.database.commit();
 }
 
 /// What `set_description` can refuse, and its failures.
-pub const SetDescriptionError = error{ NotFound, TooLong } || Failure;
+pub const SetDescriptionError = error{ NotFound, TooLong } || Connection.Error;
 
 /// Sets the description of ticket `number` to `description`, trimmed, at time
 /// `now`, and gives it back in `ticket`. Text that trims to nothing clears it.
@@ -225,7 +220,7 @@ pub fn set_description(
     try store.writer.change(set_description_locked, .{ number, description, now, ticket });
 }
 
-/// The part of `set_description` inside its transaction, the commit included.
+/// The part of `set_description` inside its transaction.
 fn set_description_locked(
     writer: *Connection,
     number: u32,
@@ -244,11 +239,10 @@ fn set_description_locked(
     }, ticket);
     std.debug.assert(ticket.number == number);
     std.debug.assert(std.mem.eql(u8, ticket.description(), description_clean));
-    try writer.database.commit();
 }
 
 /// What `move` can refuse, and its failures.
-pub const MoveError = error{ NotFound, BadPosition } || Failure;
+pub const MoveError = error{ NotFound, BadPosition } || Connection.Error;
 
 /// Where a ticket goes: a stage, and an index among the other tickets with
 /// the same parent in that stage (0 is the top, their count the bottom).
@@ -270,7 +264,7 @@ pub fn move(
     try store.writer.change(move_locked, .{ number, position, now, ticket });
 }
 
-/// The part of `move` inside its transaction, the commit included.
+/// The part of `move` inside its transaction.
 fn move_locked(
     writer: *Connection,
     number: u32,
@@ -326,11 +320,7 @@ fn move_locked(
             .{ .integer = 1 },
         });
     }
-    try writer.database.commit();
 }
-
-/// Where a ticket sits: its parent, stage and key.
-const Location = struct { parent: ?u32, stage: board.Stage, rank: []const u8 };
 
 /// Where ticket `number` sits, with its key copied into `buffer`, or
 /// `NotFound`.
@@ -338,18 +328,8 @@ fn location_of(
     writer: *Connection,
     number: u32,
     buffer: *[board.limits.rank_bytes_max]u8,
-) (error{NotFound} || Failure)!Location {
-    std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(number >= 1);
-    const statement = writer.statements.get(.ticket_place);
-    defer statement.reset();
-    try statement.bind_all(&.{.{ .integer = number }});
-    if (try statement.step() == .done) return error.NotFound;
-    const parent = try row.parent(statement, 0, number);
-    const stage = try row.stage(statement, 1);
-    const bytes = try row.rank(statement, 2, buffer);
-    if (try statement.step() != .done) return error.Corrupt;
-    return .{ .parent = parent, .stage = stage, .rank = buffer[0..bytes] };
+) (error{NotFound} || Connection.Error)!lookup.Location {
+    return try lookup.location_of(writer, number, buffer) orelse error.NotFound;
 }
 
 /// The other tickets of one place: those in `stage` under `parent`
@@ -377,7 +357,12 @@ const Kept = struct { rank: ?[]const u8 };
 /// the keys either side, else a new key between them. When the keys either
 /// side are too close for one, the place is re-keyed first, in the same
 /// transaction. The key is in `buffers`, or is `kept.rank`.
-fn key_at(writer: *Connection, gap: Gap, kept: Kept, buffers: *KeyBuffers) Failure![]const u8 {
+fn key_at(
+    writer: *Connection,
+    gap: Gap,
+    kept: Kept,
+    buffers: *KeyBuffers,
+) Connection.Error![]const u8 {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(gap.index <= gap.others_count);
     const bounds = try bounds_at(writer, gap, buffers);
@@ -396,7 +381,7 @@ fn key_at(writer: *Connection, gap: Gap, kept: Kept, buffers: *KeyBuffers) Failu
 /// new, evenly spaced keys, in the same order. The unique index allows no two
 /// equal keys, so it takes two passes: every key moves past the alphabet
 /// first, then each parked ticket, first in order first, takes its new key.
-fn rekey(writer: *Connection, parent: i64, stage: board.Stage) Failure!void {
+fn rekey(writer: *Connection, parent: i64, stage: board.Stage) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(parent >= 0);
     const place: [2]sqlite.Statement.Value = .{
@@ -424,7 +409,10 @@ fn rekey(writer: *Connection, parent: i64, stage: board.Stage) Failure!void {
 
 /// The number of the first parked ticket of `place`, or null when none is
 /// left.
-fn parked_first(writer: *Connection, place: *const [2]sqlite.Statement.Value) Failure!?u32 {
+fn parked_first(
+    writer: *Connection,
+    place: *const [2]sqlite.Statement.Value,
+) Connection.Error!?u32 {
     std.debug.assert(writer.database.in_transaction());
     const statement = writer.statements.get(.place_parked_first);
     defer statement.reset();
@@ -438,7 +426,11 @@ fn parked_first(writer: *Connection, place: *const [2]sqlite.Statement.Value) Fa
 /// The keys either side of `gap`, copied into `buffers`: null past the top or
 /// the bottom. The top and the bottom read one key each; any other index
 /// reads the pair at it.
-fn bounds_at(writer: *Connection, gap: Gap, buffers: *KeyBuffers) Failure!board.rank.Bounds {
+fn bounds_at(
+    writer: *Connection,
+    gap: Gap,
+    buffers: *KeyBuffers,
+) Connection.Error!board.rank.Bounds {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(gap.others.parent >= 0);
     std.debug.assert(gap.others.number_left_out >= 0);
@@ -481,7 +473,7 @@ fn end_key(
     end: End,
     others: Others,
     buffer: *[board.limits.rank_bytes_max]u8,
-) Failure!?[]const u8 {
+) Connection.Error!?[]const u8 {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(others.parent >= 0);
     std.debug.assert(others.number_left_out >= 0);
@@ -503,7 +495,7 @@ fn end_key(
 }
 
 /// What `remove` can refuse, and its failures.
-pub const RemoveError = error{ NotFound, HasSubTickets } || Failure;
+pub const RemoveError = error{ NotFound, HasSubTickets } || Connection.Error;
 
 /// Removes ticket `number` from the board. Refused, in order: a ticket not on
 /// the board (`NotFound`), then a ticket with sub-tickets (`HasSubTickets`).
@@ -513,7 +505,7 @@ pub fn remove(store: *Store, number: u32) RemoveError!void {
     try store.writer.change(remove_locked, .{number});
 }
 
-/// The part of `remove` inside its transaction, the commit included.
+/// The part of `remove` inside its transaction.
 fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     std.debug.assert(writer.database.in_transaction());
     var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -539,7 +531,6 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     // by the schema's cascade; the comments' total is kept by comment code.
     try writer.run(.stage_counts_delete, &.{.{ .integer = number }});
     try writer.run(.totals_tickets_add, &.{.{ .integer = -1 }});
-    try writer.database.commit();
 }
 
 /// The schedule `dates` give: none when null, or real dates in order.
@@ -566,7 +557,7 @@ fn update(
     statement_name: Statements.Name,
     values: []const sqlite.Statement.Value,
     ticket: *Ticket,
-) Failure!void {
+) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
     const statement = writer.statements.get(statement_name);
     defer statement.reset();
@@ -577,15 +568,8 @@ fn update(
 }
 
 /// The depth of ticket `number`, or `NotFound`.
-fn depth_of(writer: *Connection, number: u32) (error{NotFound} || Failure)!u8 {
-    std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(number >= 1);
-    const depth = try writer.count_or_null(.ticket_depth, &.{.{ .integer = number }}) orelse {
-        return error.NotFound;
-    };
-    if (depth < 1) return error.Corrupt;
-    if (depth > board.limits.depth_max) return error.Corrupt;
-    return @intCast(depth);
+fn depth_of(writer: *Connection, number: u32) (error{NotFound} || Connection.Error)!u8 {
+    return try lookup.depth_of(writer, number) orelse error.NotFound;
 }
 
 /// A time is written as `Date.toISOString` writes it.
