@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const board = @import("board");
+const column_cursor = @import("column_cursor.zig");
 
 /// The text after `?`, or null when the request target has no `?`.
 text: ?[]const u8,
@@ -18,13 +19,7 @@ pub const Name = enum { after, before };
 pub const value_bytes_max: u8 = 128;
 
 comptime {
-    // A column cursor: its number, its re-key count and its key, with a dot
-    // between each.
-    const cursor_bytes_max = std.fmt.count("{d}.{d}.", .{
-        board.limits.generated_number_max,
-        std.math.maxInt(u32),
-    }) + board.limits.rank_bytes_max;
-    std.debug.assert(cursor_bytes_max <= value_bytes_max);
+    std.debug.assert(column_cursor.text_bytes_max <= value_bytes_max);
     std.debug.assert(board.comment_id.id_bytes_max <= value_bytes_max);
 }
 
