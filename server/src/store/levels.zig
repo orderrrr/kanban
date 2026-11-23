@@ -468,6 +468,100 @@ fn list_comments_snapshot(
     try page.read(reader, cursor);
 }
 
+/// What a whole-board read can refuse, and its failures.
+pub const WholeBoardError = error{BoardTooLarge} || Connection.Error;
+
+/// Passes every ticket on the board to `visitor.ticket`, in board order (by
+/// parent, then stage, then key), in one read transaction on `reader`. The
+/// store keeps no list of its own, so `Visitor` (with its `Error` set) turns
+/// each ticket into what the caller sends. A board over the whole-board limit
+/// is `BoardTooLarge`, before any ticket is passed. A temporary read, for the
+/// page until it reads levels.
+pub fn list_all_tickets(
+    comptime Visitor: type,
+    reader: *Connection,
+    visitor: *Visitor,
+) WholeBoardRead(Visitor).Error!void {
+    try reader.read(WholeBoardRead(Visitor).list_all_tickets_snapshot, .{visitor});
+}
+
+/// Passes every comment on the board to `visitor.comment`, oldest first, in
+/// one read transaction on `reader`, as `list_all_tickets` does for tickets.
+/// A board over the whole-board limit of comments is `BoardTooLarge`, before
+/// any comment is passed.
+pub fn list_all_comments(
+    comptime Visitor: type,
+    reader: *Connection,
+    visitor: *Visitor,
+) WholeBoardRead(Visitor).Error!void {
+    try reader.read(WholeBoardRead(Visitor).list_all_comments_snapshot, .{visitor});
+}
+
+/// The parts of the two whole-board reads inside their read transactions,
+/// for one `Visitor` type. A type of its own, as `Connection.read` needs a
+/// function whose return type is known.
+fn WholeBoardRead(comptime Visitor: type) type {
+    return struct {
+        const Error = WholeBoardError || Visitor.Error;
+
+        fn list_all_tickets_snapshot(reader: *Connection, visitor: *Visitor) Error!void {
+            std.debug.assert(reader.database.in_transaction());
+            const ticket_count = try reader.count(.totals_tickets, &.{});
+            if (ticket_count > board.limits.whole_board_count_max) return error.BoardTooLarge;
+            const statement = reader.statements.get(.all_tickets);
+            defer statement.reset();
+            try statement.bind_all(&.{});
+            var ticket: Ticket = undefined;
+            var previous: ?struct { parent: u32, stage: u8 } = null;
+            var row_count: u32 = 0;
+            while (try statement.step() == .row) : (row_count += 1) {
+                // The count is kept with every change; more rows than it
+                // means a damaged file. The count is within the limit, so
+                // this bounds the loop.
+                if (row_count >= ticket_count) return error.Corrupt;
+                try ticket.read(statement);
+                const place = .{
+                    .parent = ticket.parent orelse 0,
+                    .stage = ticket.stage.number(),
+                };
+                // The statement follows the `ticket_place` index: parents
+                // and, under one parent, stages never go down.
+                if (previous) |before| {
+                    std.debug.assert(before.parent <= place.parent);
+                    if (before.parent == place.parent) {
+                        std.debug.assert(before.stage <= place.stage);
+                    }
+                }
+                previous = .{ .parent = place.parent, .stage = place.stage };
+                try visitor.ticket(&ticket);
+            }
+        }
+
+        fn list_all_comments_snapshot(reader: *Connection, visitor: *Visitor) Error!void {
+            std.debug.assert(reader.database.in_transaction());
+            const comment_count = try reader.count(.totals_comments, &.{});
+            if (comment_count > board.limits.whole_board_count_max) return error.BoardTooLarge;
+            const statement = reader.statements.get(.all_comments);
+            defer statement.reset();
+            try statement.bind_all(&.{});
+            var comment: Comment = undefined;
+            var previous: u32 = 0;
+            var row_count: u32 = 0;
+            while (try statement.step() == .row) : (row_count += 1) {
+                // The count is kept with every change; more rows than it
+                // means a damaged file. The count is within the limit, so
+                // this bounds the loop.
+                if (row_count >= comment_count) return error.Corrupt;
+                try comment.read(statement);
+                // The statement orders by number, the primary key.
+                std.debug.assert(comment.number > previous);
+                previous = comment.number;
+                try visitor.comment(&comment);
+            }
+        }
+    };
+}
+
 // Makes a chain three deep and reads the deepest: its trail is the two above
 // it, top first.
 test "a ticket at depth 3 reads back with a trail of 2" {
@@ -1214,4 +1308,130 @@ test "a removed ticket's comments leave its parent's roll-up" {
     try tickets.remove(&store, 2);
     try std.testing.expectEqualSlices(u32, &.{1}, try test_comments_all(reader, 1, &numbers));
     try testing.expect_counts(&store);
+}
+
+/// Collects what a whole-board read passes, for a test.
+const TestCollect = struct {
+    numbers: [16]u32 = undefined,
+    count: u32 = 0,
+
+    pub const Error = error{};
+
+    pub fn ticket(collect: *TestCollect, given: *const Ticket) Error!void {
+        std.debug.assert(collect.count < collect.numbers.len);
+        collect.numbers[collect.count] = given.number;
+        collect.count += 1;
+    }
+
+    pub fn comment(collect: *TestCollect, given: *const Comment) Error!void {
+        std.debug.assert(collect.count < collect.numbers.len);
+        collect.numbers[collect.count] = given.number;
+        collect.count += 1;
+    }
+
+    fn slice(collect: *const TestCollect) []const u32 {
+        return collect.numbers[0..collect.count];
+    }
+};
+
+// Makes tickets over two levels and stages, and comments out of ticket order,
+// then reads the whole board: the tickets by parent, stage and key, the
+// comments oldest first.
+test "the whole-board reads give every ticket in board order and every comment oldest first" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const board_tickets = [_]tickets.New{
+        .{ .parent = null, .name = "Login", .dates = null },
+        .{ .parent = null, .name = "Search", .dates = null },
+        .{ .parent = 1, .name = "Form", .dates = null },
+        .{ .parent = null, .name = "Board", .dates = null },
+    };
+    for (&board_tickets) |*new| try tickets.create(&store, new, &testing.now, &made);
+    // Ticket 1 takes Done's middle key, which sorts after the Backlog keys of
+    // 2 and 4, so only the stage puts it after them.
+    try tickets.move(&store, 4, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
+    try tickets.move(&store, 1, .{ .stage = .done, .index = 0 }, &testing.now, &made);
+    var comment: Comment = undefined;
+    try comments.add(&store, 3, "First", &testing.now, &comment);
+    try comments.add(&store, 1, "Second", &testing.now, &comment);
+    try comments.add(&store, 4, "Third", &testing.now, &comment);
+
+    const reader = &store.readers[0];
+    var collect: TestCollect = .{};
+    try list_all_tickets(TestCollect, reader, &collect);
+    // The top level's Backlog (4, then 2), its Done (1), then under 1 (3).
+    try std.testing.expectEqualSlices(u32, &.{ 4, 2, 1, 3 }, collect.slice());
+    collect = .{};
+    try list_all_comments(TestCollect, reader, &collect);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3 }, collect.slice());
+}
+
+// One ticket and one comment are on the board, and the counts are set by
+// SQL: at the whole-board limit both reads pass, and one past it each is
+// `BoardTooLarge` before passing anything. A count below the rows is
+// `Corrupt`.
+test "the whole-board reads refuse a board over 10,000, and a count below the rows" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try comments.add(&store, 1, "First", &testing.now, &comment);
+    const reader = &store.readers[0];
+    const limit = board.limits.whole_board_count_max;
+    const Outcome = enum { passes, too_large, corrupt };
+    const Case = struct { sql: [:0]const u8, tickets: Outcome, comments: Outcome };
+    const at_limit = std.fmt.comptimePrint("UPDATE totals SET tickets = {d}, comments = {d}", .{
+        limit,
+        limit,
+    });
+    const tickets_over = std.fmt.comptimePrint("UPDATE totals SET tickets = {d}, comments = 1", .{
+        limit + 1,
+    });
+    const comments_over = std.fmt.comptimePrint("UPDATE totals SET tickets = 1, comments = {d}", .{
+        limit + 1,
+    });
+    const cases = [_]Case{
+        .{ .sql = at_limit, .tickets = .passes, .comments = .passes },
+        .{ .sql = tickets_over, .tickets = .too_large, .comments = .passes },
+        .{ .sql = comments_over, .tickets = .passes, .comments = .too_large },
+        .{
+            .sql = "UPDATE totals SET tickets = 0, comments = 0",
+            .tickets = .corrupt,
+            .comments = .corrupt,
+        },
+    };
+    for (cases) |case| {
+        try store.writer.database.exec(case.sql);
+        var collect: TestCollect = .{};
+        const tickets_given = list_all_tickets(TestCollect, reader, &collect);
+        switch (case.tickets) {
+            .passes => try tickets_given,
+            .too_large => {
+                try std.testing.expectError(error.BoardTooLarge, tickets_given);
+                try std.testing.expectEqual(0, collect.count);
+            },
+            .corrupt => try std.testing.expectError(error.Corrupt, tickets_given),
+        }
+        collect = .{};
+        const comment_read = list_all_comments(TestCollect, reader, &collect);
+        switch (case.comments) {
+            .passes => try comment_read,
+            .too_large => {
+                try std.testing.expectError(error.BoardTooLarge, comment_read);
+                try std.testing.expectEqual(0, collect.count);
+            },
+            .corrupt => try std.testing.expectError(error.Corrupt, comment_read),
+        }
+    }
 }
