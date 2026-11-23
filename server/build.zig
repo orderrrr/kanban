@@ -2,6 +2,7 @@ const std = @import("std");
 
 /// The server's modules, made by `build_modules`.
 const Modules = struct {
+    board: *std.Build.Module,
     sqlite: *std.Build.Module,
     store: *std.Build.Module,
     server: *std.Build.Module,
@@ -17,6 +18,7 @@ pub fn build(b: *std.Build) void {
     // One test step per module, so one module's tests can run alone while it is worked on;
     // `zig build test` runs them all.
     const test_all = b.step("test", "Run every module's tests");
+    _ = build_module_tests(b, test_all, "board", modules.board);
     _ = build_module_tests(b, test_all, "sqlite", modules.sqlite);
     _ = build_module_tests(b, test_all, "store", modules.store);
     const test_server = build_module_tests(b, test_all, "server", modules.server);
@@ -33,7 +35,7 @@ pub fn build(b: *std.Build) void {
     test_all.dependOn(&binary_run.step);
 }
 
-/// Makes the `sqlite` and `store` modules (each exported on its own) and the
+/// Makes the `board`, `sqlite` and `store` modules (each exported on its own) and the
 /// executable's module, wired to the vendored packages.
 fn build_modules(
     b: *std.Build,
@@ -53,6 +55,12 @@ fn build_modules(
         .@"snapshot-dir" = @as([]const u8, "snapshots"),
     });
 
+    // The rules need nothing but std, so every other module can use them.
+    const board = b.addModule("board", .{
+        .root_source_file = b.path("src/board/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     // Only `sqlite` calls C (SQLite), so only it links libc.
     const sqlite = b.addModule("sqlite", .{
         .root_source_file = b.path("src/sqlite/root.zig"),
@@ -66,6 +74,7 @@ fn build_modules(
         .target = target,
         .optimize = optimize,
         .imports = &.{
+            .{ .name = "board", .module = board },
             .{ .name = "sqlite", .module = sqlite },
             .{ .name = "log", .module = log },
             .{ .name = "snapshot", .module = snapshot_package.module("snapshot") },
@@ -81,7 +90,7 @@ fn build_modules(
             .{ .name = "log", .module = log },
         },
     });
-    return .{ .sqlite = sqlite, .store = store, .server = server };
+    return .{ .board = board, .sqlite = sqlite, .store = store, .server = server };
 }
 
 /// Adds the step `test-<name>` that runs `module`'s tests, makes `test_all`

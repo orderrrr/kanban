@@ -47,7 +47,7 @@ Malformed requests (a wrong type, an unknown stage name, an index that is not a 
 ## Plan
 
 `board` module (rules, no SQLite):
-- [ ] 1. **`board` module.** Add it to `build.zig` with its own test step (`test-board`), make `store` import it, and add its `root.zig` with one empty test.
+- [x] 1. **`board` module.** Add it to `build.zig` with its own test step (`test-board`), make `store` import it, and add its `root.zig` with one empty test.
 - [ ] 2. **`board.limits`.** The constants: `ticket_count_max` (1,000,000), `depth_max` (32), `name_chars_max` (32), `description_chars_max` (4,000), `generated_number_max` (99,999,999), `rank_bytes_max` (64), and the page sizes (`level_page_count` 50, `column_page_count` 100). A comptime test checks them against migration 1's `CHECK`s (depth 1 to 32, stage 0 to 3).
 - [ ] 3. **`board.Refusal`.** The error set (`InvalidId`, `NotFound`, `Blank`, `TooLong`, `BadSchedule`, `BadPosition`, `HasSubTickets`, `TicketLimit`, `DepthLimit`), with the order above written down once, and each error's API code (`invalid_id` and so on). Test: each code matches `web/src/lib/types.ts`'s `ApiErrorCode`, minus `sub_ticket_limit` and the comment errors.
 - [ ] 4. **`board.Stage`.** An enum (`backlog`, `todo`, `in_progress`, `done`) with its number in the schema (0 to 3) and its API name. Test: both directions for every stage.
@@ -94,3 +94,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M14
   - `sub_ticket_limit` goes (the operator's scale answer);
   - text lives in fixed buffers, so the store needs no allocator.
 - 23/11/2026: the operator approved the plan and its test seams.
+- 23/11/2026, item 1: the `board` module in `server/build.zig`, imported by `store`, with a `test-board` step that `zig build test` also runs. It imports nothing but std. Reviews: `mr-review` pass (its note on `BRIEF.md` goes to item 27); `STYLE.md` and `TIGER_STYLE.md` no findings.
