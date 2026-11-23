@@ -45,7 +45,7 @@ pub const Name = enum(u8) {
     ticket_move,
     /// Sets the key of ticket ?1 to ?2 alone, for a re-key.
     ticket_set_rank,
-    /// Deletes ticket ?1.
+    /// Deletes ticket ?1, and gives back its number.
     ticket_delete,
     /// Reads the largest number ever given; no row before the first ticket.
     number_last,
@@ -99,7 +99,7 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .ticket_move = "UPDATE ticket SET stage = ?2, rank = ?3, updated_at = ?4 " ++
         "WHERE number = ?1 RETURNING " ++ Ticket.columns,
     .ticket_set_rank = "UPDATE ticket SET rank = ?2 WHERE number = ?1",
-    .ticket_delete = "DELETE FROM ticket WHERE number = ?1",
+    .ticket_delete = "DELETE FROM ticket WHERE number = ?1 RETURNING number",
     .number_last = "SELECT seq FROM sqlite_sequence WHERE name = 'ticket'",
     .rank_first = "SELECT rank FROM ticket WHERE " ++ place ++ " AND number != ?3 " ++
         "ORDER BY rank LIMIT 1",

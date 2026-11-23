@@ -499,6 +499,46 @@ fn end_key(
     return key;
 }
 
+/// What `remove` can refuse, and its failures.
+pub const RemoveError = error{ NotFound, HasSubTickets } || Failure;
+
+/// Removes ticket `number` from the board. Refused, in order: a ticket not on
+/// the board (`NotFound`), then a ticket with sub-tickets (`HasSubTickets`).
+/// Its number is never given again.
+pub fn remove(store: *Store, number: u32) RemoveError!void {
+    std.debug.assert(number >= 1);
+    try store.writer.change(remove_locked, .{number});
+}
+
+/// The part of `remove` inside its transaction, the commit included.
+fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
+    std.debug.assert(writer.database.in_transaction());
+    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const location = try location_of(writer, number, &rank_buffer);
+    if (try writer.count_or_null(.ticket_has_sub_ticket, &.{.{ .integer = number }}) != null) {
+        return error.HasSubTickets;
+    }
+    const column: [2]sqlite.Statement.Value = .{
+        .{ .integer = location.parent orelse Statements.parent_top },
+        .{ .integer = location.stage.number() },
+    };
+    // The ticket counts in its column and on the board, so neither count is
+    // 0 in a sound file.
+    const column_count = try writer.count_or_null(.stage_count, &column) orelse 0;
+    if (column_count == 0) return error.Corrupt;
+    if (try writer.count(.totals_tickets, &.{}) == 0) return error.Corrupt;
+
+    // The ticket was found in this transaction, so the delete takes it alone.
+    const deleted = try writer.count_or_null(.ticket_delete, &.{.{ .integer = number }});
+    if (deleted != number) return error.Corrupt;
+    try writer.run(.stage_count_add, &(column ++ [1]sqlite.Statement.Value{.{ .integer = -1 }}));
+    // Its own counts, all 0 now that it has no sub-tickets. Its comments go
+    // by the schema's cascade; the comments' total is kept by comment code.
+    try writer.run(.stage_counts_delete, &.{.{ .integer = number }});
+    try writer.run(.totals_tickets_add, &.{.{ .integer = -1 }});
+    try writer.database.commit();
+}
+
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
     const given = dates orelse return .none;
@@ -1184,4 +1224,85 @@ test "a re-key of a column whose count is past the limit is Corrupt" {
     ));
     const new: New = .{ .parent = null, .name = "Card", .dates = null };
     try std.testing.expectError(error.Corrupt, create(&store, &new, &test_now, &ticket));
+}
+
+// Removes a leaf, then a parent once its sub-ticket is gone. The column
+// closes up, and a new ticket gets a number never given before.
+test "a leaf is removed, a parent once its sub-tickets go, and no number is reused" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Search", .dates = null }, &test_now, &ticket);
+
+    try remove(&store, 2);
+    try expect_column(&store, 1, .backlog, &.{});
+    try std.testing.expectError(error.NotFound, remove(&store, 2));
+    try remove(&store, 1);
+    try expect_column(&store, null, .backlog, &.{3});
+    // The count went down with it: ticket 3 has no others to move past.
+    const past = move(&store, 3, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+    try std.testing.expectError(error.BadPosition, past);
+    try create(&store, &.{ .parent = null, .name = "Board", .dates = null }, &test_now, &ticket);
+    try std.testing.expectEqual(4, ticket.number);
+    try expect_column(&store, null, .backlog, &.{ 3, 4 });
+}
+
+// One case for each refusal. A missing ticket has no sub-tickets, so no
+// remove breaks both rules at once.
+test "a remove is refused for a missing ticket, then for one with sub-tickets" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &test_now, &ticket);
+    try std.testing.expectError(error.NotFound, remove(&store, 3));
+    try std.testing.expectError(error.HasSubTickets, remove(&store, 1));
+    // The refused parent is still there, with its sub-ticket.
+    try expect_column(&store, null, .backlog, &.{1});
+    try expect_column(&store, 1, .backlog, &.{2});
+}
+
+// A full board, set by SQL as the limit tests do, refuses a new ticket until
+// one is removed: the remove takes 1 from the board's count.
+test "a remove frees a place on a full board" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    const new: New = .{ .parent = null, .name = "Card", .dates = null };
+    try create(&store, &new, &test_now, &ticket);
+    const full = board.limits.ticket_count_max;
+    try store.writer.database.exec(comptime test_set_ticket_count(full));
+    try store.writer.database.exec(comptime test_set_number_last(full));
+    try std.testing.expectError(error.TicketLimit, create(&store, &new, &test_now, &ticket));
+    try remove(&store, 1);
+    try create(&store, &new, &test_now, &ticket);
+}
+
+// A column count of 0, set by SQL, for a ticket that sits in that column:
+// the store refuses the remove as a damaged file rather than store -1.
+test "a remove from a column whose count is 0 is Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    try store.writer.database.exec("UPDATE stage_count SET count = 0");
+    try std.testing.expectError(error.Corrupt, remove(&store, 1));
 }
