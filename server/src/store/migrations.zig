@@ -6,6 +6,7 @@ const sqlite = @import("sqlite");
 const snapshot = @import("snapshot");
 const log = @import("log");
 const Diagnostics = @import("Diagnostics.zig");
+const board = @import("board");
 
 /// One schema change: its number, which `user_version` records once it has run,
 /// and its SQL.
@@ -300,9 +301,17 @@ test "migration 1 refuses rows that break its rules" {
     const columns = "INSERT INTO ticket (parent, depth, stage, rank, name, start_date, " ++
         "due_date, created_at, updated_at) VALUES ";
     try database.exec(columns ++ "(NULL, 1, 0, 'a', 'Login page', NULL, NULL, 't', 't')");
+    // The deepest a ticket may be is allowed.
+    try database.exec(columns ++ std.fmt.comptimePrint(
+        "(NULL, {d}, 0, 'z', 'Deepest', NULL, NULL, 't', 't')",
+        .{board.limits.depth_max},
+    ));
     const refused = [_][:0]const u8{
         columns ++ "(NULL, 0, 0, 'b', 'Too shallow', NULL, NULL, 't', 't')",
-        columns ++ "(NULL, 33, 0, 'b', 'Too deep', NULL, NULL, 't', 't')",
+        columns ++ std.fmt.comptimePrint(
+            "(NULL, {d}, 0, 'b', 'Too deep', NULL, NULL, 't', 't')",
+            .{board.limits.depth_max + 1},
+        ),
         columns ++ "(NULL, 1, 4, 'b', 'No such stage', NULL, NULL, 't', 't')",
         columns ++ "(NULL, 1, 0, 'b', 'Start only', '2026-11-23', NULL, 't', 't')",
         // The same place as the first ticket, at the top level.
@@ -495,4 +504,14 @@ test "an existing copy stops the migration" {
     defer earlier.close();
 
     try earlier.exec("SELECT * FROM kept");
+}
+
+// Looks for the exact CHECK text built from `board.limits.depth_max`, so a
+// change to either the limit or the CHECK's wording fails here.
+test "migration 1's nesting check is the board's depth limit" {
+    const check = std.fmt.comptimePrint(
+        "CHECK (depth BETWEEN 1 AND {d})",
+        .{board.limits.depth_max},
+    );
+    try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
 }
