@@ -1,0 +1,95 @@
+# M14: Tickets in the store
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan written, waiting for the operator's approval
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Blocked by: 01 (M13, resolved)
+
+## Goal
+
+The store keeps the board's tickets. A new `board` module holds the rules and the position keys. The store runs every ticket change in one transaction, with the rules and the error order of `web/src/lib/api.ts`. It keeps the counts beside the tickets, and it answers the level reads: `get_level`, `list_column` and `get_ticket`. There is no HTTP yet (M16), and comments come in M15.
+
+Done when (design section 10):
+- Zig tests pass. They cover:
+  - every ticket case in `web/src/lib/fake-api.test.ts`;
+  - each limit at its edge and one past it;
+  - the order after moves, re-keying included;
+  - paging through a column while tickets move;
+  - the counts after each change.
+- The query-plan test finds no full scan.
+- The gate is passed (`mr-review`, `STYLE.md`, `TIGER_STYLE.md`, each in a separate subagent).
+
+The rules, from `api.ts` and `types.ts`, as they change for the server (design section 4):
+- **IDs:** `TL-` and a number from 1 to 99,999,999, never reused. A malformed ID is `invalid_id`, and one not on the board is `not_found`.
+- **Names:** trimmed of ASCII space, tab, carriage return and line feed only. Blank gives `blank`, and over 32 characters (Unicode code points) gives `too_long`.
+- **Descriptions:** trimmed the same way. They may be empty, and over 4,000 characters gives `too_long`.
+- **Schedules:** both dates or neither, as real `YYYY-MM-DD` dates (2026-02-30 is refused), with start ≤ due. Anything else gives `bad_schedule`.
+- **Moves:** take a stage and an index among the other tickets with the same parent in that stage. An index outside 0 to that count gives `bad_position`. A ticket with sub-tickets cannot be removed: `has_sub_tickets`.
+- **Limits:** 1,000,000 tickets on the board and number 99,999,999 at most (`ticket_limit`), and nesting 32 deep (`depth_limit`). There is no limit per level any more, so `sub_ticket_limit` goes.
+- **Error order:** when a request breaks several rules, the first in this order wins: `invalid_id`, `not_found`, `blank`, `too_long`, `bad_schedule`, `bad_position`, `has_sub_tickets`, `ticket_limit`, `depth_limit`.
+
+Malformed requests (a wrong type, an unknown stage name, an index that is not a safe whole number) are the HTTP layer's job in M16. The store's functions take typed values. IDs come in already parsed: `invalid_id` is first in the order, so parsing an ID before anything else keeps the order.
+
+## Test seams (to confirm with the operator, as the tdd skill asks)
+
+- **`board`**, pure functions with no SQLite:
+  - `ticket_id.parse` and `ticket_id.format`;
+  - `text.clean_name` and `text.clean_description`;
+  - `Schedule.parse`;
+  - `rank.key_between` and `rank.keys_even`.
+- **`store.tickets`**, the ticket changes on a `Store` opened on a temporary file: `create`, `rename`, `set_schedule`, `set_description`, `move` and `remove`. Tests see their results only through the reads below, not through SQL of their own.
+- **`store.levels`**, the reads on the same store: `get_ticket`, `get_level` and `list_column`.
+- **`store.statements`**, the list of every SQL statement the store prepares. The query-plan test runs `EXPLAIN QUERY PLAN` on each one.
+
+## Plan
+
+`board` module (rules, no SQLite):
+- [ ] 1. **`board` module.** Add it to `build.zig` with its own test step (`test-board`), make `store` import it, and add its `root.zig` with one empty test.
+- [ ] 2. **`board.limits`.** The constants: `ticket_count_max` (1,000,000), `depth_max` (32), `name_chars_max` (32), `description_chars_max` (4,000), `generated_number_max` (99,999,999), `rank_bytes_max` (64), and the page sizes (`level_page_count` 50, `column_page_count` 100). A comptime test checks them against migration 1's `CHECK`s (depth 1 to 32, stage 0 to 3).
+- [ ] 3. **`board.Refusal`.** The error set (`InvalidId`, `NotFound`, `Blank`, `TooLong`, `BadSchedule`, `BadPosition`, `HasSubTickets`, `TicketLimit`, `DepthLimit`), with the order above written down once, and each error's API code (`invalid_id` and so on). Test: each code matches `web/src/lib/types.ts`'s `ApiErrorCode`, minus `sub_ticket_limit` and the comment errors.
+- [ ] 4. **`board.Stage`.** An enum (`backlog`, `todo`, `in_progress`, `done`) with its number in the schema (0 to 3) and its API name. Test: both directions for every stage.
+- [ ] 5. **`board.ticket_id`.** `parse("TL-120")` gives 120, and `format(120, buffer)` gives "TL-120". A malformed ID gives `InvalidId`: no prefix, a leading zero, 0, over 99,999,999, extra text. Tests: the cases in `types.test.ts`.
+- [ ] 6. **`board.text.clean_name`.** Trims ASCII space, tab, CR and LF (never other Unicode spaces), then gives `Blank` or `TooLong` past 32 code points. Tests: exactly 32 two-byte characters pass and 33 fail; a no-break space is kept.
+- [ ] 7. **`board.text.clean_description`.** The same trim; it may be empty; `TooLong` past 4,000 code points. Tests: line breaks are kept, only spaces gives empty, 4,000 passes and 4,001 fails.
+- [ ] 8. **`board.Schedule`.** A tagged union, `none` or `dates` (start and due as `YYYY-MM-DD`). `parse(start, due)` checks both are real dates and start ≤ due, else `BadSchedule`. Tests: 2026-02-30 and month 13 fail, a one-day schedule passes, start after due fails.
+- [ ] 9. **`board.rank.key_between`.** Gives the shortest key strictly between `before` and `after` (each optional, meaning the start or the end), over `0-9A-Za-z` in byte order, written into a caller's buffer of `rank_bytes_max`. It returns `null` when the key would be longer than that, which is the signal to re-key. Tests: both ends open; next to the first and the last; adjacent characters; a long run of inserts at one spot until it gives `null`.
+- [ ] 10. **`board.rank` order test.** A bounded random test, seeded for repeatability: 10,000 inserts at random places in a list. Every key stays strictly between its neighbours, and the list stays in byte order.
+- [ ] 11. **`board.rank.keys_even`.** The key for item `i` of `n`, spaced evenly and short, used by re-keying. Tests: strictly increasing for n = 1, 2 and 1,000,000 (sampled), and every key within `rank_bytes_max`.
+
+`store` module (SQL, one transaction per change):
+- [ ] 12. **`store.Ticket` and `store.TicketCard`.**
+  - `Ticket` is what a change returns and `get_ticket` reads: number, parent, stage, name, schedule, description.
+  - `TicketCard` is a ticket on a page: no description, but its `rank`, `comment_count` and its sub-tickets' counts by stage.
+  - Both hold their text in fixed buffers sized from the limits (a name is at most 128 bytes, a description 16,000), so nothing is allocated.
+  - Test: a row read back into each type.
+- [ ] 13. **`store.statements`.** Every SQL statement the store uses, as named constants in one list, prepared once when the store opens (`SQLITE_PREPARE_PERSISTENT`) and finalized when it closes. Test: each one prepares on migration 1's schema.
+- [ ] 14. **`store.tickets.create`.** Checks, in order: the parent exists (`NotFound`), the name, the schedule, the limits (`TicketLimit` from `totals` and from the next number, `DepthLimit` from the parent's depth). Then it inserts at the end of Backlog under the parent (`key_between(last, null)`), adds 1 to `stage_count` and `totals`, and returns the `Ticket`. The time comes from the caller (`now`), so tests can fix it. Tests: top level and sub-ticket; the next number after a removal is not reused; each refusal; the error order.
+- [ ] 15. **`store.tickets.create` limit tests.** The 1,000,000th ticket passes and the next gives `TicketLimit`, with `totals` set directly by SQL for speed. Number 99,999,999 passes and the next gives `TicketLimit`. Depth 32 passes and 33 gives `DepthLimit`.
+- [ ] 16. **`store.tickets.rename`.** `NotFound`, then the name rules. Sets `updated_at`. Tests: any level; 32 and 33 characters; the error order.
+- [ ] 17. **`store.tickets.set_schedule`.** `NotFound`, then `BadSchedule`; `none` clears both dates. Tests: set, change, clear; the error order.
+- [ ] 18. **`store.tickets.set_description`.** `NotFound`, then the description rules; empty clears it. Tests: line breaks kept, 4,000 and 4,001 characters, clearing.
+- [ ] 19. **`store.tickets.move`: index to key.** Reads the keys at `index - 1` and `index` in the target (parent, stage) without the moved ticket (index 0 and the end through the index, others with `LIMIT 2 OFFSET`). Checks the index against `stage_count`, else `BadPosition`. Calls `key_between`, and moves the stage counts when the stage changes. Tests: to the top, to the bottom, within a column, a sub-ticket among its siblings only, a repeated move changes nothing, a bad index; the error order.
+- [ ] 20. **`store.tickets.move`: re-keying.** When `key_between` gives `null`, the server re-keys that (parent, stage) with `keys_even`, in the same transaction, then places the ticket. The unique index means the new keys are written in two passes. Test: 500 moves into one spot force at least one re-key, and the order still matches a plain list that made the same moves.
+- [ ] 21. **`store.tickets.remove`.** `NotFound`, then `HasSubTickets`. It deletes the ticket, takes 1 from `stage_count` and `totals`, and never frees its number. Tests: a leaf goes; a parent stays until its sub-tickets go; the number is not reused.
+- [ ] 22. **`store.levels.get_ticket`.** The ticket with its description and its trail (at most 32 lookups by primary key). `NotFound` for a missing ticket. Test: a ticket at depth 3 gives a trail of 2.
+- [ ] 23. **`store.levels.get_level`.** For a parent (or the top), gives:
+  - the trail and the parent ticket;
+  - for each stage: its count from `stage_count`, its first 50 cards in rank order, and a cursor (the last card's `rank`, or none).
+  Each card's progress comes from `stage_count`. Test: a level with 120 tickets over the 4 stages gives the right counts, first pages and cursors.
+- [ ] 24. **`store.levels.list_column`.** The next 100 cards after a cursor in one (parent, stage), and the next cursor. Tests: paging to the end gives every ticket once, in order; paging while other tickets move skips or repeats none of the tickets that did not move.
+- [ ] 25. **Counts check.** A test helper that compares `stage_count` and `totals` with the real counts. Every change test above ends with it.
+- [ ] 26. **Query-plan test.** Runs `EXPLAIN QUERY PLAN` on every statement in `store.statements` and fails if any plan has `SCAN ticket` or `SCAN comment` (a full table scan). Indexes added for it go in migration 2, if needed.
+- [ ] 27. **Docs.** `server/BRIEF.md` (the `board` module, the ticket operations), `server/MILESTONES.md` if anything changed, and the design if the plan differed from it.
+
+Each item gets the three reviews, its findings applied, and its own commit (`M14.1: board module`, and so on). Then the milestone gate. Nothing is pushed.
+
+## Comments
+
+- 23/11/2026: plan written from [the design](../design.md), sections 3 and 4. Decided without asking (from the design and `api.ts`):
+  - the store's functions take typed values, and malformed requests are the HTTP layer's job (M16);
+  - the time comes from the caller;
+  - `sub_ticket_limit` goes (the operator's scale answer);
+  - text lives in fixed buffers, so the store needs no allocator.
