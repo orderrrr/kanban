@@ -2,6 +2,7 @@
 //! answer is written as JSON.
 
 pub const limits = @import("limits.zig");
+pub const Query = @import("Query.zig");
 pub const Route = @import("route.zig").Route;
 
 // Pulls the tests of every declaration in this module into its test step.

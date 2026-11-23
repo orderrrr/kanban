@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const board = @import("board");
+const Query = @import("Query.zig");
 
 /// One request's route. The IDs in its path stay text, so the error order can
 /// parse each in its turn: a malformed ID is `invalid_id`, not a malformed
@@ -42,9 +43,8 @@ pub const Route = union(enum) {
     pub const Level = struct { parent: ?[]const u8 };
     /// One column of a level.
     pub const Column = struct { parent: ?[]const u8, stage: board.Stage };
-    /// A request's route and its query (the text after `?`, null when the
-    /// request target has no `?`).
-    pub const Parsed = struct { route: Route, query: ?[]const u8 };
+    /// A request's route and its query.
+    pub const Parsed = struct { route: Route, query: Query };
 
     /// The route of `method` on the request target `target` (origin form,
     /// such as `/api/board?x`), and its query. An unknown method or path under
@@ -52,10 +52,12 @@ pub const Route = union(enum) {
     pub fn parse(method: std.http.Method, target: []const u8) error{Malformed}!Parsed {
         const query_mark_index = std.mem.indexOfScalar(u8, target, '?');
         const path = target[0 .. query_mark_index orelse target.len];
-        const query = if (query_mark_index) |index| target[index + 1 ..] else null;
+        const query: Query = .{
+            .text = if (query_mark_index) |index| target[index + 1 ..] else null,
+        };
         if (!std.mem.startsWith(u8, path, "/")) return error.Malformed;
         std.debug.assert(std.mem.indexOfScalar(u8, path, '?') == null);
-        if (query) |text| std.debug.assert(path.len + 1 + text.len == target.len);
+        if (query.text) |text| std.debug.assert(path.len + 1 + text.len == target.len);
 
         const api_prefix = "/api/";
         if (std.mem.eql(u8, path, "/api")) return error.Malformed;
@@ -213,14 +215,14 @@ test "an ID in the path stays text for the error order" {
 test "the query is split from the path" {
     const with_query = try Route.parse(.GET, "/api/tickets/TL-4/comments?before=C-9");
     try std.testing.expectEqualDeep(Route{ .comment_list = "TL-4" }, with_query.route);
-    try std.testing.expectEqualStrings("before=C-9", with_query.query.?);
+    try std.testing.expectEqualStrings("before=C-9", with_query.query.text.?);
     const empty_query = try Route.parse(.GET, "/api/board?");
-    try std.testing.expectEqualStrings("", empty_query.query.?);
+    try std.testing.expectEqualStrings("", empty_query.query.text.?);
     const no_query = try Route.parse(.GET, "/api/board");
-    try std.testing.expectEqual(null, no_query.query);
+    try std.testing.expectEqual(null, no_query.query.text);
     const web_query = try Route.parse(.GET, "/index.html?v=1");
     try std.testing.expectEqualDeep(Route{ .web = "/index.html" }, web_query.route);
-    try std.testing.expectEqualStrings("v=1", web_query.query.?);
+    try std.testing.expectEqualStrings("v=1", web_query.query.text.?);
 }
 
 test "a path outside /api is a web file, for GET only" {
