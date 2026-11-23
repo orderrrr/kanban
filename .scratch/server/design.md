@@ -394,7 +394,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - One thread accepts connections into a queue of 64. When the queue is full, it answers `503` itself, at once.
 - One request thread for each store reader (`--readers`, default 8) takes each connection: one request, one answer, then it closes the connection. Each thread has its own reader and its own fixed memory (its worker, about 626 KB, made once at start-up) and a 1 MiB stack.
 - Changes take turns at the one writer under one lock; reads run on the thread's own reader, so they never wait for a change.
-- Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once.
+- Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once. In the same way, a local program that reads a whole-board answer a few bytes at a time keeps that read open (and its thread busy) for as long as it keeps reading; a browser reads the whole answer, and the server is local only.
 - After an answer, the thread shuts down its sending side and drops what the client still sends (briefly), so an answer given before the body was read is not lost to a reset.
 - The listening socket sets `SO_REUSEADDR` only, so a restart listens at once, but a second server on the same port fails to start.
 - From M21, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).
@@ -454,6 +454,7 @@ In M19, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are a
 - Any web page open in the same browser can still send requests to `127.0.0.1`, so the server checks every request:
   - **Host:** a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` gets `403`. This blocks DNS rebinding, and the MCP spec asks for it for local servers. A missing Host is `403`, and a repeated one `400`.
   - **Origin:** a request with an `Origin` header that is not the server's own (`http://127.0.0.1:<port>` or `http://localhost:<port>`) gets `403`; `null` is refused too. A repeated Origin is `400`.
+  - **No framing, no sniffing:** a web file says no other site may frame it (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`), so a click meant for another site cannot change the board (clickjacking); every answer says `X-Content-Type-Options: nosniff`.
   - **JSON only:** a `POST` or `PUT` must have `Content-Type: application/json` (with `charset=utf-8` at most), else `400`. A plain HTML form cannot send that without a preflight request, and the server does not allow preflight requests (`OPTIONS` is `400`). A `DELETE` needs none: a form cannot send one.
 
 **Later, when another machine must reach the board:**

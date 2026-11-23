@@ -212,6 +212,7 @@ test "an ID in the path stays text for the error order" {
     try expect_route(.DELETE, "/api/comments/C-0", .{ .comment_remove = "C-0" });
 }
 
+// The text after the first `?` is the query, empty or missing.
 test "the query is split from the path" {
     const with_query = try Route.parse(.GET, "/api/tickets/TL-4/comments?before=C-9");
     try std.testing.expectEqualDeep(Route{ .comment_list = "TL-4" }, with_query.route);
@@ -225,6 +226,8 @@ test "the query is split from the path" {
     try std.testing.expectEqualStrings("v=1", web_query.query.text.?);
 }
 
+// Any path outside `/api` is a web file's, for `GET`; another method is
+// malformed.
 test "a path outside /api is a web file, for GET only" {
     try expect_route(.GET, "/", .{ .web = "/" });
     try expect_route(.GET, "/_app/start.js", .{ .web = "/_app/start.js" });
@@ -233,6 +236,8 @@ test "a path outside /api is a web file, for GET only" {
     try std.testing.expectError(error.Malformed, Route.parse(.HEAD, "/"));
 }
 
+// Each kind of target no route takes: not a path, an unknown path under
+// `/api`, an empty part, or a known path with another method.
 test "an unknown route is malformed" {
     const Case = struct { method: std.http.Method, target: []const u8 };
     const cases = [_]Case{

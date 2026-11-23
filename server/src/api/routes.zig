@@ -14,6 +14,7 @@ const Changes = @import("Changes.zig");
 const body = @import("body.zig");
 const status = @import("status.zig");
 const test_http = @import("test_http.zig");
+const respond = @import("respond.zig");
 
 const Request = std.http.Server.Request;
 
@@ -394,8 +395,9 @@ const BoardStream = struct {
     begun: ?Begun = null,
     /// The rows written, at most `whole_board_count_max`, as the store reads.
     row_count: u32 = 0,
-    /// The last comment written: comments come oldest first.
-    comment_number_last: u32 = 0,
+    /// The last comment written, null before the first: comments come oldest
+    /// first.
+    comment_number_last: ?u32 = null,
 
     /// What writing a row can fail with: the client left.
     pub const Error = error{WriteFailed};
@@ -414,7 +416,7 @@ const BoardStream = struct {
 
     /// Writes `given` as the next element, beginning the answer first.
     pub fn comment(stream: *BoardStream, given: *const store.Comment) Error!void {
-        std.debug.assert(given.number > stream.comment_number_last);
+        if (stream.comment_number_last) |last| std.debug.assert(given.number > last);
         const begun = try stream.begin();
         stream.row_count += 1;
         stream.comment_number_last = given.number;
@@ -435,17 +437,12 @@ const BoardStream = struct {
     /// short (no closing `]`), which the client sees as a fault when the
     /// connection closes, and the failure is logged, unless the client left.
     fn fail(stream: *BoardStream, cause: RouteError) RouteError!void {
-        if (stream.begun) |_| {
-            // The store refuses a board over its limit before any row.
-            std.debug.assert(cause != error.BoardTooLarge);
-            if (cause == error.WriteFailed) {
-                // The client left: no one to tell, and no fault to log.
-            } else {
-                log.Logger.err("whole-board answer cut short: {t}", .{cause}, @src());
-            }
-        } else {
-            return cause;
-        }
+        if (stream.begun == null) return cause;
+        // The store refuses a board over its limit before any row.
+        std.debug.assert(cause != error.BoardTooLarge);
+        // The client left: no one to tell, and no fault to log.
+        if (cause == error.WriteFailed) return;
+        log.Logger.err("whole-board answer cut short: {t}", .{cause}, @src());
     }
 
     /// The answer, beginning it with its head and `[` the first time.
@@ -471,14 +468,8 @@ fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
 /// Answers `204` with no body, and so no length either (RFC 9110).
 fn respond_empty(request: *Request) RouteError!void {
     std.debug.assert(request.head.expect == null);
-    request.respond("", .{
-        .version = .@"HTTP/1.1",
-        .status = .no_content,
-        .reason = null,
-        .keep_alive = false,
-        .transfer_encoding = .none,
-        .extra_headers = &.{},
-    }) catch |cause| switch (cause) {
+    const head = respond.options(.no_content, .none, &respond.headers_empty);
+    request.respond("", head) catch |cause| switch (cause) {
         error.WriteFailed => return error.WriteFailed,
         // The expectation was met or refused before the route ran.
         error.HttpExpectationFailed => unreachable,
@@ -507,23 +498,8 @@ fn respond_json_start(
     answer_status: std.http.Status,
 ) error{WriteFailed}!std.http.BodyWriter {
     std.debug.assert(@backingInt(answer_status) < 300);
-    std.debug.assert(request.head.expect == null);
-    const json_type: std.http.Header = .{ .name = "content-type", .value = "application/json" };
-    return request.respondStreaming(&.{}, .{
-        .content_length = null,
-        .respond_options = .{
-            .version = .@"HTTP/1.1",
-            .status = answer_status,
-            .reason = null,
-            .keep_alive = false,
-            .transfer_encoding = .none,
-            .extra_headers = &.{json_type},
-        },
-    }) catch |cause| switch (cause) {
-        error.WriteFailed => return error.WriteFailed,
-        // The expectation was met or refused before the route ran.
-        error.HttpExpectationFailed => unreachable,
-    };
+    const head = respond.options(answer_status, .none, &respond.headers_json);
+    return respond.streaming(request, &.{}, null, head);
 }
 
 const test_routes = struct {
@@ -577,16 +553,19 @@ const test_routes = struct {
             json_body: ?[]const u8,
         ) !test_http.Answer {
             const allocator = std.testing.allocator;
-            const request_text = if (json_body) |json| try std.fmt.allocPrint(
-                allocator,
-                "{s} {s} HTTP/1.1\r\n{s}{s}Content-Length: {d}\r\n\r\n{s}",
-                .{ method, target, test_http.host, test_http.json, json.len, json },
-            ) else try std.fmt.allocPrint(allocator, "{s} {s} HTTP/1.1\r\n{s}\r\n", .{
-                method, target, test_http.host,
-            });
-            defer allocator.free(request_text);
+            const buffer_bytes = 512 + if (json_body) |json| json.len else 0;
+            const request_buffer = try allocator.alloc(u8, buffer_bytes);
+            defer allocator.free(request_buffer);
 
-            return board_test.serve(request_text);
+            const port = test_http.port;
+            const text = try test_http.request_format(
+                request_buffer,
+                port,
+                method,
+                target,
+                json_body,
+            );
+            return board_test.serve(text);
         }
 
         fn serve(board_test: *Board, request_text: []const u8) !test_http.Answer {
@@ -654,6 +633,7 @@ test "a ticket is read with the tickets above it" {
     const got = try board_test.get("/api/tickets/TL-2");
     try std.testing.expectEqual(200, got.status);
     try std.testing.expect(got.has_header("content-type: application/json"));
+    try std.testing.expect(got.has_header("x-content-type-options: nosniff"));
     try std.testing.expect(!got.has_header_named("content-length"));
     try std.testing.expect(!got.has_header_named("transfer-encoding"));
     const expected = "{\"id\":\"TL-2\",\"name\":\"Form\",\"column\":\"backlog\"," ++
@@ -1198,6 +1178,7 @@ test "a whole-board read that fails after its first row is cut short" {
     }
 }
 
+// A query on a whole-board route is malformed: they take none.
 test "the whole-board routes take no query" {
     const board_test = try test_routes.Board.create();
     defer board_test.destroy();

@@ -48,8 +48,8 @@ pub const port_min: u16 = 1024;
 pub const request_kib_max: u32 = 2 * 1024;
 /// The memory the server holds beyond the page caches and the request
 /// threads: the accept thread, SQLite's own memory (schemas, statements, the
-/// WAL index, in-memory sorts), the event streams (M21) and the binary.
-/// The bench (M20) measures the real total.
+/// WAL index, in-memory sorts), the live event streams and the binary.
+/// The design's bench measures the real total.
 pub const other_kib_reserve: u32 = 24 * 1024;
 /// The longest JSON escape of one character: a surrogate pair such as
 /// `\uD83D\uDE00`.

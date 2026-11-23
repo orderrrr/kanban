@@ -11,6 +11,7 @@ const limits = @import("limits.zig");
 const status = @import("status.zig");
 const Route = @import("route.zig").Route;
 const routes = @import("routes.zig");
+const respond = @import("respond.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
 const Site = @import("Site.zig");
@@ -65,10 +66,10 @@ fn handle_route(
     worker: *Worker,
     request: *std.http.Server.Request,
 ) Error!void {
-    const target = try handle_route_target_copy(request.head.target, &worker.target_buffer);
     const headers = try HandleRouteHeaders.read(request);
     try checks.host(headers.host, site.port);
     try checks.origin(headers.origin, site.port);
+    const target = try handle_route_target_copy(request.head.target, &worker.target_buffer);
     const parsed = try Route.parse(request.head.method, target);
     try checks.content_type(request.head.method, request.head.content_type);
     const body = try handle_route_body_read(worker, request);
@@ -169,8 +170,9 @@ fn handle_route_body_read(worker: *Worker, request: *std.http.Server.Request) Er
     }
     // A `POST` or `PUT` with neither a length nor chunks has no body
     // (RFC 9112, section 6.3), and every such route needs one.
-    const no_length = request.head.content_length == null;
-    if (no_length and request.head.transfer_encoding == .none) return error.Malformed;
+    if (request.head.content_length == null) {
+        if (request.head.transfer_encoding == .none) return error.Malformed;
+    }
     const length = request.head.content_length;
     if ((length orelse 0) > limits.body_bytes_max) return error.BodyTooLarge;
 
@@ -215,33 +217,27 @@ fn handle_fail(request: *std.http.Server.Request, cause: Error) void {
         break :code_json printed catch unreachable; // The buffer holds the longest code.
     } else "";
     std.debug.assert((code_json.len == 0) == (failure.code == null));
-    const json_type: std.http.Header = .{ .name = "content-type", .value = "application/json" };
-    request.respond(code_json, .{
-        .version = .@"HTTP/1.1",
-        .status = failure.status,
-        // The status's own phrase.
-        .reason = null,
-        // Every answer closes the connection: no keep-alive, and a length,
-        // not chunks, as the whole answer is in hand.
-        .keep_alive = false,
-        .transfer_encoding = null,
-        .extra_headers = if (failure.code != null) &.{json_type} else &.{},
-    }) catch return; // The client left.
+    // A length, as the whole answer is in hand.
+    const headers: []const std.http.Header = if (failure.code != null)
+        &respond.headers_json
+    else
+        &respond.headers_empty;
+    request.respond(code_json, respond.options(failure.status, null, headers)) catch {
+        return; // The client left.
+    };
 }
 
 /// Answers a head that is not HTTP, or too long, with `400`: there is no
 /// request to answer through.
 fn handle_head_refuse(out: *std.Io.Writer) void {
-    const answer = "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
-    std.debug.assert(std.mem.endsWith(u8, answer, "\r\n\r\n"));
-    out.writeAll(answer) catch return; // The client left.
+    out.writeAll(respond.head_refused) catch return; // The client left.
     out.flush() catch return;
 }
 
 const test_http = @import("test_http.zig");
 
-// The checks on every request, in order: the head, the Host, the Origin, then
-// the route.
+// The checks on every request, in order: the head, the Host, the Origin, the
+// target's length, then the route.
 test "each refused request gets its status and no body" {
     const host = test_http.host;
     const Case = struct { status: u16, request: []const u8 };

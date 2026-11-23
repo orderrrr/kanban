@@ -39,9 +39,8 @@ comptime {
 /// writing through `write_buffer`, and sets the socket's options: the read
 /// and write timeouts (`timeout_ms`), and on systems that have it, no
 /// `SIGPIPE` when writing to a client that has gone (else it would end the
-/// server). The
-/// reader and writer find the client from their own addresses, so they are
-/// used where they are, inside the client, never copied out.
+/// server). The reader and writer find the client from their own addresses,
+/// so they are used where they are, inside the client, never copied out.
 pub fn init(
     client: *Client,
     handle: std.posix.fd_t,
@@ -59,10 +58,27 @@ pub fn init(
     }
     client.* = .{
         .handle = handle,
-        .reader = .{ .vtable = &.{ .stream = stream }, .buffer = read_buffer, .seek = 0, .end = 0 },
-        .writer = .{ .vtable = &.{ .drain = drain }, .buffer = write_buffer, .end = 0 },
+        .reader = .{ .vtable = &reader_vtable, .buffer = read_buffer, .seek = 0, .end = 0 },
+        .writer = .{ .vtable = &writer_vtable, .buffer = write_buffer, .end = 0 },
     };
 }
+
+/// The reader reads the socket; for the rest, std's own buffering, named here
+/// so a change in std's defaults cannot change it unseen.
+const reader_vtable: std.Io.Reader.VTable = .{
+    .stream = stream,
+    .discard = std.Io.Reader.defaultDiscard,
+    .readVec = std.Io.Reader.defaultReadVec,
+    .rebase = std.Io.Reader.defaultRebase,
+};
+/// The writer writes the socket; for the rest, std's own buffering, named
+/// here as the reader's is. No file is sent straight to the socket.
+const writer_vtable: std.Io.Writer.VTable = .{
+    .drain = drain,
+    .sendFile = std.Io.Writer.unimplementedSendFile,
+    .flush = std.Io.Writer.defaultFlush,
+    .rebase = std.Io.Writer.defaultRebase,
+};
 
 /// Ends the connection well after the answer: it sends what is left, says it
 /// sends no more, then drops what the client still sends, briefly (at most
@@ -151,6 +167,7 @@ fn drain(writer: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.
         consumed_bytes += bytes.len;
     }
     const pattern = data[data.len - 1];
+    std.debug.assert(writer.end == 0);
     consumed_bytes += try client.drain_splat(writer.buffer, pattern, splat);
     std.debug.assert(writer.end == 0);
     return consumed_bytes;
@@ -165,6 +182,7 @@ fn drain_splat(
     pattern: []const u8,
     splat: usize,
 ) error{WriteFailed}!usize {
+    std.debug.assert(!client.write_failed);
     if (pattern.len == 0) return 0;
     const copies_per_send = buffer.len / pattern.len;
     if (copies_per_send <= 1) {
@@ -178,6 +196,7 @@ fn drain_splat(
         try client.drain_send(buffer[0 .. copies * pattern.len]);
         copies_left -= copies;
     }
+    std.debug.assert(copies_left == 0);
     return pattern.len * splat;
 }
 
@@ -205,8 +224,7 @@ fn drain_send(client: *Client, bytes: []const u8) error{WriteFailed}!void {
         std.debug.assert(@as(usize, @intCast(result)) <= rest.len);
         sent_bytes += @intCast(result);
     }
-    if (sent_bytes != bytes.len) {
-        client.write_failed = true;
-        return error.WriteFailed;
-    }
+    if (sent_bytes == bytes.len) return;
+    client.write_failed = true;
+    return error.WriteFailed;
 }

@@ -16,6 +16,7 @@ const Client = @import("Client.zig");
 const Connections = @import("Connections.zig");
 const Site = @import("Site.zig");
 const Worker = @import("Worker.zig");
+const respond = @import("respond.zig");
 
 site: Site,
 /// The shared writer, and the store whose readers the request threads use.
@@ -62,6 +63,8 @@ const Server = @This();
 /// How long the accept thread pauses after `accept` fails (out of file
 /// handles, say), so it neither spins nor floods the log.
 const accept_retry_pause_ms: i64 = 100;
+/// How long `stop` waits between its tries to wake the accept thread.
+const stop_wake_pause_ms: i64 = 100;
 /// The tries `stop` makes to wake the accept thread with a connection.
 const stop_wake_count_max: u32 = 3;
 
@@ -126,7 +129,9 @@ pub fn stop(server: *Server) void {
             break;
         } else |cause| {
             log.Logger.err("server cannot wake its accept thread: {t}", .{cause}, @src());
-            io.sleep(.fromMilliseconds(accept_retry_pause_ms), .awake) catch {};
+            // The server's threads are `std.Thread`s, not io tasks: nothing
+            // cancels this sleep.
+            io.sleep(.fromMilliseconds(stop_wake_pause_ms), .awake) catch unreachable;
         }
     } else {
         log.Logger.err("server stops at the next connection", .{}, @src());
@@ -194,7 +199,8 @@ fn accept_loop(server: *Server) void {
                 error.ConnectionAborted => {},
                 else => {
                     log.Logger.err("accept failed: {t}", .{cause}, @src());
-                    io.sleep(.fromMilliseconds(accept_retry_pause_ms), .awake) catch {};
+                    // A cancel would end the thread; `stop` still joins it.
+                    io.sleep(.fromMilliseconds(accept_retry_pause_ms), .awake) catch return;
                 },
             }
             continue;
@@ -203,7 +209,9 @@ fn accept_loop(server: *Server) void {
             stream.close(io);
             return;
         }
-        if (!server.connections.offer(io, stream)) {
+        if (server.connections.offer(io, stream)) {
+            // The queue took it: a request thread closes it.
+        } else {
             accept_refuse(io, stream, server.socket_timeout_ms);
         }
     }
@@ -214,15 +222,13 @@ fn accept_loop(server: *Server) void {
 fn accept_refuse(io: std.Io, stream: std.Io.net.Stream, timeout_ms: u32) void {
     defer stream.close(io);
 
-    const answer = "HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n" ++
-        "content-length: 0\r\n\r\n";
     var client: Client = undefined;
     var read_buffer: [1]u8 = undefined;
     client.init(stream.socket.handle, &read_buffer, &.{}, timeout_ms) catch |cause| {
         log.Logger.err("cannot set a refused connection's options: {t}", .{cause}, @src());
         return;
     };
-    client.writer.writeAll(answer) catch return; // The client left.
+    client.writer.writeAll(respond.busy) catch return; // The client left.
     client.finish_refused();
 }
 
@@ -238,9 +244,8 @@ fn request_loop(server: *Server, index: u8) void {
         defer stream.close(io);
 
         var client: Client = undefined;
-        const handle = stream.socket.handle;
         client.init(
-            handle,
+            stream.socket.handle,
             &worker.head_buffer,
             &worker.answer_buffer,
             server.socket_timeout_ms,

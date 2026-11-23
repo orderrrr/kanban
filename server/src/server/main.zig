@@ -129,8 +129,10 @@ fn run_serve(
         .workers = workers,
         .socket_timeout_ms = api.limits.socket_timeout_ms,
     }) catch |cause| {
-        const port = serve.port;
-        log.Logger.err("cannot start serving on 127.0.0.1:{d}: {t}", .{ port, cause }, @src());
+        log.Logger.err("cannot start serving on 127.0.0.1:{d}: {t}", .{
+            serve.port,
+            cause,
+        }, @src());
         return 1;
     };
     defer server.stop();

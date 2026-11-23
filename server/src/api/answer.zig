@@ -233,11 +233,13 @@ fn text(json: *Json, value: []const u8) Json.Error!void {
 }
 
 fn ticket_id(json: *Json, number: u32) Json.Error!void {
+    std.debug.assert(number >= 1);
     var buffer: [board.ticket_id.id_bytes_max]u8 = undefined;
     try json.write(board.ticket_id.format(number, &buffer));
 }
 
 fn comment_id(json: *Json, number: u32) Json.Error!void {
+    std.debug.assert(number >= 1);
     var buffer: [board.comment_id.id_bytes_max]u8 = undefined;
     try json.write(board.comment_id.format(number, &buffer));
 }
@@ -248,8 +250,14 @@ const testing = struct {
     const text_raw = "A \"b\"\\\n\x01😀";
     const text_json = "\"A \\\"b\\\"\\\\\\n\\u0001😀\"";
 
-    fn ticket_make(number: u32, parent: ?u32, name: []const u8, description: []const u8) Ticket {
-        var made: Ticket = .{
+    fn ticket_make(
+        made: *Ticket,
+        number: u32,
+        parent: ?u32,
+        name: []const u8,
+        description: []const u8,
+    ) void {
+        made.* = .{
             .number = number,
             .parent = parent,
             .stage = .todo,
@@ -261,7 +269,6 @@ const testing = struct {
         };
         @memcpy(made.name_buffer[0..name.len], name);
         @memcpy(made.description_buffer[0..description.len], description);
-        return made;
     }
 
     fn card_make(number: u32, parent: ?u32, rank: []const u8) TicketCard {
@@ -283,8 +290,8 @@ const testing = struct {
         return made;
     }
 
-    fn comment_make(number: u32, ticket_number: u32, words: []const u8) Comment {
-        var made: Comment = .{
+    fn comment_make(made: *Comment, number: u32, ticket_number: u32, words: []const u8) void {
+        made.* = .{
             .number = number,
             .ticket = ticket_number,
             .text_buffer = undefined,
@@ -292,7 +299,6 @@ const testing = struct {
             .at = "2026-11-23T10:00:00.000Z".*,
         };
         @memcpy(made.text_buffer[0..words.len], words);
-        return made;
     }
 
     fn trail_make(steps: []const struct { u32, []const u8 }) Trail {
@@ -316,12 +322,14 @@ const testing = struct {
 };
 
 test "a ticket is written as types.ts's Ticket, its text escaped" {
-    const top = testing.ticket_make(4, null, testing.text_raw, "Line\nnext");
+    var top: Ticket = undefined;
+    testing.ticket_make(&top, 4, null, testing.text_raw, "Line\nnext");
     const top_json = "{\"id\":\"TL-4\",\"name\":" ++ testing.text_json ++
         ",\"column\":\"todo\",\"schedule\":null,\"parent\":null," ++
         "\"description\":\"Line\\nnext\"}";
     try testing.expect_json(top_json, &top, ticket);
-    var sub = testing.ticket_make(12, 4, "Form", "");
+    var sub: Ticket = undefined;
+    testing.ticket_make(&sub, 12, 4, "Form", "");
     sub.stage = .in_progress;
     sub.schedule = .{ .dates = .{ .start = "2026-11-23".*, .due = "2026-12-01".* } };
     const sub_json = "{\"id\":\"TL-12\",\"name\":\"Form\",\"column\":\"in_progress\"," ++
@@ -331,7 +339,8 @@ test "a ticket is written as types.ts's Ticket, its text escaped" {
 }
 
 test "a ticket with its trail lists the tickets above it, top first" {
-    const sub = testing.ticket_make(12, 4, "Form", "");
+    var sub: Ticket = undefined;
+    testing.ticket_make(&sub, 12, 4, "Form", "");
     const trail = testing.trail_make(&.{ .{ 1, "Login" }, .{ 4, "Page" } });
     const Context = struct { ticket: *const Ticket, trail: *const Trail };
     const write = struct {
@@ -346,7 +355,8 @@ test "a ticket with its trail lists the tickets above it, top first" {
 }
 
 test "a comment is written as types.ts's TicketComment" {
-    const given = testing.comment_make(9, 4, testing.text_raw);
+    var given: Comment = undefined;
+    testing.comment_make(&given, 9, 4, testing.text_raw);
     const expected = "{\"id\":\"C-9\",\"ticketId\":\"TL-4\",\"text\":" ++
         testing.text_json ++ ",\"at\":\"2026-11-23T10:00:00.000Z\"}";
     try testing.expect_json(expected, &given, comment);
@@ -375,7 +385,7 @@ test "a column page gives its cards and the cursor past them" {
 test "a comment page gives its comments and the ID to read before" {
     var page: levels.CommentPage = .{ .comments = undefined, .comment_count = 0, .next = null };
     try testing.expect_json("{\"comments\":[],\"next\":null}", &page, comment_page);
-    page.comments[0] = testing.comment_make(9, 4, "Hi");
+    testing.comment_make(&page.comments[0], 9, 4, "Hi");
     page.comment_count = 1;
     const last_json = "{\"comments\":[{\"id\":\"C-9\",\"ticketId\":\"TL-4\",\"text\":\"Hi\"," ++
         "\"at\":\"2026-11-23T10:00:00.000Z\"}],\"next\":null}";
@@ -383,7 +393,7 @@ test "a comment page gives its comments and the ID to read before" {
 
     const full_count = board.limits.comment_page_comment_count;
     for (page.comments[0..full_count], 0..) |*given, index| {
-        given.* = testing.comment_make(full_count + 10 - @as(u32, @intCast(index)), 4, "Hi");
+        testing.comment_make(given, full_count + 10 - @as(u32, @intCast(index)), 4, "Hi");
     }
     page.comment_count = full_count;
     page.next = 11;
@@ -414,7 +424,9 @@ test "a level gives its trail, its parent and each column in stage order" {
         ",\"todo\":" ++ empty ++ ",\"in_progress\":" ++ empty ++ ",\"done\":" ++ empty ++ "}}";
     try testing.expect_json(top_json, &given, level);
 
-    given.parent = testing.ticket_make(4, null, "Page", "");
+    var parent: Ticket = undefined;
+    testing.ticket_make(&parent, 4, null, "Page", "");
+    given.parent = parent;
     given.trail = testing.trail_make(&.{.{ 4, "Page" }});
     given.columns.getPtr(.done).count = 120;
     const parent_json = "{\"id\":\"TL-4\",\"name\":\"Page\",\"column\":\"todo\"," ++

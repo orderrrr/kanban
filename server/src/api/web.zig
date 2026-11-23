@@ -8,6 +8,7 @@ const store = @import("store");
 const Site = @import("Site.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const respond = @import("respond.zig");
 const test_http = @import("test_http.zig");
 
 const Request = std.http.Server.Request;
@@ -28,9 +29,51 @@ pub fn serve(
     const directory = site.web orelse return error.WebNotFound;
     const name = try serve_name(path);
     std.debug.assert(name.len >= 1);
-    std.debug.assert(name[0] != '/' and name[0] != '.');
+    std.debug.assert(name[0] != '/');
+    std.debug.assert(name[0] != '.');
 
-    const file = directory.openFile(site.io, name, .{
+    const file = try serve_open(site, directory, name);
+    defer file.close(site.io);
+
+    const stat = file.stat(site.io) catch return error.WebFileUnreadable;
+    if (stat.kind != .file) return error.WebNotFound;
+    std.debug.assert(stat.kind == .file);
+    std.debug.assert(request.head.expect == null);
+    const headers = [_]std.http.Header{
+        .{ .name = "content-type", .value = serve_content_type(name) },
+        respond.no_sniff,
+        respond.no_frame,
+        respond.no_frame_policy,
+    };
+    // A file streams from the body buffer into the parse buffer, which a
+    // `GET` does not use; a file needs a body writer with a buffer of its own.
+    const head = respond.options(.ok, null, &headers);
+    var body_writer = try respond.streaming(request, &worker.parse_buffer, stat.size, head);
+    var file_reader = file.reader(site.io, &worker.body_buffer);
+    file_reader.interface.streamExact64(&body_writer.writer, stat.size) catch |cause| {
+        switch (cause) {
+            error.WriteFailed => return error.WriteFailed,
+            // The head has gone out, so the answer cannot change: it stays
+            // short of its length, which the client sees as a fault.
+            error.ReadFailed, error.EndOfStream => {
+                log.Logger.err("web file {s} cut short: {t}", .{ name, cause }, @src());
+                return;
+            },
+        }
+    };
+    try body_writer.end();
+}
+
+/// Opens the web build's file `name`: a file that is not there, or a
+/// directory, is `WebNotFound`; one that is there but cannot be opened is
+/// `WebFileUnreadable`.
+fn serve_open(
+    site: *const Site,
+    directory: std.Io.Dir,
+    name: []const u8,
+) error{ WebNotFound, WebFileUnreadable }!std.Io.File {
+    std.debug.assert(name.len >= 1);
+    return directory.openFile(site.io, name, .{
         .mode = .read_only,
         // A directory is no file to serve.
         .allow_directory = false,
@@ -52,46 +95,6 @@ pub fn serve(
         => return error.WebNotFound,
         else => return error.WebFileUnreadable,
     };
-    defer file.close(site.io);
-
-    const stat = file.stat(site.io) catch return error.WebFileUnreadable;
-    if (stat.kind != .file) return error.WebNotFound;
-    std.debug.assert(stat.kind == .file);
-    std.debug.assert(request.head.expect == null);
-    const type_header: std.http.Header = .{
-        .name = "content-type",
-        .value = serve_content_type(name),
-    };
-    // A file streams from the body buffer into the parse buffer, which a
-    // `GET` does not use; a file needs a body writer with a buffer of its own.
-    var body_writer = request.respondStreaming(&worker.parse_buffer, .{
-        .content_length = stat.size,
-        .respond_options = .{
-            .version = .@"HTTP/1.1",
-            .status = .ok,
-            .reason = null,
-            .keep_alive = false,
-            .transfer_encoding = null,
-            .extra_headers = &.{type_header},
-        },
-    }) catch |cause| switch (cause) {
-        error.WriteFailed => return error.WriteFailed,
-        // The expectation was met or refused before the route ran.
-        error.HttpExpectationFailed => unreachable,
-    };
-    var file_reader = file.reader(site.io, &worker.body_buffer);
-    file_reader.interface.streamExact64(&body_writer.writer, stat.size) catch |cause| {
-        switch (cause) {
-            error.WriteFailed => return error.WriteFailed,
-            // The head has gone out, so the answer cannot change: it stays
-            // short of its length, which the client sees as a fault.
-            error.ReadFailed, error.EndOfStream => {
-                log.Logger.err("web file {s} cut short: {t}", .{ name, cause }, @src());
-                return;
-            },
-        }
-    };
-    try body_writer.end();
 }
 
 /// The name in the web build that `path` asks for: `/` is `index.html`. A
@@ -240,6 +243,22 @@ test "the web build's files are served with their types" {
         try expect_file(build, target, type_expected, body_expected);
     }
     try expect_file(build, "/", html, page);
+}
+
+// A web file may not be framed by another site (clickjacking), and no
+// answer's type is guessed.
+test "a web file carries the headers that stop framing and sniffing" {
+    const build = try test_web.Build.create();
+    defer build.destroy();
+
+    try build.write("index.html", "<!doctype html>");
+    const got = try build.get_served("/");
+    try std.testing.expectEqual(200, got.status);
+    try std.testing.expect(got.has_header("x-frame-options: DENY"));
+    try std.testing.expect(got.has_header("content-security-policy: frame-ancestors 'none'"));
+    try std.testing.expect(got.has_header("x-content-type-options: nosniff"));
+    const missing = try build.get_served("/missing.js");
+    try std.testing.expect(missing.has_header("x-content-type-options: nosniff"));
 }
 
 /// Checks that `target` gives `body_expected` with `type_expected`.

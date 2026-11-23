@@ -37,8 +37,9 @@ pub const Answer = struct {
         var lines = std.mem.splitSequence(u8, answer.head, "\r\n");
         while (lines.next()) |given| {
             if (given.len <= name.len) continue;
-            const named = std.ascii.eqlIgnoreCase(given[0..name.len], name);
-            if (named and given[name.len] == ':') return true;
+            if (std.ascii.eqlIgnoreCase(given[0..name.len], name)) {
+                if (given[name.len] == ':') return true;
+            }
         }
         return false;
     }
@@ -75,8 +76,7 @@ pub fn serve_on(
     const continued = std.mem.startsWith(u8, written, continue_line);
     if (continued) written = written[continue_line.len..];
     // "HTTP/1.1 200 OK\r\n..." then a blank line, then the body.
-    if (written.len < "HTTP/1.1 200".len) return error.NoAnswer;
-    const code = try std.fmt.parseInt(u16, written["HTTP/1.1 ".len.."HTTP/1.1 200".len], 10);
+    const code = try status_of(written);
     const head_end = std.mem.indexOf(u8, written, "\r\n\r\n") orelse return error.NoAnswer;
     const answer: Answer = .{
         .continued = continued,
@@ -118,8 +118,12 @@ pub fn expect_status(expected: u16, request_text: []const u8) !void {
     try std.testing.expect(!answer.continued);
 }
 
+/// What `expect_passes` gives: the answer's status, and whether a
+/// "100 Continue" came first (no slices into its own buffer).
+pub const Passed = struct { status: u16, continued: bool };
+
 /// Checks that `request_text` passes every check: no 400, 403 or 413.
-pub fn expect_passes(request_text: []const u8) !Answer {
+pub fn expect_passes(request_text: []const u8) !Passed {
     var answer_buffer: [4096]u8 = undefined;
     const answer = try serve(request_text, &answer_buffer);
     for ([_]u16{ 400, 403, 413 }) |refused| {
@@ -128,5 +132,30 @@ pub fn expect_passes(request_text: []const u8) !Answer {
             return cause;
         };
     }
-    return answer;
+    return .{ .status = answer.status, .continued = answer.continued };
+}
+
+/// The status of an answer's first line, which must be an HTTP/1.1 one.
+pub fn status_of(answer: []const u8) !u16 {
+    if (!std.mem.startsWith(u8, answer, "HTTP/1.1 ")) return error.NoAnswer;
+    if (answer.len < "HTTP/1.1 200".len) return error.NoAnswer;
+    return std.fmt.parseInt(u16, answer["HTTP/1.1 ".len.."HTTP/1.1 200".len], 10);
+}
+
+/// `method target` for a server on `request_port`, with the JSON `json`, or
+/// no body when null, in `buffer`.
+pub fn request_format(
+    buffer: []u8,
+    request_port: u16,
+    method: []const u8,
+    target: []const u8,
+    json_body: ?[]const u8,
+) ![]const u8 {
+    if (json_body) |body| {
+        const format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
+            "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
+        return std.fmt.bufPrint(buffer, format, .{ method, target, request_port, body.len, body });
+    }
+    const format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n\r\n";
+    return std.fmt.bufPrint(buffer, format, .{ method, target, request_port });
 }

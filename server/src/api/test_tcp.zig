@@ -9,6 +9,7 @@ const store = @import("store");
 const limits = @import("limits.zig");
 const Server = @import("Server.zig");
 const Worker = @import("Worker.zig");
+const test_http = @import("test_http.zig");
 
 const io = std.testing.io;
 const Stream = std.Io.net.Stream;
@@ -91,14 +92,7 @@ const TestServer = struct {
         target: []const u8,
         json: ?[]const u8,
     ) ![]const u8 {
-        const port = test_server.server.port();
-        if (json) |body| {
-            const format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
-                "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
-            return std.fmt.bufPrint(buffer, format, .{ method, target, port, body.len, body });
-        }
-        const format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n\r\n";
-        return std.fmt.bufPrint(buffer, format, .{ method, target, port });
+        return test_http.request_format(buffer, test_server.server.port(), method, target, json);
     }
 
     /// Sends `text` on a new connection and reads the whole answer.
@@ -130,7 +124,7 @@ fn send(stream: Stream, text: []const u8) !void {
 /// Reads until the server closes the connection. A read that times out is
 /// `TestTimedOut`.
 fn read_all(stream: Stream, answer_buffer: []u8) ![]const u8 {
-    var answer_bytes: usize = 0;
+    var answer_bytes: u32 = 0;
     // Each pass reads a byte at least, or ends.
     for (0..answer_buffer.len + 1) |_| {
         if (answer_bytes == answer_buffer.len) return error.NoSpaceLeft;
@@ -142,20 +136,12 @@ fn read_all(stream: Stream, answer_buffer: []u8) ![]const u8 {
             }
         };
         if (read_bytes == 0) return answer_buffer[0..answer_bytes];
-        answer_bytes += read_bytes;
+        answer_bytes += @intCast(read_bytes);
     }
     unreachable; // Each pass read a byte, and the buffer is full by now.
 }
 
-/// The status of an answer's first line, which must be an HTTP/1.1 one.
-fn status_of(answer: []const u8) !u16 {
-    if (std.mem.startsWith(u8, answer, "HTTP/1.1 ")) {
-        if (answer.len < "HTTP/1.1 200".len) return error.NoAnswer;
-        return std.fmt.parseInt(u16, answer["HTTP/1.1 ".len.."HTTP/1.1 200".len], 10);
-    } else {
-        return error.NoAnswer;
-    }
-}
+const status_of = test_http.status_of;
 
 // A server on a free port answers one request over TCP, then stops.
 test "the server answers a request over TCP and stops" {

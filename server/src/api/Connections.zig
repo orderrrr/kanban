@@ -27,9 +27,10 @@ pub fn offer(connections: *Connections, io: std.Io, stream: Stream) bool {
     std.debug.assert(stream.socket.handle >= 0);
     connections.assert_in_place();
     // With no minimum, the put adds what fits now and never waits.
-    const queue = &connections.queue;
-    const added_count = queue.putUncancelable(io, &.{stream}, 0) catch |cause| switch (cause) {
-        error.Closed => return false,
+    const added_count = connections.queue.putUncancelable(io, &.{stream}, 0) catch |cause| {
+        switch (cause) {
+            error.Closed => return false,
+        }
     };
     std.debug.assert(added_count <= 1);
     return added_count == 1;
@@ -68,19 +69,19 @@ fn test_stream(handle: std.posix.fd_t) Stream {
 }
 
 /// How many threads wait in `take` now, from the queue's own list of them.
-fn test_waiting_count(connections: *Connections, io: std.Io) usize {
+fn test_waiting_count(connections: *Connections, io: std.Io) u32 {
     const queue = &connections.queue.type_erased;
     queue.mutex.lockUncancelable(io);
     defer queue.mutex.unlock(io);
 
-    return queue.getters.len();
+    return @intCast(queue.getters.len());
 }
 
 /// Waits, for a bounded time, until `count` threads wait in `take`.
-fn test_wait_for_waiting(connections: *Connections, io: std.Io, count: usize) !void {
+fn test_wait_for_waiting(connections: *Connections, io: std.Io, count: u32) !void {
     for (0..1_000_000) |_| {
         if (test_waiting_count(connections, io) == count) return;
-        std.Thread.yield() catch {};
+        try std.Thread.yield();
     }
     return error.TestTimedOut;
 }
