@@ -50,13 +50,7 @@ pub const CreateError = error{
 pub fn create(store: *Store, new: *const New, now: *const Time, ticket: *Ticket) CreateError!void {
     assert_time(now);
     if (new.parent) |parent| std.debug.assert(parent >= 1);
-    const writer = &store.writer;
-    try writer.database.begin_immediate();
-    create_locked(writer, new, now, ticket) catch |create_error| {
-        writer.rollback(create_error);
-        return create_error;
-    };
-    std.debug.assert(!writer.database.in_transaction());
+    try store.writer.change(create_locked, .{ new, now, ticket });
 }
 
 /// The part of `create` inside its transaction, the commit included.
@@ -123,6 +117,65 @@ fn create_locked(
     });
     try writer.run(.totals_tickets_add, &.{.{ .integer = 1 }});
     try writer.database.commit();
+}
+
+/// What `rename` can refuse, and its failures.
+pub const RenameError = error{ NotFound, Blank, TooLong } || Failure;
+
+/// Renames ticket `number` to `name` at time `now`, and gives it back in
+/// `ticket`. Refused, in order: a ticket not on the board (`NotFound`), then
+/// the name's rules.
+pub fn rename(
+    store: *Store,
+    number: u32,
+    name: []const u8,
+    now: *const Time,
+    ticket: *Ticket,
+) RenameError!void {
+    std.debug.assert(number >= 1);
+    assert_time(now);
+    try store.writer.change(rename_locked, .{ number, name, now, ticket });
+}
+
+/// The part of `rename` inside its transaction, the commit included.
+fn rename_locked(
+    writer: *Connection,
+    number: u32,
+    name: []const u8,
+    now: *const Time,
+    ticket: *Ticket,
+) RenameError!void {
+    std.debug.assert(writer.database.in_transaction());
+    // Only for `NotFound`, the first refusal in order; a rename keeps the depth.
+    _ = try depth_of(writer, number);
+    const name_clean = try board.text.clean_name(name);
+    try update(writer, .ticket_rename, &.{
+        .{ .integer = number },
+        .{ .text = name_clean },
+        .{ .text = now },
+    }, ticket);
+    std.debug.assert(ticket.number == number);
+    std.debug.assert(std.mem.eql(u8, ticket.name(), name_clean));
+    try writer.database.commit();
+}
+
+/// Runs `statement_name`, an `UPDATE` of one ticket that gives it back, with
+/// `values` bound, and reads the ticket into `ticket`. The caller found the
+/// ticket in the same transaction, so anything but exactly one row means a
+/// damaged file: `Corrupt`.
+fn update(
+    writer: *Connection,
+    statement_name: Statements.Name,
+    values: []const sqlite.Statement.Value,
+    ticket: *Ticket,
+) Failure!void {
+    std.debug.assert(writer.database.in_transaction());
+    const statement = writer.statements.get(statement_name);
+    defer statement.reset();
+    try statement.bind_all(values);
+    if (try statement.step() != .row) return error.Corrupt;
+    try ticket.read(statement);
+    if (try statement.step() != .done) return error.Corrupt;
 }
 
 /// The depth of ticket `number`, or `NotFound`.
@@ -285,6 +338,16 @@ test "a create that fails after its insert leaves nothing behind" {
     try std.testing.expectEqual(1, ticket.number);
 }
 
+/// `piece` written `count` times, for test text at a limit. It fills a fixed
+/// array, so even a description's 4,001 characters build quickly.
+fn test_repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
+    @setEvalBranchQuota(10 * piece.len * count);
+    var text: [piece.len * count]u8 = undefined;
+    for (0..count) |index| @memcpy(text[index * piece.len ..][0..piece.len], piece);
+    const result = text;
+    return &result;
+}
+
 /// SQL that sets the board's ticket count to `count`, for the limit tests.
 fn test_set_ticket_count(comptime count: u32) [:0]const u8 {
     return std.fmt.comptimePrint("UPDATE totals SET tickets = {d}", .{count});
@@ -379,4 +442,56 @@ test "a ticket is made at depth 32 and refused at depth 33, after the other limi
     try store.writer.database.exec(comptime test_set_number_last(numbers_used));
     try std.testing.expectError(limit_first, create(&store, &deeper, &test_now, &ticket));
     try std.testing.expectError(all_three, create(&store, &both, &test_now, &ticket));
+}
+
+// Renames a top-level ticket (the name is trimmed) and a sub-ticket (to 32
+// characters of two bytes, the longest name).
+test "a ticket at any level is renamed, up to 32 characters" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &test_now, &ticket);
+
+    try rename(&store, 1, " Login page\t", &test_now, &ticket);
+    try std.testing.expectEqual(1, ticket.number);
+    try std.testing.expectEqualStrings("Login page", ticket.name());
+    // 32 characters of two bytes each.
+    const longest = comptime test_repeated("é", board.limits.name_chars_max);
+    try rename(&store, 2, longest, &test_now, &ticket);
+    try std.testing.expectEqual(2, ticket.number);
+    try std.testing.expectEqual(1, ticket.parent.?);
+    try std.testing.expectEqualStrings(longest, ticket.name());
+}
+
+// One case for each refusal and for each pair of neighbours in the error
+// order; the refusal expected is the first in `board.refusal.order` of those
+// broken.
+test "a rename is refused for a missing ticket, then for the name" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    const too_long = comptime test_repeated("é", board.limits.name_chars_max + 1);
+    const Case = struct { number: u32, name: []const u8, broken: []const board.refusal.Refusal };
+    const cases = [_]Case{
+        .{ .number = 2, .name = "Form", .broken = &.{error.NotFound} },
+        .{ .number = 1, .name = " \n ", .broken = &.{error.Blank} },
+        .{ .number = 1, .name = too_long, .broken = &.{error.TooLong} },
+        .{ .number = 2, .name = "", .broken = &.{ error.Blank, error.NotFound } },
+        .{ .number = 2, .name = too_long, .broken = &.{ error.TooLong, error.NotFound } },
+    };
+    for (&cases) |*case| {
+        const refusal = first_in_order(case.broken);
+        const renamed = rename(&store, case.number, case.name, &test_now, &ticket);
+        try std.testing.expectError(refusal, renamed);
+    }
 }

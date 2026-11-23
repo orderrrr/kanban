@@ -63,6 +63,24 @@ pub fn count(
     return try connection.count_or_null(name, values) orelse error.Corrupt;
 }
 
+/// Runs `locked` in one transaction, as `locked(connection, arguments...)`,
+/// which must return `E!void` and commit. On any failure the transaction is
+/// rolled back and the failure returned. The connection is passed in here
+/// alone, so the work and its transaction are always on the same connection.
+pub fn change(
+    connection: *Connection,
+    comptime locked: anytype,
+    arguments: anytype,
+) @typeInfo(@TypeOf(locked)).@"fn".return_type.? {
+    std.debug.assert(!connection.database.in_transaction());
+    try connection.database.begin_immediate();
+    @call(.auto, locked, .{connection} ++ arguments) catch |change_error| {
+        connection.rollback(change_error);
+        return change_error;
+    };
+    std.debug.assert(!connection.database.in_transaction());
+}
+
 /// Undoes the open transaction after a change failed. When SQLite failed,
 /// its words are logged first, as the rollback replaces them; a refusal has
 /// none and logs nothing. The change's own failure is the one to report: a
