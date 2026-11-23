@@ -5,7 +5,7 @@
 const std = @import("std");
 
 text_buffer: [text_bytes_max]u8 = undefined,
-text_length: u16 = 0,
+text_bytes: u16 = 0,
 
 /// Room for a full path and a sentence about it.
 pub const text_bytes_max = std.Io.Dir.max_path_bytes + 256;
@@ -18,6 +18,7 @@ comptime {
 
 /// Keeps the text from `format` and `arguments`, in place of any text before.
 pub fn record(diagnostics: *Diagnostics, comptime format: []const u8, arguments: anytype) void {
+    comptime std.debug.assert(format.len > 0);
     var writer: std.Io.Writer = .fixed(&diagnostics.text_buffer);
     writer.print(format, arguments) catch |print_error| switch (print_error) {
         // The only failure is a full buffer. The text is cut at its end and
@@ -25,14 +26,17 @@ pub fn record(diagnostics: *Diagnostics, comptime format: []const u8, arguments:
         error.WriteFailed => {},
     };
     std.debug.assert(writer.end <= text_bytes_max);
-    diagnostics.text_length = @intCast(writer.end);
+    diagnostics.text_bytes = @intCast(writer.end);
+    std.debug.assert(diagnostics.text_bytes == writer.end);
 }
 
 /// The recorded text, or null when nothing was recorded.
 pub fn text(diagnostics: *const Diagnostics) ?[]const u8 {
-    std.debug.assert(diagnostics.text_length <= text_bytes_max);
-    if (diagnostics.text_length == 0) return null;
-    return diagnostics.text_buffer[0..diagnostics.text_length];
+    std.debug.assert(diagnostics.text_bytes <= text_bytes_max);
+    if (diagnostics.text_bytes == 0) return null;
+    const recorded = diagnostics.text_buffer[0..diagnostics.text_bytes];
+    std.debug.assert(recorded.len > 0);
+    return recorded;
 }
 
 test "a recorded text reads back, and nothing recorded reads as null" {

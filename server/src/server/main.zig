@@ -64,12 +64,11 @@ fn run(arguments: []const [:0]const u8) u8 {
     // `open` migrated the file to the newest schema.
     std.debug.assert(schema_version == store.migrations.all.len);
     // A new file is said plainly, so a mistyped `--db` is seen at once.
-    const opened = if (board.schema_version_opened == 0)
-        "made a new board"
-    else if (board.schema_version_opened < schema_version)
-        "migrated"
-    else
-        "opened";
+    const opened = if (board.schema_version_opened == 0) "made a new board" else opened: {
+        if (board.schema_version_opened < schema_version) break :opened "migrated";
+        std.debug.assert(board.schema_version_opened == schema_version);
+        break :opened "opened";
+    };
     log.Logger.info("{s} is ready ({s}): schema version {d}, {d} readers, SQLite {s}", .{
         given.path,
         opened,
@@ -84,20 +83,24 @@ fn run(arguments: []const [:0]const u8) u8 {
 /// what the operator can do about it.
 fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: ?[]const u8) void {
     std.debug.assert(path.len > 0);
-    const advice = switch (open_error) {
+    const advice: ?[]const u8 = switch (open_error) {
         error.CopyExists => "move that copy away and start again",
-        error.SchemaNewer => "its schema version is above this server's; use a newer server",
+        error.SchemaNewer => std.fmt.comptimePrint(
+            "its schema version is above this server's ({d}); use a newer server",
+            .{store.migrations.all.len},
+        ),
         error.SchemaUnknown => "its schema version is not one this server writes; " ++
             "check what else writes to the file",
-        else => "",
+        else => null,
     };
+    std.debug.assert(found == null or found.?.len > 0);
     log.Logger.err("cannot open {s}: {t}{s}{s}{s}{s}", .{
         path,
         open_error,
-        if (found == null) "" else ": ",
+        if (found) |_| ": " else "",
         found orelse "",
-        if (advice.len == 0) "" else "; ",
-        advice,
+        if (advice) |_| "; " else "",
+        advice orelse "",
     }, @src());
 }
 

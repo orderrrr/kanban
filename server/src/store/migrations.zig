@@ -75,7 +75,9 @@ pub fn migrate(
     }
     for (list, 1..) |*migration, number| {
         std.debug.assert(migration.number == number);
-        if (migration.number > schema_version_before) try migrate_apply(writer, migration);
+        if (migration.number > schema_version_before) {
+            try migrate_apply(writer, migration, diagnostics);
+        }
     }
     const schema_version_after = try schema_version(writer);
     std.debug.assert(schema_version_after == list.len);
@@ -153,7 +155,13 @@ fn copy_exists(copy_path: [:0]const u8) sqlite.Error!bool {
 }
 
 /// Runs one migration and records its number, together or not at all.
-fn migrate_apply(writer: *sqlite.Database, migration: *const Migration) Error!void {
+/// SQLite's words about a failure go in `diagnostics` before the rollback, which
+/// would replace them.
+fn migrate_apply(
+    writer: *sqlite.Database,
+    migration: *const Migration,
+    diagnostics: *Diagnostics,
+) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(migration.number >= 1);
     std.debug.assert(migration.sql.len > 0);
@@ -168,6 +176,9 @@ fn migrate_apply(writer: *sqlite.Database, migration: *const Migration) Error!vo
 
     try writer.begin_immediate();
     errdefer {
+        if (writer.message()) |text| {
+            diagnostics.record("migration {d}: {s}", .{ migration.number, text });
+        }
         // The migration's own failure is the one to report. If the rollback
         // fails as well, the log says so; the caller closes the connection after
         // the error, and closing a connection undoes its open transaction.
@@ -366,6 +377,8 @@ test "a migration that fails leaves the file at its old version" {
     };
     try migrate(&database, failing[0..1], &diagnostics);
     try std.testing.expectError(error.Other, migrate(&database, &failing, &diagnostics));
+    // SQLite's words reach the operator, though the rollback came after them.
+    try std.testing.expect(std.mem.startsWith(u8, diagnostics.text().?, "migration 2: "));
     try std.testing.expectEqual(1, try schema_version(&database));
     // The statement before the failing one was undone with it.
     try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));

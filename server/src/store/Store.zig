@@ -28,7 +28,7 @@ const Store = @This();
 comptime {
     std.debug.assert(reader_count_max >= 1);
     std.debug.assert(reader_count_max <= std.math.maxInt(u8));
-    const cache_kib_max = settings.writer_cache_kib + reader_count_max * settings.reader_cache_kib;
+    const cache_kib_max = settings.cache_kib_writer + reader_count_max * settings.cache_kib_reader;
     std.debug.assert(cache_kib_max <= settings.memory_kib_max);
 }
 
@@ -46,6 +46,8 @@ pub fn open(
     std.debug.assert(path.len > 0);
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= reader_count_max);
+    // An empty record, so whatever the store writes into it is about this open.
+    std.debug.assert(diagnostics.text() == null);
 
     store.* = .{
         .writer = try sqlite.Database.open(path, .read_write_create),
@@ -57,9 +59,7 @@ pub fn open(
 
     store.open_writer(diagnostics) catch |open_error| {
         // SQLite's own words, read before the errdefer closes the connection.
-        if (diagnostics.text() == null) {
-            if (store.writer.message()) |text| diagnostics.record("{s}", .{text});
-        }
+        record_sqlite_message(diagnostics, &store.writer, open_error);
         return open_error;
     };
 
@@ -67,9 +67,35 @@ pub fn open(
     for (store.readers[0..reader_count]) |*reader| {
         reader.* = try sqlite.Database.open(path, .read_only);
         store.reader_count += 1;
-        try settings.apply_reader(reader);
+        settings.apply_reader(reader) catch |reader_error| {
+            record_sqlite_message(diagnostics, reader, reader_error);
+            return reader_error;
+        };
     }
     std.debug.assert(store.reader_count == reader_count);
+}
+
+/// Copies SQLite's message from `connection` into `diagnostics`, if `failure`
+/// came from SQLite and nothing deeper recorded a reason first. The store's own
+/// errors (`SchemaNewer` and the like) leave the connection's message as it was
+/// before, so it is not theirs.
+fn record_sqlite_message(
+    diagnostics: *Diagnostics,
+    connection: *const sqlite.Database,
+    failure: Error,
+) void {
+    if (diagnostics.text() != null) return;
+    switch (failure) {
+        error.Busy,
+        error.Constraint,
+        error.Full,
+        error.CantOpen,
+        error.ReadOnly,
+        error.Corrupt,
+        error.Other,
+        => if (connection.message()) |text| diagnostics.record("{s}", .{text}),
+        error.SchemaNewer, error.SchemaUnknown, error.CopyExists, error.WalUnavailable => {},
+    }
 }
 
 /// Checks the writer's file, sets the writer up and migrates the file. A file

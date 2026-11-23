@@ -1,6 +1,6 @@
 const std = @import("std");
 
-/// The modules of the server, with what they import.
+/// The server's modules, made by `build_modules`.
 const Modules = struct {
     sqlite: *std.Build.Module,
     store: *std.Build.Module,

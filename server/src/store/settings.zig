@@ -15,10 +15,10 @@ const shared =
 
 /// The writer's page cache: 64 MiB, so the pages a change touches on a large
 /// board stay in memory.
-pub const writer_cache_kib = 64 * 1024;
+pub const cache_kib_writer = 64 * 1024;
 /// Each reader's page cache: 16 MiB. `Store` checks that the writer's and every
 /// reader's caches fit `memory_kib_max`.
-pub const reader_cache_kib = 16 * 1024;
+pub const cache_kib_reader = 16 * 1024;
 /// The design's memory target for the whole server: 256 MiB.
 pub const memory_kib_max = 256 * 1024;
 
@@ -26,20 +26,20 @@ pub const memory_kib_max = 256 * 1024;
 /// - `synchronous = NORMAL`: safe in WAL mode (a crash of the server loses no
 ///   committed change) and much faster than `FULL`;
 /// - `foreign_keys`: comments and sub-tickets cannot point at a missing ticket;
-/// - `cache_size`: `writer_cache_kib` (a negative size is in KiB).
+/// - `cache_size`: `cache_kib_writer` (a negative size is in KiB).
 const writer_only = std.fmt.comptimePrint(
     \\PRAGMA synchronous = NORMAL;
     \\PRAGMA foreign_keys = ON;
     \\PRAGMA cache_size = -{d};
-, .{writer_cache_kib});
+, .{cache_kib_writer});
 
 /// A reader's own settings:
 /// - `query_only`: any write through it fails, on top of the read-only open;
-/// - `cache_size`: `reader_cache_kib`.
+/// - `cache_size`: `cache_kib_reader`.
 const reader_only = std.fmt.comptimePrint(
     \\PRAGMA query_only = ON;
     \\PRAGMA cache_size = -{d};
-, .{reader_cache_kib});
+, .{cache_kib_reader});
 
 /// SQLite's failures, and `WalUnavailable`: the file cannot use WAL.
 pub const Error = sqlite.Error || error{WalUnavailable};
@@ -90,7 +90,7 @@ test "the writer's settings read back" {
     try expect_setting(&writer, "PRAGMA synchronous", 1); // NORMAL
     try expect_setting(&writer, "PRAGMA foreign_keys", 1);
     try expect_setting(&writer, "PRAGMA busy_timeout", 5000);
-    try expect_setting(&writer, "PRAGMA cache_size", -writer_cache_kib);
+    try expect_setting(&writer, "PRAGMA cache_size", -cache_kib_writer);
     try expect_setting(&writer, "PRAGMA temp_store", 2); // MEMORY
 }
 
@@ -111,7 +111,7 @@ test "a reader's settings read back" {
 
     try expect_setting(&reader, "PRAGMA query_only", 1);
     try expect_setting(&reader, "PRAGMA busy_timeout", 5000);
-    try expect_setting(&reader, "PRAGMA cache_size", -reader_cache_kib);
+    try expect_setting(&reader, "PRAGMA cache_size", -cache_kib_reader);
     try expect_setting(&reader, "PRAGMA temp_store", 2); // MEMORY
     // The journal mode belongs to the file, so a reader sees the writer's.
     try expect_setting_text(&reader, "PRAGMA journal_mode", "wal");
