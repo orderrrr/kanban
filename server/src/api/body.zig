@@ -24,6 +24,8 @@ pub const Schedule = struct { schedule: ?Dates };
 pub const Description = struct { description: []const u8 };
 /// A schedule's two dates as text; the store checks them (`bad_schedule`).
 pub const Dates = board.Schedule.DateTexts;
+/// `POST /api/tickets/{id}/comments`: `{ text }`.
+pub const Comment = struct { text: []const u8 };
 /// `PUT /api/tickets/{id}/place`: `{ column, index }`.
 pub const Place = struct { column: Column, index: Index };
 
@@ -218,6 +220,29 @@ test "a place body with a bad index or column is malformed" {
         "{\"column\":null,\"index\":0}",
         "{\"index\":0}",
         "{\"column\":\"done\",\"index\":0,\"x\":1}",
+    });
+}
+
+// The text is kept as sent, line breaks and spaces too. Empty or blank text
+// is a well-formed body: refusing it (`blank`) is the store's call.
+test "a comment body is read, its text as sent" {
+    var buffer: [limits.parse_bytes_max]u8 = undefined;
+    const comment = try parse(Comment, "{\"text\":\" Looks\\ngood \"}", &buffer);
+    try std.testing.expectEqualStrings(" Looks\ngood ", comment.text);
+    const empty = try parse(Comment, "{\"text\":\"\"}", &buffer);
+    try std.testing.expectEqualStrings("", empty.text);
+    const blank = try parse(Comment, "{\"text\":\"  \"}", &buffer);
+    try std.testing.expectEqualStrings("  ", blank.text);
+}
+
+test "a comment body not exactly its shape is malformed" {
+    try expect_malformed(Comment, &.{
+        "{}",
+        "{\"text\":null}",
+        "{\"text\":7}",
+        "{\"text\":[\"a\"]}",
+        "{\"text\":\"a\",\"ticketId\":\"TL-1\"}",
+        "{\"Text\":\"a\"}",
     });
 }
 
