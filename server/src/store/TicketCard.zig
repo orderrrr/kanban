@@ -1,0 +1,134 @@
+//! One ticket as a card on a level: no description, but its position key, its
+//! comment count and its sub-tickets' counts by stage.
+
+const std = @import("std");
+const sqlite = @import("sqlite");
+const board = @import("board");
+const migrations = @import("migrations.zig");
+const row = @import("row.zig");
+
+number: u32,
+/// Null at the top level.
+parent: ?u32,
+stage: board.Stage,
+schedule: board.Schedule,
+/// The name is the first `name_bytes` bytes, and the rest is zero.
+name_buffer: [board.limits.name_bytes_max]u8,
+name_bytes: u8,
+/// The position key is the first `rank_bytes` bytes, and the rest is zero.
+/// Clients only compare it, to place a ticket among the cards they hold.
+rank_buffer: [board.limits.rank_bytes_max]u8,
+rank_bytes: u8,
+/// The comments on this ticket itself.
+comment_count: u32,
+/// How many of its sub-tickets are in each stage.
+progress: Progress,
+
+/// The sub-tickets of one ticket counted by stage.
+pub const Progress = std.enums.EnumArray(board.Stage, u32);
+
+/// The columns `read` takes, in its order, for a `SELECT` on `ticket`.
+pub const columns = "number, parent, stage, name, start_date, due_date, rank, comment_count";
+
+const TicketCard = @This();
+
+/// Fills `card` from the current row of `statement`, a `SELECT` of `columns`,
+/// with `progress` as its sub-tickets' counts, which the level read takes from
+/// `stage_count`. A row the store could not have written is `Corrupt`.
+pub fn read(
+    card: *TicketCard,
+    statement: *const sqlite.Statement,
+    progress: Progress,
+) error{Corrupt}!void {
+    card.number = try row.number(statement, 0);
+    card.parent = try row.parent(statement, 1, card.number);
+    card.stage = try row.stage(statement, 2);
+    card.name_bytes = try row.name(statement, 3, &card.name_buffer);
+    card.schedule = try row.schedule(statement, 4);
+    card.rank_bytes = try row.rank(statement, 6, &card.rank_buffer);
+    card.comment_count = try row.count(statement, 7);
+    card.progress = progress;
+    std.debug.assert(card.name_bytes >= 1);
+    std.debug.assert(card.rank_bytes >= 1);
+}
+
+/// The ticket's name.
+pub fn name(card: *const TicketCard) []const u8 {
+    std.debug.assert(card.name_bytes >= 1);
+    return card.name_buffer[0..card.name_bytes];
+}
+
+/// The ticket's position key.
+pub fn rank(card: *const TicketCard) []const u8 {
+    std.debug.assert(card.rank_bytes >= 1);
+    return card.rank_buffer[0..card.rank_bytes];
+}
+
+/// The `ticket` columns a test row fills, in the order of its `VALUES`.
+const test_insert = "INSERT INTO ticket (number, parent, depth, stage, rank, name, " ++
+    "start_date, due_date, description, comment_count, created_at, updated_at) VALUES ";
+
+test "a ticket row reads back into a TicketCard" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try database.exec(migrations.all[0].sql);
+    try database.exec(test_insert ++
+        \\(7, NULL, 1, 1, 'V001', 'Search index', '2026-11-29', '2026-12-06',
+        \\  'Not on a card.', 3, 't', 't'),
+        \\(8, NULL, 1, 1, printf('%.64c', 'V'), 'Longest key', NULL, NULL, '', 0, 't', 't');
+    );
+    var rows = try database.prepare("SELECT " ++ columns ++ " FROM ticket ORDER BY number");
+    defer rows.finalize();
+
+    var card: TicketCard = undefined;
+    const progress = Progress.init(.{ .backlog = 1, .todo = 0, .in_progress = 2, .done = 3 });
+    try std.testing.expectEqual(.row, try rows.step());
+    try card.read(&rows, progress);
+    try std.testing.expectEqual(7, card.number);
+    try std.testing.expectEqual(board.Stage.todo, card.stage);
+    try std.testing.expectEqualStrings("Search index", card.name());
+    try std.testing.expectEqualStrings("2026-11-29", &card.schedule.dates.start);
+    try std.testing.expectEqualStrings("V001", card.rank());
+    try std.testing.expectEqual(3, card.comment_count);
+    try std.testing.expectEqual(3, card.progress.get(.done));
+
+    try std.testing.expectEqual(.row, try rows.step());
+    try card.read(&rows, progress);
+    try std.testing.expectEqual(board.limits.rank_bytes_max, card.rank().len);
+}
+
+// Each row breaks one thing only cards read: the key and the comment count.
+// The columns cards share with tickets are tested in `Ticket.zig`.
+test "a card row the store could not have written is Corrupt" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try database.exec(migrations.all[0].sql);
+    const damaged = [_][:0]const u8{
+        "(1, NULL, 1, 0, 'V0', 'Name', NULL, NULL, '', 0, 't', 't')",
+        "(1, NULL, 1, 0, printf('%.65c', 'V'), 'Name', NULL, NULL, '', 0, 't', 't')",
+        "(1, NULL, 1, 0, 'V-1', 'Name', NULL, NULL, '', 0, 't', 't')",
+        "(1, NULL, 1, 0, 'V', 'Name', NULL, NULL, '', -1, 't', 't')",
+        "(1, NULL, 1, 0, 'V', 'Name', NULL, NULL, '', 'x', 't', 't')",
+    };
+    for (damaged) |values| {
+        try database.exec("DELETE FROM ticket");
+        var insert_buffer: [512]u8 = undefined;
+        const insert = try std.fmt.bufPrintSentinel(&insert_buffer, "{s}{s}", .{
+            test_insert,
+            values,
+        }, 0);
+        try database.exec(insert);
+        var rows = try database.prepare("SELECT " ++ columns ++ " FROM ticket");
+        defer rows.finalize();
+
+        var card: TicketCard = undefined;
+        try std.testing.expectEqual(.row, try rows.step());
+        const progress = Progress.initFill(0);
+        std.testing.expectError(error.Corrupt, card.read(&rows, progress)) catch |failure| {
+            std.debug.print("not refused: {s}\n", .{values});
+            return failure;
+        };
+    }
+}

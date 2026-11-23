@@ -225,13 +225,33 @@ fn digit_value(character: u8) u32 {
     return @intCast(value);
 }
 
-/// A key is non-empty, within the limit, written in the alphabet, and does not
-/// end in the smallest character.
+/// Whether `text` is a key this module could give: non-empty, within the
+/// limit, written in the alphabet, and not ending in the smallest character.
+/// The store checks each key it reads back with it.
+pub fn is_key(text: []const u8) bool {
+    if (text.len == 0) return false;
+    if (text.len > limits.rank_bytes_max) return false;
+    for (text) |character| {
+        if (std.mem.indexOfScalar(u8, digits, character) == null) return false;
+    }
+    return text[text.len - 1] != digits[0];
+}
+
+/// A key passed in or given back is one this module could give. One check on
+/// purpose: `is_key` is the single statement of the rule.
 fn assert_key(key: []const u8) void {
-    std.debug.assert(key.len >= 1);
-    std.debug.assert(key.len <= limits.rank_bytes_max);
-    for (key) |character| std.debug.assert(std.mem.indexOfScalar(u8, digits, character) != null);
-    std.debug.assert(key[key.len - 1] != digits[0]);
+    std.debug.assert(is_key(key));
+}
+
+test "only text this module could give is a key" {
+    try std.testing.expect(is_key("V"));
+    try std.testing.expect(is_key("V001"));
+    const longest = comptime repeated('V', limits.rank_bytes_max);
+    try std.testing.expect(is_key(longest));
+    const too_long = longest ++ "V";
+    for ([_][]const u8{ "", "V0", "V-1", "V 1", "V\xff", too_long }) |text| {
+        try std.testing.expect(!is_key(text));
+    }
 }
 
 test "the first key of an empty column sits in the middle" {

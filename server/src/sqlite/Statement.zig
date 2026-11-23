@@ -97,10 +97,28 @@ pub fn column_text(statement: *const Statement, column: u16) []const u8 {
     return text[0..length];
 }
 
+/// What SQLite holds in a column of a row. SQLite does not enforce a column's
+/// declared type, so code reading a file another program may have written
+/// checks this before reading a value.
+pub const ColumnType = enum { integer, real, text, blob, null };
+
+/// What `column` (counted from 0) of the current row holds.
+pub fn column_type(statement: *const Statement, column: u16) ColumnType {
+    statement.assert_column(column);
+    return switch (c.sqlite3_column_type(statement.handle, column)) {
+        c.SQLITE_INTEGER => .integer,
+        c.SQLITE_FLOAT => .real,
+        c.SQLITE_TEXT => .text,
+        c.SQLITE_BLOB => .blob,
+        c.SQLITE_NULL => .null,
+        // SQLite has exactly these five storage classes.
+        else => unreachable,
+    };
+}
+
 /// Whether `column` (counted from 0) of the current row is null.
 pub fn column_is_null(statement: *const Statement, column: u16) bool {
-    statement.assert_column(column);
-    return c.sqlite3_column_type(statement.handle, column) == c.SQLITE_NULL;
+    return statement.column_type(column) == .null;
 }
 
 /// Makes the statement ready to run again from the start. The bindings stay.
