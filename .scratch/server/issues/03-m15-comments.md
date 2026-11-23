@@ -1,0 +1,79 @@
+# M15: Comments in the store
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: planned (plan waiting for the operator's approval)
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Blocked by: 02 (M14, signed off)
+
+## Goal
+
+The store keeps the board's comments. A comment is added to one ticket and is rolled up to every ticket above it, so a ticket's sidebar reads the comments of its whole subtree, newest first, a page at a time. Removing a comment, or a ticket with its comments, keeps every count right and reads no whole table. The store also gives the two temporary whole-board reads, which the page uses until M19. There is no HTTP yet (M16).
+
+Done when (design section 10):
+- Zig tests pass. They cover:
+  - every comment case in `web/src/lib/fake-api.test.ts`;
+  - each comment limit at its edge and one past it;
+  - the roll-up at depth 1 and at depth 32;
+  - paging through a ticket's comments while comments are added and removed;
+  - the counts after each change, `totals.comments` and each ticket's `comment_count` included.
+- The query-plan test passes.
+- The gate is passed (`mr-review`, `STYLE.md`, `TIGER_STYLE.md`, each in a separate subagent). M15 is resolved only after the operator signs it off.
+
+The rules, from `api.ts` and `types.ts`, as they change for the server (design section 4):
+- **IDs:** `C-` and a number from 1 to 99,999,999, never reused. A malformed ID is `invalid_id`, and one not on the board is `not_found`.
+- **Text:** trimmed of ASCII space, tab, carriage return and line feed only, as names are. Blank gives `blank`, and over 2,000 characters (Unicode code points) gives `too_long`. Line breaks inside are kept.
+- **Limits:** 10,000,000 comments on the board, 10,000 on one ticket itself, and number 99,999,999 at most. Each gives `comment_limit`.
+- **Error order:** `invalid_id`, `not_found`, `blank`, `too_long`, `bad_schedule`, `bad_position`, `has_sub_tickets`, `ticket_limit`, `depth_limit`, `comment_limit`. `comment_limit` joins the end of `board.refusal.order`, as in `api.ts`.
+- **Time:** a comment is stamped with the time the store receives it, given by the caller (`now`), as the ticket changes are.
+
+Carried from M14 (recorded on its ticket and in the design):
+- Removing a ticket takes its comments from `totals.comments`. Its comments and their roll-up rows go by the schema's cascades.
+- Roll-up rows go without a full scan. `comment_rollup.comment` has a cascade from `comment`, and SQLite finds those rows by that column. Today no index starts with it, so each removed comment scans the whole table.
+- The counts check covers `totals.comments`, each ticket's `comment_count`, and the roll-up rows.
+
+## Test seams (waiting for the operator's approval)
+
+- **`board`**, pure functions with no SQLite:
+  - `comment_id.parse` and `comment_id.format`;
+  - `text.clean_comment`;
+  - `refusal`, with `CommentLimit` in its order.
+- **`store.comments`**, the comment changes on a `Store` opened on a temporary file: `add` and `remove`. Tests see their results only through the reads below, not through SQL of their own. As in M14, SQL is used only to set limits up and to write damaged rows.
+- **`store.levels`**, the reads on the same store: `list_comments` (paged and rolled up), and the temporary `list_all_tickets` and `list_all_comments`.
+- **`store.tickets.remove`**, again, for a ticket with comments.
+- **`store.Statements`**, through the query-plan test.
+- **`store.testing`'s counts check**, which every change test ends with.
+
+## Plan
+
+`board` module:
+- [ ] 1. **`board.limits` for comments.** `comment_chars_max` (2,000), `comment_count_max` (10,000,000), `ticket_comment_count_max` (10,000), `comment_page_count` (50), and `whole_board_count_max` (10,000, the limit of the two temporary reads). Derived: `comment_bytes_max`. Comptime checks against the others (for example, a comment number fits `generated_number_max`).
+- [ ] 2. **`board.refusal.CommentLimit`.** Add it to the error set, at the end of `order`, with the code `comment_limit`. Test: the codes match `types.ts`'s `ApiErrorCode`, minus `sub_ticket_limit` only.
+- [ ] 3. **`board.comment_id`.** `parse("C-12")` gives 12, and `format(12, buffer)` gives "C-12". A malformed ID gives `InvalidId`: no prefix, lower case `c-`, a leading zero, 0, over 99,999,999, extra text. It shares the number rules with `ticket_id`, written once. Tests: the cases in `types.test.ts`.
+- [ ] 4. **`board.text.clean_comment`.** The same trim; `Blank` for nothing left; `TooLong` past 2,000 code points. Tests: line breaks kept, exactly 2,000 four-byte characters pass and 2,001 fail, only spaces gives `Blank`.
+
+`store` module:
+- [ ] 5. **Migration 3: `comment_rollup_comment`.** `CREATE INDEX comment_rollup_comment ON comment_rollup (comment)`, so the cascade from a removed comment finds its roll-up rows by index. The schema snapshot shows it. Test: the migration runs on a version-2 file with comments in it.
+- [ ] 6. **`store.Comment`.** What `add` returns and the reads give: number, ticket, text (a fixed buffer from the limit), and time. A row read back is checked as `Ticket`'s are (`Corrupt` for any value the store could not have written). Test: a row read back, and damaged rows.
+- [ ] 7. **Comment statements.** The insert (giving the comment back), the roll-up insert, the delete, the reads by number and by page, the comment's last number, and the count changes (`totals.comments`, `comment_count`). Each in `store.Statements`. Test: each prepares on the newest schema.
+- [ ] 8. **`store.comments.add`.** Checks, in order: the ticket exists (`NotFound`), the text's rules, then the limits (`CommentLimit` from `totals.comments`, from the ticket's `comment_count`, and from the next number). Then it inserts the comment, writes one roll-up row for the ticket and for each ticket above it (at most 32, walking the parents), and adds 1 to the ticket's `comment_count` and to `totals.comments`. Tests: on a top-level ticket and at depth 3; the text kept as trimmed; each refusal and the error order (taking its cases from `board.refusal.order`).
+- [ ] 9. **`store.comments.add` limit tests.** The 10,000,000th comment passes and the next gives `CommentLimit`, with `totals` set by SQL. The 10,000th comment on one ticket passes and the next gives `CommentLimit`, with `comment_count` set by SQL. Number 99,999,999 passes and the next gives `CommentLimit`.
+- [ ] 10. **`store.comments.remove`.** `NotFound` for a comment not on the board. It deletes the comment (its roll-up rows go by the cascade, through the new index), and takes 1 from the ticket's `comment_count` and from `totals.comments`. Tests: removed twice gives `NotFound`; the next comment's number is never one given before.
+- [ ] 11. **`store.tickets.remove` with comments.** It takes the ticket's `comment_count` from `totals.comments`. Its comments and their roll-up rows go by the cascades. Tests: a ticket with comments goes, and the comments are gone from its parent's roll-up; the counts check passes after it.
+- [ ] 12. **`store.levels.list_comments`.** The comments on a ticket and on every ticket under it, newest first, 50 at a time, from `comment_rollup`, after an optional cursor (the last comment's number: numbers only grow, so a cursor never moves). `NotFound` for a ticket not on the board. Tests: the roll-up at depth 1 and at depth 32 (a comment on the deepest ticket shows on every ticket above it); paging to the end gives every comment once, in order; paging while comments are added and removed skips or repeats none of the comments that stayed.
+- [ ] 13. **The temporary whole-board reads.** `list_all_tickets` (every ticket, in board order: by parent, then stage, then key) and `list_all_comments` (every comment, oldest first). Each runs in one read transaction and passes each row to a function the caller gives, so the store holds no list of its own. Each refuses a board over 10,000 tickets or comments (`BoardTooLarge`, which M16 sends as `503`). Tests: both orders; a board at 10,000 passes and one more is refused, with `totals` set by SQL.
+- [ ] 14. **Counts check for comments.** `store.testing` also compares each ticket's `comment_count` and `totals.comments` with the real comments, and the roll-up rows with each comment's depth. Every comment change test ends with it. Test: each damaged count is found by its own check.
+- [ ] 15. **Query-plan test for comments.** The new statements are in the test. The two whole-board reads are the only statements allowed to read a whole table, named in the test, because a board over 10,000 never reaches them. Test: a remove of a comment and of a ticket with comments reads no whole table (checked with the writer's foreign keys on).
+- [ ] 16. **Docs.** `server/BRIEF.md` (comments, the roll-up, the whole-board reads), `server/MILESTONES.md` if anything changed, and the design if the plan differed from it.
+
+Each item gets the three reviews, its findings applied, and its own commit (`M15.1: comment limits`, and so on). Then the milestone gate. Nothing is pushed.
+
+## Comments
+
+- 23/11/2026: plan written from [the design](../design.md), sections 3, 4, 5 and 10, from `api.ts`, `types.ts` and `fake-api.test.ts`, and from the items M14 carried. Decided without asking:
+  - The index on `comment_rollup (comment)` (migration 3), not deletes by `ancestor`. Removing one comment fires the same cascade, so `remove` needs the index too. Its cost is a second index entry for each roll-up row; the bench in M20 records the file size.
+  - The whole-board reads hand each row to a function the caller gives, inside one read transaction. 10,000 tickets in `Ticket` buffers would need about 160 MB, and the store keeps no allocator.
+  - The comment route refuses over 10,000 comments, as the ticket route does over 10,000 tickets (the design names only the tickets).
+  - A page of comments is 50 (design section 5). The MCP `get_ticket`'s 20 newest comments come in M17.
