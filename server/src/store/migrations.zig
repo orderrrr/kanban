@@ -6,6 +6,7 @@ const sqlite = @import("sqlite");
 const snapshot = @import("snapshot");
 const log = @import("log");
 const Diagnostics = @import("Diagnostics.zig");
+const testing = @import("testing.zig");
 const board = @import("board");
 
 /// One schema change: its number, which `user_version` records once it has run,
@@ -19,6 +20,7 @@ pub const Migration = struct {
 pub const all = [_]Migration{
     .{ .number = 1, .sql = @embedFile("migrations/0001_initial.sql") },
     .{ .number = 2, .sql = @embedFile("migrations/0002_rekey_count.sql") },
+    .{ .number = 3, .sql = @embedFile("migrations/0003_comment_rollup_comment.sql") },
 };
 
 comptime {
@@ -526,4 +528,51 @@ test "migration 1's stage check covers exactly the board's stages" {
         stages[stages.len - 1].number(),
     });
     try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
+}
+
+// A board at version 2 with a comment rolled up to two tickets is migrated.
+// The rows last, and deleting the comment then finds its roll-up rows through
+// the new index, not a scan, while the cascade still removes them.
+test "the comment index lets a removed comment's roll-up rows go without a scan" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a board at a version above 0 is copied before it is
+    // migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    const version_before = 2;
+    try migrate(&database, all[0..version_before], &diagnostics);
+    try database.exec("PRAGMA foreign_keys = ON");
+    try database.exec(
+        \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
+        \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 0, 'V', 'Form', 't', 't');
+        \\INSERT INTO comment (number, ticket, text, at) VALUES (1, 2, 'Looks good', 't');
+        \\INSERT INTO comment_rollup (ancestor, comment) VALUES (1, 1), (2, 1);
+    );
+
+    try migrate(&database, &all, &diagnostics);
+    try std.testing.expectEqual(all.len, try schema_version(&database));
+    try std.testing.expectEqual(2, try test_rollup_row_count(&database));
+
+    const delete = "DELETE FROM comment WHERE number = 1";
+    try std.testing.expectEqual(0, try testing.plan_scan_count(&database, delete));
+    try std.testing.expect(try testing.plan_names(&database, delete, "comment_rollup_comment"));
+    try database.exec(delete);
+    try std.testing.expectEqual(0, try test_rollup_row_count(&database));
+}
+
+/// How many roll-up rows `database` holds, for a test.
+fn test_rollup_row_count(database: *sqlite.Database) !i64 {
+    var rows = try database.prepare("SELECT count(*) FROM comment_rollup");
+    defer rows.finalize();
+
+    try std.testing.expectEqual(.row, try rows.step());
+    const count = rows.column_integer(0);
+    try std.testing.expectEqual(.done, try rows.step());
+    return count;
 }

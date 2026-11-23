@@ -102,7 +102,7 @@ At open, the server sets:
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
-### Schema (migrations 1 and 2)
+### Schema (migrations 1 to 3)
 
 ```sql
 CREATE TABLE ticket (
@@ -148,6 +148,8 @@ CREATE TABLE comment_rollup (
   comment  INTEGER NOT NULL REFERENCES comment(number) ON DELETE CASCADE,
   PRIMARY KEY (ancestor, comment)
 ) WITHOUT ROWID;
+-- Migration 3: the cascade from a removed comment finds its roll-up rows here.
+CREATE INDEX comment_rollup_comment ON comment_rollup (comment);
 
 -- The board totals, in one row, for the limits.
 CREATE TABLE totals (
@@ -450,7 +452,7 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 |---|---|---|
 | M13 | **Skeleton and SQLite.** `server/build.zig` with the modules; SQLite vendored; the `sqlite` wrapper; the settings; migration 1 (section 3); the migration runner with the `VACUUM INTO` copy and the refusal of a newer file; a `server` executable that opens a file and migrates it. | `zig build test` passes. The tests cover: a new file migrated to version 1; a second start that changes nothing; a newer file refused; an older file copied before it is migrated; the settings read back; a schema snapshot. `server --db <file>` migrates a file and exits cleanly. Gate passed. |
 | M14 | **Tickets in the store.** `board.rank.key_between` and re-keying; create, rename, set dates, set description, move and remove, each in one transaction with the rules, the error order and the new limits; the counts kept; the level reads `getLevel`, `listColumn` and `getTicket` with the trail. | Zig tests pass. They cover every ticket case in `fake-api.test.ts`, each limit at its edge and one past it, the order after moves (including re-keying), paging through a column while tickets move, and the counts after each change. The query-plan test finds no full scans. Gate passed. |
-| M15 | **Comments in the store.** Add and remove comments; `comment_rollup` rows; removal with the ticket (taking the ticket's comments from `totals.comments`, with `comment_rollup` rows deleted without a full scan: an index on `comment_rollup (comment)`, or deletes by `ancestor`); the comment limits; the counts check covering `totals.comments`; paged, rolled-up `listComments`; the temporary whole-board reads. | Zig tests pass. They cover every comment case in `fake-api.test.ts`, the roll-up at depth 1 and 32, and paging. The query-plan test passes. Gate passed. |
+| M15 | **Comments in the store.** Add and remove comments; `comment_rollup` rows; removal with the ticket (taking the ticket's comments from `totals.comments`, with `comment_rollup` rows deleted without a full scan, through an index on `comment_rollup (comment)` in migration 3); the comment limits; the counts check covering `totals.comments`; paged, rolled-up `listComments`; the temporary whole-board reads. | Zig tests pass. They cover every comment case in `fake-api.test.ts`, the roll-up at depth 1 and 32, and paging. The query-plan test passes. Gate passed. |
 | M16 | **HTTP API.** All the routes in section 6 except `/api/events` and `/mcp`; the error shape; the 64 KiB body limit; the Host, Origin and JSON checks; the `--port` flag; serving `web/build`; the cursor check (`board.rank.is_key` on its key) before `list_column`. | API tests start the server on a temporary file. They cover each route, each error code, each refused request, and cursors across pages. Gate passed. |
 | M17 | **MCP.** `/mcp` with the transport subset and the tools in section 7; the pinned protocol revision. | Every tool passes a contract test through `/mcp` that matches its route. Claude Code connects with `claude mcp add --transport http`, and an agent reads a level, pages a column and makes each change. Gate passed. |
 | M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |

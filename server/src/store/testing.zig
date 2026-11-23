@@ -29,6 +29,75 @@ pub fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.l
     return &result;
 }
 
+/// The tables a statement may read whole: each holds a row or two.
+const scan_tables_allowed = [_][]const u8{ "sqlite_sequence", "totals" };
+
+/// The column of an `EXPLAIN QUERY PLAN` row that says what one step does
+/// (after id, parent and an unused column).
+const explain_detail_column: u16 = 3;
+
+/// The most rows one statement's plan has: a statement reads at most a few
+/// tables, with a foreign key's action on each.
+const explain_row_count_max: u32 = 16;
+
+/// The bytes of one `EXPLAIN QUERY PLAN` text: the longest statement is about
+/// 240 bytes, and a longer one fails the test with `NoSpaceLeft`.
+const explain_bytes_max: u32 = 1024;
+
+/// How many steps of `statement_sql`'s plan on `database` read a whole table
+/// that grows with the board: a `SCAN` of any table but the allowed ones, or
+/// an automatic index, which SQLite builds by reading a whole table. Some
+/// statements (an upsert) have no plan rows, and nested foreign-key actions
+/// (a cascade's own cascade) do not show in a plan.
+pub fn plan_scan_count(database: *sqlite.Database, statement_sql: []const u8) !u32 {
+    var buffer: [explain_bytes_max]u8 = undefined;
+    const explain = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
+        statement_sql,
+    }, 0);
+    var plan = try database.prepare(explain);
+    defer plan.finalize();
+
+    var scan_count: u32 = 0;
+    var row_count: u32 = 0;
+    while (try plan.step() == .row) : (row_count += 1) {
+        std.debug.assert(row_count < explain_row_count_max);
+        const detail = plan.column_text(explain_detail_column);
+        if (std.mem.indexOf(u8, detail, "AUTOMATIC") != null) scan_count += 1;
+        if (std.mem.startsWith(u8, detail, "SCAN ")) {
+            const table = std.mem.sliceTo(detail["SCAN ".len..], ' ');
+            if (!scan_allowed(table)) scan_count += 1;
+        }
+    }
+    return scan_count;
+}
+
+/// Whether `table` is one a statement may read whole.
+fn scan_allowed(table: []const u8) bool {
+    for (scan_tables_allowed) |allowed| {
+        if (std.mem.eql(u8, table, allowed)) return true;
+    }
+    return false;
+}
+
+/// Whether a step of `statement_sql`'s plan on `database` names `text`, such
+/// as the index it should use.
+pub fn plan_names(database: *sqlite.Database, statement_sql: []const u8, text: []const u8) !bool {
+    var buffer: [explain_bytes_max]u8 = undefined;
+    const explain = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
+        statement_sql,
+    }, 0);
+    var plan = try database.prepare(explain);
+    defer plan.finalize();
+
+    var row_count: u32 = 0;
+    while (try plan.step() == .row) : (row_count += 1) {
+        std.debug.assert(row_count < explain_row_count_max);
+        const detail = plan.column_text(explain_detail_column);
+        if (std.mem.indexOf(u8, detail, text) != null) return true;
+    }
+    return false;
+}
+
 /// The queries the counts check runs, each giving how many counts disagree
 /// with the tickets themselves.
 const count_checks = [_][:0]const u8{

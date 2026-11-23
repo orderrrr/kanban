@@ -5,6 +5,7 @@
 const std = @import("std");
 const sqlite = @import("sqlite");
 const migrations = @import("migrations.zig");
+const testing = @import("testing.zig");
 const Ticket = @import("Ticket.zig");
 const TicketCard = @import("TicketCard.zig");
 
@@ -192,56 +193,6 @@ test "a statement that fails to prepare finalizes the ones before it" {
     try std.testing.expect(std.mem.indexOf(u8, database.message().?, "totals") != null);
 }
 
-/// The tables a statement may read whole: each holds a row or two.
-const scan_tables_allowed = [_][]const u8{ "sqlite_sequence", "totals" };
-
-/// The column of an `EXPLAIN QUERY PLAN` row that says what one step does
-/// (after id, parent and an unused column).
-const explain_detail_column: u16 = 3;
-
-/// The most rows one statement's plan has: a statement reads at most a few
-/// tables, with a foreign key's action on each.
-const explain_row_count_max: u32 = 16;
-
-/// The bytes of one `EXPLAIN QUERY PLAN` text: the longest statement is about
-/// 240 bytes, and a longer one fails the test with `NoSpaceLeft`.
-const explain_bytes_max: u32 = 1024;
-
-/// How many steps of `statement_sql`'s plan on `database` read a whole table
-/// that grows with the board: a `SCAN` of any table but the allowed ones, or
-/// an automatic index, which SQLite builds by reading a whole table. Some
-/// statements (an upsert) have no plan rows, and nested foreign-key actions
-/// (a cascade's own cascade) do not show in a plan.
-fn plan_scan_count(database: *sqlite.Database, statement_sql: []const u8) !u32 {
-    var buffer: [explain_bytes_max]u8 = undefined;
-    const explain = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
-        statement_sql,
-    }, 0);
-    var plan = try database.prepare(explain);
-    defer plan.finalize();
-
-    var scan_count: u32 = 0;
-    var row_count: u32 = 0;
-    while (try plan.step() == .row) : (row_count += 1) {
-        std.debug.assert(row_count < explain_row_count_max);
-        const detail = plan.column_text(explain_detail_column);
-        if (std.mem.indexOf(u8, detail, "AUTOMATIC") != null) scan_count += 1;
-        if (std.mem.startsWith(u8, detail, "SCAN ")) {
-            const table = std.mem.sliceTo(detail["SCAN ".len..], ' ');
-            if (!scan_allowed(table)) scan_count += 1;
-        }
-    }
-    return scan_count;
-}
-
-/// Whether `table` is one a statement may read whole.
-fn scan_allowed(table: []const u8) bool {
-    for (scan_tables_allowed) |allowed| {
-        if (std.mem.eql(u8, table, allowed)) return true;
-    }
-    return false;
-}
-
 // Asks SQLite how it would run each statement on the newest schema, with the
 // writer's foreign keys on, and fails on any step that reads a whole table
 // that grows with the board. A `SEARCH` uses an index; a `SCAN` reads every
@@ -255,7 +206,7 @@ test "no statement reads a whole table that grows" {
     try database.exec("PRAGMA foreign_keys = ON");
 
     for (std.enums.values(Name)) |name| {
-        const scan_count = try plan_scan_count(&database, sql.get(name));
+        const scan_count = try testing.plan_scan_count(&database, sql.get(name));
         if (scan_count != 0) {
             std.debug.print("{t} reads a whole table\n", .{name});
             return error.TestUnexpectedResult;
@@ -268,6 +219,6 @@ test "no statement reads a whole table that grows" {
         "SELECT a.number FROM ticket AS a, comment AS b WHERE a.name = b.text",
     };
     for (known_scans) |known| {
-        try std.testing.expect(try plan_scan_count(&database, known) >= 1);
+        try std.testing.expect(try testing.plan_scan_count(&database, known) >= 1);
     }
 }

@@ -1,3 +1,6 @@
+index comment_rollup_comment
+CREATE INDEX comment_rollup_comment ON comment_rollup (comment)
+
 index comment_ticket
 CREATE INDEX comment_ticket ON comment (ticket)
 
