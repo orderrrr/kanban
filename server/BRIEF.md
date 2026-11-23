@@ -14,7 +14,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - The level reads run on a reader, each in one read transaction (`store.levels`):
   - `get_ticket`: a ticket with its trail (the tickets above it);
   - `get_level`: a parent (or the top), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
-  - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved away (the design's section 5).
+  - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
 - Today the binary opens the file, logs that it is ready and exits. The HTTP API (M16), MCP (M17) and live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
 
 ## How it is built

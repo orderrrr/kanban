@@ -54,6 +54,7 @@ fn get_ticket_snapshot(
 /// still in place, so the next page starts after the key held here, even if
 /// that ticket has moved. After a re-key, it starts after that ticket's new
 /// key while the ticket is still in the column, else after the key held here.
+/// The one gap: a re-key between two pages after that ticket moved at all.
 pub const Cursor = struct {
     number: u32,
     /// The column's re-keys when the page was read.
@@ -94,7 +95,8 @@ pub const ColumnPage = Page(board.limits.column_page_card_count);
 /// into `page`, on `reader`. While the column has not been re-keyed since
 /// that page, the page starts after the cursor's key. After a re-key, it
 /// starts after the cursor ticket's current key while that ticket is still in
-/// the column, else after the cursor's key. A parent not on the board is
+/// the column, else after the cursor's key. The one gap: a re-key between two
+/// pages after the cursor's ticket moved at all. A parent not on the board is
 /// `NotFound`. The first page of a column comes with its level.
 pub fn list_column(
     reader: *Connection,
@@ -863,4 +865,40 @@ test "a column under a missing parent is NotFound, and an empty one gives no car
     try list_column(reader, empty, &cursor, &page);
     try std.testing.expectEqual(0, page.card_count);
     try std.testing.expectEqual(null, page.next);
+}
+
+// Changes a board, closes the store and opens the same file again: the order,
+// a description, a removal and the next number all last, as the page's
+// "after a reload" cases expect.
+test "changes last after the store is closed and opened again" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+
+    try test_backlog(&store, 3);
+    var made: Ticket = undefined;
+    try tickets.move(&store, 2, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
+    try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
+    try tickets.remove(&store, 3);
+    store.close();
+
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var level: Level = undefined;
+    const level_top: ?u32 = null;
+    try get_level(&store.readers[0], level_top, &level);
+    const backlog = level.columns.getPtr(.backlog).page.slice();
+    try std.testing.expectEqual(2, backlog.len);
+    try std.testing.expectEqual(2, backlog[0].number);
+    try std.testing.expectEqual(1, backlog[1].number);
+    var ticket: Ticket = undefined;
+    var trail: Trail = undefined;
+    try get_ticket(&store.readers[0], 1, &ticket, &trail);
+    try std.testing.expectEqualStrings("Users sign in.", ticket.description());
+    try std.testing.expectError(error.NotFound, get_ticket(&store.readers[0], 3, &ticket, &trail));
+    const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    try std.testing.expectEqual(4, made.number);
+    try testing.expect_counts(&store);
 }
