@@ -84,13 +84,23 @@ pub fn exec(database: *Database, sql: [:0]const u8) errors.Error!void {
 /// text after the statement (anything but white space, not even a comment) is
 /// a fault in the code, not a failure.
 pub fn prepare(database: *Database, sql: [:0]const u8) errors.Error!Statement {
+    return database.prepare_flags(sql, 0);
+}
+
+/// Prepares `sql` as `prepare` does, for a statement kept until the
+/// connection closes: SQLite then keeps its memory out of the small pool it
+/// uses for short-lived statements.
+pub fn prepare_kept(database: *Database, sql: [:0]const u8) errors.Error!Statement {
+    return database.prepare_flags(sql, c.SQLITE_PREPARE_PERSISTENT);
+}
+
+fn prepare_flags(database: *Database, sql: [:0]const u8, flags: c_uint) errors.Error!Statement {
     std.debug.assert(sql.len > 0);
     var handle: ?*c.sqlite3_stmt = null;
     var tail: [*c]const u8 = null;
     // The length counts the closing zero, which lets SQLite skip copying the text.
-    // No flags yet: no statement is kept for the life of the server.
     const length: c_int = @intCast(sql.len + 1);
-    const code = c.sqlite3_prepare_v3(database.handle, sql.ptr, length, 0, &handle, &tail);
+    const code = c.sqlite3_prepare_v3(database.handle, sql.ptr, length, flags, &handle, &tail);
     if (code != c.SQLITE_OK) {
         // A failed prepare gives no statement, so nothing is left to finalize.
         std.debug.assert(handle == null);

@@ -6,11 +6,12 @@ const sqlite = @import("sqlite");
 const migrations = @import("migrations.zig");
 const settings = @import("settings.zig");
 const Diagnostics = @import("Diagnostics.zig");
+const Connection = @import("Connection.zig");
 
-writer: sqlite.Database,
+writer: Connection,
 /// Only the first `reader_count` are open. The array has a fixed size, so the
 /// store needs no allocator.
-readers: [reader_count_max]sqlite.Database,
+readers: [reader_count_max]Connection,
 reader_count: u8,
 /// The file's schema version when it was opened, before any migration: 0 for a
 /// new file.
@@ -36,8 +37,9 @@ comptime {
 
 /// Opens the file at `path` into `store`, making the file if it is missing: the
 /// writer first, with its settings, then the migrations, then `reader_count`
-/// readers with theirs. The store is built in place, as it holds up to
-/// `reader_count_max` + 1 connections. What the operator needs to know about a
+/// readers with theirs. Each connection prepares its statements last. The
+/// store is built in place, as it holds up to `reader_count_max` + 1
+/// connections. What the operator needs to know about a
 /// failure goes in `diagnostics`, for the caller to log with the error.
 pub fn open(
     store: *Store,
@@ -52,44 +54,57 @@ pub fn open(
     std.debug.assert(diagnostics.text() == null);
 
     store.* = .{
-        .writer = try sqlite.Database.open(path, .read_write_create),
+        .writer = .{
+            .database = try sqlite.Database.open(path, .read_write_create),
+            .statements = undefined,
+        },
         .readers = undefined,
         .reader_count = 0,
         .schema_version_opened = 0,
     };
+    {
+        // Until its statements are prepared, the writer is a connection alone.
+        errdefer store.writer.database.close();
+        store.open_writer(diagnostics) catch |open_error| {
+            // SQLite's own words, read before the errdefer closes the connection.
+            diagnostics.record_sqlite_failure(&store.writer.database, open_error, null);
+            return open_error;
+        };
+    }
     errdefer store.writer.close();
-
-    store.open_writer(diagnostics) catch |open_error| {
-        // SQLite's own words, read before the errdefer closes the connection.
-        diagnostics.record_sqlite_failure(&store.writer, open_error, null);
-        return open_error;
-    };
 
     errdefer store.close_readers();
     for (store.readers[0..reader_count]) |*reader| {
-        reader.* = try sqlite.Database.open(path, .read_only);
-        store.reader_count += 1;
-        settings.apply_reader(reader) catch |reader_error| {
-            diagnostics.record_sqlite_failure(reader, reader_error, null);
+        reader.* = .{
+            .database = try sqlite.Database.open(path, .read_only),
+            .statements = undefined,
+        };
+        // A reader counts once its statements are prepared, so `close_readers`
+        // closes only whole connections; until then this closes it.
+        errdefer reader.database.close();
+        open_reader(reader) catch |reader_error| {
+            diagnostics.record_sqlite_failure(&reader.database, reader_error, null);
             return reader_error;
         };
+        store.reader_count += 1;
     }
     std.debug.assert(store.reader_count == reader_count);
 }
 
-/// Checks the writer's file, sets the writer up and migrates the file. A file
+/// Checks the writer's file, sets the writer up, migrates the file and
+/// prepares the writer's statements. A file
 /// from a newer binary, or a file another program made, is refused before
 /// anything in it changes, even its journal mode.
 fn open_writer(store: *Store, diagnostics: *Diagnostics) Error!void {
     std.debug.assert(store.reader_count == 0);
-    store.schema_version_opened = try migrations.schema_version(&store.writer);
+    store.schema_version_opened = try migrations.schema_version(&store.writer.database);
     if (store.schema_version_opened > migrations.all.len) return error.SchemaNewer;
     if (store.schema_version_opened == 0) {
         // Version 0 is a new board only while the file is empty. A schema with no
         // version is not this server's to change, so the file is left alone.
-        if (try open_writer_has_schema_objects(&store.writer)) {
+        if (try open_writer_has_schema_objects(&store.writer.database)) {
             // A database in memory has no schema when it opens, so a path is there.
-            const path = store.writer.filename() orelse unreachable;
+            const path = store.writer.database.filename() orelse unreachable;
             // The operator's decision: the words name the file.
             diagnostics.record("{s} is not a kanban board: it has a schema but no " ++
                 "board schema version, so the server leaves it as it is", .{path});
@@ -98,9 +113,16 @@ fn open_writer(store: *Store, diagnostics: *Diagnostics) Error!void {
             // An empty file: migration 1 makes it a new board.
         }
     }
-    try settings.apply_writer(&store.writer);
-    try migrations.migrate(&store.writer, &migrations.all, diagnostics);
-    std.debug.assert(!store.writer.in_transaction());
+    try settings.apply_writer(&store.writer.database);
+    try migrations.migrate(&store.writer.database, &migrations.all, diagnostics);
+    std.debug.assert(!store.writer.database.in_transaction());
+    try store.writer.statements.prepare(&store.writer.database);
+}
+
+/// Sets a reader up and prepares its statements.
+fn open_reader(reader: *Connection) Error!void {
+    try settings.apply_reader(&reader.database);
+    try reader.statements.prepare(&reader.database);
 }
 
 /// Whether the file holds any schema object: a table, index, view or trigger.
@@ -155,7 +177,7 @@ test "a store opens with its readers at the newest schema, then closes" {
     defer store.close();
 
     try std.testing.expectEqual(8, store.reader_count);
-    const schema_version = try migrations.schema_version(&store.readers[7]);
+    const schema_version = try migrations.schema_version(&store.readers[7].database);
     try std.testing.expectEqual(migrations.all.len, schema_version);
 }
 
@@ -173,7 +195,8 @@ test "a store opens with one reader and with the most readers" {
 
         try std.testing.expectEqual(reader_count, store.reader_count);
         const last = &store.readers[reader_count - 1];
-        try std.testing.expectEqual(migrations.all.len, try migrations.schema_version(last));
+        const schema_version = try migrations.schema_version(&last.database);
+        try std.testing.expectEqual(migrations.all.len, schema_version);
     }
 }
 
@@ -318,6 +341,6 @@ test "an empty file that exists is made a new board" {
     defer store.close();
 
     try std.testing.expectEqual(0, store.schema_version_opened);
-    const schema_version = try migrations.schema_version(&store.writer);
+    const schema_version = try migrations.schema_version(&store.writer.database);
     try std.testing.expectEqual(migrations.all.len, schema_version);
 }

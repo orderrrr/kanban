@@ -1,0 +1,173 @@
+//! Every SQL statement the store runs, by name. Each connection prepares the
+//! whole list once when the store opens and finalizes it when the store
+//! closes, so no change or read parses SQL.
+
+const std = @import("std");
+const sqlite = @import("sqlite");
+const migrations = @import("migrations.zig");
+const Ticket = @import("Ticket.zig");
+const TicketCard = @import("TicketCard.zig");
+
+list: std.enums.EnumArray(Name, sqlite.Statement),
+
+/// One statement for each thing the store asks of the file.
+///
+/// A parent is bound as 0 at the top level, as `stage_count` stores it and as
+/// the `ticket_place` index writes it (`coalesce(parent, 0)`), so SQLite can
+/// use that index. The one exception is `ticket_insert`, which writes the
+/// column itself: null at the top level. A ticket left out is bound as 0 for
+/// none, as no ticket has number 0.
+pub const Name = enum(u8) {
+    /// Reads ticket ?1, as `Ticket` reads it.
+    ticket_get,
+    /// Reads the depth of ticket ?1: whether it exists, and how deep its
+    /// sub-tickets go.
+    ticket_depth,
+    /// Reads the parent and name of ticket ?1: one step of a trail.
+    ticket_trail_step,
+    /// Gives a row when ticket ?1 has any sub-ticket.
+    ticket_has_sub_ticket,
+    /// Adds a ticket under parent ?1 (null at the top) at depth ?2, in stage
+    /// ?3 at key ?4, named ?5, from ?6 to ?7 (or two nulls), made at time ?8.
+    /// Gives it back as `Ticket` reads it.
+    ticket_insert,
+    /// Renames ticket ?1 to ?2 at time ?3, and gives it back.
+    ticket_rename,
+    /// Schedules ticket ?1 from ?2 to ?3 (or two nulls) at time ?4, and gives
+    /// it back.
+    ticket_set_schedule,
+    /// Sets the description of ticket ?1 to ?2 at time ?3, and gives it back.
+    ticket_set_description,
+    /// Moves ticket ?1 to stage ?2 at key ?3 at time ?4, and gives it back.
+    ticket_move,
+    /// Sets the key of ticket ?1 to ?2 alone, for a re-key.
+    ticket_set_rank,
+    /// Deletes ticket ?1.
+    ticket_delete,
+    /// Reads the largest number ever given; no row before the first ticket.
+    number_last,
+    /// Reads the first key in stage ?2 under parent ?1, leaving out ticket ?3.
+    rank_first,
+    /// Reads the last key in stage ?2 under parent ?1, leaving out ticket ?3.
+    rank_last,
+    /// Reads the keys at index ?4 and the one after, in stage ?2 under parent
+    /// ?1, leaving out ticket ?3.
+    rank_pair,
+    /// Moves every key in stage ?2 under parent ?1 past the alphabet, in the
+    /// same order: the first pass of a re-key.
+    place_park,
+    /// Reads the numbers of the parked tickets in stage ?2 under parent ?1, in
+    /// key order.
+    place_parked,
+    /// Reads the first ?3 cards in stage ?2 under parent ?1.
+    column_first,
+    /// Reads the next ?4 cards after key ?3 in stage ?2 under parent ?1.
+    column_after,
+    /// Reads the sub-tickets of parent ?1 counted by stage.
+    stage_counts,
+    /// Adds ?3 (1 or -1) to the count of stage ?2 under parent ?1.
+    stage_count_add,
+    /// Deletes the counts under parent ?1, when that ticket is removed.
+    stage_counts_delete,
+    /// Reads the tickets on the board.
+    totals_tickets,
+    /// Adds ?1 (1 or -1) to the tickets on the board.
+    totals_tickets_add,
+};
+
+/// The SQL of each statement.
+pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
+    .ticket_get = "SELECT " ++ Ticket.columns ++ " FROM ticket WHERE number = ?1",
+    .ticket_depth = "SELECT depth FROM ticket WHERE number = ?1",
+    .ticket_trail_step = "SELECT parent, name FROM ticket WHERE number = ?1",
+    .ticket_has_sub_ticket = "SELECT 1 FROM ticket WHERE parent = ?1 LIMIT 1",
+    .ticket_insert = "INSERT INTO ticket (parent, depth, stage, rank, name, start_date, " ++
+        "due_date, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8) " ++
+        "RETURNING " ++ Ticket.columns,
+    .ticket_rename = "UPDATE ticket SET name = ?2, updated_at = ?3 WHERE number = ?1 " ++
+        "RETURNING " ++ Ticket.columns,
+    .ticket_set_schedule = "UPDATE ticket SET start_date = ?2, due_date = ?3, " ++
+        "updated_at = ?4 WHERE number = ?1 RETURNING " ++ Ticket.columns,
+    .ticket_set_description = "UPDATE ticket SET description = ?2, updated_at = ?3 " ++
+        "WHERE number = ?1 RETURNING " ++ Ticket.columns,
+    .ticket_move = "UPDATE ticket SET stage = ?2, rank = ?3, updated_at = ?4 " ++
+        "WHERE number = ?1 RETURNING " ++ Ticket.columns,
+    .ticket_set_rank = "UPDATE ticket SET rank = ?2 WHERE number = ?1",
+    .ticket_delete = "DELETE FROM ticket WHERE number = ?1",
+    .number_last = "SELECT seq FROM sqlite_sequence WHERE name = 'ticket'",
+    .rank_first = "SELECT rank FROM ticket WHERE " ++ place ++ " AND number != ?3 " ++
+        "ORDER BY rank LIMIT 1",
+    .rank_last = "SELECT rank FROM ticket WHERE " ++ place ++ " AND number != ?3 " ++
+        "ORDER BY rank DESC LIMIT 1",
+    .rank_pair = "SELECT rank FROM ticket WHERE " ++ place ++ " AND number != ?3 " ++
+        "ORDER BY rank LIMIT 2 OFFSET ?4",
+    // "~" sorts after every character of the alphabet, so parked keys keep
+    // their order, never meet a real key, and are never a key `is_key` keeps.
+    .place_park = "UPDATE ticket SET rank = '~' || rank WHERE " ++ place,
+    .place_parked = "SELECT number FROM ticket WHERE " ++ place ++ " AND rank >= '~' " ++
+        "ORDER BY rank",
+    .column_first = "SELECT " ++ TicketCard.columns ++ " FROM ticket WHERE " ++ place ++
+        " ORDER BY rank LIMIT ?3",
+    .column_after = "SELECT " ++ TicketCard.columns ++ " FROM ticket WHERE " ++ place ++
+        " AND rank > ?3 ORDER BY rank LIMIT ?4",
+    .stage_counts = "SELECT stage, count FROM stage_count WHERE parent = ?1",
+    .stage_count_add = "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3) " ++
+        "ON CONFLICT (parent, stage) DO UPDATE SET count = count + excluded.count",
+    .stage_counts_delete = "DELETE FROM stage_count WHERE parent = ?1",
+    .totals_tickets = "SELECT tickets FROM totals",
+    .totals_tickets_add = "UPDATE totals SET tickets = tickets + ?1",
+});
+
+/// A place: the tickets with one parent (?1, 0 at the top) in one stage (?2).
+const place = "coalesce(parent, 0) = ?1 AND stage = ?2";
+
+const Statements = @This();
+
+/// Prepares every statement on `database`. On a failure, the ones already
+/// prepared are finalized, and SQLite's words stay on the connection for the
+/// caller.
+pub fn prepare(statements: *Statements, database: *sqlite.Database) sqlite.Error!void {
+    const names = std.enums.values(Name);
+    var prepared_count: u8 = 0;
+    errdefer for (names[0..prepared_count]) |name| statements.list.getPtr(name).finalize();
+    for (names) |name| {
+        statements.list.set(name, try database.prepare_kept(sql.get(name)));
+        prepared_count += 1;
+    }
+    std.debug.assert(prepared_count == names.len);
+}
+
+/// Finalizes every statement, which `prepare` prepared.
+pub fn finalize(statements: *Statements) void {
+    for (&statements.list.values) |*statement| statement.finalize();
+    statements.* = undefined;
+}
+
+/// The statement `name`, ready to bind.
+pub fn get(statements: *Statements, name: Name) *sqlite.Statement {
+    return statements.list.getPtr(name);
+}
+
+test "every statement prepares on the first schema" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+    try database.exec(migrations.all[0].sql);
+
+    var statements: Statements = undefined;
+    try statements.prepare(&database);
+    defer statements.finalize();
+}
+
+// A schema without `totals` fails part way: the statements before it are
+// finalized (a Debug build asserts on a missed or doubled finalize, and the
+// connection would not close), and SQLite's words name the table.
+test "a statement that fails to prepare finalizes the ones before it" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+    try database.exec(migrations.all[0].sql);
+    try database.exec("DROP TABLE totals");
+
+    var statements: Statements = undefined;
+    try std.testing.expectError(error.Other, statements.prepare(&database));
+    try std.testing.expect(std.mem.indexOf(u8, database.message().?, "totals") != null);
+}

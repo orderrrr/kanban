@@ -249,7 +249,8 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
   - `progress`: its sub-tickets' counts by stage, from `stage_count`;
   - `commentCount`;
   - `rank`, the position key. Clients only compare it, so that a ticket from a live update can go in the right place among loaded cards.
-- **The cursor** is the `rank` of the last ticket returned. A key still marks a place in the order after that ticket moves away, so paging never skips or repeats a ticket that did not move.
+- **The cursor** holds the number and the `rank` of the last ticket returned. While that ticket is still in the column, the next page starts after its key as it is now, so a re-key between two pages skips or repeats nothing. When it has moved away, the next page starts after the old key, which still marks a place in the order, so paging never skips or repeats a ticket that did not move.
+  - The one gap: the cursor's ticket moves away and the column is re-keyed, both between two pages. The next page then starts at an arbitrary place among the new keys. Both are rare (a re-key needs about 300 moves into one spot), and the operator accepted the gap on 23/11/2026.
 - **`listComments(ticketId, before)`** returns the comments on the ticket and on every ticket under it, newest first, **50** at a time, from `comment_rollup`.
 - **Changes stay as they are:** each returns the whole updated `Ticket`.
 

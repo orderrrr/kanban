@@ -54,7 +54,8 @@ fn run(arguments: []const [:0]const u8) u8 {
     };
     defer board.close();
 
-    const schema_version = store.migrations.schema_version(&board.writer) catch |version_error| {
+    const writer = &board.writer.database;
+    const schema_version = store.migrations.schema_version(writer) catch |version_error| {
         log.Logger.err("cannot read the schema version of {s}: {t}", .{
             given.path,
             version_error,

@@ -4,6 +4,8 @@
 pub const migrations = @import("migrations.zig");
 pub const settings = @import("settings.zig");
 pub const Diagnostics = @import("Diagnostics.zig");
+pub const Connection = @import("Connection.zig");
+pub const Statements = @import("Statements.zig");
 pub const Store = @import("Store.zig");
 pub const Ticket = @import("Ticket.zig");
 pub const TicketCard = @import("TicketCard.zig");
