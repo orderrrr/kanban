@@ -102,7 +102,7 @@ At open, the server sets:
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
-### Schema (migration 1)
+### Schema (migrations 1 and 2)
 
 ```sql
 CREATE TABLE ticket (
@@ -126,9 +126,10 @@ CREATE INDEX ticket_parent ON ticket (parent);
 -- How many tickets sit directly under each parent (0 = the top level) in each
 -- stage: the column counts and every card's progress bar, without counting rows.
 CREATE TABLE stage_count (
-  parent INTEGER NOT NULL,
-  stage  INTEGER NOT NULL,
-  count  INTEGER NOT NULL,
+  parent      INTEGER NOT NULL,
+  stage       INTEGER NOT NULL,
+  count       INTEGER NOT NULL,
+  rekey_count INTEGER NOT NULL DEFAULT 0,  -- migration 2: the column's re-keys, for cursors
   PRIMARY KEY (parent, stage)
 ) WITHOUT ROWID;
 
@@ -195,7 +196,7 @@ The operator asked that a move changes one row, not every ticket next to it. So 
   4. refuses a file at `user_version` 0 that already has a schema (another program made it, or its version was reset), and changes nothing in it (decided 23/11/2026).
 - Before it migrates a file that already has data (`user_version` > 0), the server copies the file with `VACUUM INTO '<file>.before-<n>'`. A failed migration then loses nothing.
 - Migrations only go forward. To undo one, a new migration reverses it.
-- Tests run the migrations on an empty file and on a file at each earlier version. They check the final schema against a snapshot (`vendor/snapshot`).
+- Tests run the migrations on an empty file and on a file at each earlier version. They check the schema that all the migrations make against a snapshot (`vendor/snapshot`).
 
 ### First data
 
@@ -281,7 +282,7 @@ Why 50 and 100:
   - one full re-keying of that column.
   The targets apply to the level read, the next page, and the moves to 0, 1,000 and the end. The move to 500,000 and the re-keying are recorded only, because their time grows with the index or the column (section 3).
 - **Other measurements:** start-up time, the SSE delay with two listening clients, and the file size.
-- **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on a full table scan (`SCAN ticket`, `SCAN comment`). A missing index then fails at once, not only in the bench.
+- **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on any full table scan except of `sqlite_sequence` and `totals` (a row or two each), and on any automatic index. A missing index then fails at once, not only in the bench.
 - The bench runs at every milestone gate from M20 onwards, and its report goes on the ticket.
 
 ## 5. Live updates
@@ -448,14 +449,14 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | # | Goal | Done when |
 |---|---|---|
 | M13 | **Skeleton and SQLite.** `server/build.zig` with the modules; SQLite vendored; the `sqlite` wrapper; the settings; migration 1 (section 3); the migration runner with the `VACUUM INTO` copy and the refusal of a newer file; a `server` executable that opens a file and migrates it. | `zig build test` passes. The tests cover: a new file migrated to version 1; a second start that changes nothing; a newer file refused; an older file copied before it is migrated; the settings read back; a schema snapshot. `server --db <file>` migrates a file and exits cleanly. Gate passed. |
-| M14 | **Tickets in the store.** `board.keyBetween` and re-keying; create, rename, set dates, set description, move and remove, each in one transaction with the rules, the error order and the new limits; the counts kept; the level reads `getLevel`, `listColumn` and `getTicket` with the trail. | Zig tests pass. They cover every ticket case in `fake-api.test.ts`, each limit at its edge and one past it, the order after moves (including re-keying), paging through a column while tickets move, and the counts after each change. The query-plan test finds no full scans. Gate passed. |
-| M15 | **Comments in the store.** Add and remove comments; `comment_rollup` rows; removal with the ticket; the comment limits; paged, rolled-up `listComments`; the temporary whole-board reads. | Zig tests pass. They cover every comment case in `fake-api.test.ts`, the roll-up at depth 1 and 32, and paging. The query-plan test passes. Gate passed. |
-| M16 | **HTTP API.** All the routes in section 6 except `/api/events` and `/mcp`; the error shape; the 64 KiB body limit; the Host, Origin and JSON checks; the `--port` flag; serving `web/build`. | API tests start the server on a temporary file. They cover each route, each error code, each refused request, and cursors across pages. Gate passed. |
+| M14 | **Tickets in the store.** `board.rank.key_between` and re-keying; create, rename, set dates, set description, move and remove, each in one transaction with the rules, the error order and the new limits; the counts kept; the level reads `getLevel`, `listColumn` and `getTicket` with the trail. | Zig tests pass. They cover every ticket case in `fake-api.test.ts`, each limit at its edge and one past it, the order after moves (including re-keying), paging through a column while tickets move, and the counts after each change. The query-plan test finds no full scans. Gate passed. |
+| M15 | **Comments in the store.** Add and remove comments; `comment_rollup` rows; removal with the ticket (taking the ticket's comments from `totals.comments`, with `comment_rollup` rows deleted without a full scan: an index on `comment_rollup (comment)`, or deletes by `ancestor`); the comment limits; the counts check covering `totals.comments`; paged, rolled-up `listComments`; the temporary whole-board reads. | Zig tests pass. They cover every comment case in `fake-api.test.ts`, the roll-up at depth 1 and 32, and paging. The query-plan test passes. Gate passed. |
+| M16 | **HTTP API.** All the routes in section 6 except `/api/events` and `/mcp`; the error shape; the 64 KiB body limit; the Host, Origin and JSON checks; the `--port` flag; serving `web/build`; the cursor check (`board.rank.is_key` on its key) before `list_column`. | API tests start the server on a temporary file. They cover each route, each error code, each refused request, and cursors across pages. Gate passed. |
 | M17 | **MCP.** `/mcp` with the transport subset and the tools in section 7; the pinned protocol revision. | Every tool passes a contract test through `/mcp` that matches its route. Claude Code connects with `claude mcp add --transport http`, and an agent reads a level, pages a column and makes each change. Gate passed. |
 | M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |
 | M19 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
 | M20 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
-| M21 | **Live updates.** `/api/events`; the event buffer; `reload` after a gap; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
+| M21 | **Live updates.** `/api/events`; the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
 
 Order:
 - **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.

@@ -29,7 +29,7 @@ table stage_count
 CREATE TABLE stage_count (
   parent INTEGER NOT NULL,
   stage  INTEGER NOT NULL,
-  count  INTEGER NOT NULL,
+  count  INTEGER NOT NULL, rekey_count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (parent, stage)
 ) WITHOUT ROWID
 

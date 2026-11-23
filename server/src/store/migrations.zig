@@ -231,10 +231,10 @@ fn migrate_apply_locked(
 /// The most schema objects a snapshot reads; migration 1 makes 9.
 const schema_object_count_max = 64;
 
-// Runs migration 1 on an empty file, writes out `sqlite_schema` (with
+// Runs every migration on an empty file, writes out `sqlite_schema` (with
 // `sqlite_sequence`, which AUTOINCREMENT makes) and compares it with the file in
 // `server/snapshots/`. `zig build test -Dsnapshot=true` rewrites that file.
-test "migration 1 makes the schema in the design" {
+test "the migrations make the schema in the design" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
 
@@ -243,7 +243,7 @@ test "migration 1 makes the schema in the design" {
     var database = try sqlite.Database.open(path, .read_write_create);
     defer database.close();
 
-    try database.exec(all[0].sql);
+    for (all) |migration| try database.exec(migration.sql);
 
     var schema: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer schema.deinit();

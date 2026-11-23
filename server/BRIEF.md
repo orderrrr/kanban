@@ -7,18 +7,27 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - Opens one SQLite file (`--db`), makes it if it is missing, and brings it to the newest schema with numbered migrations embedded in the binary.
 - Before it migrates a file at a schema version above 0, it copies the file to `<file>.before-<n>` (`n` is the first migration to run), so the operator can go back. It never overwrites an earlier copy: it stops and logs the copy's path for the operator to move. It refuses a file from a newer server, and a file at schema version 0 that already has a schema (another program made it, or its version was reset); it changes neither.
 - One connection writes and a fixed set (`--readers`, 1 to 12, default 8) only read. The file is in WAL mode, so readers and the writer do not block each other. The writer keeps up to 64 MiB of cache and each reader 16 MiB, so even 12 readers keep the server within the design's 256 MiB.
-- Today it opens the file, logs that it is ready and exits. The HTTP API (M16), MCP (M17) and live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
+- The store keeps the board's tickets (M14). Each change runs in one `BEGIN IMMEDIATE` transaction, with the error order of `web/src/lib/api.ts` and the server's limits in the design's section 4:
+  - `store.tickets`: `create`, `rename`, `set_schedule`, `set_description`, `move` and `remove`. Each refuses with a `board.refusal.Refusal`; a value in the file the store could not have written is `Corrupt`.
+  - It keeps the column counts and the board's total beside the tickets (`stage_count`, `totals`), so no read counts rows.
+  - `create` and `move` place a ticket with a position key between its neighbours; `move` turns an index among the other tickets into those neighbours. A moved ticket whose key still fits keeps it. When no key fits, the store re-keys the whole column in the same transaction: every ticket there gets a new, evenly spaced key, and the column's re-key count goes up by 1.
+- The level reads run on a reader, each in one read transaction (`store.levels`):
+  - `get_ticket`: a ticket with its trail (the tickets above it);
+  - `get_level`: a parent (or the top), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
+  - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved away (the design's section 5).
+- Today the binary opens the file, logs that it is ready and exits. The HTTP API (M16), MCP (M17) and live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
 
 ## How it is built
 
-- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-sqlite`, `test-store`, `test-server`).
+- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-server`).
 - **Modules:**
+  - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket IDs, name and description cleaning, schedules, and the position keys (`board.rank`);
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
-  - `store`: the connection settings, the schema and its migrations, and the open store;
+  - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket changes and the level reads;
   - `server`: the executable.
-  - Later: `board` (the rules and the position keys), `api` (HTTP) and `mcp`.
+  - Later: `api` (HTTP) and `mcp`.
 - **Dependencies** are vendored in `../vendor/` and nothing is fetched: SQLite 3.54.1 (the amalgamation); the operator's `log`, which carries `ztracy` (MIT; off unless `-Denable_ztracy`); and the operator's `snapshot` (tests only). Sources and commits are in `../vendor/README.md`.
-- **Tests:** `zig build test` runs every module's tests and the built binary on a new file. `zig build test -Dsnapshot=true` rewrites the schema snapshot in `snapshots/`.
+- **Tests:** `zig build test` runs every module's tests and the built binary on a new file. Every change test ends with a counts check, except the few that set the counts by SQL, and a query-plan test fails if any statement reads a whole table that grows. `zig build test -Dsnapshot=true` rewrites the schema snapshot in `snapshots/`.
 - **Style:** [`docs/STYLE.md`](../docs/STYLE.md) and [`docs/TIGER_STYLE.md`](../docs/TIGER_STYLE.md); functions and variables are `snake_case`, and a file that is a type is `PascalCase` (`STYLE.md` 1.1).
 
 ## Running it
