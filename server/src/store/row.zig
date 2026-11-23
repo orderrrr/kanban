@@ -1,11 +1,12 @@
-//! Reading the columns of a ticket row, checked against what the store
-//! writes. SQLite does not enforce declared types, and another program may
+//! Reading the columns of a ticket or comment row, checked against what the
+//! store writes. SQLite does not enforce declared types, and another program may
 //! write the file, so a value the store could not have written, of any type,
 //! means a damaged file: `Corrupt`.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
 const board = @import("board");
+const tickets = @import("tickets.zig");
 
 /// The integer in `column`, refused unless SQLite holds an integer there.
 pub fn integer(statement: *const sqlite.Statement, column: u16) error{Corrupt}!i64 {
@@ -21,7 +22,8 @@ pub fn text(statement: *const sqlite.Statement, column: u16) error{Corrupt}![]co
     return value;
 }
 
-/// A ticket's number in `column`: 1 to the largest generated number.
+/// A ticket's or comment's number in `column`: 1 to the largest generated
+/// number.
 pub fn number(statement: *const sqlite.Statement, column: u16) error{Corrupt}!u32 {
     const value = try integer(statement, column);
     if (value < 1) return error.Corrupt;
@@ -110,6 +112,29 @@ pub fn rank(
     return @intCast(value.len);
 }
 
+/// The comment text in `column` copied into `buffer`, kept only if the
+/// store's rule would keep it as it is. Gives its bytes.
+pub fn comment_text(
+    statement: *const sqlite.Statement,
+    column: u16,
+    buffer: *[board.limits.comment_bytes_max]u8,
+) error{Corrupt}!u16 {
+    const value = try text(statement, column);
+    const kept = board.text.clean_comment(value) catch return error.Corrupt;
+    if (kept.len != value.len) return error.Corrupt;
+    copy(value, buffer);
+    return @intCast(value.len);
+}
+
+/// A UTC time in `column`, written as `Date.toISOString` writes it:
+/// `2026-11-23T10:00:00.000Z`, the shape `tickets.is_time` checks, which the
+/// store asserts of every time it writes.
+pub fn time(statement: *const sqlite.Statement, column: u16) error{Corrupt}!tickets.Time {
+    const value = try text(statement, column);
+    if (!tickets.is_time(value)) return error.Corrupt;
+    return value[0..@sizeOf(tickets.Time)].*;
+}
+
 /// A count in `column`, such as a ticket's comments: 0 or more.
 pub fn count(statement: *const sqlite.Statement, column: u16) error{Corrupt}!u32 {
     const value = try integer(statement, column);
@@ -129,4 +154,5 @@ fn copy(value: []const u8, buffer: []u8) void {
 comptime {
     std.debug.assert(board.limits.name_bytes_max <= std.math.maxInt(u8));
     std.debug.assert(board.limits.description_bytes_max <= std.math.maxInt(u16));
+    std.debug.assert(board.limits.comment_bytes_max <= std.math.maxInt(u16));
 }

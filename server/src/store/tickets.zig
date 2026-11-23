@@ -16,7 +16,21 @@ const testing = @import("testing.zig");
 
 /// A UTC time as `Date.toISOString` writes it: `2026-11-23T10:00:00.000Z`.
 /// The caller gives the time of each change, so tests can fix it.
-pub const Time = [24]u8;
+pub const Time = [time_shape.len]u8;
+
+/// The shape of a time: `d` for a digit, else that very character.
+const time_shape = "dddd-dd-ddTdd:dd:dd.dddZ";
+
+/// Whether `text` has a time's shape. The store asserts it of every time it
+/// writes and checks it of every time it reads, so the two cannot differ.
+pub fn is_time(text: []const u8) bool {
+    if (text.len != time_shape.len) return false;
+    for (text, time_shape) |character, shape| {
+        const kept = if (shape == 'd') std.ascii.isDigit(character) else character == shape;
+        if (!kept) return false;
+    }
+    return true;
+}
 
 /// A schedule as the request gives it, both dates as text, not yet checked.
 pub const Dates = board.Schedule.DateTexts;
@@ -566,8 +580,7 @@ fn depth_of(writer: *Connection, number: u32) (error{NotFound} || Connection.Err
 
 /// A time is written as `Date.toISOString` writes it.
 fn assert_time(time: *const Time) void {
-    std.debug.assert(time[10] == 'T');
-    std.debug.assert(time[23] == 'Z');
+    std.debug.assert(is_time(time));
 }
 
 test "a ticket is made at the top level and under a parent" {
