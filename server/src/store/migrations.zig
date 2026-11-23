@@ -29,9 +29,13 @@ comptime {
 }
 
 /// The ways a file's schema can be wrong for this binary, besides SQLite's own
-/// failures. `SchemaUnknown`: its `user_version` is not one this code writes
-/// (negative), or it changed while a migration waited for the lock.
-pub const Error = sqlite.Error || error{SchemaUnknown};
+/// failures:
+/// - `SchemaNewer`: its `user_version` is above this binary's last migration
+///   (for example, a newer binary migrated it), so this binary must not write
+///   to it;
+/// - `SchemaUnknown`: its `user_version` is not one this code writes
+///   (negative), or it changed while a migration waited for the lock.
+pub const Error = sqlite.Error || error{ SchemaNewer, SchemaUnknown };
 
 /// The statement that records a migration's number, before the number.
 const set_version_prefix = "PRAGMA user_version = ";
@@ -41,14 +45,18 @@ const version_digits_max = 10;
 /// Brings the file to the last migration in `list`: runs, in order, each one
 /// with a number above the file's `user_version`. Each runs in its own
 /// transaction with the new `user_version`, so a file is always at one version.
+/// A file past the end of `list` is refused and not changed.
 pub fn migrate(writer: *sqlite.Database, list: []const Migration) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(list.len > 0);
     const version_before = try version(writer);
+    if (version_before > list.len) return error.SchemaNewer;
     for (list, 1..) |migration, number| {
         std.debug.assert(migration.number == number);
         if (migration.number > version_before) try apply(writer, migration);
     }
+    const version_after = try version(writer);
+    std.debug.assert(version_after == list.len);
     std.debug.assert(!writer.in_transaction());
 }
 
@@ -275,4 +283,20 @@ test "a migration that fails leaves the file at its old version" {
     try std.testing.expectEqual(1, try version(&database));
     // The statement before the failing one was undone with it.
     try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));
+}
+
+test "a file from a newer binary is refused and left as it is" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, &test_list);
+    // An older binary knows only migration 1.
+    try std.testing.expectError(error.SchemaNewer, migrate(&database, test_list[0..1]));
+    try std.testing.expectEqual(2, try version(&database));
+    try database.exec("INSERT INTO second VALUES (7)");
 }
