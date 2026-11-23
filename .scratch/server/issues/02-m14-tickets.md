@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written, waiting for the operator's approval
+Status: in progress
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 01 (M13, resolved)
@@ -33,7 +33,7 @@ The rules, from `api.ts` and `types.ts`, as they change for the server (design s
 
 Malformed requests (a wrong type, an unknown stage name, an index that is not a safe whole number) are the HTTP layer's job in M16. The store's functions take typed values. IDs come in already parsed: `invalid_id` is first in the order, so parsing an ID before anything else keeps the order.
 
-## Test seams (to confirm with the operator, as the tdd skill asks)
+## Test seams (approved by the operator on 23/11/2026)
 
 - **`board`**, pure functions with no SQLite:
   - `ticket_id.parse` and `ticket_id.format`;
@@ -93,3 +93,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M14
   - the time comes from the caller;
   - `sub_ticket_limit` goes (the operator's scale answer);
   - text lives in fixed buffers, so the store needs no allocator.
+- 23/11/2026: the operator approved the plan and its test seams.
