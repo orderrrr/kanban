@@ -24,6 +24,67 @@ pub const Schedule = struct { schedule: ?Dates };
 pub const Description = struct { description: []const u8 };
 /// A schedule's two dates as text; the store checks them (`bad_schedule`).
 pub const Dates = board.Schedule.DateTexts;
+/// `PUT /api/tickets/{id}/place`: `{ column, index }`.
+pub const Place = struct { column: Column, index: Index };
+
+/// A column by its name (`backlog`, `todo`, `in_progress` or `done`), only
+/// as a JSON string: `std.json` alone would also take an enum's number.
+pub const Column = struct {
+    stage: board.Stage,
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        options: std.json.ParseOptions,
+    ) std.json.ParseError(@TypeOf(source.*))!Column {
+        // `parse` sets both options, so neither is null here.
+        const allocate = options.allocate.?;
+        const token = try source.nextAllocMax(allocator, allocate, options.max_value_len.?);
+        const name = switch (token) {
+            .string, .allocated_string => |text| text,
+            else => return error.UnexpectedToken,
+        };
+        const stage = board.Stage.from_name(name) orelse return error.InvalidEnumTag;
+        std.debug.assert(std.mem.eql(u8, stage.name(), name));
+        return .{ .stage = stage };
+    }
+};
+
+/// An index as the page sends it: a JSON integer within JavaScript's safe
+/// range (`Number.isSafeInteger`), written as an integer (`-0` is 0).
+/// `std.json` alone would also take `1e3` or `1000.0` as 1000. A safe index
+/// the store cannot hold (below 0 or above `maxInt(u32)`) is not malformed:
+/// the handler refuses it as `bad_position`, after `not_found`, as the store
+/// does an index past the end.
+pub const Index = struct {
+    value: i64,
+
+    /// The largest safe integer, 2^53 − 1.
+    pub const safe_max: i64 = (1 << 53) - 1;
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        options: std.json.ParseOptions,
+    ) std.json.ParseError(@TypeOf(source.*))!Index {
+        // `parse` sets both options, so neither is null here.
+        const allocate = options.allocate.?;
+        const token = try source.nextAllocMax(allocator, allocate, options.max_value_len.?);
+        const text = switch (token) {
+            .number, .allocated_number => |number_text| number_text,
+            else => return error.UnexpectedToken,
+        };
+        std.debug.assert(text.len >= 1);
+        // A fraction or an exponent (`1.5`, `1e3`, `1000.0`) is not an
+        // integer's text, so `parseInt` refuses it.
+        const value = try std.fmt.parseInt(i64, text, 10);
+        if (value > safe_max) return error.Overflow;
+        if (value < -safe_max) return error.Overflow;
+        std.debug.assert(value <= safe_max);
+        std.debug.assert(value >= -safe_max);
+        return .{ .value = value };
+    }
+};
 
 /// `json` parsed as a `Body`, its strings in `buffer` or in `json` itself.
 pub fn parse(
@@ -108,6 +169,56 @@ test "a body at the size limit parses within the buffer" {
     const text_bytes = limits.body_bytes_max - head.len - tail.len + "\n".len;
     try std.testing.expectEqual(text_bytes, description.description.len);
     try std.testing.expectEqual('\n', description.description[0]);
+}
+
+test "a place body is read with each column and a safe index" {
+    var buffer: [limits.parse_bytes_max]u8 = undefined;
+    for (std.enums.values(board.Stage)) |stage| {
+        var json: [64]u8 = undefined;
+        const text = try std.fmt.bufPrint(&json, "{{\"column\":\"{s}\",\"index\":0}}", .{
+            stage.name(),
+        });
+        const place = try parse(Place, text, &buffer);
+        try std.testing.expectEqual(stage, place.column.stage);
+        try std.testing.expectEqual(0, place.index.value);
+    }
+    const Case = struct { json: []const u8, index: i64 };
+    const cases = [_]Case{
+        .{ .json = "{\"column\":\"done\",\"index\":7}", .index = 7 },
+        .{ .json = "{\"index\":-1,\"column\":\"done\"}", .index = -1 },
+        .{ .json = "{\"column\":\"done\",\"index\":-0}", .index = 0 },
+        .{ .json = "{\"column\":\"d\\u006fne\",\"index\":3}", .index = 3 },
+        .{ .json = "{\"column\":\"done\",\"index\":9007199254740991}", .index = Index.safe_max },
+        .{ .json = "{\"column\":\"done\",\"index\":-9007199254740991}", .index = -Index.safe_max },
+    };
+    for (cases) |case| {
+        const place = try parse(Place, case.json, &buffer);
+        try std.testing.expectEqual(case.index, place.index.value);
+    }
+}
+
+// An index that is not a safe whole number, or a column that is not one of
+// the four names as a string.
+test "a place body with a bad index or column is malformed" {
+    try expect_malformed(Place, &.{
+        "{\"column\":\"done\",\"index\":1.5}",
+        "{\"column\":\"done\",\"index\":1e3}",
+        "{\"column\":\"done\",\"index\":1000.0}",
+        "{\"column\":\"done\",\"index\":-0.0}",
+        "{\"column\":\"done\",\"index\":9007199254740992}",
+        "{\"column\":\"done\",\"index\":-9007199254740992}",
+        "{\"column\":\"done\",\"index\":99999999999999999999}",
+        "{\"column\":\"done\",\"index\":\"1\"}",
+        "{\"column\":\"done\",\"index\":null}",
+        "{\"column\":\"done\",\"index\":true}",
+        "{\"column\":\"done\"}",
+        "{\"column\":\"later\",\"index\":0}",
+        "{\"column\":\"Done\",\"index\":0}",
+        "{\"column\":3,\"index\":0}",
+        "{\"column\":null,\"index\":0}",
+        "{\"index\":0}",
+        "{\"column\":\"done\",\"index\":0,\"x\":1}",
+    });
 }
 
 // Each cause in the file's doc in turn: bad JSON, a missing, unknown or
