@@ -9,6 +9,8 @@ const column_cursor = @import("column_cursor.zig");
 const Query = @import("Query.zig");
 const Route = @import("route.zig").Route;
 const Worker = @import("Worker.zig");
+const Changes = @import("Changes.zig");
+const body = @import("body.zig");
 const status = @import("status.zig");
 const test_http = @import("test_http.zig");
 
@@ -94,12 +96,199 @@ fn ticket_get_write(json: *answer.Json, given: *const Worker.TicketTrail) answer
     try answer.ticket_with_trail(json, &given.ticket, &given.trail);
 }
 
+/// What a change to one ticket sends: the ID in its path and its body. One
+/// struct, so the two texts cannot be swapped.
+pub const Change = struct { id: []const u8, body_text: []const u8 };
+
+/// `POST /api/tickets`: makes a ticket from `{ name, schedule, parent }`.
+pub fn ticket_create(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    body_text: []const u8,
+) Error!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Create, body_text, &worker.parse_buffer);
+    const new: store.tickets.New = .{
+        .parent = try ticket_number(given.parent),
+        .name = given.name,
+        .dates = given.schedule,
+    };
+    worker.result = .{ .ticket = undefined };
+    const result = &worker.result.ticket;
+    {
+        const now = changes.begin();
+        defer changes.end();
+
+        try store.tickets.create(changes.store, &new, &now, result);
+    }
+    std.debug.assert(result.number >= 1);
+    std.debug.assert(result.parent == new.parent);
+    std.debug.assert(result.stage == .backlog);
+    try respond_json(request, .created, result, answer.ticket);
+}
+
+/// `PUT /api/tickets/{id}/name`.
+pub fn ticket_name(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) Error!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Name, change.body_text, &worker.parse_buffer);
+    const number = try board.ticket_id.parse(change.id);
+    worker.result = .{ .ticket = undefined };
+    const result = &worker.result.ticket;
+    {
+        const now = changes.begin();
+        defer changes.end();
+
+        try store.tickets.rename(changes.store, number, given.name, &now, result);
+    }
+    std.debug.assert(result.number == number);
+    std.debug.assert(result.name().len >= 1);
+    try respond_json(request, .ok, result, answer.ticket);
+}
+
+/// `PUT /api/tickets/{id}/schedule`: null clears the dates.
+pub fn ticket_schedule(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) Error!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Schedule, change.body_text, &worker.parse_buffer);
+    const number = try board.ticket_id.parse(change.id);
+    const dates: ?*const body.Dates = if (given.schedule) |*schedule| schedule else null;
+    worker.result = .{ .ticket = undefined };
+    const result = &worker.result.ticket;
+    {
+        const now = changes.begin();
+        defer changes.end();
+
+        try store.tickets.set_schedule(changes.store, number, dates, &now, result);
+    }
+    std.debug.assert(result.number == number);
+    std.debug.assert((dates == null) == (result.schedule == .none));
+    try respond_json(request, .ok, result, answer.ticket);
+}
+
+/// `PUT /api/tickets/{id}/description`.
+pub fn ticket_description(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) Error!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Description, change.body_text, &worker.parse_buffer);
+    const number = try board.ticket_id.parse(change.id);
+    worker.result = .{ .ticket = undefined };
+    const result = &worker.result.ticket;
+    {
+        const now = changes.begin();
+        defer changes.end();
+
+        try store.tickets.set_description(
+            changes.store,
+            number,
+            given.description,
+            &now,
+            result,
+        );
+    }
+    std.debug.assert(result.number == number);
+    // The store keeps the description trimmed.
+    std.debug.assert(result.description().len <= given.description.len);
+    try respond_json(request, .ok, result, answer.ticket);
+}
+
+/// The index given for a safe index the store cannot hold (below 0, or past
+/// a `u32`): past every column, so the store refuses it as it does any index
+/// past the end, after `not_found`.
+const index_beyond: u32 = std.math.maxInt(u32);
+
+comptime {
+    std.debug.assert(index_beyond > board.limits.ticket_count_max);
+}
+
+/// `PUT /api/tickets/{id}/place`: moves the ticket to `{ column, index }`.
+pub fn ticket_place(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) Error!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Place, change.body_text, &worker.parse_buffer);
+    const number = try board.ticket_id.parse(change.id);
+    const position: store.tickets.Position = .{
+        .stage = given.column.stage,
+        .index = std.math.cast(u32, given.index.value) orelse index_beyond,
+    };
+    worker.result = .{ .ticket = undefined };
+    const result = &worker.result.ticket;
+    {
+        const now = changes.begin();
+        defer changes.end();
+
+        try store.tickets.move(changes.store, number, position, &now, result);
+    }
+    std.debug.assert(result.number == number);
+    std.debug.assert(result.stage == position.stage);
+    try respond_json(request, .ok, result, answer.ticket);
+}
+
+/// `DELETE /api/tickets/{id}`: answers `204` with no body.
+pub fn ticket_remove(
+    changes: *Changes,
+    request: *Request,
+    query: *const Query,
+    id: []const u8,
+) Error!void {
+    try query.expect_empty();
+    const number = try board.ticket_id.parse(id);
+    std.debug.assert(number >= 1);
+    {
+        // A removal stamps no time; it only takes its turn at the writer.
+        _ = changes.begin();
+        defer changes.end();
+
+        try store.tickets.remove(changes.store, number);
+    }
+    try respond_empty(request);
+}
+
 /// The ticket `id` names, or null for no ID (the top level).
 fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
     const text = id orelse return null;
     const number = try board.ticket_id.parse(text);
     std.debug.assert(number >= 1);
     return number;
+}
+
+/// Answers `204` with no body, and so no length either (RFC 9110).
+fn respond_empty(request: *Request) Error!void {
+    std.debug.assert(request.head.expect == null);
+    request.respond("", .{
+        .version = .@"HTTP/1.1",
+        .status = .no_content,
+        .reason = null,
+        .keep_alive = false,
+        .transfer_encoding = .none,
+        .extra_headers = &.{},
+    }) catch |cause| switch (cause) {
+        error.WriteFailed => return error.WriteFailed,
+        // The expectation was met or refused before the route ran.
+        error.HttpExpectationFailed => unreachable,
+    };
 }
 
 /// Answers `status` with `value` as JSON, written by `write` straight to the
@@ -140,12 +329,14 @@ const test_routes = struct {
     const Board = struct {
         directory: std.testing.TmpDir,
         store: store.Store,
+        changes: Changes,
         answer_buffer: [256 * 1024]u8,
 
         fn open(board_test: *Board) !void {
             board_test.directory = store.testing.temporary_directory();
             errdefer board_test.directory.cleanup();
             try store.testing.store_open(&board_test.store, &board_test.directory);
+            test_http.changes_init(&board_test.changes, &board_test.store);
         }
 
         fn close(board_test: *Board) void {
@@ -166,8 +357,33 @@ const test_routes = struct {
             const request_text = try std.fmt.bufPrint(&request_buffer, format, .{
                 target, test_http.host, headers,
             });
+            return board_test.serve(request_text);
+        }
+
+        /// `method target` with the JSON `json_body`, or no body when null.
+        fn send(
+            board_test: *Board,
+            method: []const u8,
+            target: []const u8,
+            json_body: ?[]const u8,
+        ) !test_http.Answer {
+            const allocator = std.testing.allocator;
+            const request_text = if (json_body) |json| try std.fmt.allocPrint(
+                allocator,
+                "{s} {s} HTTP/1.1\r\n{s}{s}Content-Length: {d}\r\n\r\n{s}",
+                .{ method, target, test_http.host, test_http.json, json.len, json },
+            ) else try std.fmt.allocPrint(allocator, "{s} {s} HTTP/1.1\r\n{s}\r\n", .{
+                method, target, test_http.host,
+            });
+            defer allocator.free(request_text);
+
+            return board_test.serve(request_text);
+        }
+
+        fn serve(board_test: *Board, request_text: []const u8) !test_http.Answer {
             const reader = &board_test.store.readers[0];
-            return test_http.serve_on(reader, request_text, &board_test.answer_buffer);
+            const answer_buffer = &board_test.answer_buffer;
+            return test_http.serve_on(&board_test.changes, reader, request_text, answer_buffer);
         }
 
         /// `GET target` on this board.
@@ -176,12 +392,12 @@ const test_routes = struct {
         }
     };
 
-    /// `body` parsed as JSON, for its fields to be read.
-    fn parse(body: []const u8) !std.json.Parsed(std.json.Value) {
-        return std.json.parseFromSlice(std.json.Value, std.testing.allocator, body, .{
+    /// `json` parsed, for its fields to be read.
+    fn parse(json: []const u8) !std.json.Parsed(std.json.Value) {
+        return std.json.parseFromSlice(std.json.Value, std.testing.allocator, json, .{
             .duplicate_field_behavior = .@"error",
             .ignore_unknown_fields = false,
-            .max_value_len = body.len,
+            .max_value_len = json.len,
             .allocate = .alloc_always,
         });
     }
@@ -374,4 +590,210 @@ fn next_copy(next: std.json.Value, buffer: *[column_cursor.text_bytes_max]u8) !?
         },
         else => return error.TestUnexpectedResult,
     }
+}
+
+// Each change answers with the whole ticket: 201 for a create, 200 for each
+// `PUT`, and 204 with no body for a removal.
+test "each ticket change answers with the ticket" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    const top = "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
+    const created = try board_test.send("POST", "/api/tickets",
+        \\{"name":" Login ","schedule":null,"parent":null}
+    );
+    try std.testing.expectEqual(201, created.status);
+    try std.testing.expect(created.has_header("content-type: application/json"));
+    const created_json = "{\"id\":\"TL-1\",\"name\":\"Login\",\"column\":\"backlog\"," ++ top;
+    try std.testing.expectEqualStrings(created_json, created.body);
+
+    const sub = try board_test.send("POST", "/api/tickets",
+        \\{"name":"Form","schedule":{"start":"2026-11-23","due":"2026-12-01"},"parent":"TL-1"}
+    );
+    try std.testing.expectEqual(201, sub.status);
+    const sub_json = "{\"id\":\"TL-2\",\"name\":\"Form\",\"column\":\"backlog\"," ++
+        "\"schedule\":{\"start\":\"2026-11-23\",\"due\":\"2026-12-01\"}," ++
+        "\"parent\":\"TL-1\",\"description\":\"\"}";
+    try std.testing.expectEqualStrings(sub_json, sub.body);
+
+    const renamed = try board_test.send("PUT", "/api/tickets/TL-1/name",
+        \\{"name":"Sign in"}
+    );
+    try std.testing.expectEqual(200, renamed.status);
+    const renamed_json = "{\"id\":\"TL-1\",\"name\":\"Sign in\",\"column\":\"backlog\"," ++ top;
+    try std.testing.expectEqualStrings(renamed_json, renamed.body);
+
+    const cleared = try board_test.send("PUT", "/api/tickets/TL-2/schedule",
+        \\{"schedule":null}
+    );
+    try std.testing.expectEqual(200, cleared.status);
+    try std.testing.expect(std.mem.indexOf(u8, cleared.body, "\"schedule\":null") != null);
+
+    const described = try board_test.send("PUT", "/api/tickets/TL-1/description",
+        \\{"description":"Line\nnext"}
+    );
+    try std.testing.expectEqual(200, described.status);
+    const description_json = "\"description\":\"Line\\nnext\"";
+    try std.testing.expect(std.mem.indexOf(u8, described.body, description_json) != null);
+
+    const moved = try board_test.send("PUT", "/api/tickets/TL-1/place",
+        \\{"column":"done","index":0}
+    );
+    try std.testing.expectEqual(200, moved.status);
+    try std.testing.expect(std.mem.indexOf(u8, moved.body, "\"column\":\"done\"") != null);
+
+    const removed = try board_test.send("DELETE", "/api/tickets/TL-2", null);
+    try std.testing.expectEqual(204, removed.status);
+    try std.testing.expectEqualStrings("", removed.body);
+    try std.testing.expect(!removed.has_header_named("content-length"));
+    const gone = try board_test.get("/api/tickets/TL-2");
+    try std.testing.expectEqual(404, gone.status);
+}
+
+// A `PUT` sends the wanted state, so sending it again changes nothing: the
+// level reads the same before and after the second move.
+test "a repeated PUT changes nothing" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    try board_test.create(null, "Form");
+    const place = "{\"column\":\"todo\",\"index\":0}";
+    const second_moved = try board_test.send("PUT", "/api/tickets/TL-2/place", place);
+    try std.testing.expectEqual(200, second_moved.status);
+    const first_moved = try board_test.send("PUT", "/api/tickets/TL-1/place", place);
+    try std.testing.expectEqual(200, first_moved.status);
+
+    const before = try board_test.get("/api/levels/top");
+    const before_body = try std.testing.allocator.dupe(u8, before.body);
+    defer std.testing.allocator.free(before_body);
+
+    const again = try board_test.send("PUT", "/api/tickets/TL-1/place", place);
+    try std.testing.expectEqual(200, again.status);
+    const after = try board_test.get("/api/levels/top");
+    try std.testing.expectEqualStrings(before_body, after.body);
+}
+
+/// One refused change: its method, target, body (or none), status and code
+/// (empty for a malformed request).
+const Refusal = struct { []const u8, []const u8, ?[]const u8, u16, []const u8 };
+
+/// Sends each of `refusals` and checks its status and its `{ "code" }`.
+fn expect_refusals(board_test: *test_routes.Board, refusals: []const Refusal) !void {
+    for (refusals) |refusal| {
+        const method, const target, const json, const status_expected, const code = refusal;
+        const got = try board_test.send(method, target, json);
+        std.testing.expectEqual(status_expected, got.status) catch |cause| {
+            std.debug.print("case: {s} {s} {?s}\n", .{ method, target, json });
+            return cause;
+        };
+        if (code.len == 0) {
+            try std.testing.expectEqualStrings("", got.body);
+        } else {
+            var expected_buffer: [64]u8 = undefined;
+            const format = "{{\"code\":\"{s}\"}}";
+            const expected = try std.fmt.bufPrint(&expected_buffer, format, .{code});
+            try std.testing.expectEqualStrings(expected, got.body);
+        }
+    }
+}
+
+// The order on a rename: a malformed body or query, then a bad ID, then a
+// missing ticket, then the name's rules.
+test "a rename refuses in the error order" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    const blank = "{\"name\":\" \"}";
+    const long_name: [board.limits.name_chars_max + 1]u8 = @splat('a');
+    const too_long = "{\"name\":\"" ++ long_name ++ "\"}";
+    try expect_refusals(board_test, &.{
+        .{ "PUT", "/api/tickets/tl-1/name", "{\"name\":7}", 400, "" },
+        .{ "PUT", "/api/tickets/tl-1/name?x=1", "{\"name\":\"A\"}", 400, "" },
+        .{ "PUT", "/api/tickets/tl-1/name", blank, 422, "invalid_id" },
+        .{ "PUT", "/api/tickets/TL-9/name", blank, 404, "not_found" },
+        .{ "PUT", "/api/tickets/TL-1/name", blank, 422, "blank" },
+        .{ "PUT", "/api/tickets/TL-1/name", too_long, 422, "too_long" },
+    });
+}
+
+// A create: a bad parent ID, a missing parent, the schedule, then the limits
+// (the depth by a chain of 32, the board's count set by SQL).
+test "a create refuses in the error order" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Top");
+    for (1..board.limits.depth_max) |parent| try board_test.create(@intCast(parent), "Deeper");
+    const bad_dates = "\"schedule\":{\"start\":\"2026-02-30\",\"due\":\"2026-03-01\"}";
+    const name_only = "{\"name\":\"A\",\"schedule\":null,\"parent\":";
+    // A blank name under a missing parent: the parent is found missing first.
+    const blank_under_missing = "{\"name\":\"\",\"schedule\":null,\"parent\":\"TL-99\"}";
+    const bad_schedule = "{\"name\":\"A\",\"parent\":null," ++ bad_dates ++ "}";
+    try expect_refusals(board_test, &.{
+        .{ "POST", "/api/tickets", name_only ++ "\"x\"}", 422, "invalid_id" },
+        .{ "POST", "/api/tickets", blank_under_missing, 404, "not_found" },
+        .{ "POST", "/api/tickets", bad_schedule, 422, "bad_schedule" },
+        .{ "POST", "/api/tickets", name_only ++ "\"TL-32\"}", 422, "depth_limit" },
+    });
+    // The count and the last number are set together, as with no removals:
+    // more tickets than numbers given would be a damaged file.
+    try board_test.store.writer.database.exec(
+        "UPDATE totals SET tickets = 1000000; " ++
+            "UPDATE sqlite_sequence SET seq = 1000000 WHERE name = 'ticket'",
+    );
+    try expect_refusals(board_test, &.{
+        .{ "POST", "/api/tickets", name_only ++ "null}", 422, "ticket_limit" },
+    });
+}
+
+// A schedule and a description: a missing ticket before their rules.
+test "a schedule and a description refuse in the error order" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    const backwards = "{\"schedule\":{\"start\":\"2026-12-02\",\"due\":\"2026-12-01\"}}";
+    const long_text: [board.limits.description_chars_max + 1]u8 = @splat('a');
+    const too_long = "{\"description\":\"" ++ long_text ++ "\"}";
+    try expect_refusals(board_test, &.{
+        .{ "PUT", "/api/tickets/TL-9/schedule", backwards, 404, "not_found" },
+        .{ "PUT", "/api/tickets/TL-1/schedule", backwards, 422, "bad_schedule" },
+        .{ "PUT", "/api/tickets/TL-9/description", too_long, 404, "not_found" },
+        .{ "PUT", "/api/tickets/TL-1/description", too_long, 422, "too_long" },
+    });
+}
+
+// A place: a malformed index, then a bad ID, then a missing ticket, then an
+// index past the column (one the store cannot hold too).
+test "a move refuses in the error order" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    const done_at = "{\"column\":\"done\",\"index\":";
+    try expect_refusals(board_test, &.{
+        .{ "PUT", "/api/tickets/tl-1/place", done_at ++ "1.5}", 400, "" },
+        .{ "PUT", "/api/tickets/tl-1/place", done_at ++ "-1}", 422, "invalid_id" },
+        .{ "PUT", "/api/tickets/TL-9/place", done_at ++ "-1}", 404, "not_found" },
+        .{ "PUT", "/api/tickets/TL-1/place", done_at ++ "-1}", 422, "bad_position" },
+        .{ "PUT", "/api/tickets/TL-1/place", done_at ++ "9007199254740991}", 422, "bad_position" },
+        .{ "PUT", "/api/tickets/TL-1/place", done_at ++ "1}", 422, "bad_position" },
+    });
+}
+
+// A removal: a query, a bad ID, a missing ticket, then one with sub-tickets.
+test "a removal refuses in the error order" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    try board_test.create(1, "Form");
+    try expect_refusals(board_test, &.{
+        .{ "DELETE", "/api/tickets/tl-1?x=1", null, 400, "" },
+        .{ "DELETE", "/api/tickets/C-1", null, 422, "invalid_id" },
+        .{ "DELETE", "/api/tickets/TL-9", null, 404, "not_found" },
+        .{ "DELETE", "/api/tickets/TL-1", null, 409, "has_sub_tickets" },
+    });
 }

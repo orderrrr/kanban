@@ -3,6 +3,7 @@
 
 pub const answer = @import("answer.zig");
 pub const body = @import("body.zig");
+pub const Changes = @import("Changes.zig");
 pub const checks = @import("checks.zig");
 pub const column_cursor = @import("column_cursor.zig");
 pub const limits = @import("limits.zig");

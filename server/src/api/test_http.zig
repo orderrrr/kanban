@@ -5,6 +5,7 @@ const std = @import("std");
 const store = @import("store");
 const request = @import("request.zig");
 const Worker = @import("Worker.zig");
+const Changes = @import("Changes.zig");
 
 pub const port: u16 = 4180;
 pub const host = "Host: 127.0.0.1:4180\r\n";
@@ -40,9 +41,22 @@ pub const Answer = struct {
     }
 };
 
-/// Serves `request_text` on `reader` and reads back the answer, which must
-/// close the connection.
+/// The fixed clock tests make changes by.
+pub fn clock_fixed(io: std.Io) store.time.Time {
+    _ = io;
+    return store.testing.now;
+}
+
+/// Sets up `changes` on `board_store`, by the fixed clock, in place, as its
+/// lock must not move.
+pub fn changes_init(changes: *Changes, board_store: *store.Store) void {
+    changes.* = .{ .store = board_store, .io = std.testing.io, .clock = clock_fixed };
+}
+
+/// Serves `request_text` with `changes` and `reader`, and reads back the
+/// answer, which must close the connection.
 pub fn serve_on(
+    changes: *Changes,
     reader: *store.Connection,
     request_text: []const u8,
     answer_buffer: []u8,
@@ -52,7 +66,7 @@ pub fn serve_on(
 
     var in: std.Io.Reader = .fixed(request_text);
     var out: std.Io.Writer = .fixed(answer_buffer);
-    request.handle(port, reader, worker, &in, &out);
+    request.handle(port, changes, reader, worker, &in, &out);
     var written = out.buffered();
     const continued = std.mem.startsWith(u8, written, continue_line);
     if (continued) written = written[continue_line.len..];
@@ -79,7 +93,9 @@ pub fn serve(request_text: []const u8, answer_buffer: []u8) !Answer {
     try store.testing.store_open(&board_store, &directory);
     defer board_store.close();
 
-    return serve_on(&board_store.readers[0], request_text, answer_buffer);
+    var changes: Changes = undefined;
+    changes_init(&changes, &board_store);
+    return serve_on(&changes, &board_store.readers[0], request_text, answer_buffer);
 }
 
 /// Checks that `request_text` gets `expected`, with no body and no

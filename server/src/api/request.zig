@@ -12,6 +12,7 @@ const status = @import("status.zig");
 const Route = @import("route.zig").Route;
 const routes = @import("routes.zig");
 const Worker = @import("Worker.zig");
+const Changes = @import("Changes.zig");
 
 /// The longest refused answer's body, `{"code":"..."}` with the longest code.
 const code_json_bytes_max: u32 = longest: {
@@ -23,10 +24,12 @@ const code_json_bytes_max: u32 = longest: {
 };
 
 /// Serves the one request on `in`, answering on `out`, with `worker`'s
-/// memory and the thread's own `reader`, for a server on `port`. It never
-/// fails: a fault is answered, or logged when it cannot be.
+/// memory, the thread's own `reader` and the shared `changes`, for a server
+/// on `port`. It never fails: a fault is answered, or logged when it cannot
+/// be.
 pub fn handle(
     port: u16,
+    changes: *Changes,
     reader: *store.Connection,
     worker: *Worker,
     in: *std.Io.Reader,
@@ -43,7 +46,9 @@ pub fn handle(
             return;
         },
     };
-    handle_route(port, reader, worker, &request) catch |cause| handle_fail(&request, cause);
+    handle_route(port, changes, reader, worker, &request) catch |cause| {
+        handle_fail(&request, cause);
+    };
 }
 
 const Error = routes.Error;
@@ -53,6 +58,7 @@ const Error = routes.Error;
 /// that reads them comes first.
 fn handle_route(
     port: u16,
+    changes: *Changes,
     reader: *store.Connection,
     worker: *Worker,
     request: *std.http.Server.Request,
@@ -71,6 +77,24 @@ fn handle_route(
         .level => |level| try routes.level(reader, worker, request, query, level.parent),
         .column => |column| try routes.column(reader, worker, request, query, &column),
         .ticket_get => |id| try routes.ticket_get(reader, worker, request, query, id),
+        .ticket_create => try routes.ticket_create(changes, worker, request, query, body),
+        .ticket_name => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.ticket_name(changes, worker, request, query, &change);
+        },
+        .ticket_schedule => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.ticket_schedule(changes, worker, request, query, &change);
+        },
+        .ticket_description => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.ticket_description(changes, worker, request, query, &change);
+        },
+        .ticket_place => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.ticket_place(changes, worker, request, query, &change);
+        },
+        .ticket_remove => |id| try routes.ticket_remove(changes, request, query, id),
         else => return error.RouteNotBuilt,
     }
 }
@@ -206,11 +230,10 @@ fn handle_head_refuse(out: *std.Io.Writer) void {
 
 const test_http = @import("test_http.zig");
 
-// Each check in the order `handle` runs them: the head, the Host, the Origin,
-// the route, the Content-Type, then the body.
+// The checks on every request, in order: the head, the Host, the Origin, then
+// the route.
 test "each refused request gets its status and no body" {
     const host = test_http.host;
-    const json = test_http.json;
     const Case = struct { status: u16, request: []const u8 };
     const cases = [_]Case{
         // A head that is not HTTP.
@@ -238,6 +261,17 @@ test "each refused request gets its status and no body" {
         // An unknown route or method.
         .{ .status = 400, .request = "GET /api/unknown HTTP/1.1\r\n" ++ host ++ "\r\n" },
         .{ .status = 400, .request = "PATCH /api/tickets/TL-1 HTTP/1.1\r\n" ++ host ++ "\r\n" },
+    };
+    for (cases) |case| try test_http.expect_status(case.status, case.request);
+}
+
+// The checks on a change's body, in order: the Content-Type, the size, then
+// the body itself.
+test "each refused body gets its status and no body" {
+    const host = test_http.host;
+    const json = test_http.json;
+    const Case = struct { status: u16, request: []const u8 };
+    const cases = [_]Case{
         // A change that is not JSON.
         .{
             .status = 400,
@@ -300,13 +334,15 @@ test "each refused request gets its status and no body" {
 }
 
 // The own Origin passes, and so does a request that asks to continue: it gets
-// "100 Continue" before its answer.
+// "100 Continue" before its answer. Each names a ticket not on the board, so
+// it ends in `not_found`, past every check.
 test "a request from the server's own page passes the checks" {
     const head = "PUT /api/tickets/TL-1/name HTTP/1.1\r\n" ++ test_http.host ++ test_http.json;
-    _ = try test_http.expect_passes(head ++ "Origin: http://localhost:4180\r\n" ++
-        "Content-Length: 2\r\n\r\n{}");
-    const continued = try test_http.expect_passes(head ++ "Expect: 100-continue\r\n" ++
-        "Content-Length: 2\r\n\r\n{}");
+    const name = "Content-Length: 12\r\n\r\n{\"name\":\"A\"}";
+    const own = try test_http.expect_passes(head ++ "Origin: http://localhost:4180\r\n" ++ name);
+    try std.testing.expectEqual(404, own.status);
+    const continued = try test_http.expect_passes(head ++ "Expect: 100-continue\r\n" ++ name);
+    try std.testing.expectEqual(404, continued.status);
     try std.testing.expect(continued.continued);
 }
 
@@ -334,7 +370,8 @@ test "a request target over its limit is malformed, and one at it passes" {
 }
 
 // The body limit holds whether the head gives the length or the body comes
-// in chunks; a body of exactly 64 KiB passes the checks.
+// in chunks; a body of exactly 64 KiB passes the checks (and names a ticket
+// not on the board).
 test "a body over 64 KiB is refused, and one of 64 KiB passes" {
     const head = "PUT /api/tickets/TL-1/description HTTP/1.1\r\n" ++ test_http.host ++
         test_http.json;
@@ -347,11 +384,15 @@ test "a body over 64 KiB is refused, and one of 64 KiB passes" {
 
     try test_http.expect_status(413, chunked);
 
-    const at_limit = body[0..limits.body_bytes_max];
+    var at_limit = body[0..limits.body_bytes_max].*;
+    const framing_head = "{\"description\":\"";
+    @memcpy(at_limit[0..framing_head.len], framing_head);
+    @memcpy(at_limit[at_limit.len - 2 ..], "\"}");
     const exact = try std.fmt.allocPrint(allocator, "{s}Content-Length: {d}\r\n\r\n{s}", .{
-        head, at_limit.len, at_limit,
+        head, at_limit.len, &at_limit,
     });
     defer allocator.free(exact);
 
-    _ = try test_http.expect_passes(exact);
+    const passed = try test_http.expect_passes(exact);
+    try std.testing.expectEqual(404, passed.status);
 }

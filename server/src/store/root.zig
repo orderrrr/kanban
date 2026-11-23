@@ -16,6 +16,7 @@ pub const tickets = @import("tickets.zig");
 pub const comments = @import("comments.zig");
 pub const levels = @import("levels.zig");
 pub const Trail = @import("Trail.zig");
+pub const time = @import("time.zig");
 
 // Pulls the tests of every declaration in this module into its test step.
 test {
