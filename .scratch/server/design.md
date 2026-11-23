@@ -174,13 +174,13 @@ The operator asked that a move changes one row, not every ticket next to it. So 
   - A new ticket at the end of Backlog gets a key after the last one.
   - A ticket moved between two tickets gets a key between their two keys.
   - Only the moved ticket's row changes.
-- **`board.keyBetween(before, after)`** is a pure function. It gives the shortest key strictly between the two keys; either key can be missing, meaning the start or the end.
-- **Keys get longer** when many moves land in the same gap: about one character for every six moves into one spot.
+- **`board.rank.key_between`** is a pure function. Between two keys it gives the shortest key strictly between them. At either end of a column (one key missing) it counts up or down on 4 characters instead (`V001`, `V002`, …), because a run of shortest keys at an end would grow one character every five or so tickets and force a re-key every few hundred new tickets. The counts last for over 7 million tickets at each end before they fall back to the shortest key. Keys never end in `0`, the smallest character, so there is always room between two keys. (Changed on 23/11/2026 in M14.9; the first design had the shortest key everywhere.)
+- **Keys get longer** when many moves land in the same gap: about one character for every five moves into one spot, so over 300 moves into one spot before a re-key.
   - Keys are limited to 64 bytes.
   - When a new key would be longer than that, the server gives that whole (parent, stage) new, evenly spaced keys, in the same transaction.
   - This is rare, but it is slow on a huge column. The bench records the time for 1,000,000 tickets.
 - **The API still takes `(column, index)`** for `moveTicket`, as today. The server turns the index into a key:
-  - It reads the keys at `index - 1` and `index` in that (parent, stage), leaving out the moved ticket, then calls `keyBetween`.
+  - It reads the keys at `index - 1` and `index` in that (parent, stage), leaving out the moved ticket, then calls `key_between`.
   - At index 0 and at the end, it reads the first or the last key through the index, which is quick at any size.
   - At other indexes, SQLite steps past `index` entries of the index (`LIMIT 2 OFFSET index - 1`). The time grows with the index, not with the size of the column. In practice the page only drops cards where it has loaded them, so the index is at most a few hundred.
   - `stage_count` gives the column length, so the check for `bad_position` is quick.

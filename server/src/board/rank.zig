@@ -1,0 +1,269 @@
+//! Position keys: the text that orders tickets within one parent and stage.
+//! A key sorts by its bytes, so a move only writes the moved ticket's key.
+
+const std = @import("std");
+const limits = @import("limits.zig");
+
+/// The characters of a key, in byte order: 0-9, A-Z, a-z.
+const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+/// The number of characters, the base keys count in.
+const base: u32 = digits.len;
+/// The first count past the largest one `limits.rank_even_bytes` characters hold.
+const count_end: u32 = std.math.pow(u32, base, limits.rank_even_bytes);
+
+comptime {
+    std.debug.assert(base == 62);
+    for (digits[1..], digits[0 .. digits.len - 1]) |later, earlier| {
+        std.debug.assert(later > earlier);
+    }
+    std.debug.assert(limits.rank_even_bytes <= limits.rank_bytes_max);
+}
+
+/// The two keys a new key goes between: null `low` is the start of the column,
+/// null `high` its end.
+pub const Bounds = struct {
+    low: ?[]const u8,
+    high: ?[]const u8,
+};
+
+/// A key that sorts strictly between `bounds.low` and `bounds.high`, written
+/// into `buffer`. It gives null when the key would be longer than
+/// `limits.rank_bytes_max`, which tells the store to re-key the column.
+///
+/// Keys never end in "0", the smallest character, so there is always room
+/// between two keys. Between two keys the result is the shortest key there. At
+/// either end it counts up or down on `limits.rank_even_bytes` characters
+/// instead: a run of shortest keys at an end grows one character for every
+/// five or so tickets, which would re-key a large column every few hundred new
+/// tickets, while a count stays at four characters for millions.
+pub fn key_between(bounds: Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
+    if (bounds.low) |low| assert_key(low);
+    if (bounds.high) |high| assert_key(high);
+    const key = if (bounds.low) |low| key: {
+        if (bounds.high) |high| {
+            std.debug.assert(std.mem.order(u8, low, high) == .lt);
+            break :key midpoint(bounds, buffer);
+        } else {
+            break :key key_between_after(low, buffer);
+        }
+    } else key: {
+        if (bounds.high) |high| {
+            break :key key_between_before(high, buffer);
+        } else {
+            break :key midpoint(bounds, buffer);
+        }
+    };
+    if (key) |result| {
+        assert_key(result);
+        if (bounds.low) |low| std.debug.assert(std.mem.order(u8, low, result) == .lt);
+        if (bounds.high) |high| std.debug.assert(std.mem.order(u8, result, high) == .lt);
+    }
+    return key;
+}
+
+/// The next count after `low`'s first characters (missing ones read as "0"),
+/// skipping a count that ends in "0". Past the largest count it falls back to
+/// the shortest key after `low`.
+fn key_between_after(low: []const u8, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
+    var count = count_of(low) + 1;
+    if (count % base == 0) count += 1;
+    if (count < count_end) {
+        const key = write_count(count, buffer);
+        std.debug.assert(std.mem.order(u8, low, key) == .lt);
+        return key;
+    }
+    return midpoint(.{ .low = low, .high = null }, buffer);
+}
+
+/// The count before `high`'s first characters, skipping a count that ends in
+/// "0". Below the smallest count it falls back to the shortest key before
+/// `high`.
+fn key_between_before(high: []const u8, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
+    var count = count_of(high);
+    if (count >= 2) {
+        count -= 1;
+        // A count ending in "0" is at least 62 here, so one more step leaves
+        // at least 61.
+        if (count % base == 0) count -= 1;
+        std.debug.assert(count >= 1);
+        const key = write_count(count, buffer);
+        std.debug.assert(std.mem.order(u8, key, high) == .lt);
+        return key;
+    }
+    return midpoint(.{ .low = null, .high = high }, buffer);
+}
+
+/// The number written by `key`'s first `limits.rank_even_bytes` characters,
+/// missing ones reading as "0".
+fn count_of(key: []const u8) u32 {
+    std.debug.assert(key.len >= 1);
+    var count: u32 = 0;
+    var index: u8 = 0;
+    while (index < limits.rank_even_bytes) : (index += 1) {
+        const character = if (index < key.len) key[index] else digits[0];
+        count = count * base + digit_value(character);
+    }
+    std.debug.assert(count < count_end);
+    return count;
+}
+
+/// `count` written as `limits.rank_even_bytes` characters.
+fn write_count(count: u32, buffer: *[limits.rank_bytes_max]u8) []const u8 {
+    std.debug.assert(count < count_end);
+    std.debug.assert(count % base != 0);
+    var rest = count;
+    var index: u8 = limits.rank_even_bytes;
+    while (index > 0) {
+        index -= 1;
+        buffer[index] = digits[rest % base];
+        rest = @divFloor(rest, base);
+    }
+    std.debug.assert(rest == 0);
+    return buffer[0..limits.rank_even_bytes];
+}
+
+/// The shortest key strictly between `bounds.low` and `bounds.high`, or null
+/// when it would not fit `buffer`. Past the end of `low` (or with no `low`) its
+/// characters read as "0".
+fn midpoint(bounds: Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
+    if (bounds.low) |low| {
+        if (bounds.high) |high| std.debug.assert(std.mem.order(u8, low, high) == .lt);
+    }
+    var length: u8 = 0;
+    var rest_low: []const u8 = bounds.low orelse &.{};
+    if (bounds.high) |high| {
+        // Copy the prefix the two keys share. `low` sorts before `high`, so
+        // they differ before `high` ends, and the copy fits the buffer.
+        var shared: u8 = 0;
+        while (shared < high.len) : (shared += 1) {
+            const lower = if (shared < rest_low.len) rest_low[shared] else digits[0];
+            if (lower != high[shared]) break;
+        }
+        std.debug.assert(shared < high.len);
+        @memcpy(buffer[0..shared], high[0..shared]);
+        length = shared;
+        rest_low = rest_low[@min(shared, rest_low.len)..];
+        const digit_low: u32 = if (rest_low.len > 0) digit_value(rest_low[0]) else 0;
+        const digit_high = digit_value(high[shared]);
+        std.debug.assert(digit_low < digit_high);
+        if (digit_high - digit_low > 1) {
+            // Rounds up, so the first key of an empty column is "V".
+            buffer[length] = digits[@divFloor(digit_low + digit_high + 1, 2)];
+            return buffer[0 .. length + 1];
+        }
+        // The first characters that differ are next to each other.
+        if (high.len - shared > 1) {
+            buffer[length] = high[shared];
+            return buffer[0 .. length + 1];
+        }
+        buffer[length] = digits[digit_low];
+        length += 1;
+        if (rest_low.len > 0) rest_low = rest_low[1..];
+    }
+    // No upper key is left: a key after the rest of `low` will do. Each pass
+    // writes one character, so the buffer bounds the passes.
+    while (length < buffer.len) {
+        const digit_low: u32 = if (rest_low.len > 0) digit_value(rest_low[0]) else 0;
+        if (base - digit_low > 1) {
+            buffer[length] = digits[@divFloor(digit_low + base + 1, 2)];
+            return buffer[0 .. length + 1];
+        }
+        // Only "z", the largest character, has no room after it.
+        buffer[length] = digits[digit_low];
+        length += 1;
+        if (rest_low.len > 0) rest_low = rest_low[1..];
+    }
+    return null;
+}
+
+/// The value of `character` in the alphabet.
+fn digit_value(character: u8) u32 {
+    const value = std.mem.indexOfScalar(u8, digits, character).?;
+    std.debug.assert(value < base);
+    return @intCast(value);
+}
+
+/// A key is non-empty, within the limit, written in the alphabet, and does not
+/// end in the smallest character.
+fn assert_key(key: []const u8) void {
+    std.debug.assert(key.len >= 1);
+    std.debug.assert(key.len <= limits.rank_bytes_max);
+    for (key) |character| std.debug.assert(std.mem.indexOfScalar(u8, digits, character) != null);
+    std.debug.assert(key[key.len - 1] != digits[0]);
+}
+
+test "the first key of an empty column sits in the middle" {
+    var buffer: [limits.rank_bytes_max]u8 = undefined;
+    try std.testing.expectEqualStrings("V", key_between(.{ .low = null, .high = null }, &buffer).?);
+}
+
+test "keys at the ends of a column stay short" {
+    var buffer: [limits.rank_bytes_max]u8 = undefined;
+    // Appending counts up and prepending counts down on four characters, so a
+    // million tickets added at either end still have four-character keys.
+    try expect_key("V001", .{ .low = "V", .high = null }, &buffer);
+    try expect_key("V002", .{ .low = "V001", .high = null }, &buffer);
+    try expect_key("Uzzz", .{ .low = null, .high = "V" }, &buffer);
+    try expect_key("Uzzy", .{ .low = null, .high = "Uzzz" }, &buffer);
+    // A count never ends in "0", the smallest character.
+    try expect_key("V011", .{ .low = "V00z", .high = null }, &buffer);
+    try expect_key("V00z", .{ .low = null, .high = "V011" }, &buffer);
+}
+
+test "past the counts at either end, keys grow until they no longer fit" {
+    var buffer: [limits.rank_bytes_max]u8 = undefined;
+    try expect_key("zzzzV", .{ .low = "zzzz", .high = null }, &buffer);
+    try expect_key("0000V", .{ .low = null, .high = "0001" }, &buffer);
+    const last = comptime repeated('z', limits.rank_bytes_max);
+    try std.testing.expectEqual(null, key_between(.{ .low = last, .high = null }, &buffer));
+    const first = comptime repeated('0', limits.rank_bytes_max - 1) ++ "1";
+    try std.testing.expectEqual(null, key_between(.{ .low = null, .high = first }, &buffer));
+}
+
+test "a key between two keys is the shortest one there" {
+    var buffer: [limits.rank_bytes_max]u8 = undefined;
+    try expect_key("V", .{ .low = "1", .high = "z" }, &buffer);
+    // Adjacent characters have no room, so the key grows by one.
+    try expect_key("AV", .{ .low = "A", .high = "B" }, &buffer);
+    // Room past the shorter key's end, which reads as "0".
+    try expect_key("V0G", .{ .low = "V", .high = "V0V" }, &buffer);
+    try expect_key("V001V", .{ .low = "V001", .high = "V002" }, &buffer);
+}
+
+test "inserts at one spot grow the key until it no longer fits" {
+    var buffer: [limits.rank_bytes_max]u8 = undefined;
+    var low: [limits.rank_bytes_max]u8 = undefined;
+    var low_length: u8 = 1;
+    low[0] = 'A';
+    const high = "B";
+    var inserts: u32 = 0;
+    while (key_between(.{ .low = low[0..low_length], .high = high }, &buffer)) |key| {
+        try std.testing.expect(std.mem.order(u8, low[0..low_length], key) == .lt);
+        try std.testing.expect(std.mem.order(u8, key, high) == .lt);
+        @memcpy(low[0..key.len], key);
+        low_length = @intCast(key.len);
+        inserts += 1;
+        if (inserts > 10_000) return error.TestUnexpectedResult;
+    }
+    // Each new character gives room for about five more inserts toward the
+    // high key, so a column takes over 300 inserts at one spot (315 here)
+    // before it is re-keyed.
+    try std.testing.expectEqual(limits.rank_bytes_max, low_length);
+    try std.testing.expect(inserts > 300);
+}
+
+/// Checks that the key between `bounds` is `expected`.
+fn expect_key(
+    expected: []const u8,
+    bounds: Bounds,
+    buffer: *[limits.rank_bytes_max]u8,
+) !void {
+    try std.testing.expectEqualStrings(expected, key_between(bounds, buffer).?);
+}
+
+/// `character` written `count` times, for tests of long keys. Call it at
+/// comptime.
+fn repeated(comptime character: u8, comptime count: u8) *const [count]u8 {
+    const whole: [count]u8 = @splat(character);
+    return &whole;
+}

@@ -2,6 +2,7 @@
 //! limits and the position keys that order tickets.
 
 pub const limits = @import("limits.zig");
+pub const rank = @import("rank.zig");
 pub const refusal = @import("refusal.zig");
 pub const Schedule = @import("schedule.zig").Schedule;
 pub const Stage = @import("stage.zig").Stage;

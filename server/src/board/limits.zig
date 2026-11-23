@@ -17,8 +17,10 @@ pub const generated_number_max: u32 = 99_999_999;
 /// The longest position key, in bytes. A longer key means its column is
 /// re-keyed instead.
 pub const rank_bytes_max: u8 = 64;
-/// The bytes of an evenly spaced key when a whole column is re-keyed: 4 digits
-/// of 62 give 14,776,336 keys, enough for every ticket on the board.
+/// The bytes of a count key: the keys at either end of a column, which count up
+/// or down, and the evenly spaced keys of a re-keyed column. 4 digits of 62
+/// give 14,776,336 keys, enough for every ticket on the board; one width serves
+/// both, so a re-keyed column goes on counting at its ends.
 pub const rank_even_bytes: u8 = 4;
 /// The cards in one column on a level's first read. The design keeps it below
 /// `column_page_card_count`, because that read carries four columns at once.
