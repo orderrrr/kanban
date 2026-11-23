@@ -4,6 +4,7 @@
 const std = @import("std");
 const sqlite = @import("sqlite");
 const snapshot = @import("snapshot");
+const log = @import("log");
 
 /// One schema change: its number, which `user_version` records once it has run,
 /// and its SQL.
@@ -25,6 +26,85 @@ comptime {
         std.debug.assert(migration.number == number);
         std.debug.assert(migration.sql.len > 0);
     }
+}
+
+/// The ways a file's schema can be wrong for this binary, besides SQLite's own
+/// failures. `SchemaUnknown`: its `user_version` is not one this code writes
+/// (negative), or it changed while a migration waited for the lock.
+pub const Error = sqlite.Error || error{SchemaUnknown};
+
+/// The statement that records a migration's number, before the number.
+const set_version_prefix = "PRAGMA user_version = ";
+/// The digits of the largest `u31`, 2147483647.
+const version_digits_max = 10;
+
+/// Brings the file to the last migration in `list`: runs, in order, each one
+/// with a number above the file's `user_version`. Each runs in its own
+/// transaction with the new `user_version`, so a file is always at one version.
+pub fn migrate(writer: *sqlite.Database, list: []const Migration) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    std.debug.assert(list.len > 0);
+    const version_before = try version(writer);
+    for (list, 1..) |migration, number| {
+        std.debug.assert(migration.number == number);
+        if (migration.number > version_before) try apply(writer, migration);
+    }
+    std.debug.assert(!writer.in_transaction());
+}
+
+/// The file's schema version: the number of the last migration run on it, or 0
+/// for a new file.
+pub fn version(database: *sqlite.Database) Error!u31 {
+    var statement = try database.prepare("PRAGMA user_version");
+    defer statement.finalize();
+
+    const result = try statement.step();
+    std.debug.assert(result == .row);
+    // SQLite keeps `user_version` as a signed 32-bit number, so only the sign
+    // can put it outside a `u31`. Another program can write any value.
+    const number = statement.column_integer(0);
+    std.debug.assert(number <= std.math.maxInt(u31));
+    if (number < 0) return error.SchemaUnknown;
+    return @intCast(number);
+}
+
+/// Runs one migration and records its number, together or not at all.
+fn apply(writer: *sqlite.Database, migration: Migration) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    std.debug.assert(migration.number >= 1);
+    std.debug.assert(migration.sql.len > 0);
+    var buffer: [set_version_prefix.len + version_digits_max + 1]u8 = undefined;
+    comptime std.debug.assert(std.math.maxInt(u31) < std.math.pow(u64, 10, version_digits_max));
+    const set_version = std.fmt.bufPrintSentinel(
+        &buffer,
+        set_version_prefix ++ "{d}",
+        .{migration.number},
+        0,
+    ) catch unreachable; // The buffer holds the prefix, every `u31` and the zero.
+
+    try writer.begin_immediate();
+    errdefer {
+        // The migration's own failure is the one to report. If the rollback
+        // fails as well, the log says so; the caller closes the connection after
+        // the error, and closing a connection undoes its open transaction.
+        writer.rollback() catch |rollback_error| {
+            log.Logger.warn("rollback after migration {d} failed: {t}", .{
+                migration.number,
+                rollback_error,
+            }, @src());
+        };
+    }
+    // Under the lock, the file must still be one version behind: another
+    // process that migrated it first would make this migration run twice.
+    if (try version(writer) != migration.number - 1) return error.SchemaUnknown;
+    try writer.exec(migration.sql);
+    // A migration must not end its own transaction.
+    std.debug.assert(writer.in_transaction());
+    try writer.exec(set_version);
+    try writer.commit();
+    std.debug.assert(!writer.in_transaction());
+    const version_after = try version(writer);
+    std.debug.assert(version_after == migration.number);
 }
 
 /// The most schema objects a snapshot reads; migration 1 makes 9.
@@ -113,4 +193,86 @@ test "migration 1 refuses rows that break its rules" {
     for (refused) |sql| {
         try std.testing.expectError(error.Constraint, database.exec(sql));
     }
+}
+
+/// Two small migrations for the tests of `migrate`, standing in for real ones.
+const test_list = [_]Migration{
+    .{ .number = 1, .sql = "CREATE TABLE first (value INTEGER);" },
+    .{ .number = 2, .sql = "CREATE TABLE second (value INTEGER);" },
+};
+
+test "a new file is migrated to the last version" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, &all);
+    try std.testing.expectEqual(all.len, try version(&database));
+}
+
+test "a second run on a migrated file changes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, test_list[0..1]);
+    // Running migration 1 again would fail: its table already exists.
+    try migrate(&database, test_list[0..1]);
+    try std.testing.expectEqual(1, try version(&database));
+}
+
+test "a file with a negative version is refused" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try database.exec("PRAGMA user_version = -1");
+    try std.testing.expectError(error.SchemaUnknown, migrate(&database, &test_list));
+}
+
+test "a file at version 1 is migrated to version 2" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, test_list[0..1]);
+    try migrate(&database, &test_list);
+    try std.testing.expectEqual(2, try version(&database));
+    try database.exec("INSERT INTO second VALUES (7)");
+}
+
+test "a migration that fails leaves the file at its old version" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    const failing = [_]Migration{
+        test_list[0],
+        .{ .number = 2, .sql = "CREATE TABLE second (value INTEGER); CREATE TABLE;" },
+    };
+    try migrate(&database, failing[0..1]);
+    try std.testing.expectError(error.Other, migrate(&database, &failing));
+    try std.testing.expectEqual(1, try version(&database));
+    // The statement before the failing one was undone with it.
+    try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));
 }

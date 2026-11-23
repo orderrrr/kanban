@@ -30,6 +30,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "sqlite", .module = sqlite },
+            .{ .name = "log", .module = log },
             .{ .name = "snapshot", .module = snapshot },
         },
     });
