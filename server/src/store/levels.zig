@@ -508,7 +508,8 @@ const Place = struct {
         if (place.parent) |parent| std.debug.assert(parent >= 1);
         if (other.parent) |parent| std.debug.assert(parent >= 1);
         const parent = place.parent orelse {
-            return other.parent == null and place.stage.number() >= other.stage.number();
+            if (other.parent != null) return false;
+            return place.stage.number() >= other.stage.number();
         };
         const other_parent = other.parent orelse return true;
         if (parent != other_parent) return parent > other_parent;
@@ -1364,7 +1365,7 @@ const TestCollect = struct {
     }
 };
 
-// Makes tickets over two levels and stages, and comments out of ticket order,
+// Makes tickets over two levels, two parents and two stages, and comments out of ticket order,
 // then reads the whole board: the tickets by parent, stage and key, the
 // comments oldest first.
 test "the whole-board reads give every ticket in board order and every comment oldest first" {
@@ -1380,6 +1381,7 @@ test "the whole-board reads give every ticket in board order and every comment o
         .{ .parent = null, .name = "Search", .dates = null },
         .{ .parent = 1, .name = "Form", .dates = null },
         .{ .parent = null, .name = "Board", .dates = null },
+        .{ .parent = 2, .name = "Filter", .dates = null },
     };
     for (&board_tickets) |*new| try tickets.create(&store, new, &testing.now, &made);
     // Ticket 1 takes Done's middle key, which sorts after the Backlog keys of
@@ -1394,8 +1396,9 @@ test "the whole-board reads give every ticket in board order and every comment o
     const reader = &store.readers[0];
     var collect: TestCollect = .{};
     try list_all_tickets(TestCollect, reader, &collect);
-    // The top level's Backlog (4, then 2), its Done (1), then under 1 (3).
-    try std.testing.expectEqualSlices(u32, &.{ 4, 2, 1, 3 }, collect.slice());
+    // The top level's Backlog (4, then 2), its Done (1), then under 1 (3),
+    // then under 2 (5).
+    try std.testing.expectEqualSlices(u32, &.{ 4, 2, 1, 3, 5 }, collect.slice());
     collect = .{};
     try list_all_comments(TestCollect, reader, &collect);
     try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3 }, collect.slice());

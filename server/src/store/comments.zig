@@ -9,11 +9,11 @@ const Store = @import("Store.zig");
 const Comment = @import("Comment.zig");
 const Connection = @import("Connection.zig");
 const tickets = @import("tickets.zig");
-const time = @import("time.zig");
 const Ticket = @import("Ticket.zig");
 const levels = @import("levels.zig");
 const lookup = @import("lookup.zig");
 const row = @import("row.zig");
+const time = @import("time.zig");
 const testing = @import("testing.zig");
 
 /// What `add` can refuse, and its failures.

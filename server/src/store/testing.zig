@@ -63,18 +63,19 @@ const explain_bytes_max: u32 = 1024;
 /// (a cascade's own cascade) do not show in a plan.
 const Plan = struct {
     explain: sqlite.Statement,
-    row_count: u32,
+    row_count: u32 = 0,
 
     fn init(plan: *Plan, database: *sqlite.Database, statement_sql: []const u8) !void {
         var buffer: [explain_bytes_max]u8 = undefined;
-        const explain = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
+        const explain_sql = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
             statement_sql,
         }, 0);
-        plan.* = .{ .explain = try database.prepare(explain), .row_count = 0 };
+        plan.* = .{ .explain = try database.prepare(explain_sql) };
     }
 
     fn deinit(plan: *Plan) void {
         plan.explain.finalize();
+        plan.* = undefined;
     }
 
     /// What the next step does, or null after the last.
