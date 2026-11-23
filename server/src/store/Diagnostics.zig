@@ -46,8 +46,9 @@ pub fn record_sqlite_failure(
     std.debug.assert(diagnostics.text_bytes <= text_bytes_max);
     if (diagnostics.text()) |_| return;
     if (came_from_sqlite(failure)) {
-        // A SQLite error from another connection (such as the one that checks
-        // for an earlier copy) leaves this one with no message.
+        // An error with one of SQLite's names can still come with no failure
+        // on this connection (Zig's error names are global); then there are no
+        // words to keep.
         const message = connection.message() orelse return;
         if (context) |words| {
             diagnostics.record("{s}: {s}", .{ words, message });
@@ -110,8 +111,15 @@ test "SQLite's words are kept for SQLite's failures only" {
     const recorded = sqlite_failure.text().?;
     try std.testing.expect(std.mem.startsWith(u8, recorded, "migration 2: "));
     try std.testing.expect(std.mem.indexOf(u8, recorded, "syntax error") != null);
+}
 
-    // A record already made is kept.
+test "a record already made is kept" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    const failure = database.exec("CREATE TABLE;");
+    try std.testing.expectError(error.Other, failure);
+
     var earlier_record: Diagnostics = .{};
     earlier_record.record("first", .{});
     earlier_record.record_sqlite_failure(&database, error.Other, null);
