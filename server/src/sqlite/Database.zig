@@ -1,0 +1,127 @@
+//! One SQLite connection. Also names the vendored SQLite release and checks
+//! the linked library against it.
+
+const std = @import("std");
+const c = @import("sqlite3");
+const errors = @import("errors.zig");
+const testing = @import("testing.zig");
+
+handle: *c.sqlite3,
+
+/// The SQLite release in `vendor/sqlite`.
+pub const version = "3.54.1";
+
+/// How a connection may use its file.
+pub const Mode = enum {
+    /// Reads and writes, and makes the file if it is missing: the one writer.
+    read_write_create,
+    /// Only reads, and never makes the file: the readers.
+    read_only,
+};
+
+const Database = @This();
+
+comptime {
+    // The header and the release named here must be the same, so a new
+    // `sqlite3.h` without a matching update here fails the build.
+    std.debug.assert(std.mem.eql(u8, c.SQLITE_VERSION, version));
+}
+
+/// Opens the file at `path`. Each connection is used by one thread at a time,
+/// so SQLite's own lock on it is off (`NOMUTEX`), and its errors come back as
+/// extended codes (`EXRESCODE`), which `errors.zig` reads.
+pub fn open(path: [:0]const u8, mode: Mode) errors.Error!Database {
+    std.debug.assert(path.len > 0);
+    const access: c_int = switch (mode) {
+        .read_write_create => c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE,
+        .read_only => c.SQLITE_OPEN_READONLY,
+    };
+    const flags = access | c.SQLITE_OPEN_NOMUTEX | c.SQLITE_OPEN_EXRESCODE;
+    var handle: ?*c.sqlite3 = null;
+    // No VFS name: SQLite then uses the platform's own file system.
+    const code = c.sqlite3_open_v2(path.ptr, &handle, flags, null);
+    if (code != c.SQLITE_OK) {
+        // SQLite gives a connection even when the open fails (unless memory ran
+        // out), and that connection must still be closed. It has no statements,
+        // so closing it cannot fail.
+        if (handle) |failed| {
+            const close_code = c.sqlite3_close(failed);
+            std.debug.assert(close_code == c.SQLITE_OK);
+        }
+        return errors.error_from_code(code);
+    }
+    std.debug.assert(handle != null);
+    return .{ .handle = handle.? };
+}
+
+/// Closes the connection. Every statement must be finalized first: SQLite
+/// refuses to close a connection with one open, and that is a fault in this code.
+pub fn close(database: *Database) void {
+    const code = c.sqlite3_close(database.handle);
+    std.debug.assert(code == c.SQLITE_OK);
+    database.* = undefined;
+}
+
+/// The version of the SQLite library linked into this binary.
+pub fn linked_version() []const u8 {
+    const linked = std.mem.span(c.sqlite3_libversion());
+    std.debug.assert(linked.len > 0);
+    // Pairs with the comptime check on the header: the library linked in is
+    // the release the header describes.
+    std.debug.assert(std.mem.eql(u8, linked, version));
+    return linked;
+}
+
+test "a new file opens and closes" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+
+    var database = try Database.open(path, .read_write_create);
+    database.close();
+    try directory.dir.access(std.testing.io, "board.db", .{
+        .follow_symlinks = true,
+        .read = false,
+        .write = false,
+        .execute = false,
+    });
+}
+
+test "a file that exists opens read-only" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+
+    var writer = try Database.open(path, .read_write_create);
+    writer.close();
+    var reader = try Database.open(path, .read_only);
+    reader.close();
+}
+
+test "a missing file cannot be opened read-only" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "missing.db");
+
+    try std.testing.expectError(error.CantOpen, Database.open(path, .read_only));
+}
+
+test "a file in a missing directory cannot be made" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "missing/board.db");
+
+    try std.testing.expectError(error.CantOpen, Database.open(path, .read_write_create));
+}
+
+test "the linked library is the vendored release" {
+    try std.testing.expectEqualStrings(version, linked_version());
+}
