@@ -1,0 +1,28 @@
+# server: milestones
+
+The server, its HTTP API, MCP and the web page's move to it. The design is [.scratch/server/design.md](../.scratch/server/design.md); tickets are in `.scratch/server/issues/`. Every milestone passes the gate in [`../CLAUDE.md`](../CLAUDE.md): three reviews for Zig (`mr-review`, `STYLE.md`, `TIGER_STYLE.md`), two for web (`mr-review`, `WEB_STYLE.md`).
+
+## Decisions (with the operator, 23/11/2026)
+
+- **Language:** Zig.
+- **Order:** MCP straight after the HTTP API; the web page moves to the server after MCP. Level reads are in the store from M14 and in the API from M16.
+- **Access:** local only (`127.0.0.1`, Host and Origin checks); a bearer token later.
+- **First data:** an empty board.
+- **Scale:** up to 1,000,000 tickets on the board, all of which may sit in one level, and 10,000,000 comments (design section 4); order by position keys; columns paged (50 first, then 100).
+- **MCP:** inside the server, at `POST /mcp`.
+
+## Milestones
+
+This is a short form. The full "Done when" of each milestone is in the design, section 10, and the design wins.
+
+| # | Milestone | Done when |
+|---|---|---|
+| M13 | **Skeleton and SQLite.** `server/build.zig`; SQLite vendored; the `sqlite` wrapper; the settings; migration 1; the migration runner with the copy and the refusal of a newer file; `server --db`. | `zig build test` passes; `server --db <file>` migrates a file and exits cleanly; gate passed. |
+| M14 | **Tickets in the store.** Position keys; every ticket change in one transaction with the rules and the new limits; the kept counts; the level reads. | Zig tests cover every ticket case in `fake-api.test.ts`, the limits, moves and paging; no full scans; gate passed. |
+| M15 | **Comments in the store.** Add and remove; the roll-up rows; paged, rolled-up comments; the temporary whole-board reads. | Zig tests cover every comment case, the roll-up at depth 1 and 32, and paging; gate passed. |
+| M16 | **HTTP API.** The routes, the error shape, the 64 KiB body limit, the Host, Origin and JSON checks, `--port`, serving `web/build`. | API tests cover each route, error and refused request; gate passed. |
+| M17 | **MCP.** `/mcp` with the tools; a pinned protocol revision. | Each tool's contract test matches its route; Claude Code connects; gate passed. |
+| M18 | **The web page on the server.** `http-api.ts`; one contract suite against both `Api`s; the Vite proxy. | `npm run check` and `npm test` pass against both; works in Chromium and Zen; gate passed. |
+| M19 | **The page reads one level at a time.** Column and comment paging on scroll; the new limits; the whole-board routes removed. | Both suites pass; a column of 5,000 scrolls in pages in both browsers; gate passed. |
+| M20 | **Proof of scale.** The bench, both full-size files, the load mix and the one-level case. | The report meets every target in the design and records the rest; gate passed. |
+| M21 | **Live updates.** `/api/events`, the event buffer, `reload` after a gap, events placed by `rank`, the polling fallback. | Tests cover each event and gap; a change shows on another page within 200 ms; gate passed. |

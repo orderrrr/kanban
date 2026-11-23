@@ -13,9 +13,9 @@ readers: [reader_count_max]sqlite.Database,
 reader_count: u8,
 
 /// The most read connections one store opens. Each reader keeps up to 16 MiB of
-/// cache (`settings.zig`), so 64 readers can use 1 GiB; more would not fit a
-/// small server.
-pub const reader_count_max = 64;
+/// cache and the writer 64 MiB (`settings.zig`), so 12 readers and the writer
+/// use at most 256 MiB, the design's memory target for the whole server.
+pub const reader_count_max = 12;
 
 /// Everything that can stop a store from opening.
 pub const Error = migrations.Error || settings.Error;

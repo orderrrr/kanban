@@ -2,9 +2,10 @@
 
 A kanban board of tickets: tickets nest as sub-tickets to any depth, each with dates, a description and comments. See the [module plan](.scratch/kanban/assets/module-plan.md) for the modules and the decisions behind them.
 
-Modules follow the module plan; each gets a `BRIEF.md` and `MILESTONES.md`, listed here as they are written. MVP0 modules: `web`, `board`, `store`, `api`, `server`.
+Modules follow the module plan; each gets a `BRIEF.md` and `MILESTONES.md`, listed here as they are written. MVP0 modules: `web`, `sqlite`, `board`, `store`, `api`, `mcp`, `server`.
 
 - web: see `web/BRIEF.md` and `web/MILESTONES.md`; tracker in `.scratch/web/`.
+- server: see `server/BRIEF.md` and `server/MILESTONES.md`; design and tracker in `.scratch/server/`. It holds the Zig modules (`sqlite` and `store` so far; `board`, `api` and `mcp` to come).
 
 Vendored Zig code for the later modules is in `vendor/` (see `vendor/README.md`).
 

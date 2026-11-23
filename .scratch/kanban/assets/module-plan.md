@@ -1,6 +1,6 @@
 # Module plan
 
-Agreed with the operator on 03/11/2026. Covers **MVP0**. One repository; every Zig module is exported on its own (`b.addModule`) with its own test step (`zig build test-<module>`) and a small example, following [`docs/STYLE.md`](../../../docs/STYLE.md) and [`docs/TIGER_STYLE.md`](../../../docs/TIGER_STYLE.md). Dependencies are vendored (`vendor/`); nothing is fetched at build time for the Zig code.
+Agreed with the operator on 03/11/2026. Covers **MVP0**. Changed on 23/11/2026 by the [server design](../../server/design.md): SQLite in place of Postgres, the Zig code in `server/`, and MCP straight after the HTTP API (M17). Where this plan and the design differ, the design wins. One repository; every Zig module is exported on its own (`b.addModule`) with its own test step (`zig build test-<module>`) and a small example, following [`docs/STYLE.md`](../../../docs/STYLE.md) and [`docs/TIGER_STYLE.md`](../../../docs/TIGER_STYLE.md). Dependencies are vendored (`vendor/`); nothing is fetched at build time for the Zig code.
 
 ## MVP0
 
@@ -11,12 +11,12 @@ A kanban board of tickets, no users. A **ticket** has an ID, a name, a column (T
 | Topic | Decision |
 |---|---|
 | Server | Zig |
-| Database | Postgres |
-| Interface | JSON API. The web page uses it now; an MCP server uses it later |
+| Database | SQLite, one file, owned by the server (changed 23/11/2026; was Postgres) |
+| Interface | JSON API for the web page (from M18). The MCP tools (M17) call the same operations as the routes |
 | Front end | SvelteKit 3 static site (Svelte 5, TypeScript) over the JSON API; see `web/BRIEF.md` |
-| MCP | MCP over HTTP inside the main server, in a later workstream |
-| Hosting | Local: the server and Postgres run on the developer's machine |
-| Tests | `zig test` per module, plus API tests that start the server against a throwaway Postgres database; `zig build test` runs both and must pass before each commit |
+| MCP | MCP over HTTP inside the main server, built straight after the HTTP API (M17) |
+| Hosting | Local: the server and its SQLite file are on the developer's machine |
+| Tests | `zig build test-<module>` per module, plus API tests that start the server on a throwaway SQLite file; `zig build test` runs them all and must pass before each commit |
 | Delivery | Thin end-to-end slices (database, API, page), each usable when it lands, one MR with tests per slice, code kept in small modules |
 
 ## Modules (dependencies point downwards)
@@ -25,13 +25,17 @@ A kanban board of tickets, no users. A **ticket** has an ID, a name, a column (T
 |---|---|---|---|
 | `web` | The front end: SvelteKit 3 with `adapter-static`, Svelte 5, TypeScript, small composable components. All data goes through one `api.ts` whose types are the API contract. Until `api` exists, `api.ts` keeps data in memory, saved to localStorage and seeded with fake tickets | none at runtime (static files) | browser |
 | `board` | Tickets, tasks, columns and dates, and their rules (for example start not after due) | std | none |
-| `store` | Postgres tables (tickets, tasks, migrations); loads and saves board data. The only module that uses pg.zig | board, vendor/pg | database |
+| `sqlite` | A thin wrapper over SQLite's C API: connections, statements, errors, transactions. The only module that calls SQLite (added 23/11/2026) | vendor/sqlite | database |
+| `store` | The SQLite schema and its migrations, the connection settings, the open store (one writer, a set of readers); loads and saves board data | board (from M14), sqlite, vendor/log (vendor/snapshot in tests) | database |
 | `api` | JSON endpoints matching `web`'s `api.ts` contract, on `std.http.Server` | board, store | HTTP |
-| `server` | Executable: config, start-up (opening the pool, migrations), wiring, serving `web`'s built files | all | process |
+| `mcp` | The MCP tools at `POST /mcp`, one per operation (added 23/11/2026) | board, store | HTTP |
+| `server` | Executable: arguments, start-up (opening the store, migrations), wiring, serving `web`'s built files | all | process |
 
 A later release adds users and login, and a done note (one line plus optional links or files) when a ticket moves to Done.
 
 ## Limits (placeholders, each settled in its module's M1)
+
+Superseded: the limits now in force are in `web/MILESTONES.md`, and the server's targets are in the [server design](../../server/design.md), section 4. The table is kept as the first draft.
 
 | Limit | Placeholder |
 |---|---|
@@ -45,13 +49,12 @@ A later release adds users and login, and a done note (one line plus optional li
 ## Build order
 
 1. `web` first, complete, with no backend, to find quickly what needs to change.
-2. Then `board`, with `pg` vendored alongside, then `store`, `api`, `server`.
+2. Then the server milestones M13 to M21 in `server/MILESTONES.md`: `sqlite`, `store`, `board`, `api`, `mcp` and `server`, with SQLite vendored (changed 23/11/2026; was `board` with `pg`).
 
-Slices for the backend: (0) skeleton: Zig server, Postgres connection and migrations, test harness running one API test; (1) add tickets; (2) move tickets between columns.
 
 ## pg
 
-Vendor a Postgres client. Candidate [pg.zig](https://github.com/karlseguin/pg.zig); research findings in [research/pg-zig.md](../research/pg-zig.md) (03/11/2026): sound to vendor at `0ccd7d9` with buffer.zig and metrics.zig, without TLS at first; not yet built on 0.17; known gaps (no hostname check in TLS, no query timeout, no message size cap, cleartext auth allowed by default) to settle in the `pg` milestones.
+Not used: SQLite replaced Postgres on 23/11/2026. The research in [research/pg-zig.md](../research/pg-zig.md) is kept as a record.
 
 ## Versions (npm `latest`, checked 03/11/2026)
 

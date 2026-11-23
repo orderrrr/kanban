@@ -96,7 +96,7 @@ test "the reader count defaults to 8" {
 test "the reader count may be 1 or the most a store opens" {
     const fewest = try Arguments.parse(&.{ "--db", "board.db", "--readers", "1" });
     try std.testing.expectEqual(1, fewest.reader_count);
-    const most = try Arguments.parse(&.{ "--db", "board.db", "--readers", "64" });
+    const most = try Arguments.parse(&.{ "--db", "board.db", "--readers", "12" });
     try std.testing.expectEqual(store.Store.reader_count_max, most.reader_count);
 }
 
@@ -109,7 +109,7 @@ test "wrong arguments are a usage error" {
         &.{ "--db", "" },
         &.{ "--db", "board.db", "--port", "80" },
         &.{ "--db", "board.db", "--readers", "0" },
-        &.{ "--db", "board.db", "--readers", "65" },
+        &.{ "--db", "board.db", "--readers", "13" },
         &.{ "--db", "board.db", "--readers", "eight" },
         &.{ "--db", "board.db", "--db", "other.db" },
         &.{ "--readers", "4", "--readers", "4" },
