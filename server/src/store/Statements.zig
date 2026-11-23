@@ -6,6 +6,7 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 const migrations = @import("migrations.zig");
 const testing = @import("testing.zig");
+const Comment = @import("Comment.zig");
 const Ticket = @import("Ticket.zig");
 const TicketCard = @import("TicketCard.zig");
 
@@ -80,7 +81,31 @@ pub const Name = enum(u8) {
     rekey_count,
     /// Deletes the counts under parent ?1, when that ticket is removed.
     stage_counts_delete,
-    /// Reads the tickets on the board.
+    /// Adds a comment on ticket ?1 with text ?2, received at time ?3. Gives it
+    /// back as `Comment` reads it.
+    comment_insert,
+    /// Adds the roll-up row of comment ?2 under ticket ?1.
+    comment_rollup_insert,
+    /// Deletes comment ?1, and gives back the ticket it was on; no row when it
+    /// is not on the board. Its roll-up rows go by the cascade.
+    comment_delete,
+    /// Reads the largest comment number ever given; no row before the first.
+    comment_number_last,
+    /// Reads the count of comments on ticket ?1 itself.
+    ticket_comment_count,
+    /// Adds ?2 (1 or -1) to the comments on ticket ?1 itself.
+    ticket_comment_count_add,
+    /// Reads the first ?2 comments rolled up under ticket ?1, newest first.
+    comment_page_first,
+    /// Reads the next ?3 comments rolled up under ticket ?1, older than
+    /// comment ?2, newest first.
+    comment_page_after,
+    /// Reads the count of comments on the board.
+    totals_comments,
+    /// Adds ?1 to the count of comments on the board: 1 or -1 for one
+    /// comment, or minus a removed ticket's `comment_count`.
+    totals_comments_add,
+    /// Reads the count of tickets on the board.
     totals_tickets,
     /// Adds ?1 (1 or -1) to the tickets on the board.
     totals_tickets_add,
@@ -130,6 +155,23 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
         "WHERE parent = ?1 AND stage = ?2",
     .rekey_count = "SELECT rekey_count FROM stage_count WHERE parent = ?1 AND stage = ?2",
     .stage_counts_delete = "DELETE FROM stage_count WHERE parent = ?1",
+    .comment_insert = "INSERT INTO comment (ticket, text, at) VALUES (?1, ?2, ?3) " ++
+        "RETURNING " ++ Comment.columns,
+    .comment_rollup_insert = "INSERT INTO comment_rollup (ancestor, comment) VALUES (?1, ?2)",
+    .comment_delete = "DELETE FROM comment WHERE number = ?1 RETURNING ticket",
+    .comment_number_last = "SELECT seq FROM sqlite_sequence WHERE name = 'comment'",
+    .ticket_comment_count = "SELECT comment_count FROM ticket WHERE number = ?1",
+    .ticket_comment_count_add = "UPDATE ticket SET comment_count = comment_count + ?2 " ++
+        "WHERE number = ?1",
+    .comment_page_first = "SELECT " ++ Comment.columns ++ " FROM comment_rollup " ++
+        "JOIN comment ON comment.number = comment_rollup.comment " ++
+        "WHERE comment_rollup.ancestor = ?1 ORDER BY comment_rollup.comment DESC LIMIT ?2",
+    .comment_page_after = "SELECT " ++ Comment.columns ++ " FROM comment_rollup " ++
+        "JOIN comment ON comment.number = comment_rollup.comment " ++
+        "WHERE comment_rollup.ancestor = ?1 AND comment_rollup.comment < ?2 " ++
+        "ORDER BY comment_rollup.comment DESC LIMIT ?3",
+    .totals_comments = "SELECT comments FROM totals",
+    .totals_comments_add = "UPDATE totals SET comments = comments + ?1",
     .totals_tickets = "SELECT tickets FROM totals",
     .totals_tickets_add = "UPDATE totals SET tickets = tickets + ?1",
 });
