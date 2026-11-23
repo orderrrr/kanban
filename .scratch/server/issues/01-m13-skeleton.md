@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: gate passed (round 7 found nothing new); one question waits for the operator
+Status: gate passed; the operator side answered the open question (done in 6830aa2); waiting for the operator to resolve
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: none
@@ -159,3 +159,5 @@ Each item gets the three reviews, its findings applied, and its own commit (`M13
 - 23/11/2026, gate round 6 (the three reviews on `323fcb0`). `mr-review`: pass, no findings. `STYLE.md`: no findings. `TIGER_STYLE.md`: one, applied in `a6c33c5`: the kept-record test says why it makes SQLite fail first (without it the test could not tell the early return from the missing message).
 - 23/11/2026, gate round 7 (the three reviews on `a6c33c5`): no findings from any of them. The gate is passed.
 - 23/11/2026, open for the operator: a file at schema version 0 that already holds tables (another program's SQLite file, or a board whose version was reset) is treated as new: migration 1 runs on it with no copy first. A mistyped `--db` makes a new empty board, which the log now names ("made a new board"). Options: leave it; or refuse a version-0 file whose schema is not empty.
+- 23/11/2026, the open question answered by comms-3256 for the operator: refuse a version-0 file whose schema is not empty. Done in `6830aa2`, `1de9f1c` and `9b50f74`: `Store.open_writer` checks for any schema object at version 0 and returns `error.NotABoard` before anything in the file changes; `store.Diagnostics` gets words that name the file ("... is not a kanban board: it has a schema but no board schema version, so the server leaves it as it is"), and `main` adds "check the --db path" and exits 1. Tests: the refused file keeps its table, row, version 0 and `delete` journal mode, and the words name it; an empty file that exists is still made a new board; the server exits 1 on such a file. `BRIEF.md` and the design say so.
+- 23/11/2026, its reviews (three each round, five rounds until nothing new). Round 1: `mr-review` asked for the docs, a server-level exit-1 test, the file name in the test, and a name that says "schema objects"; `TIGER_STYLE.md` asked for no single assumed cause in the comments, `orelse unreachable` for the path, the kept row read back, and `writeFile`'s options spelled out (also in an older test); all applied. Decided without asking: the words name the file although `main` prints the path too, because the decision asked for it; the two checks stay nested with an `else` for the empty file, not joined with `and` (`STYLE.md` 5.4 asked to join them; TigerStyle asks to split compound conditions and give each `if` its `else`, and the nesting is two levels). Round 2: blank lines before three statements (TigerStyle). Rounds 3 and 4: the test's comment names every check, in the order the test makes them. Round 5: no findings from any review.
