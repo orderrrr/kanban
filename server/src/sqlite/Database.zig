@@ -4,6 +4,7 @@
 const std = @import("std");
 const c = @import("sqlite3");
 const errors = @import("errors.zig");
+const Statement = @import("Statement.zig");
 const testing = @import("testing.zig");
 
 handle: *c.sqlite3,
@@ -77,6 +78,31 @@ pub fn exec(database: *Database, sql: [:0]const u8) errors.Error!void {
         std.debug.assert(c.sqlite3_extended_errcode(database.handle) == code);
         return errors.error_from_code(code);
     }
+}
+
+/// Prepares `sql`, exactly one statement. SQL in this code is fixed text, so
+/// text after the statement (anything but white space, not even a comment) is
+/// a fault in the code, not a failure.
+pub fn prepare(database: *Database, sql: [:0]const u8) errors.Error!Statement {
+    std.debug.assert(sql.len > 0);
+    var handle: ?*c.sqlite3_stmt = null;
+    var tail: [*c]const u8 = null;
+    // The length counts the closing zero, which lets SQLite skip copying the text.
+    // No flags yet: no statement is kept for the life of the server.
+    const length: c_int = @intCast(sql.len + 1);
+    const code = c.sqlite3_prepare_v3(database.handle, sql.ptr, length, 0, &handle, &tail);
+    if (code != c.SQLITE_OK) {
+        // A failed prepare gives no statement, so nothing is left to finalize.
+        std.debug.assert(handle == null);
+        // The connection holds the code `prepare` returns, so `message` describes it.
+        std.debug.assert(c.sqlite3_extended_errcode(database.handle) == code);
+        return errors.error_from_code(code);
+    }
+    // Text with no statement in it (white space or a comment) gives no handle.
+    std.debug.assert(handle != null);
+    const rest = std.mem.span(@as([*:0]const u8, @ptrCast(tail)));
+    std.debug.assert(std.mem.trim(u8, rest, &std.ascii.whitespace).len == 0);
+    return .{ .handle = handle.? };
 }
 
 /// SQLite's message about the most recent call on this connection, for the
