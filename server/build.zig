@@ -25,11 +25,12 @@ pub fn build(b: *std.Build) void {
     _ = build_module_tests(b, test_all, "api", modules.api);
     const test_server = build_module_tests(b, test_all, "server", modules.server);
 
-    // The built binary itself, run on a new file in the build cache: it must
+    // The built binary itself, checking a new file in the build cache: it must
     // migrate the file and exit 0. Part of `test-server` and `test`.
     const binary_run = b.addRunArtifact(executable);
     binary_run.addArg("--db");
     _ = binary_run.addOutputFileArg("board.db");
+    binary_run.addArg("--check");
     binary_run.expectExitCode(0);
     // The log line it prints shows that it made a new board at schema version 3.
     binary_run.expectStdErrMatch("is ready (made a new board): schema version 3,");

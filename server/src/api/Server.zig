@@ -48,7 +48,14 @@ pub const Options = struct {
     socket_timeout_ms: u32,
 };
 
-pub const StartError = std.Io.net.IpAddress.ListenError || std.Thread.SpawnError;
+pub const ListenError = error{
+    /// Another program (another server, say) listens on the port.
+    AddressInUse,
+    /// The system would not make or bind the socket.
+    ListenFailed,
+};
+
+pub const StartError = ListenError || std.Thread.SpawnError;
 
 const Server = @This();
 
@@ -66,14 +73,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
-    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(options.port) };
-    server.listener = try address.listen(options.io, .{
-        .kernel_backlog = limits.connection_queue_count,
-        // A restart may listen again at once, while closed connections wait.
-        .reuse_address = true,
-        .mode = .stream,
-        .protocol = .tcp,
-    });
+    server.listener = try listener_open(options.port);
     errdefer server.listener.deinit(options.io);
 
     server.site = .{
@@ -135,6 +135,44 @@ pub fn stop(server: *Server) void {
     server.connections.close(io);
     for (server.request_threads[0..reader_count]) |thread| thread.join();
     server.listener.deinit(io);
+}
+
+/// Listens on `127.0.0.1:port` (0 lets the system pick one). The socket is
+/// made here, not by `std.Io.net`, whose `reuse_address` sets `SO_REUSEPORT`
+/// too: that would let a second server listen on the same port and take
+/// requests meant for this one's board. `SO_REUSEADDR` alone still lets a
+/// restart listen at once, while closed connections wait out `TIME_WAIT`.
+pub fn listener_open(port_wanted: u16) ListenError!std.Io.net.Server {
+    const handle = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+    if (handle < 0) return error.ListenFailed;
+    errdefer _ = std.c.close(handle);
+
+    const on: c_int = 1;
+    const level = std.c.SOL.SOCKET;
+    const reuse = std.c.setsockopt(handle, level, std.c.SO.REUSEADDR, &on, @sizeOf(c_int));
+    if (reuse != 0) return error.ListenFailed;
+    const loopback: u32 = std.mem.nativeToBig(u32, 0x7f00_0001); // 127.0.0.1
+    var address: std.c.sockaddr.in = .{
+        .port = std.mem.nativeToBig(u16, port_wanted),
+        .addr = loopback,
+    };
+    const address_bytes: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
+    if (std.c.bind(handle, @ptrCast(&address), address_bytes) != 0) {
+        return switch (std.posix.errno(-1)) {
+            .ADDRINUSE => error.AddressInUse,
+            else => error.ListenFailed,
+        };
+    }
+    if (std.c.listen(handle, limits.connection_queue_count) != 0) return error.ListenFailed;
+    var bound_bytes = address_bytes;
+    if (std.c.getsockname(handle, @ptrCast(&address), &bound_bytes) != 0) return error.ListenFailed;
+    const port_bound = std.mem.bigToNative(u16, address.port);
+    if (port_wanted != 0) std.debug.assert(port_bound == port_wanted);
+    std.debug.assert(port_bound >= 1);
+    return .{
+        .socket = .{ .handle = handle, .address = .{ .ip4 = .loopback(port_bound) } },
+        .options = {},
+    };
 }
 
 /// The port the server listens on.
