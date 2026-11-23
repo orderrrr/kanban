@@ -19,7 +19,7 @@ const testing = @import("testing.zig");
 pub const Time = [24]u8;
 
 /// A schedule as the request gives it, both dates as text, not yet checked.
-pub const Dates = struct { start: []const u8, due: []const u8 };
+pub const Dates = board.Schedule.DateTexts;
 
 /// A ticket to make, as the request gives it.
 pub const New = struct {
@@ -71,19 +71,18 @@ fn create_locked(
     if (number_last >= board.limits.generated_number_max) return error.TicketLimit;
     if (parent_depth >= board.limits.depth_max) return error.DepthLimit;
 
-    const column_parent: i64 = new.parent orelse Statements.parent_top;
     const stage: board.Stage = .backlog;
     const stage_count = try writer.count_or_null(.stage_count, &.{
-        .{ .integer = column_parent },
+        .{ .integer = new.parent orelse Statements.parent_top },
         .{ .integer = stage.number() },
     }) orelse 0;
     var key_buffers: KeyBuffers = undefined;
     // At the bottom of Backlog, after every ticket there.
-    const rank = try key_at(writer, .{
+    const rank = try key_at(writer, &.{
         .others = .{
-            .parent = column_parent,
+            .parent = new.parent,
             .stage = stage,
-            .number_left_out = Statements.ticket_none,
+            .number_left_out = null,
         },
         .index = stage_count,
         .others_count = stage_count,
@@ -113,7 +112,7 @@ fn create_locked(
     std.debug.assert(std.meta.eql(ticket.schedule, schedule));
 
     try writer.run(.stage_count_add, &.{
-        .{ .integer = column_parent },
+        .{ .integer = new.parent orelse Statements.parent_top },
         .{ .integer = stage.number() },
         .{ .integer = 1 },
     });
@@ -275,9 +274,8 @@ fn move_locked(
     std.debug.assert(writer.database.in_transaction());
     var location_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const from = try location_of(writer, number, &location_buffer);
-    const column_parent: i64 = from.parent orelse Statements.parent_top;
     const stage_count = try writer.count_or_null(.stage_count, &.{
-        .{ .integer = column_parent },
+        .{ .integer = from.parent orelse Statements.parent_top },
         .{ .integer = position.stage.number() },
     }) orelse 0;
     var others_count = stage_count;
@@ -289,9 +287,9 @@ fn move_locked(
     if (position.index > others_count) return error.BadPosition;
 
     var key_buffers: KeyBuffers = undefined;
-    const rank = try key_at(writer, .{
+    const rank = try key_at(writer, &.{
         .others = .{
-            .parent = column_parent,
+            .parent = from.parent,
             .stage = position.stage,
             .number_left_out = number,
         },
@@ -310,12 +308,12 @@ fn move_locked(
     std.debug.assert(ticket.stage == position.stage);
     if (from.stage != position.stage) {
         try writer.run(.stage_count_add, &.{
-            .{ .integer = column_parent },
+            .{ .integer = from.parent orelse Statements.parent_top },
             .{ .integer = from.stage.number() },
             .{ .integer = -1 },
         });
         try writer.run(.stage_count_add, &.{
-            .{ .integer = column_parent },
+            .{ .integer = from.parent orelse Statements.parent_top },
             .{ .integer = position.stage.number() },
             .{ .integer = 1 },
         });
@@ -332,10 +330,9 @@ fn location_of(
     return try lookup.location_of(writer, number, buffer) orelse error.NotFound;
 }
 
-/// The other tickets of one place: those in `stage` under `parent`
-/// (`parent_top` at the top), leaving out `number_left_out` (`ticket_none`
-/// for none).
-const Others = struct { parent: i64, stage: board.Stage, number_left_out: i64 };
+/// The other tickets of one place: those in `stage` under `parent` (null at
+/// the top), leaving out `number_left_out` (null for none).
+const Others = struct { parent: ?u32, stage: board.Stage, number_left_out: ?u32 };
 
 /// A position among the other tickets of a place: before the ticket at
 /// `index`, of `others_count`.
@@ -359,7 +356,7 @@ const Kept = struct { rank: ?[]const u8 };
 /// transaction. The key is in `buffers`, or is `kept.rank`.
 fn key_at(
     writer: *Connection,
-    gap: Gap,
+    gap: *const Gap,
     kept: Kept,
     buffers: *KeyBuffers,
 ) Connection.Error![]const u8 {
@@ -369,23 +366,22 @@ fn key_at(
     if (kept.rank) |key| {
         if (bounds.holds(key)) return key;
     }
-    if (board.rank.key_between(bounds, &buffers.new)) |key| return key;
+    if (board.rank.key_between(&bounds, &buffers.new)) |key| return key;
     try rekey(writer, gap.others.parent, gap.others.stage);
     const spaced = try bounds_at(writer, gap, buffers);
     // Evenly spaced keys leave room between every two of them, as
     // `board.rank` checks at compile time, so a new key always fits now.
-    return board.rank.key_between(spaced, &buffers.new) orelse unreachable;
+    return board.rank.key_between(&spaced, &buffers.new) orelse unreachable;
 }
 
-/// Gives every ticket in `stage` under `parent` (`parent_top` at the top)
+/// Gives every ticket in `stage` under `parent` (null at the top)
 /// new, evenly spaced keys, in the same order. The unique index allows no two
 /// equal keys, so it takes two passes: every key moves past the alphabet
 /// first, then each parked ticket, first in order first, takes its new key.
-fn rekey(writer: *Connection, parent: i64, stage: board.Stage) Connection.Error!void {
+fn rekey(writer: *Connection, parent: ?u32, stage: board.Stage) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(parent >= 0);
     const place: [2]sqlite.Statement.Value = .{
-        .{ .integer = parent },
+        .{ .integer = parent orelse Statements.parent_top },
         .{ .integer = stage.number() },
     };
     // A place that needs a re-key holds tickets, so it has a count.
@@ -428,29 +424,27 @@ fn parked_first(
 /// reads the pair at it.
 fn bounds_at(
     writer: *Connection,
-    gap: Gap,
+    gap: *const Gap,
     buffers: *KeyBuffers,
 ) Connection.Error!board.rank.Bounds {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(gap.others.parent >= 0);
-    std.debug.assert(gap.others.number_left_out >= 0);
     std.debug.assert(gap.index <= gap.others_count);
     if (gap.others_count == 0) return .{ .low = null, .high = null };
     if (gap.index == 0) {
-        const high = try end_key(writer, .first, gap.others, &buffers.high);
+        const high = try end_key(writer, .first, &gap.others, &buffers.high);
         // The place has other tickets, so it has a first key.
         return .{ .low = null, .high = high orelse return error.Corrupt };
     }
     if (gap.index == gap.others_count) {
-        const low = try end_key(writer, .last, gap.others, &buffers.low);
+        const low = try end_key(writer, .last, &gap.others, &buffers.low);
         return .{ .low = low orelse return error.Corrupt, .high = null };
     }
     const statement = writer.statements.get(.rank_pair);
     defer statement.reset();
     try statement.bind_all(&.{
-        .{ .integer = gap.others.parent },
+        .{ .integer = gap.others.parent orelse Statements.parent_top },
         .{ .integer = gap.others.stage.number() },
-        .{ .integer = gap.others.number_left_out },
+        .{ .integer = gap.others.number_left_out orelse Statements.ticket_none },
         .{ .integer = gap.index - 1 },
     });
     if (try statement.step() != .row) return error.Corrupt;
@@ -471,21 +465,19 @@ const End = enum { first, last };
 fn end_key(
     writer: *Connection,
     end: End,
-    others: Others,
+    others: *const Others,
     buffer: *[board.limits.rank_bytes_max]u8,
 ) Connection.Error!?[]const u8 {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(others.parent >= 0);
-    std.debug.assert(others.number_left_out >= 0);
     const statement = writer.statements.get(switch (end) {
         .first => .rank_first,
         .last => .rank_last,
     });
     defer statement.reset();
     try statement.bind_all(&.{
-        .{ .integer = others.parent },
+        .{ .integer = others.parent orelse Statements.parent_top },
         .{ .integer = others.stage.number() },
-        .{ .integer = others.number_left_out },
+        .{ .integer = others.number_left_out orelse Statements.ticket_none },
     });
     if (try statement.step() == .done) return null;
     const key = buffer[0..try row.rank(statement, 0, buffer)];
@@ -536,7 +528,7 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
     const given = dates orelse return .none;
-    return board.Schedule.parse_dates(.{ .start = given.start, .due = given.due });
+    return board.Schedule.parse_dates(given);
 }
 
 /// The start and due values to bind for `schedule`: two nulls for none. The

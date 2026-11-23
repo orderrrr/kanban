@@ -12,14 +12,14 @@ pub const Schedule = union(enum) {
     /// order byte by byte, so they compare without being parsed again.
     pub const IsoDate = [10]u8;
 
+    /// A schedule as text, before it is checked: a start and a due date.
+    pub const DateTexts = struct { start: []const u8, due: []const u8 };
+
     /// The schedule from `dates.start` to `dates.due`, both real dates written
     /// `YYYY-MM-DD`, with the start no later than the due date; anything else
     /// is `BadSchedule`. The caller chooses `none` itself, and one date missing
     /// is a malformed request, which the HTTP layer refuses.
-    pub fn parse_dates(dates: struct {
-        start: []const u8,
-        due: []const u8,
-    }) error{BadSchedule}!Schedule {
+    pub fn parse_dates(dates: *const DateTexts) error{BadSchedule}!Schedule {
         const start = try parse_date(dates.start);
         const due = try parse_date(dates.due);
         if (std.mem.order(u8, &start, &due) == .gt) return error.BadSchedule;
@@ -90,14 +90,14 @@ fn is_leap_year(year: u16) bool {
 }
 
 test "real dates with start no later than due make a schedule" {
-    const one_day = try Schedule.parse_dates(.{ .start = "2026-11-23", .due = "2026-11-23" });
+    const one_day = try Schedule.parse_dates(&.{ .start = "2026-11-23", .due = "2026-11-23" });
     try std.testing.expectEqualStrings("2026-11-23", &one_day.dates.start);
     try std.testing.expectEqualStrings("2026-11-23", &one_day.dates.due);
-    const week = try Schedule.parse_dates(.{ .start = "2026-11-23", .due = "2026-11-30" });
+    const week = try Schedule.parse_dates(&.{ .start = "2026-11-23", .due = "2026-11-30" });
     try std.testing.expectEqualStrings("2026-11-30", &week.dates.due);
     // Leap days: every 4 years, but not every 100, though every 400.
-    _ = try Schedule.parse_dates(.{ .start = "2024-02-29", .due = "2024-02-29" });
-    _ = try Schedule.parse_dates(.{ .start = "2000-02-29", .due = "2000-02-29" });
+    _ = try Schedule.parse_dates(&.{ .start = "2024-02-29", .due = "2024-02-29" });
+    _ = try Schedule.parse_dates(&.{ .start = "2000-02-29", .due = "2000-02-29" });
 }
 
 // Each bad date is tried as the start and as the due date. The cases cover a
@@ -112,14 +112,14 @@ test "a date that is not real, or not written as YYYY-MM-DD, is refused" {
         "2026-0a-01",
     };
     for (wrong) |date| {
-        const as_start = Schedule.parse_dates(.{ .start = date, .due = "2026-12-31" });
+        const as_start = Schedule.parse_dates(&.{ .start = date, .due = "2026-12-31" });
         try std.testing.expectError(error.BadSchedule, as_start);
-        const as_due = Schedule.parse_dates(.{ .start = "2026-01-01", .due = date });
+        const as_due = Schedule.parse_dates(&.{ .start = "2026-01-01", .due = date });
         try std.testing.expectError(error.BadSchedule, as_due);
     }
 }
 
 test "a start after the due date is refused" {
-    const late_start = Schedule.parse_dates(.{ .start = "2026-11-24", .due = "2026-11-23" });
+    const late_start = Schedule.parse_dates(&.{ .start = "2026-11-24", .due = "2026-11-23" });
     try std.testing.expectError(error.BadSchedule, late_start);
 }

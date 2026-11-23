@@ -63,7 +63,7 @@ pub fn schedule(
     const start_is_null = statement.column_is_null(start_column);
     if (start_is_null != statement.column_is_null(due_column)) return error.Corrupt;
     if (start_is_null) return .none;
-    return board.Schedule.parse_dates(.{
+    return board.Schedule.parse_dates(&.{
         .start = try text(statement, start_column),
         .due = try text(statement, due_column),
     }) catch error.Corrupt;

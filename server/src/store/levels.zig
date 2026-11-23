@@ -682,9 +682,14 @@ fn test_page_all(store: *Store, column: Column, numbers: []u32) ![]const u32 {
 
 /// Pages from `after` to the end of `column` and counts how often each
 /// ticket appears, by number, into `seen`, which the caller zeroes.
-fn test_page_rest(reader: *Connection, column: Column, after: Cursor, seen: []u32) !void {
+fn test_page_rest(
+    reader: *Connection,
+    column: Column,
+    after: *const Cursor,
+    seen: []u32,
+) !void {
     var page: ColumnPage = undefined;
-    var cursor: ?Cursor = after;
+    var cursor: ?Cursor = after.*;
     var page_index: usize = 0;
     while (cursor) |*from| : (page_index += 1) {
         std.debug.assert(page_index < test_page_count_max(seen.len));
@@ -744,7 +749,7 @@ test "dragging the cursor's ticket between two pages skips and repeats nothing" 
         var made: Ticket = undefined;
         const position: tickets.Position = .{ .stage = .backlog, .index = index };
         try tickets.move(&store, 50, position, &testing.now, &made);
-        try test_page_rest(&store.readers[0], column, cursor, &seen);
+        try test_page_rest(&store.readers[0], column, &cursor, &seen);
         for (seen[1..], 1..) |times, number| {
             if (number == 50) continue;
             try std.testing.expectEqual(1, times);
@@ -788,7 +793,7 @@ test "a re-key between two pages skips and repeats nothing while the cursor's ti
     try std.testing.expect(!std.mem.eql(u8, top_before.rank(), top_after.rank()));
     try std.testing.expect(after.columns.getPtr(.backlog).page.next.?.rekey_count >= 1);
 
-    try test_page_rest(reader, column, cursor, &seen);
+    try test_page_rest(reader, column, &cursor, &seen);
     for (seen[1..151]) |times| try std.testing.expectEqual(1, times);
 }
 

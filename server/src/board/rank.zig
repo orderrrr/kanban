@@ -26,7 +26,7 @@ pub const Bounds = struct {
     high: ?[]const u8,
 
     /// Whether `key` sorts strictly between the bounds.
-    pub fn holds(bounds: Bounds, key: []const u8) bool {
+    pub fn holds(bounds: *const Bounds, key: []const u8) bool {
         if (bounds.low) |low| {
             if (std.mem.order(u8, low, key) != .lt) return false;
         }
@@ -47,7 +47,7 @@ pub const Bounds = struct {
 /// instead: a run of shortest keys at an end grows one character for every
 /// five or so tickets, which would re-key a large column every few hundred new
 /// tickets, while a count stays at four characters for millions.
-pub fn key_between(bounds: Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
+pub fn key_between(bounds: *const Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
     if (bounds.low) |low| assert_key(low);
     if (bounds.high) |high| assert_key(high);
     const key = if (bounds.low) |low| key: {
@@ -124,7 +124,7 @@ fn key_between_after(low: []const u8, buffer: *[limits.rank_bytes_max]u8) ?[]con
         std.debug.assert(std.mem.order(u8, low, key) == .lt);
         return key;
     }
-    return midpoint(.{ .low = low, .high = null }, buffer);
+    return midpoint(&.{ .low = low, .high = null }, buffer);
 }
 
 /// The count before `high`'s first characters, skipping a count that ends in
@@ -142,7 +142,7 @@ fn key_between_before(high: []const u8, buffer: *[limits.rank_bytes_max]u8) ?[]c
         std.debug.assert(std.mem.order(u8, key, high) == .lt);
         return key;
     }
-    return midpoint(.{ .low = null, .high = high }, buffer);
+    return midpoint(&.{ .low = null, .high = high }, buffer);
 }
 
 /// The number written by `key`'s first `limits.rank_even_bytes` characters,
@@ -177,7 +177,7 @@ fn write_count(count: u32, buffer: *[limits.rank_bytes_max]u8) []const u8 {
 /// The shortest key strictly between `bounds.low` and `bounds.high`, or null
 /// when it would not fit `buffer`. Past the end of `low` (or with no `low`) its
 /// characters read as "0".
-fn midpoint(bounds: Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
+fn midpoint(bounds: *const Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const u8 {
     if (bounds.low) |low| {
         if (bounds.high) |high| std.debug.assert(std.mem.order(u8, low, high) == .lt);
     }
@@ -278,44 +278,45 @@ test "only text this module could give is a key" {
 
 test "the first key of an empty column sits in the middle" {
     var buffer: [limits.rank_bytes_max]u8 = undefined;
-    try std.testing.expectEqualStrings("V", key_between(.{ .low = null, .high = null }, &buffer).?);
+    const open: Bounds = .{ .low = null, .high = null };
+    try std.testing.expectEqualStrings("V", key_between(&open, &buffer).?);
 }
 
 test "keys at the ends of a column stay short" {
     var buffer: [limits.rank_bytes_max]u8 = undefined;
     // Appending counts up and prepending counts down on four characters, so a
     // million tickets added at either end still have four-character keys.
-    try expect_key("V001", .{ .low = "V", .high = null }, &buffer);
-    try expect_key("V002", .{ .low = "V001", .high = null }, &buffer);
-    try expect_key("Uzzz", .{ .low = null, .high = "V" }, &buffer);
-    try expect_key("Uzzy", .{ .low = null, .high = "Uzzz" }, &buffer);
+    try expect_key("V001", &.{ .low = "V", .high = null }, &buffer);
+    try expect_key("V002", &.{ .low = "V001", .high = null }, &buffer);
+    try expect_key("Uzzz", &.{ .low = null, .high = "V" }, &buffer);
+    try expect_key("Uzzy", &.{ .low = null, .high = "Uzzz" }, &buffer);
     // A count never ends in "0", the smallest character.
-    try expect_key("V011", .{ .low = "V00z", .high = null }, &buffer);
-    try expect_key("V00z", .{ .low = null, .high = "V011" }, &buffer);
+    try expect_key("V011", &.{ .low = "V00z", .high = null }, &buffer);
+    try expect_key("V00z", &.{ .low = null, .high = "V011" }, &buffer);
 }
 
 test "past the counts at either end, keys grow until they no longer fit" {
     var buffer: [limits.rank_bytes_max]u8 = undefined;
-    try expect_key("zzzzV", .{ .low = "zzzz", .high = null }, &buffer);
-    try expect_key("0000V", .{ .low = null, .high = "0001" }, &buffer);
+    try expect_key("zzzzV", &.{ .low = "zzzz", .high = null }, &buffer);
+    try expect_key("0000V", &.{ .low = null, .high = "0001" }, &buffer);
     const last = comptime repeated('z', limits.rank_bytes_max);
-    try std.testing.expectEqual(null, key_between(.{ .low = last, .high = null }, &buffer));
+    try std.testing.expectEqual(null, key_between(&.{ .low = last, .high = null }, &buffer));
     const first = comptime repeated('0', limits.rank_bytes_max - 1) ++ "1";
-    try std.testing.expectEqual(null, key_between(.{ .low = null, .high = first }, &buffer));
+    try std.testing.expectEqual(null, key_between(&.{ .low = null, .high = first }, &buffer));
 }
 
 test "a key between two keys is the shortest one there" {
     var buffer: [limits.rank_bytes_max]u8 = undefined;
-    try expect_key("V", .{ .low = "1", .high = "z" }, &buffer);
+    try expect_key("V", &.{ .low = "1", .high = "z" }, &buffer);
     // Adjacent characters have no room, so the key grows by one.
-    try expect_key("AV", .{ .low = "A", .high = "B" }, &buffer);
+    try expect_key("AV", &.{ .low = "A", .high = "B" }, &buffer);
     // Room past the shorter key's end, which reads as "0".
-    try expect_key("V0G", .{ .low = "V", .high = "V0V" }, &buffer);
-    try expect_key("V001V", .{ .low = "V001", .high = "V002" }, &buffer);
+    try expect_key("V0G", &.{ .low = "V", .high = "V0V" }, &buffer);
+    try expect_key("V001V", &.{ .low = "V001", .high = "V002" }, &buffer);
     // The first characters differing are next to each other, but the high key
     // goes on, so its first character alone fits. This happens when the key
     // between a prepend and an append moves away.
-    try expect_key("V", .{ .low = "Uzzz", .high = "V001" }, &buffer);
+    try expect_key("V", &.{ .low = "Uzzz", .high = "V001" }, &buffer);
 }
 
 test "inserts at one spot grow the key until it no longer fits" {
@@ -325,7 +326,7 @@ test "inserts at one spot grow the key until it no longer fits" {
     low[0] = 'A';
     const high = "B";
     var inserts: u32 = 0;
-    while (key_between(.{ .low = low[0..low_length], .high = high }, &buffer)) |key| {
+    while (key_between(&.{ .low = low[0..low_length], .high = high }, &buffer)) |key| {
         try std.testing.expect(std.mem.order(u8, low[0..low_length], key) == .lt);
         try std.testing.expect(std.mem.order(u8, key, high) == .lt);
         @memcpy(low[0..key.len], key);
@@ -360,7 +361,7 @@ test "random inserts keep the column in order" {
         const place = random.uintAtMost(u16, count);
         const low: ?[]const u8 = if (place > 0) column[place - 1] else null;
         const high: ?[]const u8 = if (place < count) column[place] else null;
-        const key = key_between(.{ .low = low, .high = high }, &pool[count]) orelse {
+        const key = key_between(&.{ .low = low, .high = high }, &pool[count]) orelse {
             return error.TestUnexpectedResult;
         };
         if (low) |earlier| try std.testing.expect(std.mem.order(u8, earlier, key) == .lt);
@@ -404,9 +405,9 @@ test "evenly spaced keys increase and leave room at both ends" {
         const last = key_even(last_place, &last_buffer);
         try std.testing.expect(count_of(first) >= room_count_min);
         try std.testing.expect(count_end - count_of(last) >= room_count_min);
-        const prepend = key_between(.{ .low = null, .high = first }, &next_buffer).?;
+        const prepend = key_between(&.{ .low = null, .high = first }, &next_buffer).?;
         try std.testing.expectEqual(limits.rank_even_bytes, prepend.len);
-        const append = key_between(.{ .low = last, .high = null }, &next_buffer).?;
+        const append = key_between(&.{ .low = last, .high = null }, &next_buffer).?;
         try std.testing.expectEqual(limits.rank_even_bytes, append.len);
     }
 }
@@ -425,7 +426,7 @@ fn expect_even_key(place: EvenKey, previous: *?[limits.rank_even_bytes]u8) !void
 /// Checks that the key between `bounds` is `expected`.
 fn expect_key(
     expected: []const u8,
-    bounds: Bounds,
+    bounds: *const Bounds,
     buffer: *[limits.rank_bytes_max]u8,
 ) !void {
     try std.testing.expectEqualStrings(expected, key_between(bounds, buffer).?);
