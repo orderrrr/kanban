@@ -8,6 +8,7 @@ pub const column_cursor = @import("column_cursor.zig");
 pub const limits = @import("limits.zig");
 pub const Query = @import("Query.zig");
 pub const Route = @import("route.zig").Route;
+pub const Worker = @import("Worker.zig");
 
 // Pulls the tests of every declaration in this module into its test step.
 test {

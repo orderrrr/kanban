@@ -14,6 +14,16 @@ pub const body_bytes_max: u32 = 64 * 1024;
 /// about 1.5 times its length while it is decoded, so twice the body holds
 /// any body's copies.
 pub const parse_bytes_max: u32 = 2 * body_bytes_max;
+/// The socket writer's buffer, which every answer goes through: it goes to
+/// the socket each time it fills, so no answer needs a buffer of its own size.
+pub const answer_buffer_bytes: u32 = 16 * 1024;
+/// The longest request target (path and query) a route takes. The target is
+/// copied out of the head before the body is read, as reading the body
+/// reuses the head's buffer. A longer target is a malformed request.
+pub const target_bytes_max: u32 = 1024;
+/// The stack of one request thread. Its large memory is in its worker, not on
+/// the stack; SQLite and the handler need less than this.
+pub const thread_stack_bytes: u32 = 512 * 1024;
 /// The longest request head: the request line and every header.
 pub const head_bytes_max: u32 = 16 * 1024;
 /// How long one read from, or one write to, a client's socket may wait, so a
@@ -24,9 +34,9 @@ pub const socket_timeout_ms: u32 = 10_000;
 pub const connection_queue_count: u32 = 64;
 /// The port when `--port` is not given.
 pub const port_default: u16 = 4180;
-/// The fixed memory of one request thread, at most: its stack, its head, body
-/// and JSON parse buffers, and its space for one read's page. The thread and
-/// its worker (made at start-up) are checked against it.
+/// The fixed memory of one request thread, at most: its stack and its worker
+/// (its head, target, body, JSON parse and answer buffers, and its space for
+/// one store call's result), made at start-up. `Worker` checks it.
 pub const request_kib_max: u32 = 2 * 1024;
 /// The memory the server holds beyond the page caches and the request
 /// threads: the accept thread, SQLite's own memory (schemas, statements, the
@@ -47,10 +57,8 @@ comptime {
     // Every request thread can have a connection waiting for it.
     std.debug.assert(connection_queue_count >= store.Store.reader_count_max);
     std.debug.assert(port_default >= 1024);
-    // A request thread's head and body fit its memory, and one such thread
-    // for each reader fits the memory target beside the store's caches and
-    // the reserve.
-    std.debug.assert(head_bytes_max + body_bytes_max + parse_bytes_max <= request_kib_max * 1024);
+    // One request thread for each reader fits the memory target beside the
+    // store's caches and the reserve (`Worker` checks a thread's own memory).
     std.debug.assert(store.Store.cache_kib_max +
         store.Store.reader_count_max * request_kib_max + other_kib_reserve <=
         store.settings.memory_kib_max);
