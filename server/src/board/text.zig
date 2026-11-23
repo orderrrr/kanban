@@ -1,4 +1,4 @@
-//! The text a ticket holds, cleaned as the API stores it.
+//! The text a ticket and its comments hold, cleaned as the API stores it.
 
 const std = @import("std");
 const limits = @import("limits.zig");
@@ -28,6 +28,17 @@ pub fn clean_description(text: []const u8) error{TooLong}![]const u8 {
     const description = try trim_within(text, limits.description_chars_max);
     std.debug.assert(description.len <= limits.description_bytes_max);
     return description;
+}
+
+/// A comment as stored: `text` trimmed, refused when nothing is left
+/// (`Blank`) or when more than `limits.comment_chars_max` characters are
+/// (`TooLong`). As for `clean_name`: characters are Unicode code points, `text`
+/// is valid UTF-8, and the result is a slice of `text`, not a copy.
+pub fn clean_comment(text: []const u8) error{ Blank, TooLong }![]const u8 {
+    const comment = try trim_within(text, limits.comment_chars_max);
+    if (comment.len == 0) return error.Blank;
+    std.debug.assert(comment.len <= limits.comment_bytes_max);
+    return comment;
 }
 
 /// `text` trimmed, refused as `TooLong` when more than `chars_max` code points
@@ -99,6 +110,26 @@ test "a description of 4,000 characters is kept and 4,001 is too long" {
     const widest = comptime repeated("😀", 4_000);
     try std.testing.expectEqualStrings(widest, try clean_description(widest));
     try std.testing.expectError(error.TooLong, clean_description(comptime repeated("😀", 4_001)));
+}
+
+// A comment is trimmed as a name is and keeps its line breaks inside; text
+// that trims to nothing is `Blank`.
+test "a comment is trimmed, keeps its line breaks, and may not be blank" {
+    const text = "  Looks good\nShip it \n";
+    try std.testing.expectEqualStrings("Looks good\nShip it", try clean_comment(text));
+    for ([_][]const u8{ "", "   ", " \n ", "\t\r\n" }) |blank| {
+        try std.testing.expectError(error.Blank, clean_comment(blank));
+    }
+}
+
+// The limit counts code points, so the widest characters (four bytes) reach
+// it as the narrow ones do.
+test "a comment of 2,000 characters is kept and 2,001 is too long" {
+    const full = comptime repeated("😀", 2_000);
+    try std.testing.expectEqualStrings(full, try clean_comment(full));
+    try std.testing.expectEqualStrings(full, try clean_comment(" " ++ full ++ "\n"));
+    try std.testing.expectError(error.TooLong, clean_comment(comptime repeated("😀", 2_001)));
+    try std.testing.expectError(error.TooLong, clean_comment(comptime repeated("x", 2_001)));
 }
 
 /// `piece` written `count` times, for tests of long text. Call it at comptime.
