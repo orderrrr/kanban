@@ -127,18 +127,25 @@ pub fn commit(database: *Database) errors.Error!void {
 pub fn rollback(database: *Database) errors.Error!void {
     // After some failures (a full disk, an I/O error, a busy file) SQLite rolls
     // the whole transaction back itself, so it may already be closed.
-    if (!database.in_transaction()) return;
-    try database.exec("ROLLBACK");
-    std.debug.assert(!database.in_transaction());
+    if (database.in_transaction()) {
+        try database.exec("ROLLBACK");
+        std.debug.assert(!database.in_transaction());
+    } else {
+        // SQLite has already rolled the transaction back; nothing is left to undo.
+    }
 }
 
-/// The full path of the connection's file, as SQLite resolved it when it opened.
-/// It is empty for a database in memory.
-pub fn filename(database: *const Database) [:0]const u8 {
+/// The full path of the connection's file, as SQLite resolved it when it opened,
+/// or null for a database in memory. SQLite owns the text; it stays valid until
+/// the connection is closed.
+pub fn filename(database: *const Database) ?[:0]const u8 {
     const name = c.sqlite3_db_filename(database.handle, "main");
     // "main" is always a database of an open connection.
     std.debug.assert(name != null);
-    return std.mem.span(name);
+    const path = std.mem.span(name);
+    // SQLite gives an empty name for a database in memory.
+    if (path.len == 0) return null;
+    return path;
 }
 
 /// Whether a transaction is open. SQLite reports the opposite, "autocommit".
@@ -348,6 +355,25 @@ fn count_rows(database: *Database) errors.Error!i64 {
     const result = try count.step();
     std.debug.assert(result == .row);
     return count.column_integer(0);
+}
+
+test "a file's name is its full path, and a database in memory has none" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    const name = database.filename() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.fs.path.isAbsolute(name));
+    try std.testing.expect(std.mem.endsWith(u8, name, path));
+
+    var memory = try Database.open(":memory:", .read_write_create);
+    defer memory.close();
+
+    try std.testing.expectEqual(null, memory.filename());
 }
 
 test "the linked library is the vendored release" {

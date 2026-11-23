@@ -97,9 +97,9 @@ pub fn version(database: *sqlite.Database) Error!u31 {
 fn migrate_copy(writer: *sqlite.Database, migration_next: u31) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(migration_next >= 2);
-    const path = writer.filename();
-    // Only a file with data is copied, and a database in memory has no file.
-    std.debug.assert(path.len > 0);
+    // Only a file at a schema version above 0 is copied, and a database in
+    // memory is never one.
+    const path = writer.filename() orelse unreachable;
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const copy_path = std.fmt.bufPrintSentinel(&buffer, "{s}" ++ copy_suffix ++ "{d}", .{
         path,
@@ -117,7 +117,7 @@ fn migrate_copy(writer: *sqlite.Database, migration_next: u31) Error!void {
     var vacuum = try writer.prepare("VACUUM INTO ?1");
     defer vacuum.finalize();
 
-    try vacuum.bind(1, .{ .text = copy_path });
+    try vacuum.bind(1, &.{ .text = copy_path });
     const result = try vacuum.step();
     std.debug.assert(result == .done);
     std.debug.assert(!writer.in_transaction());

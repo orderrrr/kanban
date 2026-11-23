@@ -29,10 +29,11 @@ pub const Step = enum {
 const Statement = @This();
 
 /// Binds `value` to the parameter at `position`, counted from 1 as in `?1`.
-pub fn bind(statement: *Statement, position: u16, value: Value) errors.Error!void {
+/// `value` comes by pointer: a `Value` is bigger than 16 bytes.
+pub fn bind(statement: *Statement, position: u16, value: *const Value) errors.Error!void {
     std.debug.assert(position >= 1);
     std.debug.assert(position <= c.sqlite3_bind_parameter_count(statement.handle));
-    const code = switch (value) {
+    const code = switch (value.*) {
         .integer => |integer| c.sqlite3_bind_int64(statement.handle, position, integer),
         // A null destructor is SQLITE_STATIC: SQLite reads the caller's bytes
         // in place instead of copying them.
@@ -183,9 +184,9 @@ test "a bound integer, text and null are stored as given" {
         var insert = try database.prepare("INSERT INTO row VALUES (?1, ?2, ?3)");
         defer insert.finalize();
 
-        try insert.bind(1, .{ .integer = -42 });
-        try insert.bind(2, .{ .text = "Login page" });
-        try insert.bind(3, .null);
+        try insert.bind(1, &.{ .integer = -42 });
+        try insert.bind(2, &.{ .text = "Login page" });
+        try insert.bind(3, &.null);
         // SQLite's own calls run and read the statement, so this test does not
         // depend on `step`.
         try std.testing.expectEqual(c.SQLITE_DONE, c.sqlite3_step(insert.handle));
@@ -216,9 +217,9 @@ test "the edge values of each kind are stored as given" {
         var insert = try database.prepare("INSERT INTO row VALUES (?1, ?2, ?3)");
         defer insert.finalize();
 
-        try insert.bind(1, .{ .integer = std.math.minInt(i64) });
-        try insert.bind(2, .{ .integer = std.math.maxInt(i64) });
-        try insert.bind(3, .{ .text = "" });
+        try insert.bind(1, &.{ .integer = std.math.minInt(i64) });
+        try insert.bind(2, &.{ .integer = std.math.maxInt(i64) });
+        try insert.bind(3, &.{ .text = "" });
         try std.testing.expectEqual(c.SQLITE_DONE, c.sqlite3_step(insert.handle));
     }
 
@@ -251,7 +252,7 @@ test "step gives each row in order, then done, and runs again after a reset" {
     );
     defer select.finalize();
 
-    try select.bind(1, .{ .integer = 1 });
+    try select.bind(1, &.{ .integer = 1 });
     for (0..2) |_| {
         try std.testing.expectEqual(.row, try select.step());
         try std.testing.expectEqual(1, select.column_integer(0));
@@ -284,11 +285,11 @@ test "a failed step gives its error and SQLite's message, and a reset runs it ag
     var insert = try database.prepare("INSERT INTO row VALUES (?1)");
     defer insert.finalize();
 
-    try insert.bind(1, .{ .integer = 1 });
+    try insert.bind(1, &.{ .integer = 1 });
     try std.testing.expectError(error.Constraint, insert.step());
     try std.testing.expect(std.mem.indexOf(u8, database.message(), "UNIQUE") != null);
     insert.reset();
-    try insert.bind(1, .{ .integer = 2 });
+    try insert.bind(1, &.{ .integer = 2 });
     try std.testing.expectEqual(.done, try insert.step());
 }
 
