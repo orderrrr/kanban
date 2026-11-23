@@ -112,10 +112,12 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
 /// queued, and waits for every thread. Once only.
 pub fn stop(server: *Server) void {
     const io = server.site.io;
+
     // `stop` runs on its caller's thread, which may be an io task: no cancel
     // may end it half done (its sleep below cannot fail).
     const cancel_protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(cancel_protection);
+
     const reader_count = server.changes.store.reader_count;
     std.debug.assert(server.workers.len == reader_count);
     std.debug.assert(!server.stopping.swap(true, .acq_rel));

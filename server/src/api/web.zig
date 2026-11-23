@@ -47,8 +47,13 @@ pub fn serve(
     };
     // A file streams from the body buffer into the parse buffer, which a
     // `GET` does not use; a file needs a body writer with a buffer of its own.
-    const buffer = &worker.parse_buffer;
-    var body_writer = try respond.streaming(request, buffer, .ok, &headers, stat.size);
+    var body_writer = try respond.streaming(
+        request,
+        &worker.parse_buffer,
+        .ok,
+        &headers,
+        stat.size,
+    );
     var file_reader = file.reader(site.io, &worker.body_buffer);
     file_reader.interface.streamExact64(&body_writer.writer, stat.size) catch |cause| {
         switch (cause) {

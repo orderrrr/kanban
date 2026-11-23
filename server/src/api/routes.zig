@@ -557,12 +557,13 @@ const test_routes = struct {
             const request_buffer = try allocator.alloc(u8, buffer_bytes);
             defer allocator.free(request_buffer);
 
-            const text = try test_http.request_format(request_buffer, .{
+            const request_test: test_http.TestRequest = .{
                 .port = test_http.port,
                 .method = method,
                 .target = target,
                 .json_body = json_body,
-            });
+            };
+            const text = try request_test.format(request_buffer);
             return board_test.serve(text);
         }
 

@@ -141,37 +141,53 @@ pub fn status_of(answer: []const u8) !u16 {
     if (!std.mem.startsWith(u8, answer, "HTTP/1.1 ")) return error.NoAnswer;
     if (answer.len < "HTTP/1.1 200".len) return error.NoAnswer;
     const code = try std.fmt.parseInt(u16, answer["HTTP/1.1 ".len.."HTTP/1.1 200".len], 10);
-    std.debug.assert(code >= 100);
-    std.debug.assert(code <= 599);
+    // The code comes from the answer: one out of range is no answer.
+    if (code < 100) return error.NoAnswer;
+    if (code > 599) return error.NoAnswer;
     return code;
 }
 
-/// The longest head `request_format` writes: the longest target, and 256
+/// The longest head `TestRequest.format` writes: the longest target, and 256
 /// bytes for the method, the Host, the Content-Type and the Content-Length.
 pub const request_head_bytes_max: u32 = limits.target_bytes_max + 256;
 
-/// What `request_format` writes: `method target` for a server on `port`, with
-/// the JSON `json_body`, or no body when null.
-pub const RequestFormat = struct {
+comptime {
+    // The JSON head's fixed text, the longest method, a port and a length fit
+    // the 256 bytes.
+    const head_fixed = "  HTTP/1.1\r\nHost: 127.0.0.1:\r\n" ++
+        "Content-Type: application/json\r\nContent-Length: \r\n\r\n";
+    const port_digits_max = 5;
+    const length_digits_max = 20;
+    const method_bytes_max = "OPTIONS".len;
+    std.debug.assert(head_fixed.len + method_bytes_max + port_digits_max + length_digits_max <=
+        request_head_bytes_max - limits.target_bytes_max);
+}
+
+/// A test's request: `method target` for a server on `port`, with the JSON
+/// `json_body`, or no body when null.
+pub const TestRequest = struct {
     port: u16,
     method: std.http.Method,
     target: []const u8,
     json_body: ?[]const u8,
-};
 
-/// Writes `given` as a raw request in `buffer`.
-pub fn request_format(buffer: []u8, given: RequestFormat) ![]const u8 {
-    std.debug.assert(std.mem.startsWith(u8, given.target, "/"));
-    std.debug.assert(given.target.len <= limits.target_bytes_max);
-    const method = @tagName(given.method);
-    if (given.json_body) |body| {
-        const format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
-            "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
-        const arguments = .{ method, given.target, given.port, body.len, body };
-        return std.fmt.bufPrint(buffer, format, arguments);
+    /// Writes the request as raw HTTP in `buffer`.
+    pub fn format(request_test: *const TestRequest, buffer: []u8) ![]const u8 {
+        std.debug.assert(std.mem.startsWith(u8, request_test.target, "/"));
+        std.debug.assert(request_test.target.len <= limits.target_bytes_max);
+        const method = @tagName(request_test.method);
+        if (request_test.json_body) |body| {
+            const text_format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
+                "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
+            const arguments = .{ method, request_test.target, request_test.port, body.len, body };
+            const text = try std.fmt.bufPrint(buffer, text_format, arguments);
+            std.debug.assert(std.mem.endsWith(u8, text, body));
+            return text;
+        }
+        const text_format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n\r\n";
+        const arguments = .{ method, request_test.target, request_test.port };
+        const text = try std.fmt.bufPrint(buffer, text_format, arguments);
+        std.debug.assert(std.mem.endsWith(u8, text, "\r\n\r\n"));
+        return text;
     }
-    const format = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n\r\n";
-    const text = try std.fmt.bufPrint(buffer, format, .{ method, given.target, given.port });
-    std.debug.assert(std.mem.endsWith(u8, text, "\r\n\r\n"));
-    return text;
-}
+};

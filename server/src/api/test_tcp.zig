@@ -92,12 +92,13 @@ const TestServer = struct {
         target: []const u8,
         json: ?[]const u8,
     ) ![]const u8 {
-        return test_http.request_format(buffer, .{
+        const request_test: test_http.TestRequest = .{
             .port = test_server.server.port(),
             .method = method,
             .target = target,
             .json_body = json,
-        });
+        };
+        return request_test.format(buffer);
     }
 
     /// Sends `text` on a new connection and reads the whole answer.
@@ -151,7 +152,7 @@ test "the server answers a request over TCP and stops" {
     const test_server = try TestServer.start(1, limits.socket_timeout_ms);
     defer test_server.stop();
 
-    var request_buffer: [512]u8 = undefined;
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     var answer_buffer: [4096]u8 = undefined;
     const text = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
     const answer = try test_server.exchange(text, &answer_buffer);
@@ -165,7 +166,7 @@ const ClientThread = struct {
     const round_count = 10;
 
     fn run(test_server: *const TestServer, failures: *std.atomic.Value(u32)) void {
-        var request_buffer: [512]u8 = undefined;
+        var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
         const answer_buffer = std.testing.allocator.alloc(u8, 256 * 1024) catch {
             _ = failures.fetchAdd(1, .monotonic);
             return;
@@ -221,7 +222,7 @@ test "requests at once on every thread are all answered" {
 
     try std.testing.expectEqual(0, failures.load(.monotonic));
     try store.testing.expect_counts(&test_server.store);
-    var request_buffer: [512]u8 = undefined;
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     const answer_buffer = try std.testing.allocator.alloc(u8, 256 * 1024);
     defer std.testing.allocator.free(answer_buffer);
 
@@ -267,7 +268,7 @@ test "a client that sends half a head is cut off and its thread serves again" {
     defer half.close(io);
     try send(half, "GET /api/board HTTP/1.1\r\n");
 
-    var request_buffer: [512]u8 = undefined;
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     var answer_buffer: [4096]u8 = undefined;
     const text = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
     const answer = try test_server.exchange(text, &answer_buffer);
@@ -290,7 +291,7 @@ test "a client that never reads a large answer is cut off by the write timeout" 
     defer stalled.close(io);
     const small: c_int = 4096;
     try socket_option_set(stalled, std.c.SO.RCVBUF, std.mem.asBytes(&small));
-    var request_buffer: [512]u8 = undefined;
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     try send(stalled, try test_server.request_text(&request_buffer, .GET, "/api/board", null));
 
     const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
@@ -311,7 +312,7 @@ test "a client that closes mid-answer does not stop the server" {
     defer test_server.stop();
 
     try test_server.tickets_make(board.limits.whole_board_count_max);
-    var request_buffer: [512]u8 = undefined;
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     {
         const leaving = try test_server.connect();
         defer leaving.close(io);
@@ -393,7 +394,7 @@ test "the deepest paths fit a request thread's stack" {
     const answer_buffer = try std.testing.allocator.alloc(u8, 2 * 1024 * 1024);
     defer std.testing.allocator.free(answer_buffer);
 
-    var request_buffer: [512]u8 = undefined;
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     const level_target = std.fmt.comptimePrint("/api/levels/TL-{d}", .{parent_deepest});
     const level = try test_server.request_text(&request_buffer, .GET, level_target, null);
     const level_answer = try test_server.exchange(level, answer_buffer);
@@ -406,7 +407,8 @@ test "the deepest paths fit a request thread's stack" {
     try writer.writeAll("{\"description\":\"");
     for (0..board.limits.description_chars_max) |_| try writer.writeAll(escape);
     try writer.writeAll("\"}");
-    const put_buffer = try std.testing.allocator.alloc(u8, limits.body_bytes_max + 512);
+    const put_bytes = test_http.request_head_bytes_max + limits.body_bytes_max;
+    const put_buffer = try std.testing.allocator.alloc(u8, put_bytes);
     defer std.testing.allocator.free(put_buffer);
 
     const target = "/api/tickets/TL-1/description";

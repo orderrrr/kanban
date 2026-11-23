@@ -83,8 +83,11 @@ pub fn streaming(
     const framing: Framing = if (content_length_known == null) .until_close else .length;
     const head = options(status, framing, extra_headers);
     // With neither a length nor `.none`, std would send chunks.
-    if (content_length_known == null) std.debug.assert(head.transfer_encoding.? == .none);
-    if (content_length_known != null) std.debug.assert(head.transfer_encoding == null);
+    if (content_length_known) |_| {
+        std.debug.assert(head.transfer_encoding == null);
+    } else {
+        std.debug.assert(head.transfer_encoding.? == .none);
+    }
     return request.respondStreaming(buffer, .{
         .content_length = content_length_known,
         .respond_options = head,
