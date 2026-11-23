@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: gate passed, waiting for sign-off
+Status: resolved
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 03 (M15, signed off)
@@ -251,3 +251,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M16
 - 23/11/2026, gate round 5 (the three reviews on `b964437`, round 4's fixes). `mr-review`: no findings (a mutation test showed the head check measures the exact head, 114 bytes). `STYLE.md`: no findings. Applied in one commit:
   - `TIGER_STYLE.md`: the format string is `text_format_json` (a noun, as the local `text_format`), not `format_json` beside the method `format`.
 - 23/11/2026, gate round 6 (the three reviews on `858cb34`, round 5's rename): `mr-review`, `STYLE.md` and `TIGER_STYLE.md` each found nothing. **Gate passed**, waiting for the operator's sign-off. All tests pass (96 test runs in `zig build test`, 21 of 21 steps).
+- 23/11/2026: the operator signed off M16 (through comms-3256). Resolved. The `kanban/CLAUDE.md` module line was updated by comms-3256 in `ee371fe`, with the operator's approval.
