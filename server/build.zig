@@ -6,6 +6,17 @@ pub fn build(b: *std.Build) void {
     const log = b.dependency("log", .{ .target = target, .optimize = optimize }).module("log");
     const sqlite3_package = b.dependency("sqlite3", .{ .target = target, .optimize = optimize });
     const sqlite3 = sqlite3_package.module("sqlite3");
+    // `zig build test -Dsnapshot=true` rewrites the snapshot files instead of
+    // checking against them.
+    const snapshot_update = b.option(bool, "snapshot", "Update snapshots") orelse false;
+    const snapshot_package = b.dependency("snapshot", .{
+        .target = target,
+        .optimize = optimize,
+        .snapshot = snapshot_update,
+        // Relative to the test run's working directory, which is `server/` (below).
+        .@"snapshot-dir" = @as([]const u8, "snapshots"),
+    });
+    const snapshot = snapshot_package.module("snapshot");
 
     const sqlite = b.addModule("sqlite", .{
         .root_source_file = b.path("src/sqlite/root.zig"),
@@ -17,7 +28,10 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/store/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "sqlite", .module = sqlite }},
+        .imports = &.{
+            .{ .name = "sqlite", .module = sqlite },
+            .{ .name = "snapshot", .module = snapshot },
+        },
     });
     const server = b.createModule(.{
         .root_source_file = b.path("src/server/main.zig"),
@@ -41,6 +55,9 @@ pub fn build(b: *std.Build) void {
     for (modules) |entry| {
         const tests = b.addTest(.{ .name = entry.name, .root_module = entry.module });
         const run = b.addRunArtifact(tests);
+        // Tests run in `server/` wherever `zig build` starts, so the snapshot
+        // folder and the temporary files are always found in the same place.
+        run.setCwd(b.path("."));
         const step_name = b.fmt("test-{s}", .{entry.name});
         const step = b.step(step_name, b.fmt("Run the {s} module's tests", .{entry.name}));
         step.dependOn(&run.step);

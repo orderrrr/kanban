@@ -1,0 +1,59 @@
+index comment_ticket
+CREATE INDEX comment_ticket ON comment (ticket)
+
+index ticket_parent
+CREATE INDEX ticket_parent ON ticket (parent)
+
+index ticket_place
+CREATE UNIQUE INDEX ticket_place ON ticket (coalesce(parent, 0), stage, rank)
+
+table comment
+CREATE TABLE comment (
+  number INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  text   TEXT NOT NULL,
+  at     TEXT NOT NULL
+)
+
+table comment_rollup
+CREATE TABLE comment_rollup (
+  ancestor INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  comment  INTEGER NOT NULL REFERENCES comment(number) ON DELETE CASCADE,
+  PRIMARY KEY (ancestor, comment)
+) WITHOUT ROWID
+
+table sqlite_sequence
+CREATE TABLE sqlite_sequence(name,seq)
+
+table stage_count
+CREATE TABLE stage_count (
+  parent INTEGER NOT NULL,
+  stage  INTEGER NOT NULL,
+  count  INTEGER NOT NULL,
+  PRIMARY KEY (parent, stage)
+) WITHOUT ROWID
+
+table ticket
+CREATE TABLE ticket (
+  number        INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent        INTEGER REFERENCES ticket(number),
+  depth         INTEGER NOT NULL CHECK (depth BETWEEN 1 AND 32),
+  stage         INTEGER NOT NULL CHECK (stage BETWEEN 0 AND 3),
+  rank          TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  start_date    TEXT,
+  due_date      TEXT,
+  description   TEXT NOT NULL DEFAULT '',
+  comment_count INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  CHECK ((start_date IS NULL) = (due_date IS NULL))
+)
+
+table totals
+CREATE TABLE totals (
+  one      INTEGER PRIMARY KEY CHECK (one = 1),
+  tickets  INTEGER NOT NULL,
+  comments INTEGER NOT NULL
+)
+

@@ -6,6 +6,7 @@
     .dependencies = .{
         .log = .{ .path = "../vendor/log" },
         .sqlite3 = .{ .path = "../vendor/sqlite" },
+        .snapshot = .{ .path = "../vendor/snapshot" },
     },
     .paths = .{""},
 }
