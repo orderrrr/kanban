@@ -3,6 +3,7 @@
 
 pub const limits = @import("limits.zig");
 pub const refusal = @import("refusal.zig");
+pub const Schedule = @import("schedule.zig").Schedule;
 pub const Stage = @import("stage.zig").Stage;
 pub const text = @import("text.zig");
 pub const ticket_id = @import("ticket_id.zig");
