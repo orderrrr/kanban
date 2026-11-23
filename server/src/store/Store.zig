@@ -20,8 +20,10 @@ schema_version_opened: u31,
 /// memory target with the writer's cache (checked below).
 pub const reader_count_max = 12;
 
-/// Everything that can stop a store from opening.
-pub const Error = migrations.Error || settings.Error;
+/// Everything that can stop a store from opening. `NotABoard`: the file has a
+/// schema but no board schema version (another program made it, or its
+/// version was reset), so it is left alone.
+pub const Error = migrations.Error || settings.Error || error{NotABoard};
 
 const Store = @This();
 
@@ -76,15 +78,45 @@ pub fn open(
 }
 
 /// Checks the writer's file, sets the writer up and migrates the file. A file
-/// from a newer binary is refused before anything in it changes, even its
-/// journal mode.
+/// from a newer binary, or a file another program made, is refused before
+/// anything in it changes, even its journal mode.
 fn open_writer(store: *Store, diagnostics: *Diagnostics) Error!void {
     std.debug.assert(store.reader_count == 0);
     store.schema_version_opened = try migrations.schema_version(&store.writer);
     if (store.schema_version_opened > migrations.all.len) return error.SchemaNewer;
+    if (store.schema_version_opened == 0) {
+        // Version 0 is a new board only while the file is empty. A schema with no
+        // version is not this server's to change, so the file is left alone.
+        if (try open_writer_has_schema_objects(&store.writer)) {
+            // A database in memory has no schema when it opens, so a path is there.
+            const path = store.writer.filename() orelse unreachable;
+            // The operator's decision: the words name the file.
+            diagnostics.record("{s} is not a kanban board: it has a schema but no " ++
+                "board schema version, so the server leaves it as it is", .{path});
+            return error.NotABoard;
+        } else {
+            // An empty file: migration 1 makes it a new board.
+        }
+    }
     try settings.apply_writer(&store.writer);
     try migrations.migrate(&store.writer, &migrations.all, diagnostics);
     std.debug.assert(!store.writer.in_transaction());
+}
+
+/// Whether the file holds any schema object: a table, index, view or trigger.
+fn open_writer_has_schema_objects(writer: *sqlite.Database) sqlite.Error!bool {
+    std.debug.assert(!writer.in_transaction());
+
+    var objects = try writer.prepare("SELECT count(*) FROM sqlite_schema");
+    defer objects.finalize();
+
+    const first = try objects.step();
+    std.debug.assert(first == .row);
+    const object_count = objects.column_integer(0);
+    const second = try objects.step();
+    std.debug.assert(second == .done);
+    std.debug.assert(object_count >= 0);
+    return object_count > 0;
 }
 
 /// Closes every connection, the readers first, in the reverse of the order
@@ -178,7 +210,19 @@ test "a file that is not a database is refused with SQLite's words" {
 
     // Longer than SQLite's 100-byte header, so SQLite reads it and finds no database.
     const notes: [400]u8 = @splat('x');
-    try directory.dir.writeFile(std.testing.io, .{ .sub_path = "notes.db", .data = &notes });
+    try directory.dir.writeFile(std.testing.io, .{
+        .sub_path = "notes.db",
+        .data = &notes,
+        .flags = .{
+            .read = false,
+            .truncate = true,
+            .exclusive = true,
+            .lock = .none,
+            .lock_nonblocking = false,
+            .permissions = .default_file,
+            .resolve_beneath = false,
+        },
+    });
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = sqlite.testing.temporary_path(&buffer, &directory, "notes.db");
 
@@ -201,4 +245,79 @@ test "a new file is opened at schema version 0" {
     defer store.close();
 
     try std.testing.expectEqual(0, store.schema_version_opened);
+}
+
+test "a file with tables but no schema version is refused and left as it is" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "notes.db");
+    {
+        var other = try sqlite.Database.open(path, .read_write_create);
+        defer other.close();
+
+        try other.exec("CREATE TABLE note (text TEXT); INSERT INTO note VALUES ('kept')");
+    }
+
+    var store: Store = undefined;
+    var diagnostics: Diagnostics = .{};
+    try std.testing.expectError(error.NotABoard, store.open(path, 8, &diagnostics));
+    const recorded = diagnostics.text().?;
+    try std.testing.expect(std.mem.indexOf(u8, recorded, "notes.db") != null);
+    try std.testing.expect(std.mem.indexOf(u8, recorded, "not a kanban board") != null);
+
+    // Nothing in the file changed: its one table, its version, its journal mode.
+    var other = try sqlite.Database.open(path, .read_only);
+    defer other.close();
+
+    var tables = try other.prepare("SELECT group_concat(name) FROM sqlite_schema");
+    defer tables.finalize();
+
+    try std.testing.expectEqual(.row, try tables.step());
+    try std.testing.expectEqualStrings("note", tables.column_text(0));
+    try std.testing.expectEqual(0, try migrations.schema_version(&other));
+
+    var journal = try other.prepare("PRAGMA journal_mode");
+    defer journal.finalize();
+
+    try std.testing.expectEqual(.row, try journal.step());
+    try std.testing.expectEqualStrings("delete", journal.column_text(0));
+
+    var notes = try other.prepare("SELECT text FROM note");
+    defer notes.finalize();
+
+    try std.testing.expectEqual(.row, try notes.step());
+    try std.testing.expectEqualStrings("kept", notes.column_text(0));
+    try std.testing.expectEqual(.done, try notes.step());
+}
+
+test "an empty file that exists is made a new board" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    try directory.dir.writeFile(std.testing.io, .{
+        .sub_path = "board.db",
+        .data = "",
+        .flags = .{
+            .read = false,
+            .truncate = true,
+            .exclusive = true,
+            .lock = .none,
+            .lock_nonblocking = false,
+            .permissions = .default_file,
+            .resolve_beneath = false,
+        },
+    });
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+
+    var store: Store = undefined;
+    var diagnostics: Diagnostics = .{};
+    try store.open(path, 1, &diagnostics);
+    defer store.close();
+
+    try std.testing.expectEqual(0, store.schema_version_opened);
+    const schema_version = try migrations.schema_version(&store.writer);
+    try std.testing.expectEqual(migrations.all.len, schema_version);
 }

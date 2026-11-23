@@ -192,6 +192,7 @@ The operator asked that a move changes one row, not every ticket next to it. So 
   1. reads `PRAGMA user_version` (0 for a new file);
   2. runs each migration with a higher number, in order, each in one transaction that also sets `user_version` to its number;
   3. refuses to start if `user_version` is higher than its last migration, because an old binary must not write to a newer schema.
+  4. refuses a file at `user_version` 0 that already has a schema (another program made it, or its version was reset), and changes nothing in it (decided 23/11/2026).
 - Before it migrates a file that already has data (`user_version` > 0), the server copies the file with `VACUUM INTO '<file>.before-<n>'`. A failed migration then loses nothing.
 - Migrations only go forward. To undo one, a new migration reverses it.
 - Tests run the migrations on an empty file and on a file at each earlier version. They check the final schema against a snapshot (`vendor/snapshot`).

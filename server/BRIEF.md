@@ -5,7 +5,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 ## What it does
 
 - Opens one SQLite file (`--db`), makes it if it is missing, and brings it to the newest schema with numbered migrations embedded in the binary.
-- Before it migrates a file at a schema version above 0, it copies the file to `<file>.before-<n>` (`n` is the first migration to run), so the operator can go back. It never overwrites an earlier copy: it stops and logs the copy's path for the operator to move. It refuses a file from a newer server.
+- Before it migrates a file at a schema version above 0, it copies the file to `<file>.before-<n>` (`n` is the first migration to run), so the operator can go back. It never overwrites an earlier copy: it stops and logs the copy's path for the operator to move. It refuses a file from a newer server, and a file at schema version 0 that already has a schema (another program made it, or its version was reset); it changes neither.
 - One connection writes and a fixed set (`--readers`, 1 to 12, default 8) only read. The file is in WAL mode, so readers and the writer do not block each other. The writer keeps up to 64 MiB of cache and each reader 16 MiB, so even 12 readers keep the server within the design's 256 MiB.
 - Today it opens the file, logs that it is ready and exits. The HTTP API (M16), MCP (M17) and live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
 

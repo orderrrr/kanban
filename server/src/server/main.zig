@@ -91,6 +91,7 @@ fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: 
         ),
         error.SchemaUnknown => "its schema version is not one this server writes; " ++
             "check what else writes to the file",
+        error.NotABoard => "check the --db path",
         else => null,
     };
     if (found) |text| std.debug.assert(text.len > 0);
@@ -134,6 +135,22 @@ test "the server fails on a file from a newer binary" {
         defer newer.close();
 
         try newer.exec("PRAGMA user_version = 99");
+    }
+
+    try std.testing.expectEqual(1, run(&.{ "--db", path }));
+}
+
+test "the server fails on a file another program made" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "notes.db");
+    {
+        var other = try sqlite.Database.open(path, .read_write_create);
+        defer other.close();
+
+        try other.exec("CREATE TABLE note (text TEXT)");
     }
 
     try std.testing.expectEqual(1, run(&.{ "--db", path }));
