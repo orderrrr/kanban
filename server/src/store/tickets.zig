@@ -618,6 +618,7 @@ test "a ticket is made at the top level and under a parent" {
     try std.testing.expectEqual(1, sub.parent.?);
     try std.testing.expectEqualStrings("2026-11-24", &sub.schedule.dates.start);
     try std.testing.expectEqualStrings("2026-11-30", &sub.schedule.dates.due);
+    try testing.expect_counts(&store);
 }
 
 /// Of the refusals a request breaks, the one the board gives: the first in
@@ -680,6 +681,7 @@ test "a ticket is refused for a missing parent, its name or its schedule, in ord
     // Nothing refused was made, and no number was used.
     try create(&store, &.{ .parent = null, .name = "Form", .dates = null }, &testing.now, &ticket);
     try std.testing.expectEqual(1, ticket.number);
+    try testing.expect_counts(&store);
 }
 
 // A failure after the insert (here a trigger on the counts) undoes the insert
@@ -699,6 +701,7 @@ test "a create that fails after its insert leaves nothing behind" {
     try store.writer.database.exec("DROP TRIGGER fail");
     try create(&store, &new, &testing.now, &ticket);
     try std.testing.expectEqual(1, ticket.number);
+    try testing.expect_counts(&store);
 }
 
 /// SQL that sets the board's ticket count to `count`, for the limit tests.
@@ -752,6 +755,7 @@ test "number 99,999,999 is given and the next is refused" {
     try create(&store, &new, &testing.now, &ticket);
     try std.testing.expectEqual(board.limits.generated_number_max, ticket.number);
     try std.testing.expectError(error.TicketLimit, create(&store, &new, &testing.now, &ticket));
+    try testing.expect_counts(&store);
 }
 
 // Makes a chain of tickets 32 deep, then one more. It also checks the order
@@ -772,6 +776,7 @@ test "a ticket is made at depth 32 and refused at depth 33, after the other limi
         parent = ticket.number;
     }
     try std.testing.expectEqual(board.limits.depth_max, ticket.number);
+    try testing.expect_counts(&store);
     const deeper: New = .{ .parent = parent, .name = "Level", .dates = null };
     try std.testing.expectError(error.DepthLimit, create(&store, &deeper, &testing.now, &ticket));
     const bad_dates: Dates = .{ .start = "2026-02-30", .due = "2026-03-01" };
@@ -819,6 +824,7 @@ test "a ticket at any level is renamed, up to 32 characters" {
     try std.testing.expectEqual(2, ticket.number);
     try std.testing.expectEqual(1, ticket.parent.?);
     try std.testing.expectEqualStrings(longest, ticket.name());
+    try testing.expect_counts(&store);
 }
 
 // One case for each refusal and for each pair of neighbours in the error
@@ -847,6 +853,7 @@ test "a rename is refused for a missing ticket, then for the name" {
         const renamed = rename(&store, case.number, case.name, &testing.now, &ticket);
         try std.testing.expectError(refusal, renamed);
     }
+    try testing.expect_counts(&store);
 }
 
 // Sets a schedule, changes it, then clears it, on one ticket.
@@ -872,6 +879,7 @@ test "a schedule is set, changed and cleared" {
     try set_schedule(&store, 1, dates_none, &testing.now, &ticket);
     try std.testing.expectEqual(board.Schedule.none, ticket.schedule);
     try std.testing.expectEqualStrings("Login", ticket.name());
+    try testing.expect_counts(&store);
 }
 
 // One case for each refusal and for the pair of neighbours in the error order.
@@ -904,6 +912,7 @@ test "a schedule is refused for a missing ticket, then for its dates" {
         const scheduled = set_schedule(&store, case.number, case.dates, &testing.now, &ticket);
         try std.testing.expectError(refusal, scheduled);
     }
+    try testing.expect_counts(&store);
 }
 
 // Sets a description with line breaks (trimmed only at its ends), then the
@@ -929,6 +938,7 @@ test "a description keeps its line breaks, holds 4,000 characters and clears" {
     try set_description(&store, 1, " \n\t", &testing.now, &ticket);
     try std.testing.expectEqualStrings("", ticket.description());
     try std.testing.expectEqualStrings("Login", ticket.name());
+    try testing.expect_counts(&store);
 }
 
 // One case for each refusal and for the pair of neighbours in the error
@@ -955,6 +965,7 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
         const described = set_description(&store, case.number, case.text, &testing.now, &ticket);
         try std.testing.expectError(refusal, described);
     }
+    try testing.expect_counts(&store);
 }
 
 /// The numbers of the tickets in `stage` under `parent` (null at the top), in
@@ -1041,6 +1052,7 @@ test "a ticket moves to the top, the bottom, within a column and to another" {
     try std.testing.expectError(error.BadPosition, past_bottom);
     try move(&store, 2, .{ .stage = .done, .index = 1 }, &testing.now, &ticket);
     try expect_column(&store, null, .done, &.{ 4, 2 });
+    try testing.expect_counts(&store);
 }
 
 // A sub-ticket moves among its siblings only: a top-level ticket in the same
@@ -1075,6 +1087,7 @@ test "a sub-ticket moves among its siblings, and a repeated move changes nothing
         try std.testing.expectEqualStrings(before, try test_rank_in(&store, 1, 4, &after_buffer));
         try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
     }
+    try testing.expect_counts(&store);
 }
 
 // One case for each refusal and for the pair of neighbours in the error
@@ -1110,6 +1123,7 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
     }
     try move(&store, 1, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
     try move(&store, 1, .{ .stage = .todo, .index = 0 }, &testing.now, &ticket);
+    try testing.expect_counts(&store);
 }
 
 // Moves the bottom ticket of ten to index 1, 500 times, and makes the same
@@ -1146,6 +1160,7 @@ test "500 moves into one spot re-key the column and keep the order" {
         try expect_column(&store, null, .backlog, &expected);
     }
     try std.testing.expect(rekeyed);
+    try testing.expect_counts(&store);
 }
 
 // The last key is set by SQL to the longest key at the end of the alphabet,
@@ -1169,6 +1184,7 @@ test "a create after the last key that fits re-keys the column" {
     var buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const rekeyed = try test_rank(&store, 2, &buffer);
     try std.testing.expectEqual(board.limits.rank_even_bytes, rekeyed.len);
+    try testing.expect_counts(&store);
 }
 
 // Two neighbours in Backlog are given the longest keys with nothing between
@@ -1197,6 +1213,7 @@ test "a move into another stage re-keys that stage when no key fits" {
     var buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const rekeyed = try test_rank(&store, 1, &buffer);
     try std.testing.expectEqual(board.limits.rank_even_bytes, rekeyed.len);
+    try testing.expect_counts(&store);
 }
 
 // A count past the board's limit, set by SQL, in a column that must re-key:
@@ -1249,6 +1266,7 @@ test "a leaf is removed, a parent once its sub-tickets go, and no number is reus
     try create(&store, &.{ .parent = null, .name = "Board", .dates = null }, &testing.now, &ticket);
     try std.testing.expectEqual(4, ticket.number);
     try expect_column(&store, null, .backlog, &.{ 3, 4 });
+    try testing.expect_counts(&store);
 }
 
 // One case for each refusal. A missing ticket has no sub-tickets, so no
@@ -1268,6 +1286,7 @@ test "a remove is refused for a missing ticket, then for one with sub-tickets" {
     // The refused parent is still there, with its sub-ticket.
     try expect_column(&store, null, .backlog, &.{1});
     try expect_column(&store, 1, .backlog, &.{2});
+    try testing.expect_counts(&store);
 }
 
 // A full board, set by SQL as the limit tests do, refuses a new ticket until
