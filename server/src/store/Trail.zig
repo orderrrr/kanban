@@ -10,8 +10,9 @@ const row = @import("row.zig");
 steps: [step_count_max]Step,
 step_count: u8,
 
-/// A ticket at the deepest level has every level above it in its trail.
-pub const step_count_max = board.limits.depth_max - 1;
+/// The level under a ticket at the deepest level has every level in its
+/// trail, down to and including that ticket.
+pub const step_count_max = board.limits.depth_max;
 
 const Trail = @This();
 
