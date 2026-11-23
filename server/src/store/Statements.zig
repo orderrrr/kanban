@@ -280,3 +280,21 @@ test "no statement reads a whole table that grows" {
         try std.testing.expect(try testing.plan_scan_count(&database, known) >= 1);
     }
 }
+
+// A plan shows a foreign key's own action but not the cascade that action
+// fires in turn. A ticket's delete cascades to its comments, and each comment
+// to its roll-up rows. The test above plans every statement, the two deletes
+// included; this one checks the second step through the delete it stands
+// for, `DELETE FROM comment WHERE ticket = ?1`, with the writer's foreign
+// keys on: no whole-table read, and the roll-up rows found by their index.
+test "the cascade from a removed ticket's comments reads no whole table" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+    for (migrations.all) |migration| try database.exec(migration.sql);
+    try database.exec("PRAGMA foreign_keys = ON");
+
+    const nested = "DELETE FROM comment WHERE ticket = ?1";
+    try std.testing.expectEqual(0, try testing.plan_scan_count(&database, nested));
+    const rollup_index_name = "comment_rollup_comment";
+    try std.testing.expect(try testing.plan_names(&database, nested, rollup_index_name));
+}
