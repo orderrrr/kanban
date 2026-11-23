@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: resolved
+Status: resolved (signed off by the operator on 23/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 01 (M13, resolved)
@@ -161,3 +161,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M14
 - 23/11/2026, gate round 3 (on `9ba3125..90596e5`). All three: the reopen test's `errdefer` stayed armed after its first close, so a failing test could close a store twice; each store now lives in its own block with a `defer`. `TIGER_STYLE.md`: `open_writer` gives the schema version and `open` keeps it, so the helper changes no store state but the writer it builds; a failed open leaves `store` undefined (`mr-review` nit); the helper's parameter is `database`, as the writer is the `Connection`; a blank line before the allocation. `mr-review`: the production open and close paths pass. All applied.
 - 23/11/2026, gate round 4 (on `90596e5..207242f`). `mr-review`: pass. All three (`STYLE.md` 4.1 and 4.4): one `errdefer store.* = undefined` right after the store's first fill makes every failed open leave the store undefined, not only a failed writer. `STYLE.md` 3.6: `schema_version_opened` starts undefined, as 0 means "a new file". `TIGER_STYLE.md`: the schema version is asserted where `open_writer` gives it and where `open` keeps it; the reopen test gives each store its own variable (`store` in its block, then `reopened`). All applied.
 - 23/11/2026, gate round 5 (on `207242f..bd669d1`): `mr-review`, `STYLE.md` and `TIGER_STYLE.md` found nothing new. The gate is passed and M14 is resolved.
+- 23/11/2026: the operator signed M14 off (through comms-3256). Note for later milestones: a milestone is resolved only after the operator signs it off; the agent stops at "gate passed" and reports.
