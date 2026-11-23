@@ -1,0 +1,286 @@
+//! The ticket changes. Each runs in one transaction on the writer: its checks
+//! in the order of `board.refusal.order`, then its writes, then the commit, or
+//! nothing at all.
+
+const std = @import("std");
+const sqlite = @import("sqlite");
+const board = @import("board");
+const Store = @import("Store.zig");
+const Ticket = @import("Ticket.zig");
+const Diagnostics = @import("Diagnostics.zig");
+const Connection = @import("Connection.zig");
+const Statements = @import("Statements.zig");
+const row = @import("row.zig");
+
+/// A failure any change can give: SQLite's, or a damaged file.
+pub const Failure = Connection.Error;
+
+/// A UTC time as `Date.toISOString` writes it: `2026-11-23T10:00:00.000Z`.
+/// The caller gives the time of each change, so tests can fix it.
+pub const Time = [24]u8;
+
+/// A schedule as the request gives it, both dates as text, not yet checked.
+pub const Dates = struct { start: []const u8, due: []const u8 };
+
+/// A ticket to make, as the request gives it.
+pub const New = struct {
+    /// Null at the top level; never 0, which is no ticket's number.
+    parent: ?u32,
+    /// Not yet cleaned.
+    name: []const u8,
+    /// Null for no schedule.
+    dates: ?Dates,
+};
+
+/// What `create` can refuse, and its failures.
+pub const CreateError = error{
+    NotFound,
+    Blank,
+    TooLong,
+    BadSchedule,
+    TicketLimit,
+    DepthLimit,
+} || Failure;
+
+/// Makes a ticket at the end of Backlog under `new.parent`, at time `now`, and
+/// gives it back in `ticket`. Refused, in order: a parent not on the board
+/// (`NotFound`), the name's rules, the schedule's, then the limits: the board
+/// is full or out of numbers (`TicketLimit`), or the parent is at the deepest
+/// level (`DepthLimit`).
+pub fn create(store: *Store, new: *const New, now: *const Time, ticket: *Ticket) CreateError!void {
+    assert_time(now);
+    if (new.parent) |parent| std.debug.assert(parent >= 1);
+    const writer = &store.writer;
+    try writer.database.begin_immediate();
+    create_locked(writer, new, now, ticket) catch |create_error| {
+        writer.rollback(create_error);
+        return create_error;
+    };
+    std.debug.assert(!writer.database.in_transaction());
+}
+
+/// The part of `create` inside its transaction, the commit included.
+fn create_locked(
+    writer: *Connection,
+    new: *const New,
+    now: *const Time,
+    ticket: *Ticket,
+) CreateError!void {
+    std.debug.assert(writer.database.in_transaction());
+    const parent_depth: u8 = if (new.parent) |parent| try depth_of(writer, parent) else 0;
+    const name = try board.text.clean_name(new.name);
+    const schedule: board.Schedule = if (new.dates) |dates| try board.Schedule.parse_dates(.{
+        .start = dates.start,
+        .due = dates.due,
+    }) else .none;
+    const ticket_count = try writer.count(.totals_tickets, &.{});
+    const number_last = try writer.count_or_null(.number_last, &.{}) orelse 0;
+    // Every ticket on the board took a number, and none was given twice.
+    if (ticket_count > number_last) return error.Corrupt;
+    if (ticket_count >= board.limits.ticket_count_max) return error.TicketLimit;
+    if (number_last >= board.limits.generated_number_max) return error.TicketLimit;
+    if (parent_depth >= board.limits.depth_max) return error.DepthLimit;
+
+    const place_parent: i64 = new.parent orelse Statements.parent_top;
+    const stage: board.Stage = .backlog;
+    var last_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const last = try rank_last(writer, place_parent, stage, &last_buffer);
+    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    // A count past the last key gives four characters for millions of creates
+    // at one end. After that, or after a long key that the tickets past it left
+    // last, there is no key: the column needs a re-key, which only moves do
+    // yet, so the board refuses as a damaged file would.
+    const rank = board.rank.key_between(.{ .low = last, .high = null }, &rank_buffer) orelse {
+        return error.Corrupt;
+    };
+
+    const insert = writer.statements.get(.ticket_insert);
+    defer insert.reset();
+    try insert.bind_all(&.{
+        if (new.parent) |parent| .{ .integer = parent } else .null,
+        .{ .integer = parent_depth + 1 },
+        .{ .integer = stage.number() },
+        .{ .text = rank },
+        .{ .text = name },
+        if (schedule == .dates) .{ .text = &schedule.dates.start } else .null,
+        if (schedule == .dates) .{ .text = &schedule.dates.due } else .null,
+        .{ .text = now },
+    });
+    if (try insert.step() != .row) return error.Corrupt;
+    try ticket.read(insert);
+    if (try insert.step() != .done) return error.Corrupt;
+    // The row read back is the one written, at a number never given before.
+    std.debug.assert(ticket.number > number_last);
+    std.debug.assert(std.meta.eql(ticket.parent, new.parent));
+    std.debug.assert(ticket.stage == stage);
+    std.debug.assert(std.mem.eql(u8, ticket.name(), name));
+    std.debug.assert(std.meta.eql(ticket.schedule, schedule));
+
+    try writer.run(.stage_count_add, &.{
+        .{ .integer = place_parent },
+        .{ .integer = stage.number() },
+        .{ .integer = 1 },
+    });
+    try writer.run(.totals_tickets_add, &.{.{ .integer = 1 }});
+    try writer.database.commit();
+}
+
+/// The depth of ticket `number`, or `NotFound`.
+fn depth_of(writer: *Connection, number: u32) (error{NotFound} || Failure)!u8 {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(number >= 1);
+    const depth = try writer.count_or_null(.ticket_depth, &.{.{ .integer = number }}) orelse {
+        return error.NotFound;
+    };
+    if (depth < 1) return error.Corrupt;
+    if (depth > board.limits.depth_max) return error.Corrupt;
+    return @intCast(depth);
+}
+
+/// The last key in `stage` under `parent` (`parent_top` at the top), copied
+/// into `buffer`, or null for an empty column.
+fn rank_last(
+    writer: *Connection,
+    parent: i64,
+    stage: board.Stage,
+    buffer: *[board.limits.rank_bytes_max]u8,
+) Failure!?[]const u8 {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(parent >= 0);
+    const statement = writer.statements.get(.rank_last);
+    defer statement.reset();
+    try statement.bind_all(&.{
+        .{ .integer = parent },
+        .{ .integer = stage.number() },
+        .{ .integer = Statements.ticket_none },
+    });
+    if (try statement.step() == .done) return null;
+    const bytes = try row.rank(statement, 0, buffer);
+    if (try statement.step() != .done) return error.Corrupt;
+    std.debug.assert(board.rank.is_key(buffer[0..bytes]));
+    return buffer[0..bytes];
+}
+
+/// A time is written as `Date.toISOString` writes it.
+fn assert_time(time: *const Time) void {
+    std.debug.assert(time[10] == 'T');
+    std.debug.assert(time[23] == 'Z');
+}
+
+/// The time the tests make every change at.
+const test_now: Time = "2026-11-23T10:00:00.000Z".*;
+
+/// A store on a new file in `directory`, for a test.
+fn test_store_open(store: *Store, directory: *std.testing.TmpDir) !void {
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, directory, "board.db");
+    var diagnostics: Diagnostics = .{};
+    try store.open(path, 1, &diagnostics);
+}
+
+test "a ticket is made at the top level and under a parent" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var top: Ticket = undefined;
+    const new: New = .{ .parent = null, .name = "  Login page\n", .dates = null };
+    try create(&store, &new, &test_now, &top);
+    try std.testing.expectEqual(1, top.number);
+    try std.testing.expectEqual(null, top.parent);
+    try std.testing.expectEqual(board.Stage.backlog, top.stage);
+    try std.testing.expectEqualStrings("Login page", top.name());
+    try std.testing.expectEqual(board.Schedule.none, top.schedule);
+    try std.testing.expectEqualStrings("", top.description());
+
+    var sub: Ticket = undefined;
+    const dates: Dates = .{ .start = "2026-11-24", .due = "2026-11-30" };
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = dates }, &test_now, &sub);
+    try std.testing.expectEqual(2, sub.number);
+    try std.testing.expectEqual(1, sub.parent.?);
+    try std.testing.expectEqualStrings("2026-11-24", &sub.schedule.dates.start);
+    try std.testing.expectEqualStrings("2026-11-30", &sub.schedule.dates.due);
+}
+
+/// Of the refusals a request breaks, the one the board gives: the first in
+/// `board.refusal.order`.
+fn first_in_order(refusals: []const board.refusal.Refusal) board.refusal.Refusal {
+    std.debug.assert(refusals.len >= 1);
+    for (board.refusal.order) |refusal| {
+        if (std.mem.indexOfScalar(board.refusal.Refusal, refusals, refusal) != null) return refusal;
+    }
+    unreachable; // Every refusal is in the order.
+}
+
+// One case for each refusal `create` can give before the limits, which have
+// their own tests, and one for each pair of neighbours in the error order:
+// the refusal expected is the first in `board.refusal.order` of those broken.
+test "a ticket is refused for a missing parent, its name or its schedule, in order" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    const bad_dates: Dates = .{ .start = "2026-02-30", .due = "2026-03-01" };
+    const late_start: Dates = .{ .start = "2026-11-25", .due = "2026-11-24" };
+    const too_long_bytes: [board.limits.name_chars_max + 1]u8 = @splat('x');
+    const too_long: []const u8 = &too_long_bytes;
+    const Case = struct { new: New, broken: []const board.refusal.Refusal };
+    const top = null;
+    const cases = [_]Case{
+        .{ .new = .{ .parent = 99, .name = "Form", .dates = null }, .broken = &.{
+            error.NotFound,
+        } },
+        .{ .new = .{ .parent = top, .name = " \t\r\n", .dates = null }, .broken = &.{
+            error.Blank,
+        } },
+        .{ .new = .{ .parent = top, .name = too_long, .dates = null }, .broken = &.{
+            error.TooLong,
+        } },
+        .{ .new = .{ .parent = top, .name = "Form", .dates = bad_dates }, .broken = &.{
+            error.BadSchedule,
+        } },
+        .{ .new = .{ .parent = top, .name = "Form", .dates = late_start }, .broken = &.{
+            error.BadSchedule,
+        } },
+        .{ .new = .{ .parent = 99, .name = "", .dates = null }, .broken = &.{
+            error.Blank, error.NotFound,
+        } },
+        .{ .new = .{ .parent = top, .name = "", .dates = bad_dates }, .broken = &.{
+            error.BadSchedule, error.Blank,
+        } },
+        .{ .new = .{ .parent = top, .name = too_long, .dates = bad_dates }, .broken = &.{
+            error.BadSchedule, error.TooLong,
+        } },
+    };
+    var ticket: Ticket = undefined;
+    for (&cases) |*case| {
+        const refusal = first_in_order(case.broken);
+        try std.testing.expectError(refusal, create(&store, &case.new, &test_now, &ticket));
+    }
+    // Nothing refused was made, and no number was used.
+    try create(&store, &.{ .parent = null, .name = "Form", .dates = null }, &test_now, &ticket);
+    try std.testing.expectEqual(1, ticket.number);
+}
+
+// A failure after the insert (here a trigger on the counts) undoes the insert
+// too: the next ticket gets the first number.
+test "a create that fails after its insert leaves nothing behind" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    try store.writer.database.exec("CREATE TRIGGER fail BEFORE INSERT ON stage_count " ++
+        "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
+    var ticket: Ticket = undefined;
+    const new: New = .{ .parent = null, .name = "Form", .dates = null };
+    try std.testing.expectError(error.Constraint, create(&store, &new, &test_now, &ticket));
+    try store.writer.database.exec("DROP TRIGGER fail");
+    try create(&store, &new, &test_now, &ticket);
+    try std.testing.expectEqual(1, ticket.number);
+}

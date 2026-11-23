@@ -64,7 +64,7 @@ pub fn record_sqlite_failure(
 /// Whether `failure` has one of `sqlite.Error`'s names. Zig's error names are
 /// global, so store code that returns one of these names itself must record
 /// its own words first.
-fn came_from_sqlite(failure: anyerror) bool {
+pub fn came_from_sqlite(failure: anyerror) bool {
     const sqlite_error_names = @typeInfo(sqlite.Error).error_set.error_names.?;
     comptime std.debug.assert(sqlite_error_names.len > 0);
     inline for (sqlite_error_names) |name| {

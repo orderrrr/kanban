@@ -123,6 +123,11 @@ const place = "coalesce(parent, 0) = ?1 AND stage = ?2";
 
 const Statements = @This();
 
+/// The parent bound for the top level in every statement but `ticket_insert`.
+pub const parent_top: i64 = 0;
+/// The ticket bound as left out when no ticket is.
+pub const ticket_none: i64 = 0;
+
 /// Prepares every statement on `database`. On a failure, the ones already
 /// prepared are finalized, and SQLite's words stay on the connection for the
 /// caller.

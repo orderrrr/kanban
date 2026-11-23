@@ -55,6 +55,21 @@ pub fn bind(statement: *Statement, position: u16, value: *const Value) errors.Er
     }
 }
 
+/// Binds `values` to every parameter, from ?1 on. A statement keeps its
+/// bindings across a reset, so a short list would run with an earlier run's
+/// values: the list must cover every parameter.
+pub fn bind_all(statement: *Statement, values: []const Value) errors.Error!void {
+    std.debug.assert(values.len == statement.parameter_count());
+    for (values, 1..) |*value, position| try statement.bind(@intCast(position), value);
+}
+
+/// How many parameters the statement's SQL has.
+pub fn parameter_count(statement: *const Statement) u16 {
+    const count = c.sqlite3_bind_parameter_count(statement.handle);
+    std.debug.assert(count >= 0);
+    return @intCast(count);
+}
+
 /// Runs the statement to its next row, or to its end.
 pub fn step(statement: *Statement) errors.Error!Step {
     const code = c.sqlite3_step(statement.handle);
