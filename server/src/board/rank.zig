@@ -24,6 +24,17 @@ comptime {
 pub const Bounds = struct {
     low: ?[]const u8,
     high: ?[]const u8,
+
+    /// Whether `key` sorts strictly between the bounds.
+    pub fn holds(bounds: Bounds, key: []const u8) bool {
+        if (bounds.low) |low| {
+            if (std.mem.order(u8, low, key) != .lt) return false;
+        }
+        if (bounds.high) |high| {
+            if (std.mem.order(u8, key, high) != .lt) return false;
+        }
+        return true;
+    }
 };
 
 /// A key that sorts strictly between `bounds.low` and `bounds.high`, written
@@ -55,8 +66,7 @@ pub fn key_between(bounds: Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const 
     };
     if (key) |result| {
         assert_key(result);
-        if (bounds.low) |low| std.debug.assert(std.mem.order(u8, low, result) == .lt);
-        if (bounds.high) |high| std.debug.assert(std.mem.order(u8, result, high) == .lt);
+        std.debug.assert(bounds.holds(result));
     }
     return key;
 }
@@ -241,6 +251,18 @@ pub fn is_key(text: []const u8) bool {
 /// purpose: `is_key` is the single statement of the rule.
 fn assert_key(key: []const u8) void {
     std.debug.assert(is_key(key));
+}
+
+test "bounds hold only keys strictly between them" {
+    const both: Bounds = .{ .low = "A", .high = "C" };
+    try std.testing.expect(both.holds("B"));
+    try std.testing.expect(!both.holds("A"));
+    try std.testing.expect(!both.holds("C"));
+    const open: Bounds = .{ .low = null, .high = null };
+    try std.testing.expect(open.holds("V"));
+    const above: Bounds = .{ .low = "V", .high = null };
+    try std.testing.expect(above.holds("W"));
+    try std.testing.expect(!above.holds("U"));
 }
 
 test "only text this module could give is a key" {

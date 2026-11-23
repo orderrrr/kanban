@@ -72,10 +72,14 @@ fn create_locked(
     if (number_last >= board.limits.generated_number_max) return error.TicketLimit;
     if (parent_depth >= board.limits.depth_max) return error.DepthLimit;
 
-    const place_parent: i64 = new.parent orelse Statements.parent_top;
+    const column_parent: i64 = new.parent orelse Statements.parent_top;
     const stage: board.Stage = .backlog;
     var last_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-    const last = try rank_last(writer, place_parent, stage, &last_buffer);
+    const last = try end_key(writer, .last, .{
+        .parent = column_parent,
+        .stage = stage,
+        .number_left_out = Statements.ticket_none,
+    }, &last_buffer);
     var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     // A count past the last key gives four characters for millions of creates
     // at one end. After that, or after a long key that the tickets past it left
@@ -109,7 +113,7 @@ fn create_locked(
     std.debug.assert(std.meta.eql(ticket.schedule, schedule));
 
     try writer.run(.stage_count_add, &.{
-        .{ .integer = place_parent },
+        .{ .integer = column_parent },
         .{ .integer = stage.number() },
         .{ .integer = 1 },
     });
@@ -241,6 +245,203 @@ fn set_description_locked(
     try writer.database.commit();
 }
 
+/// What `move` can refuse, and its failures.
+pub const MoveError = error{ NotFound, BadPosition } || Failure;
+
+/// Where a ticket goes: a stage, and an index among the other tickets with
+/// the same parent in that stage (0 is the top, their count the bottom).
+pub const Position = struct { stage: board.Stage, index: u32 };
+
+/// Moves ticket `number` to `position` at time `now`, and gives it back in
+/// `ticket`. Refused, in order: a ticket not on the board (`NotFound`), then
+/// an index past the other tickets' count (`BadPosition`). A ticket whose key
+/// already sits between its new neighbours keeps it.
+pub fn move(
+    store: *Store,
+    number: u32,
+    position: Position,
+    now: *const Time,
+    ticket: *Ticket,
+) MoveError!void {
+    std.debug.assert(number >= 1);
+    assert_time(now);
+    try store.writer.change(move_locked, .{ number, position, now, ticket });
+}
+
+/// The part of `move` inside its transaction, the commit included.
+fn move_locked(
+    writer: *Connection,
+    number: u32,
+    position: Position,
+    now: *const Time,
+    ticket: *Ticket,
+) MoveError!void {
+    std.debug.assert(writer.database.in_transaction());
+    var location_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const from = try location_of(writer, number, &location_buffer);
+    const column_parent: i64 = from.parent orelse Statements.parent_top;
+    const stage_count = try writer.count_or_null(.stage_count, &.{
+        .{ .integer = column_parent },
+        .{ .integer = position.stage.number() },
+    }) orelse 0;
+    var others_count = stage_count;
+    if (from.stage == position.stage) {
+        // The ticket counts in its own stage, so that count is never 0.
+        if (stage_count == 0) return error.Corrupt;
+        others_count = stage_count - 1;
+    }
+    if (position.index > others_count) return error.BadPosition;
+
+    var key_buffers: KeyBuffers = undefined;
+    const bounds = try bounds_at(writer, .{
+        .others = .{
+            .parent = column_parent,
+            .stage = position.stage,
+            .number_left_out = number,
+        },
+        .index = position.index,
+        .others_count = others_count,
+    }, &key_buffers);
+    const rank = if (bounds.holds(from.rank)) from.rank else board.rank.key_between(
+        bounds,
+        &key_buffers.new,
+    ) orelse {
+        // The keys either side are too close for a new key: the column needs
+        // a re-key first.
+        return error.Corrupt;
+    };
+
+    try update(writer, .ticket_move, &.{
+        .{ .integer = number },
+        .{ .integer = position.stage.number() },
+        .{ .text = rank },
+        .{ .text = now },
+    }, ticket);
+    std.debug.assert(ticket.number == number);
+    std.debug.assert(std.meta.eql(ticket.parent, from.parent));
+    std.debug.assert(ticket.stage == position.stage);
+    if (from.stage != position.stage) {
+        try writer.run(.stage_count_add, &.{
+            .{ .integer = column_parent },
+            .{ .integer = from.stage.number() },
+            .{ .integer = -1 },
+        });
+        try writer.run(.stage_count_add, &.{
+            .{ .integer = column_parent },
+            .{ .integer = position.stage.number() },
+            .{ .integer = 1 },
+        });
+    }
+    try writer.database.commit();
+}
+
+/// Where a ticket sits: its parent, stage and key.
+const Location = struct { parent: ?u32, stage: board.Stage, rank: []const u8 };
+
+/// Where ticket `number` sits, with its key copied into `buffer`, or
+/// `NotFound`.
+fn location_of(
+    writer: *Connection,
+    number: u32,
+    buffer: *[board.limits.rank_bytes_max]u8,
+) (error{NotFound} || Failure)!Location {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(number >= 1);
+    const statement = writer.statements.get(.ticket_place);
+    defer statement.reset();
+    try statement.bind_all(&.{.{ .integer = number }});
+    if (try statement.step() == .done) return error.NotFound;
+    const parent = try row.parent(statement, 0, number);
+    const stage = try row.stage(statement, 1);
+    const bytes = try row.rank(statement, 2, buffer);
+    if (try statement.step() != .done) return error.Corrupt;
+    return .{ .parent = parent, .stage = stage, .rank = buffer[0..bytes] };
+}
+
+/// The other tickets of one place: those in `stage` under `parent`
+/// (`parent_top` at the top), leaving out `number_left_out` (`ticket_none`
+/// for none).
+const Others = struct { parent: i64, stage: board.Stage, number_left_out: i64 };
+
+/// A position among the other tickets of a place: before the ticket at
+/// `index`, of `others_count`.
+const Gap = struct { others: Others, index: u32, others_count: u32 };
+
+/// The buffers for the keys either side of a gap, and for a new key between
+/// them. Named, so the two sides cannot be swapped.
+const KeyBuffers = struct {
+    low: [board.limits.rank_bytes_max]u8,
+    high: [board.limits.rank_bytes_max]u8,
+    new: [board.limits.rank_bytes_max]u8,
+};
+
+/// The keys either side of `gap`, copied into `buffers`: null past the top or
+/// the bottom. The top and the bottom read one key each; any other index
+/// reads the pair at it.
+fn bounds_at(writer: *Connection, gap: Gap, buffers: *KeyBuffers) Failure!board.rank.Bounds {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(gap.others.parent >= 0);
+    std.debug.assert(gap.others.number_left_out >= 1);
+    std.debug.assert(gap.index <= gap.others_count);
+    if (gap.others_count == 0) return .{ .low = null, .high = null };
+    if (gap.index == 0) {
+        const high = try end_key(writer, .first, gap.others, &buffers.high);
+        // The place has other tickets, so it has a first key.
+        return .{ .low = null, .high = high orelse return error.Corrupt };
+    }
+    if (gap.index == gap.others_count) {
+        const low = try end_key(writer, .last, gap.others, &buffers.low);
+        return .{ .low = low orelse return error.Corrupt, .high = null };
+    }
+    const statement = writer.statements.get(.rank_pair);
+    defer statement.reset();
+    try statement.bind_all(&.{
+        .{ .integer = gap.others.parent },
+        .{ .integer = gap.others.stage.number() },
+        .{ .integer = gap.others.number_left_out },
+        .{ .integer = gap.index - 1 },
+    });
+    if (try statement.step() != .row) return error.Corrupt;
+    const low = buffers.low[0..try row.rank(statement, 0, &buffers.low)];
+    if (try statement.step() != .row) return error.Corrupt;
+    const high = buffers.high[0..try row.rank(statement, 0, &buffers.high)];
+    if (try statement.step() != .done) return error.Corrupt;
+    // The index keeps the keys in order.
+    if (std.mem.order(u8, low, high) != .lt) return error.Corrupt;
+    return .{ .low = low, .high = high };
+}
+
+/// One end of a place.
+const End = enum { first, last };
+
+/// The key at `end` of `others`, copied into `buffer`, or null when there are
+/// no other tickets.
+fn end_key(
+    writer: *Connection,
+    end: End,
+    others: Others,
+    buffer: *[board.limits.rank_bytes_max]u8,
+) Failure!?[]const u8 {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(others.parent >= 0);
+    std.debug.assert(others.number_left_out >= 0);
+    const statement = writer.statements.get(switch (end) {
+        .first => .rank_first,
+        .last => .rank_last,
+    });
+    defer statement.reset();
+    try statement.bind_all(&.{
+        .{ .integer = others.parent },
+        .{ .integer = others.stage.number() },
+        .{ .integer = others.number_left_out },
+    });
+    if (try statement.step() == .done) return null;
+    const key = buffer[0..try row.rank(statement, 0, buffer)];
+    if (try statement.step() != .done) return error.Corrupt;
+    std.debug.assert(board.rank.is_key(key));
+    return key;
+}
+
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
     const given = dates orelse return .none;
@@ -285,30 +486,6 @@ fn depth_of(writer: *Connection, number: u32) (error{NotFound} || Failure)!u8 {
     if (depth < 1) return error.Corrupt;
     if (depth > board.limits.depth_max) return error.Corrupt;
     return @intCast(depth);
-}
-
-/// The last key in `stage` under `parent` (`parent_top` at the top), copied
-/// into `buffer`, or null for an empty column.
-fn rank_last(
-    writer: *Connection,
-    parent: i64,
-    stage: board.Stage,
-    buffer: *[board.limits.rank_bytes_max]u8,
-) Failure!?[]const u8 {
-    std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(parent >= 0);
-    const statement = writer.statements.get(.rank_last);
-    defer statement.reset();
-    try statement.bind_all(&.{
-        .{ .integer = parent },
-        .{ .integer = stage.number() },
-        .{ .integer = Statements.ticket_none },
-    });
-    if (try statement.step() == .done) return null;
-    const bytes = try row.rank(statement, 0, buffer);
-    if (try statement.step() != .done) return error.Corrupt;
-    std.debug.assert(board.rank.is_key(buffer[0..bytes]));
-    return buffer[0..bytes];
 }
 
 /// A time is written as `Date.toISOString` writes it.
@@ -699,4 +876,148 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
         const described = set_description(&store, case.number, case.text, &test_now, &ticket);
         try std.testing.expectError(refusal, described);
     }
+}
+
+/// The numbers of the tickets in `stage` under `parent` (null at the top), in
+/// board order, written into `numbers`. It reads on a reader with the
+/// store's own `column_first` statement, the SQL the level reads run, so the
+/// move tests see the order without SQL of their own until those reads exist.
+fn test_column(
+    store: *Store,
+    parent: ?u32,
+    stage: board.Stage,
+    numbers: []u32,
+) ![]const u32 {
+    const statement = store.readers[0].statements.get(.column_first);
+    defer statement.reset();
+    try statement.bind_all(&.{
+        .{ .integer = parent orelse Statements.parent_top },
+        .{ .integer = stage.number() },
+        .{ .integer = @intCast(numbers.len) },
+    });
+    var count: u32 = 0;
+    while (try statement.step() == .row) : (count += 1) {
+        std.debug.assert(count < numbers.len);
+        numbers[count] = try row.number(statement, 0);
+    }
+    return numbers[0..count];
+}
+
+/// The key of ticket `number`, copied into `buffer`, read as `test_column`
+/// reads, with the store's own `ticket_place` statement.
+fn test_rank(store: *Store, number: u32, buffer: *[board.limits.rank_bytes_max]u8) ![]const u8 {
+    const statement = store.readers[0].statements.get(.ticket_place);
+    defer statement.reset();
+    try statement.bind_all(&.{.{ .integer = number }});
+    try std.testing.expectEqual(.row, try statement.step());
+    return buffer[0..try row.rank(statement, 2, buffer)];
+}
+
+/// Checks that `stage` under `parent` (null at the top) holds exactly
+/// `expected`, in board order.
+fn expect_column(store: *Store, parent: ?u32, stage: board.Stage, expected: []const u32) !void {
+    var numbers: [16]u32 = undefined;
+    const actual = try test_column(store, parent, stage, &numbers);
+    try std.testing.expectEqualSlices(u32, expected, actual);
+}
+
+// Makes four tickets in Backlog, then moves them to the top, to the bottom,
+// within the column and to another column, checking the order after each.
+test "a ticket moves to the top, the bottom, within a column and to another" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    for (0..4) |_| {
+        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    }
+    try expect_column(&store, null, .backlog, &.{ 1, 2, 3, 4 });
+
+    try move(&store, 3, .{ .stage = .backlog, .index = 0 }, &test_now, &ticket);
+    try expect_column(&store, null, .backlog, &.{ 3, 1, 2, 4 });
+    try move(&store, 3, .{ .stage = .backlog, .index = 3 }, &test_now, &ticket);
+    try expect_column(&store, null, .backlog, &.{ 1, 2, 4, 3 });
+    try move(&store, 1, .{ .stage = .backlog, .index = 2 }, &test_now, &ticket);
+    try expect_column(&store, null, .backlog, &.{ 2, 4, 1, 3 });
+
+    try move(&store, 4, .{ .stage = .done, .index = 0 }, &test_now, &ticket);
+    try std.testing.expectEqual(board.Stage.done, ticket.stage);
+    try expect_column(&store, null, .backlog, &.{ 2, 1, 3 });
+    try expect_column(&store, null, .done, &.{4});
+    // The counts moved with ticket 4: Backlog has 2 others for ticket 2, and
+    // Done has 1.
+    const past_bottom = move(&store, 2, .{ .stage = .backlog, .index = 3 }, &test_now, &ticket);
+    try std.testing.expectError(error.BadPosition, past_bottom);
+    try move(&store, 2, .{ .stage = .done, .index = 1 }, &test_now, &ticket);
+    try expect_column(&store, null, .done, &.{ 4, 2 });
+}
+
+// A sub-ticket moves among its siblings only: a top-level ticket in the same
+// stage is not counted in its index. A move to where a ticket already is
+// keeps the order, done twice.
+test "a sub-ticket moves among its siblings, and a repeated move changes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    for (0..3) |_| {
+        try create(&store, &.{ .parent = 1, .name = "Step", .dates = null }, &test_now, &ticket);
+    }
+    try create(&store, &.{ .parent = null, .name = "Search", .dates = null }, &test_now, &ticket);
+
+    // Index 2 is the bottom among the 2 other siblings; the top-level
+    // tickets do not count.
+    try move(&store, 2, .{ .stage = .backlog, .index = 2 }, &test_now, &ticket);
+    try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
+    try expect_column(&store, null, .backlog, &.{ 1, 5 });
+
+    var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const before = try test_rank(&store, 4, &before_buffer);
+    for (0..2) |_| {
+        try move(&store, 4, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+        var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+        try std.testing.expectEqualStrings(before, try test_rank(&store, 4, &after_buffer));
+        try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
+    }
+}
+
+// One case for each refusal and for the pair of neighbours in the error
+// order. An index equal to the others' count is the bottom and passes; one
+// past it is refused, in the same stage and in another.
+test "a move is refused for a missing ticket, then for an index past the bottom" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    for (0..2) |_| {
+        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    }
+    const Case = struct { number: u32, position: Position, broken: []const board.refusal.Refusal };
+    const missing = error.NotFound;
+    const past = error.BadPosition;
+    const cases = [_]Case{
+        .{ .number = 3, .position = .{ .stage = .backlog, .index = 0 }, .broken = &.{missing} },
+        .{ .number = 1, .position = .{ .stage = .backlog, .index = 2 }, .broken = &.{past} },
+        .{ .number = 1, .position = .{ .stage = .todo, .index = 1 }, .broken = &.{past} },
+        .{ .number = 3, .position = .{ .stage = .todo, .index = 9 }, .broken = &.{
+            past, missing,
+        } },
+    };
+    for (&cases) |*case| {
+        const refusal = first_in_order(case.broken);
+        const moved = move(&store, case.number, case.position, &test_now, &ticket);
+        try std.testing.expectError(refusal, moved);
+    }
+    try move(&store, 1, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+    try move(&store, 1, .{ .stage = .todo, .index = 0 }, &test_now, &ticket);
 }

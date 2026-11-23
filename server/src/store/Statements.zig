@@ -23,6 +23,9 @@ pub const Name = enum(u8) {
     /// Reads the depth of ticket ?1: whether it exists, and how deep its
     /// sub-tickets go.
     ticket_depth,
+    /// Reads the parent (null at the top), stage and key of ticket ?1: where it
+    /// sits.
+    ticket_place,
     /// Reads the parent and name of ticket ?1: one step of a trail.
     ticket_trail_step,
     /// Gives a row when ticket ?1 has any sub-ticket.
@@ -65,6 +68,8 @@ pub const Name = enum(u8) {
     column_after,
     /// Reads the sub-tickets of parent ?1 counted by stage.
     stage_counts,
+    /// Reads the count of stage ?2 under parent ?1; no row when it has none.
+    stage_count,
     /// Adds ?3 (1 or -1) to the count of stage ?2 under parent ?1.
     stage_count_add,
     /// Deletes the counts under parent ?1, when that ticket is removed.
@@ -79,6 +84,7 @@ pub const Name = enum(u8) {
 pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .ticket_get = "SELECT " ++ Ticket.columns ++ " FROM ticket WHERE number = ?1",
     .ticket_depth = "SELECT depth FROM ticket WHERE number = ?1",
+    .ticket_place = "SELECT parent, stage, rank FROM ticket WHERE number = ?1",
     .ticket_trail_step = "SELECT parent, name FROM ticket WHERE number = ?1",
     .ticket_has_sub_ticket = "SELECT 1 FROM ticket WHERE parent = ?1 LIMIT 1",
     .ticket_insert = "INSERT INTO ticket (parent, depth, stage, rank, name, start_date, " ++
@@ -111,6 +117,7 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .column_after = "SELECT " ++ TicketCard.columns ++ " FROM ticket WHERE " ++ place ++
         " AND rank > ?3 ORDER BY rank LIMIT ?4",
     .stage_counts = "SELECT stage, count FROM stage_count WHERE parent = ?1",
+    .stage_count = "SELECT count FROM stage_count WHERE parent = ?1 AND stage = ?2",
     .stage_count_add = "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3) " ++
         "ON CONFLICT (parent, stage) DO UPDATE SET count = count + excluded.count",
     .stage_counts_delete = "DELETE FROM stage_count WHERE parent = ?1",
