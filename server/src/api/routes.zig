@@ -21,8 +21,8 @@ const Request = std.http.Server.Request;
 pub const RouteError = status.Known || store.Connection.Error || error{
     /// The client left while its answer was written.
     WriteFailed,
-    /// The route is not served yet.
-    RouteNotBuilt,
+    /// A web file that is there but cannot be read: the server's fault.
+    WebFileUnreadable,
 };
 
 /// `GET /api/levels/{top or id}`: the level under `parent_id`, or the top.
@@ -535,19 +535,25 @@ const test_routes = struct {
         changes: Changes,
         answer_buffer: [256 * 1024]u8,
 
-        fn open(board_test: *Board) !void {
+        fn create() !*Board {
+            const board_test = try std.testing.allocator.create(Board);
+            errdefer std.testing.allocator.destroy(board_test);
+
             board_test.directory = store.testing.temporary_directory();
             errdefer board_test.directory.cleanup();
+
             try store.testing.store_open(&board_test.store, &board_test.directory);
             test_http.changes_init(&board_test.changes, &board_test.store);
+            return board_test;
         }
 
-        fn close(board_test: *Board) void {
+        fn destroy(board_test: *Board) void {
             board_test.store.close();
             board_test.directory.cleanup();
+            std.testing.allocator.destroy(board_test);
         }
 
-        fn create(board_test: *Board, parent: ?u32, name: []const u8) !void {
+        fn add_ticket(board_test: *Board, parent: ?u32, name: []const u8) !void {
             var made: store.Ticket = undefined;
             const new: store.tickets.New = .{ .parent = parent, .name = name, .dates = null };
             try store.tickets.create(&board_test.store, &new, &store.testing.now, &made);
@@ -586,7 +592,9 @@ const test_routes = struct {
         fn serve(board_test: *Board, request_text: []const u8) !test_http.Answer {
             const reader = &board_test.store.readers[0];
             const answer_buffer = &board_test.answer_buffer;
-            return test_http.serve_on(&board_test.changes, reader, request_text, answer_buffer);
+            const changes = &board_test.changes;
+            const site = &test_http.site_none;
+            return test_http.serve_on(site, changes, reader, request_text, answer_buffer);
         }
 
         /// `GET target` on this board.
@@ -604,27 +612,15 @@ const test_routes = struct {
             .allocate = .alloc_always,
         });
     }
-
-    fn board_create() !*Board {
-        const board_test = try std.testing.allocator.create(Board);
-        errdefer std.testing.allocator.destroy(board_test);
-        try board_test.open();
-        return board_test;
-    }
-
-    fn board_destroy(board_test: *Board) void {
-        board_test.close();
-        std.testing.allocator.destroy(board_test);
-    }
 };
 
 // A level: the top, and one under a ticket, with its trail and parent.
 test "a level is read at the top and under a ticket" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
-    try board_test.create(1, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
 
     const top = try board_test.get("/api/levels/top");
     try std.testing.expectEqual(200, top.status);
@@ -649,11 +645,11 @@ test "a level is read at the top and under a ticket" {
 // A ticket with its trail, from the top down to its parent, as JSON with no
 // length or chunks, as the connection closes after it.
 test "a ticket is read with the tickets above it" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
-    try board_test.create(1, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
 
     const got = try board_test.get("/api/tickets/TL-2");
     try std.testing.expectEqual(200, got.status);
@@ -669,8 +665,8 @@ test "a ticket is read with the tickets above it" {
 // A read has no body to continue to: "100-continue" gets no "100 Continue",
 // and an expectation the server does not know is malformed.
 test "a read that asks to continue is answered without it" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
     const continued = try board_test.get_with("/api/levels/top", "Expect: 100-continue\r\n");
     try std.testing.expectEqual(200, continued.status);
@@ -683,10 +679,10 @@ test "a read that asks to continue is answered without it" {
 // A malformed query before a bad ID, a bad ID before a missing ticket. Each
 // malformed case has a bad ID too, so a wrong order would show.
 test "the level reads refuse in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
 
     const bad_id = "{\"code\":\"invalid_id\"}";
     const missing = "{\"code\":\"not_found\"}";
@@ -717,13 +713,13 @@ test "the level reads refuse in the error order" {
 // 260 tickets in one column, at the top and under a ticket: the level's first
 // 50, then pages of 100 after each cursor, give every ticket once, in order.
 test "a column is paged to its end with its cursors" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
     const ticket_count: u32 = 260;
-    try board_test.create(null, "Parent");
-    for (0..ticket_count) |_| try board_test.create(null, "Card");
-    for (0..ticket_count) |_| try board_test.create(1, "Card");
+    try board_test.add_ticket(null, "Parent");
+    for (0..ticket_count) |_| try board_test.add_ticket(null, "Card");
+    for (0..ticket_count) |_| try board_test.add_ticket(1, "Card");
 
     try expect_column_paged(board_test, "top", 1, ticket_count + 1);
     try expect_column_paged(board_test, "TL-1", ticket_count + 2, ticket_count);
@@ -798,8 +794,8 @@ fn next_copy(next: std.json.Value, buffer: *[column_cursor.text_bytes_max]u8) !?
 // Each change answers with the whole ticket: 201 for a create, 200 for each
 // `PUT`, and 204 with no body for a removal.
 test "each ticket change answers with the ticket" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
     const top = "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
     const created = try board_test.send("POST", "/api/tickets",
@@ -856,11 +852,11 @@ test "each ticket change answers with the ticket" {
 // A `PUT` sends the wanted state, so sending it again changes nothing: the
 // level reads the same before and after the second move.
 test "a repeated PUT changes nothing" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
-    try board_test.create(null, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(null, "Form");
     const place = "{\"column\":\"todo\",\"index\":0}";
     const second_moved = try board_test.send("PUT", "/api/tickets/TL-2/place", place);
     try std.testing.expectEqual(200, second_moved.status);
@@ -904,10 +900,10 @@ fn expect_refusals(board_test: *test_routes.Board, refusals: []const Refusal) !v
 // The order on a rename: a malformed body or query, then a bad ID, then a
 // missing ticket, then the name's rules.
 test "a rename refuses in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
     const blank = "{\"name\":\" \"}";
     const long_name: [board.limits.name_chars_max + 1]u8 = @splat('a');
     const too_long = "{\"name\":\"" ++ long_name ++ "\"}";
@@ -924,11 +920,11 @@ test "a rename refuses in the error order" {
 // A create: a bad parent ID, a missing parent, the schedule, then the limits
 // (the depth by a chain of 32, the board's count set by SQL).
 test "a create refuses in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Top");
-    for (1..board.limits.depth_max) |parent| try board_test.create(@intCast(parent), "Deeper");
+    try board_test.add_ticket(null, "Top");
+    for (1..board.limits.depth_max) |parent| try board_test.add_ticket(@intCast(parent), "Deeper");
     const bad_dates = "\"schedule\":{\"start\":\"2026-02-30\",\"due\":\"2026-03-01\"}";
     const name_only = "{\"name\":\"A\",\"schedule\":null,\"parent\":";
     // A blank name under a missing parent: the parent is found missing first.
@@ -953,10 +949,10 @@ test "a create refuses in the error order" {
 
 // A schedule and a description: a missing ticket before their rules.
 test "a schedule and a description refuse in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
     const backwards = "{\"schedule\":{\"start\":\"2026-12-02\",\"due\":\"2026-12-01\"}}";
     const long_text: [board.limits.description_chars_max + 1]u8 = @splat('a');
     const too_long = "{\"description\":\"" ++ long_text ++ "\"}";
@@ -971,10 +967,10 @@ test "a schedule and a description refuse in the error order" {
 // A place: a malformed index, then a bad ID, then a missing ticket, then an
 // index past the column (one the store cannot hold too).
 test "a move refuses in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
     const done_at = "{\"column\":\"done\",\"index\":";
     try expect_refusals(board_test, &.{
         .{ "PUT", "/api/tickets/tl-1/place", done_at ++ "1.5}", 400, "" },
@@ -988,11 +984,11 @@ test "a move refuses in the error order" {
 
 // A removal: a query, a bad ID, a missing ticket, then one with sub-tickets.
 test "a removal refuses in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
-    try board_test.create(1, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
     try expect_refusals(board_test, &.{
         .{ "DELETE", "/api/tickets/tl-1?x=1", null, 400, "" },
         .{ "DELETE", "/api/tickets/C-1", null, 422, "invalid_id" },
@@ -1004,11 +1000,11 @@ test "a removal refuses in the error order" {
 // A comment added, read back on its ticket and on the ticket above it, then
 // removed: 201 with the comment, then 204.
 test "a comment is added, listed up its trail, and removed" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
-    try board_test.create(1, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
     const text = "{\"text\":\" Looks good \"}";
     const added = try board_test.send("POST", "/api/tickets/TL-2/comments", text);
     try std.testing.expectEqual(201, added.status);
@@ -1034,10 +1030,10 @@ test "a comment is added, listed up its trail, and removed" {
 // 120 comments read newest first, 50 at a time (pages of 50, 50 and 20),
 // each page before the last one's `next`, give every comment once, in order.
 test "a ticket's comments are paged to their end" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
     const comment_count: u32 = 120;
     for (0..comment_count) |_| {
         var made: store.Comment = undefined;
@@ -1081,10 +1077,10 @@ test "a ticket's comments are paged to their end" {
 // comments set by SQL. A removal: a query, then a bad ID, then a missing
 // comment.
 test "the comment routes refuse in the error order" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
     const blank = "{\"text\":\" \"}";
     const long_text: [board.limits.comment_chars_max + 1]u8 = @splat('a');
     const too_long = "{\"text\":\"" ++ long_text ++ "\"}";
@@ -1120,8 +1116,8 @@ test "the comment routes refuse in the error order" {
 // Every ticket in board order, and every comment oldest first, as JSON
 // arrays; an empty board gives two empty arrays.
 test "the whole board is read as two arrays" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
     const empty_tickets = try board_test.get("/api/board");
     try std.testing.expectEqual(200, empty_tickets.status);
@@ -1130,8 +1126,8 @@ test "the whole board is read as two arrays" {
     try std.testing.expectEqual(200, empty_comments.status);
     try std.testing.expectEqualStrings("[]", empty_comments.body);
 
-    try board_test.create(null, "Login");
-    try board_test.create(1, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
     var made: store.Comment = undefined;
     try store.comments.add(&board_test.store, 2, "First", &store.testing.now, &made);
     try store.comments.add(&board_test.store, 1, "Second", &store.testing.now, &made);
@@ -1156,10 +1152,10 @@ test "the whole board is read as two arrays" {
 // A board at the whole-board limit is read; one more is `503` with no body,
 // as the refusal comes before any row. The counts are set by SQL.
 test "a whole-board read over its limit is refused before any row" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
+    try board_test.add_ticket(null, "Login");
     var made: store.Comment = undefined;
     try store.comments.add(&board_test.store, 1, "Note", &store.testing.now, &made);
     const database = &board_test.store.writer.database;
@@ -1182,11 +1178,11 @@ test "a whole-board read over its limit is refused before any row" {
 // cut short (no closing `]`) and the connection closes, rather than a second
 // answer after the first. The count is set below the rows by SQL.
 test "a whole-board read that fails after its first row is cut short" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    try board_test.create(null, "Login");
-    try board_test.create(null, "Form");
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(null, "Form");
     var made: store.Comment = undefined;
     try store.comments.add(&board_test.store, 1, "First", &store.testing.now, &made);
     try store.comments.add(&board_test.store, 1, "Second", &store.testing.now, &made);
@@ -1203,8 +1199,8 @@ test "a whole-board read that fails after its first row is cut short" {
 }
 
 test "the whole-board routes take no query" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
     try expect_refusals(board_test, &.{
         .{ "GET", "/api/board?x=1", null, 400, "" },
@@ -1216,14 +1212,16 @@ test "the whole-board routes take no query" {
 // rows and the write fails. The answer stays cut short, with no second
 // answer after it.
 test "a whole-board answer to a client that leaves is cut short" {
-    const board_test = try test_routes.board_create();
-    defer test_routes.board_destroy(board_test);
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
 
-    for (0..20) |_| try board_test.create(null, "Card");
+    for (0..20) |_| try board_test.add_ticket(null, "Card");
     const request_text = "GET /api/board HTTP/1.1\r\n" ++ test_http.host ++ "\r\n";
     var answer_buffer: [512]u8 = undefined;
     const reader = &board_test.store.readers[0];
-    const cut = try test_http.serve_on(&board_test.changes, reader, request_text, &answer_buffer);
+    const changes = &board_test.changes;
+    const site = &test_http.site_none;
+    const cut = try test_http.serve_on(site, changes, reader, request_text, &answer_buffer);
     try std.testing.expectEqual(200, cut.status);
     try std.testing.expect(std.mem.startsWith(u8, cut.body, "[{"));
     try std.testing.expectEqual(0, std.mem.count(u8, cut.body, "HTTP/1.1"));

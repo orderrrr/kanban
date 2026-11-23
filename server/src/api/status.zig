@@ -18,6 +18,8 @@ pub const Fault = error{
     BodyTooLarge,
     /// A whole-board read over its limit.
     BoardTooLarge,
+    /// A web file not in the build, or a path the server serves no file at.
+    WebNotFound,
 };
 
 /// The failures with an answer of their own; any other error is the server's
@@ -62,14 +64,18 @@ fn of_known(cause: Known) Failure {
         error.Forbidden => .{ .status = .forbidden, .code = null },
         error.BodyTooLarge => .{ .status = .payload_too_large, .code = null },
         error.BoardTooLarge => .{ .status = .service_unavailable, .code = null },
+        error.WebNotFound => .{ .status = .not_found, .code = null },
         inline else => |refusal| .{
             .status = .unprocessable_entity,
             .code = board.refusal.code(refusal),
         },
     };
-    // A code goes with a refusal's status only, and with every one of them.
+    // A code goes with a refusal's status only, and with every one of them:
+    // a `404` is a refusal for a ticket or comment not found, not for a
+    // missing web file.
     const refused = switch (failure.status) {
-        .not_found, .conflict, .unprocessable_entity => true,
+        .not_found => cause == error.NotFound,
+        .conflict, .unprocessable_entity => true,
         else => false,
     };
     if (failure.code) |code| std.debug.assert(code.len >= 1);
@@ -110,6 +116,7 @@ test "each fault in the request has its status and no body" {
         .{ .cause = error.Forbidden, .status = .forbidden },
         .{ .cause = error.BodyTooLarge, .status = .payload_too_large },
         .{ .cause = error.BoardTooLarge, .status = .service_unavailable },
+        .{ .cause = error.WebNotFound, .status = .not_found },
     };
     for (cases) |case| {
         const failure = of(case.cause);

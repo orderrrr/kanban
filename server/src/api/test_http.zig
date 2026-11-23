@@ -6,8 +6,11 @@ const store = @import("store");
 const request = @import("request.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const Site = @import("Site.zig");
 
 pub const port: u16 = 4180;
+/// A site on the tests' port that serves no web files.
+pub const site_none: Site = .{ .port = port, .web = null, .io = std.testing.io };
 pub const host = "Host: 127.0.0.1:4180\r\n";
 pub const json = "Content-Type: application/json\r\n";
 const continue_line = "HTTP/1.1 100 Continue\r\n\r\n";
@@ -53,9 +56,10 @@ pub fn changes_init(changes: *Changes, board_store: *store.Store) void {
     changes.* = .{ .store = board_store, .io = std.testing.io, .clock = clock_fixed };
 }
 
-/// Serves `request_text` with `changes` and `reader`, and reads back the
-/// answer, which must close the connection.
+/// Serves `request_text` for `site` with `changes` and `reader`, and reads
+/// back the answer, which must close the connection.
 pub fn serve_on(
+    site: *const Site,
     changes: *Changes,
     reader: *store.Connection,
     request_text: []const u8,
@@ -66,7 +70,7 @@ pub fn serve_on(
 
     var in: std.Io.Reader = .fixed(request_text);
     var out: std.Io.Writer = .fixed(answer_buffer);
-    request.handle(port, changes, reader, worker, &in, &out);
+    request.handle(site, changes, reader, worker, &in, &out);
     var written = out.buffered();
     const continued = std.mem.startsWith(u8, written, continue_line);
     if (continued) written = written[continue_line.len..];
@@ -95,7 +99,7 @@ pub fn serve(request_text: []const u8, answer_buffer: []u8) !Answer {
 
     var changes: Changes = undefined;
     changes_init(&changes, &board_store);
-    return serve_on(&changes, &board_store.readers[0], request_text, answer_buffer);
+    return serve_on(&site_none, &changes, &board_store.readers[0], request_text, answer_buffer);
 }
 
 /// Checks that `request_text` gets `expected`, with no body and no

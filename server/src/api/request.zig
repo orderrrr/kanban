@@ -13,6 +13,8 @@ const Route = @import("route.zig").Route;
 const routes = @import("routes.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const Site = @import("Site.zig");
+const web = @import("web.zig");
 
 /// The longest refused answer's body, `{"code":"..."}` with the longest code.
 const code_json_bytes_max: u32 = longest: {
@@ -25,17 +27,17 @@ const code_json_bytes_max: u32 = longest: {
 
 /// Serves the one request on `in`, answering on `out`, with `worker`'s
 /// memory, the thread's own `reader` and the shared `changes`, for a server
-/// on `port`. It never fails: a fault is answered, or logged when it cannot
+/// on `site`. It never fails: a fault is answered, or logged when it cannot
 /// be.
 pub fn handle(
-    port: u16,
+    site: *const Site,
     changes: *Changes,
     reader: *store.Connection,
     worker: *Worker,
     in: *std.Io.Reader,
     out: *std.Io.Writer,
 ) void {
-    std.debug.assert(port >= 1);
+    std.debug.assert(site.port >= 1);
     std.debug.assert(in.buffer.len >= 1);
     var server: std.http.Server = .init(in, out);
     var request = server.receiveHead() catch |cause| switch (cause) {
@@ -46,7 +48,7 @@ pub fn handle(
             return;
         },
     };
-    handle_route(port, changes, reader, worker, &request) catch |cause| {
+    handle_route(site, changes, reader, worker, &request) catch |cause| {
         handle_fail(&request, cause);
     };
 }
@@ -57,7 +59,7 @@ const Error = routes.RouteError;
 /// Strings in the head are valid only until the body is read, so everything
 /// that reads them comes first.
 fn handle_route(
-    port: u16,
+    site: *const Site,
     changes: *Changes,
     reader: *store.Connection,
     worker: *Worker,
@@ -65,8 +67,8 @@ fn handle_route(
 ) Error!void {
     const target = try handle_route_target_copy(request.head.target, &worker.target_buffer);
     const headers = try HandleRouteHeaders.read(request);
-    try checks.host(headers.host, port);
-    try checks.origin(headers.origin, port);
+    try checks.host(headers.host, site.port);
+    try checks.origin(headers.origin, site.port);
     const parsed = try Route.parse(request.head.method, target);
     try checks.content_type(request.head.method, request.head.content_type);
     const body = try handle_route_body_read(worker, request);
@@ -103,7 +105,7 @@ fn handle_route(
         .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
         .board_tickets => try routes.board_tickets(reader, request, query),
         .board_comments => try routes.board_comments(reader, request, query),
-        else => return error.RouteNotBuilt,
+        .web => |path| try web.serve(site, worker, request, path),
     }
 }
 
