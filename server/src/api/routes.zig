@@ -266,6 +266,93 @@ pub fn ticket_remove(
     try respond_empty(request);
 }
 
+/// `GET /api/tickets/{id}/comments?before=C-n`: a page of the comments on the
+/// ticket and on every ticket under it, newest first, before the comment
+/// `before` names (or from the newest).
+pub fn comment_list(
+    reader: *store.Connection,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    id: []const u8,
+) Error!void {
+    var before_buffer: [Query.value_bytes_max]u8 = undefined;
+    const before_text = try query.value(.before, &before_buffer);
+    // `before` is a cursor the server gave: one that is not a comment's ID
+    // (`C-0` included) is malformed, not a refused ID.
+    const before: ?u32 = if (before_text) |text|
+        board.comment_id.parse(text) catch return error.Malformed
+    else
+        null;
+    const cursor: store.levels.CommentCursor = .{
+        .ticket = try board.ticket_id.parse(id),
+        .before = before,
+    };
+    worker.result = .{ .comment_page = undefined };
+    const result = &worker.result.comment_page;
+    try store.levels.list_comments(reader, &cursor, result);
+    std.debug.assert(result.comment_count <= board.limits.comment_page_comment_count);
+    // A page with more after it is full, and `next` is its last comment; the
+    // page is newest first, all before the cursor.
+    if (result.next) |next| {
+        std.debug.assert(result.comment_count == board.limits.comment_page_comment_count);
+        std.debug.assert(next == result.slice()[result.comment_count - 1].number);
+    }
+    var newer: ?u32 = cursor.before;
+    for (result.slice()) |*comment| {
+        if (newer) |number| std.debug.assert(comment.number < number);
+        newer = comment.number;
+    }
+    try respond_json(request, .ok, result, answer.comment_page);
+}
+
+/// `POST /api/tickets/{id}/comments`: adds `{ text }` to the ticket.
+pub fn comment_add(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) Error!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Comment, change.body_text, &worker.parse_buffer);
+    const number = try board.ticket_id.parse(change.id);
+    worker.result = .{ .comment = undefined };
+    const result = &worker.result.comment;
+    {
+        const now = changes.begin();
+        defer changes.end();
+
+        try store.comments.add(changes.store, number, given.text, &now, result);
+    }
+    std.debug.assert(result.number >= 1);
+    std.debug.assert(result.ticket == number);
+    // The store keeps the text trimmed, and refuses it blank.
+    std.debug.assert(result.text().len >= 1);
+    std.debug.assert(result.text().len <= given.text.len);
+    try respond_json(request, .created, result, answer.comment);
+}
+
+/// `DELETE /api/comments/{id}`: answers `204` with no body.
+pub fn comment_remove(
+    changes: *Changes,
+    request: *Request,
+    query: *const Query,
+    id: []const u8,
+) Error!void {
+    try query.expect_empty();
+    const number = try board.comment_id.parse(id);
+    std.debug.assert(number >= 1);
+    {
+        // A removal stamps no time; it only takes its turn at the writer.
+        _ = changes.begin();
+        defer changes.end();
+
+        try store.comments.remove(changes.store, number);
+    }
+    try respond_empty(request);
+}
+
 /// The ticket `id` names, or null for no ID (the top level).
 fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
     const text = id orelse return null;
@@ -795,5 +882,121 @@ test "a removal refuses in the error order" {
         .{ "DELETE", "/api/tickets/C-1", null, 422, "invalid_id" },
         .{ "DELETE", "/api/tickets/TL-9", null, 404, "not_found" },
         .{ "DELETE", "/api/tickets/TL-1", null, 409, "has_sub_tickets" },
+    });
+}
+
+// A comment added, read back on its ticket and on the ticket above it, then
+// removed: 201 with the comment, then 204.
+test "a comment is added, listed up its trail, and removed" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    try board_test.create(1, "Form");
+    const text = "{\"text\":\" Looks good \"}";
+    const added = try board_test.send("POST", "/api/tickets/TL-2/comments", text);
+    try std.testing.expectEqual(201, added.status);
+    try std.testing.expect(added.has_header("content-type: application/json"));
+    const comment_json = "{\"id\":\"C-1\",\"ticketId\":\"TL-2\",\"text\":\"Looks good\"," ++
+        "\"at\":\"2026-11-23T10:00:00.000Z\"}";
+    try std.testing.expectEqualStrings(comment_json, added.body);
+
+    const page_json = "{\"comments\":[" ++ comment_json ++ "],\"next\":null}";
+    const on_ticket = try board_test.get("/api/tickets/TL-2/comments");
+    try std.testing.expectEqual(200, on_ticket.status);
+    try std.testing.expectEqualStrings(page_json, on_ticket.body);
+    const above = try board_test.get("/api/tickets/TL-1/comments");
+    try std.testing.expectEqualStrings(page_json, above.body);
+
+    const removed = try board_test.send("DELETE", "/api/comments/C-1", null);
+    try std.testing.expectEqual(204, removed.status);
+    try std.testing.expectEqualStrings("", removed.body);
+    const empty = try board_test.get("/api/tickets/TL-1/comments");
+    try std.testing.expectEqualStrings("{\"comments\":[],\"next\":null}", empty.body);
+}
+
+// 120 comments read newest first, 50 at a time (pages of 50, 50 and 20),
+// each page before the last one's `next`, give every comment once, in order.
+test "a ticket's comments are paged to their end" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    const comment_count: u32 = 120;
+    for (0..comment_count) |_| {
+        var made: store.Comment = undefined;
+        try store.comments.add(&board_test.store, 1, "Note", &store.testing.now, &made);
+    }
+
+    var expected_number: u32 = comment_count;
+    var target_buffer: [128]u8 = undefined;
+    var target: []const u8 = "/api/tickets/TL-1/comments";
+    const page_sizes = [_]u32{ board.limits.comment_page_comment_count, 50, 20 };
+    var page_count: u32 = 0;
+    while (true) {
+        try std.testing.expect(page_count < page_sizes.len);
+        const page = try board_test.get(target);
+        try std.testing.expectEqual(200, page.status);
+        const page_json = try test_routes.parse(page.body);
+        defer page_json.deinit();
+
+        const comments = page_json.value.object.get("comments").?.array.items;
+        try std.testing.expectEqual(page_sizes[page_count], comments.len);
+        page_count += 1;
+        for (comments) |comment| {
+            var id_buffer: [board.comment_id.id_bytes_max]u8 = undefined;
+            const expected = board.comment_id.format(expected_number, &id_buffer);
+            try std.testing.expectEqualStrings(expected, comment.object.get("id").?.string);
+            expected_number -= 1;
+        }
+        const next = page_json.value.object.get("next").?;
+        if (next == .null) break;
+        const format = "/api/tickets/TL-1/comments?before={s}";
+        target = try std.fmt.bufPrint(&target_buffer, format, .{next.string});
+    }
+    try std.testing.expectEqual(0, expected_number);
+    try std.testing.expectEqual(page_sizes.len, page_count);
+}
+
+// Each comment route in the error order. A list: a `before` that is not a
+// comment ID (`C-0` too) or another query is malformed, then a bad ticket ID,
+// then a missing ticket. An add: a query or a malformed body, then a bad ID,
+// a missing ticket, the text's rules, and last the limit, on a board full of
+// comments set by SQL. A removal: a query, then a bad ID, then a missing
+// comment.
+test "the comment routes refuse in the error order" {
+    const board_test = try test_routes.board_create();
+    defer test_routes.board_destroy(board_test);
+
+    try board_test.create(null, "Login");
+    const blank = "{\"text\":\" \"}";
+    const long_text: [board.limits.comment_chars_max + 1]u8 = @splat('a');
+    const too_long = "{\"text\":\"" ++ long_text ++ "\"}";
+    try expect_refusals(board_test, &.{
+        .{ "GET", "/api/tickets/tl-1/comments?before=C-0", null, 400, "" },
+        .{ "GET", "/api/tickets/tl-1/comments?before=TL-1", null, 400, "" },
+        .{ "GET", "/api/tickets/tl-1/comments?after=C-1", null, 400, "" },
+        .{ "GET", "/api/tickets/tl-1/comments", null, 422, "invalid_id" },
+        .{ "GET", "/api/tickets/TL-9/comments?before=C-1", null, 404, "not_found" },
+        .{ "POST", "/api/tickets/tl-1/comments?before=C-1", blank, 400, "" },
+        .{ "POST", "/api/tickets/tl-1/comments", "{\"text\":1}", 400, "" },
+        .{ "POST", "/api/tickets/tl-1/comments", blank, 422, "invalid_id" },
+        .{ "POST", "/api/tickets/TL-9/comments", blank, 404, "not_found" },
+        .{ "POST", "/api/tickets/TL-1/comments", blank, 422, "blank" },
+        .{ "POST", "/api/tickets/TL-1/comments", too_long, 422, "too_long" },
+        .{ "DELETE", "/api/comments/c-1?x=1", null, 400, "" },
+        .{ "DELETE", "/api/comments/TL-1", null, 422, "invalid_id" },
+        .{ "DELETE", "/api/comments/C-9", null, 404, "not_found" },
+    });
+    // The board full of comments, set by SQL with the last number to match,
+    // after one comment so the comment sequence has its row.
+    const added = try board_test.send("POST", "/api/tickets/TL-1/comments", "{\"text\":\"A\"}");
+    try std.testing.expectEqual(201, added.status);
+    try board_test.store.writer.database.exec(
+        "UPDATE totals SET comments = 10000000; " ++
+            "UPDATE sqlite_sequence SET seq = 10000000 WHERE name = 'comment'",
+    );
+    try expect_refusals(board_test, &.{
+        .{ "POST", "/api/tickets/TL-1/comments", "{\"text\":\"A\"}", 422, "comment_limit" },
     });
 }

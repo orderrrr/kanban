@@ -95,6 +95,12 @@ fn handle_route(
             try routes.ticket_place(changes, worker, request, query, &change);
         },
         .ticket_remove => |id| try routes.ticket_remove(changes, request, query, id),
+        .comment_list => |id| try routes.comment_list(reader, worker, request, query, id),
+        .comment_add => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.comment_add(changes, worker, request, query, &change);
+        },
+        .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
         else => return error.RouteNotBuilt,
     }
 }
