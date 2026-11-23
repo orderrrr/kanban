@@ -159,7 +159,7 @@ comptime {
         if (name.len > method_longest.len) method_longest = name;
     }
     const arguments = .{ method_longest, "", std.math.maxInt(u16), std.math.maxInt(u64), "" };
-    const head_bytes = std.fmt.count(TestRequest.format_json, arguments);
+    const head_bytes = std.fmt.count(TestRequest.text_format_json, arguments);
     std.debug.assert(head_bytes <= request_head_bytes_max - limits.target_bytes_max);
 }
 
@@ -172,7 +172,7 @@ pub const TestRequest = struct {
     json_body: ?[]const u8,
 
     /// A request with a JSON body: method, target, port, length, body.
-    const format_json = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
+    const text_format_json = "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
         "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}";
 
     /// Writes the request as raw HTTP in `buffer`.
@@ -182,7 +182,7 @@ pub const TestRequest = struct {
         const method = @tagName(request_test.method);
         if (request_test.json_body) |body| {
             const arguments = .{ method, request_test.target, request_test.port, body.len, body };
-            const text = try std.fmt.bufPrint(buffer, format_json, arguments);
+            const text = try std.fmt.bufPrint(buffer, text_format_json, arguments);
             std.debug.assert(std.mem.endsWith(u8, text, body));
             return text;
         }
