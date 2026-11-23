@@ -228,6 +228,10 @@ test "a key between two keys is the shortest one there" {
     // Room past the shorter key's end, which reads as "0".
     try expect_key("V0G", .{ .low = "V", .high = "V0V" }, &buffer);
     try expect_key("V001V", .{ .low = "V001", .high = "V002" }, &buffer);
+    // The first characters differing are next to each other, but the high key
+    // goes on, so its first character alone fits. This happens when the key
+    // between a prepend and an append moves away.
+    try expect_key("V", .{ .low = "Uzzz", .high = "V001" }, &buffer);
 }
 
 test "inserts at one spot grow the key until it no longer fits" {
@@ -250,6 +254,39 @@ test "inserts at one spot grow the key until it no longer fits" {
     // before it is re-keyed.
     try std.testing.expectEqual(limits.rank_bytes_max, low_length);
     try std.testing.expect(inserts > 300);
+}
+
+// Inserts keys at random places in one ordered column, with a fixed seed so a
+// failure repeats. After each insert the test checks that the new key sits
+// strictly between its neighbours, and at the end that the whole column is in
+// byte order. The column is a list of slices into a pool of keys, so an
+// insert moves slices, not whole keys.
+test "random inserts keep the column in order" {
+    const insert_count: u16 = 10_000;
+    const pool = try std.testing.allocator.alloc([limits.rank_bytes_max]u8, insert_count);
+    defer std.testing.allocator.free(pool);
+
+    const column = try std.testing.allocator.alloc([]const u8, insert_count);
+    defer std.testing.allocator.free(column);
+
+    var random_state = std.Random.DefaultPrng.init(1);
+    const random = random_state.random();
+    var count: u16 = 0;
+    while (count < insert_count) : (count += 1) {
+        const place = random.uintAtMost(u16, count);
+        const low: ?[]const u8 = if (place > 0) column[place - 1] else null;
+        const high: ?[]const u8 = if (place < count) column[place] else null;
+        const key = key_between(.{ .low = low, .high = high }, &pool[count]) orelse {
+            return error.TestUnexpectedResult;
+        };
+        if (low) |earlier| try std.testing.expect(std.mem.order(u8, earlier, key) == .lt);
+        if (high) |later| try std.testing.expect(std.mem.order(u8, key, later) == .lt);
+        std.mem.copyBackwards([]const u8, column[place + 1 .. count + 1], column[place..count]);
+        column[place] = key;
+    }
+    for (column[0 .. insert_count - 1], column[1..insert_count]) |earlier, later| {
+        try std.testing.expect(std.mem.order(u8, earlier, later) == .lt);
+    }
 }
 
 /// Checks that the key between `bounds` is `expected`.
