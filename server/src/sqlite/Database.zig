@@ -105,6 +105,38 @@ pub fn prepare(database: *Database, sql: [:0]const u8) errors.Error!Statement {
     return .{ .handle = handle.? };
 }
 
+/// Starts a transaction that takes the write lock at once, so the reads and the
+/// writes inside it see data that no other connection can change until it ends.
+pub fn begin_immediate(database: *Database) errors.Error!void {
+    std.debug.assert(!database.in_transaction());
+    // A BEGIN that fails never opens a transaction.
+    errdefer std.debug.assert(!database.in_transaction());
+    try database.exec("BEGIN IMMEDIATE");
+    std.debug.assert(database.in_transaction());
+}
+
+/// Makes the open transaction's changes last. On a failure the transaction may
+/// still be open; call `rollback`, which is safe either way.
+pub fn commit(database: *Database) errors.Error!void {
+    std.debug.assert(database.in_transaction());
+    try database.exec("COMMIT");
+    std.debug.assert(!database.in_transaction());
+}
+
+/// Undoes the open transaction's changes, if SQLite has not already undone them.
+pub fn rollback(database: *Database) errors.Error!void {
+    // After some failures (a full disk, an I/O error, a busy file) SQLite rolls
+    // the whole transaction back itself, so it may already be closed.
+    if (!database.in_transaction()) return;
+    try database.exec("ROLLBACK");
+    std.debug.assert(!database.in_transaction());
+}
+
+/// Whether a transaction is open. SQLite reports the opposite, "autocommit".
+fn in_transaction(database: *const Database) bool {
+    return c.sqlite3_get_autocommit(database.handle) == 0;
+}
+
 /// SQLite's message about the most recent call on this connection, for the
 /// log. Read it straight after the failed call: the next call on the connection
 /// replaces it.
@@ -201,6 +233,112 @@ test "exec refuses bad SQL and keeps SQLite's message" {
 
     try std.testing.expectError(error.Other, database.exec("CREATE TABLE;"));
     try std.testing.expect(std.mem.indexOf(u8, database.message(), "syntax error") != null);
+}
+
+test "a rolled-back transaction leaves nothing behind" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    try database.exec("CREATE TABLE row (number INTEGER)");
+    try database.begin_immediate();
+    try database.exec("INSERT INTO row VALUES (1)");
+    try database.rollback();
+
+    try std.testing.expectEqual(0, try count_rows(&database));
+}
+
+test "a committed transaction stays after the file is opened again" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    {
+        var database = try Database.open(path, .read_write_create);
+        defer database.close();
+
+        try database.exec("CREATE TABLE row (number INTEGER)");
+        try database.begin_immediate();
+        try database.exec("INSERT INTO row VALUES (1)");
+        try database.commit();
+    }
+
+    var database = try Database.open(path, .read_only);
+    defer database.close();
+
+    try std.testing.expectEqual(1, try count_rows(&database));
+}
+
+test "a rollback after a full disk leaves nothing behind" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    // A file of at most a few pages stands in for a full disk.
+    try database.exec("CREATE TABLE row (number INTEGER, padding TEXT)");
+    try database.exec("PRAGMA max_page_count = 4");
+    try database.begin_immediate();
+    const full = for (0..1_000) |_| {
+        database.exec("INSERT INTO row VALUES (1, printf('%.1000c', 'x'))") catch |err| {
+            break err;
+        };
+    } else unreachable; // A thousand rows of 1000 bytes never fit in 4 pages.
+    try std.testing.expectEqual(error.Full, full);
+    try database.rollback();
+
+    try std.testing.expectEqual(0, try count_rows(&database));
+}
+
+test "a second rollback returns cleanly" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    try database.begin_immediate();
+    try database.rollback();
+    try database.rollback();
+}
+
+test "a second connection cannot start writing while the first holds the lock" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var first = try Database.open(path, .read_write_create);
+    defer first.close();
+    var second = try Database.open(path, .read_write_create);
+    defer second.close();
+
+    // Neither connection waits for a lock yet, so the second fails at once.
+    try first.begin_immediate();
+    try std.testing.expectError(error.Busy, second.begin_immediate());
+    try first.rollback();
+    try second.begin_immediate();
+    try second.rollback();
+}
+
+/// The number of rows in the test table `row`.
+fn count_rows(database: *Database) errors.Error!i64 {
+    var count = try database.prepare("SELECT count(*) FROM row");
+    defer count.finalize();
+
+    const result = try count.step();
+    std.debug.assert(result == .row);
+    return count.column_integer(0);
 }
 
 test "the linked library is the vendored release" {
