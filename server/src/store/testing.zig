@@ -20,10 +20,15 @@ pub const now: time.Time = "2026-11-23T10:00:00.000Z".*;
 
 /// Opens a store with one reader on a new file in `directory`.
 pub fn store_open(store: *Store, directory: *std.testing.TmpDir) !void {
+    try store_open_readers(store, directory, 1);
+}
+
+/// Opens a store with `reader_count` readers on a new file in `directory`.
+pub fn store_open_readers(store: *Store, directory: *std.testing.TmpDir, reader_count: u8) !void {
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = sqlite.testing.temporary_path(&buffer, directory, "board.db");
     var diagnostics: Diagnostics = .{};
-    try store.open(path, 1, &diagnostics);
+    try store.open(path, reader_count, &diagnostics);
 }
 
 /// `piece` written `count` times. It fills a fixed array, so even a

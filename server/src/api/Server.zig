@@ -28,6 +28,8 @@ request_threads: [Store.reader_count_max]std.Thread,
 accept_thread: std.Thread,
 /// Set by `stop`, so the accept thread ends at its next connection.
 stopping: std.atomic.Value(bool),
+/// Each connection's read and write timeout.
+socket_timeout_ms: u32,
 
 /// What `start` needs.
 pub const Options = struct {
@@ -41,6 +43,9 @@ pub const Options = struct {
     clock: *const fn (io: std.Io) store_module.time.Time,
     /// One for each of the store's readers.
     workers: []Worker,
+    /// Each connection's read and write timeout: `limits.socket_timeout_ms`,
+    /// or a short one in tests.
+    socket_timeout_ms: u32,
 };
 
 pub const StartError = std.Io.net.IpAddress.ListenError || std.Thread.SpawnError;
@@ -57,6 +62,7 @@ const stop_wake_count_max: u32 = 3;
 /// pointers into `server`, which must not move until `stop`.
 pub fn start(server: *Server, options: *const Options) StartError!void {
     const reader_count = options.store.reader_count;
+    std.debug.assert(options.socket_timeout_ms >= 1);
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
@@ -79,6 +85,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     server.connections.init();
     server.workers = options.workers;
     server.stopping = .init(false);
+    server.socket_timeout_ms = options.socket_timeout_ms;
 
     const config: std.Thread.SpawnConfig = .{
         .stack_size = limits.thread_stack_bytes,
@@ -158,20 +165,22 @@ fn accept_loop(server: *Server) void {
             stream.close(io);
             return;
         }
-        if (!server.connections.offer(io, stream)) accept_refuse(io, stream);
+        if (!server.connections.offer(io, stream)) {
+            accept_refuse(io, stream, server.socket_timeout_ms);
+        }
     }
 }
 
 /// Answers a connection the queue has no room for with `503`, then closes it,
 /// never waiting on the client: this runs on the one accept thread.
-fn accept_refuse(io: std.Io, stream: std.Io.net.Stream) void {
+fn accept_refuse(io: std.Io, stream: std.Io.net.Stream, timeout_ms: u32) void {
     defer stream.close(io);
 
     const answer = "HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n" ++
         "content-length: 0\r\n\r\n";
     var client: Client = undefined;
     var read_buffer: [1]u8 = undefined;
-    client.init(stream.socket.handle, &read_buffer, &.{}) catch |cause| {
+    client.init(stream.socket.handle, &read_buffer, &.{}, timeout_ms) catch |cause| {
         log.Logger.err("cannot set a refused connection's options: {t}", .{cause}, @src());
         return;
     };
@@ -192,7 +201,12 @@ fn request_loop(server: *Server, index: u8) void {
 
         var client: Client = undefined;
         const handle = stream.socket.handle;
-        client.init(handle, &worker.head_buffer, &worker.answer_buffer) catch |cause| {
+        client.init(
+            handle,
+            &worker.head_buffer,
+            &worker.answer_buffer,
+            server.socket_timeout_ms,
+        ) catch |cause| {
             log.Logger.err("cannot set a connection's options: {t}", .{cause}, @src());
             continue;
         };
@@ -208,71 +222,7 @@ fn request_loop(server: *Server, index: u8) void {
     }
 }
 
-/// Sends `request_text` to `server` and reads the whole answer into
-/// `answer_buffer`, until the server closes the connection.
-fn test_send(
-    server: *const Server,
-    io: std.Io,
-    request_text: []const u8,
-    answer_buffer: []u8,
-) ![]const u8 {
-    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(server.port()) };
-    const options: std.Io.net.IpAddress.ConnectOptions = .{
-        .mode = .stream,
-        .protocol = .tcp,
-        .timeout = .none,
-    };
-    const stream = try address.connect(io, options);
-    defer stream.close(io);
-
-    // A server that never answers fails the test rather than hang it.
-    const timeout: std.c.timeval = .{ .sec = 10, .usec = 0 };
-    const level = std.c.SOL.SOCKET;
-    const handle = stream.socket.handle;
-    try std.posix.setsockopt(handle, level, std.c.SO.RCVTIMEO, std.mem.asBytes(&timeout));
-
-    var write_buffer: [256]u8 = undefined;
-    var stream_writer = stream.writer(io, &write_buffer);
-    try stream_writer.interface.writeAll(request_text);
-    try stream_writer.interface.flush();
-    var read_buffer: [256]u8 = undefined;
-    var stream_reader = stream.reader(io, &read_buffer);
-    var answer_writer: std.Io.Writer = .fixed(answer_buffer);
-    _ = try stream_reader.interface.streamRemaining(&answer_writer);
-    return answer_writer.buffered();
-}
-
-// A server on a free port answers one request over TCP, then stops.
-test "the server answers a request over TCP and stops" {
-    const io = std.testing.io;
-    var directory = store_module.testing.temporary_directory();
-    defer directory.cleanup();
-
-    var board_store: Store = undefined;
-    try store_module.testing.store_open(&board_store, &directory);
-    defer board_store.close();
-
-    const workers = try std.testing.allocator.alloc(Worker, board_store.reader_count);
-    defer std.testing.allocator.free(workers);
-
-    const server = try std.testing.allocator.create(Server);
-    defer std.testing.allocator.destroy(server);
-
-    try server.start(&.{
-        .store = &board_store,
-        .port = 0,
-        .web = null,
-        .io = io,
-        .clock = store_module.time.clock_real,
-        .workers = workers,
-    });
-    defer server.stop();
-
-    var request_buffer: [256]u8 = undefined;
-    const format = "GET /api/board HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n\r\n";
-    const request_text = try std.fmt.bufPrint(&request_buffer, format, .{server.port()});
-    var answer_buffer: [4096]u8 = undefined;
-    const answer = try test_send(server, io, request_text, &answer_buffer);
-    try std.testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 200 OK\r\n"));
-    try std.testing.expect(std.mem.endsWith(u8, answer, "\r\n\r\n[]"));
+// The server's tests over TCP, in a file of their own.
+test {
+    _ = @import("test_tcp.zig");
 }

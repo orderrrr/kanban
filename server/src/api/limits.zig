@@ -22,8 +22,11 @@ pub const answer_buffer_bytes: u32 = 16 * 1024;
 /// reuses the head's buffer. A longer target is a malformed request.
 pub const target_bytes_max: u32 = 1024;
 /// The stack of one request thread. Its large memory is in its worker, not on
-/// the stack; SQLite and the handler need less than this.
-pub const thread_stack_bytes: u32 = 512 * 1024;
+/// the stack. Measured by the TCP tests: a Debug build overflows at
+/// 512 KiB in SQLite's parser, on the first prepare of a statement, and
+/// passes at 576 KiB; Release builds pass at 128 KiB. 1 MiB gives Debug
+/// about twice its need.
+pub const thread_stack_bytes: u32 = 1024 * 1024;
 /// The longest request head: the request line and every header.
 pub const head_bytes_max: u32 = 16 * 1024;
 /// How long one read from, or one write to, a client's socket may wait, so a

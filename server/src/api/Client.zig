@@ -1,8 +1,8 @@
 //! One client's connection, read and written straight on its socket with the
 //! socket's own timeouts (`SO_RCVTIMEO`, `SO_SNDTIMEO`), so a slow or idle
-//! client holds its thread `limits.socket_timeout_ms` at most for each read
-//! or write. `std.Io`'s socket stream is not used: it takes the timeout's
-//! `EAGAIN` for a bug.
+//! client holds its thread one timeout (`limits.socket_timeout_ms` in the
+//! server) at most for each read or write. `std.Io`'s socket stream is not
+//! used: it takes the timeout's `EAGAIN` for a bug.
 
 const std = @import("std");
 const limits = @import("limits.zig");
@@ -37,8 +37,9 @@ comptime {
 
 /// Sets up `client` on `handle` in place, reading through `read_buffer` and
 /// writing through `write_buffer`, and sets the socket's options: the read
-/// and write timeouts, and on systems that have it, no `SIGPIPE` when
-/// writing to a client that has gone (else it would end the server). The
+/// and write timeouts (`timeout_ms`), and on systems that have it, no
+/// `SIGPIPE` when writing to a client that has gone (else it would end the
+/// server). The
 /// reader and writer find the client from their own addresses, so they are
 /// used where they are, inside the client, never copied out.
 pub fn init(
@@ -46,17 +47,15 @@ pub fn init(
     handle: std.posix.fd_t,
     read_buffer: []u8,
     write_buffer: []u8,
+    timeout_ms: u32,
 ) error{SocketOption}!void {
     std.debug.assert(handle >= 0);
     std.debug.assert(read_buffer.len >= 1);
-    try timeout_set(handle, std.c.SO.RCVTIMEO, limits.socket_timeout_ms);
-    try timeout_set(handle, std.c.SO.SNDTIMEO, limits.socket_timeout_ms);
+    try timeout_set(handle, std.c.SO.RCVTIMEO, timeout_ms);
+    try timeout_set(handle, std.c.SO.SNDTIMEO, timeout_ms);
     if (@hasDecl(std.c.SO, "NOSIGPIPE")) {
         const on: c_int = 1;
-        const level = std.c.SOL.SOCKET;
-        std.posix.setsockopt(handle, level, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on)) catch {
-            return error.SocketOption;
-        };
+        try option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
     }
     client.* = .{
         .handle = handle,
@@ -75,9 +74,11 @@ pub fn finish(client: *Client) void {
     if (client.write_failed) return;
     client.writer.flush() catch return; // The client left, or stopped reading.
     std.debug.assert(client.writer.end == 0);
+    // The short wait is set first: some systems refuse an option on a socket
+    // that has shut down its sending side.
+    timeout_set(client.handle, std.c.SO.RCVTIMEO, finish_read_timeout_ms) catch return;
     // A shutdown that fails means the client has gone: nothing to drop.
     if (std.c.shutdown(client.handle, std.c.SHUT.WR) != 0) return;
-    timeout_set(client.handle, std.c.SO.RCVTIMEO, finish_read_timeout_ms) catch return;
     var dropped: [finish_read_bytes]u8 = undefined;
     for (0..finish_read_count_max) |_| {
         const read_bytes = std.posix.read(client.handle, &dropped) catch return;
@@ -107,10 +108,18 @@ fn timeout_set(handle: std.posix.fd_t, option: u32, timeout_ms: u32) error{Socke
         .sec = @intCast(timeout_ms / std.time.ms_per_s),
         .usec = @intCast((timeout_ms % std.time.ms_per_s) * std.time.us_per_ms),
     };
-    const bytes = std.mem.asBytes(&timeout);
-    std.posix.setsockopt(handle, std.c.SOL.SOCKET, option, bytes) catch {
-        return error.SocketOption;
-    };
+    try option_set(handle, option, std.mem.asBytes(&timeout));
+}
+
+/// Sets the socket option `option` to `value`. A failure (the client has
+/// gone, say) is `SocketOption`: `std.posix.setsockopt` would take some of
+/// those failures for bugs.
+fn option_set(handle: std.posix.fd_t, option: u32, value: []const u8) error{SocketOption}!void {
+    std.debug.assert(handle >= 0);
+    std.debug.assert(value.len >= 1);
+    const length: std.c.socklen_t = @intCast(value.len);
+    const result = std.c.setsockopt(handle, std.c.SOL.SOCKET, option, value.ptr, length);
+    if (result != 0) return error.SocketOption;
 }
 
 fn stream(
