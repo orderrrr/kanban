@@ -57,8 +57,10 @@ pub fn open(
         .writer = undefined,
         .readers = undefined,
         .reader_count = 0,
-        .schema_version_opened = 0,
+        .schema_version_opened = undefined,
     };
+    // Every failure, in any step, leaves the store undefined. It runs last.
+    errdefer store.* = undefined;
 
     var writer_database = try sqlite.Database.open(path, .read_write_create);
     store.schema_version_opened = open_writer(
@@ -69,9 +71,9 @@ pub fn open(
         // SQLite's own words, read before the connection closes.
         diagnostics.record_sqlite_failure(&writer_database, open_error, null);
         writer_database.close();
-        store.* = undefined;
         return open_error;
     };
+    std.debug.assert(store.schema_version_opened <= migrations.all.len);
     errdefer store.writer.deinit();
 
     errdefer store.close_readers();
@@ -118,6 +120,7 @@ fn open_writer(
     try settings.apply_writer(database);
     try migrations.migrate(database, &migrations.all, diagnostics);
     try Connection.init(writer, database.*);
+    std.debug.assert(schema_version_opened <= migrations.all.len);
     return schema_version_opened;
 }
 

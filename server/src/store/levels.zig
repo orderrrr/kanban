@@ -872,34 +872,38 @@ test "a column under a missing parent is NotFound, and an empty one gives no car
 test "changes last after the store is closed and opened again" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
-    var store: Store = undefined;
-    var made: Ticket = undefined;
     {
+        var store: Store = undefined;
         try testing.store_open(&store, &directory);
         defer store.close();
 
+        var made: Ticket = undefined;
         try test_backlog(&store, 3);
         try tickets.move(&store, 2, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
         try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
         try tickets.remove(&store, 3);
     }
 
-    try testing.store_open(&store, &directory);
-    defer store.close();
+    var reopened: Store = undefined;
+    try testing.store_open(&reopened, &directory);
+    defer reopened.close();
+
+    const reader = &reopened.readers[0];
     var level: Level = undefined;
     const level_top: ?u32 = null;
-    try get_level(&store.readers[0], level_top, &level);
+    try get_level(reader, level_top, &level);
     const backlog = level.columns.getPtr(.backlog).page.slice();
     try std.testing.expectEqual(2, backlog.len);
     try std.testing.expectEqual(2, backlog[0].number);
     try std.testing.expectEqual(1, backlog[1].number);
     var ticket: Ticket = undefined;
     var trail: Trail = undefined;
-    try get_ticket(&store.readers[0], 1, &ticket, &trail);
+    try get_ticket(reader, 1, &ticket, &trail);
     try std.testing.expectEqualStrings("Users sign in.", ticket.description());
-    try std.testing.expectError(error.NotFound, get_ticket(&store.readers[0], 3, &ticket, &trail));
+    try std.testing.expectError(error.NotFound, get_ticket(reader, 3, &ticket, &trail));
+    var created: Ticket = undefined;
     const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
-    try tickets.create(&store, &new, &testing.now, &made);
-    try std.testing.expectEqual(4, made.number);
-    try testing.expect_counts(&store);
+    try tickets.create(&reopened, &new, &testing.now, &created);
+    try std.testing.expectEqual(4, created.number);
+    try testing.expect_counts(&reopened);
 }
