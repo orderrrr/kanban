@@ -61,6 +61,48 @@ pub fn key_between(bounds: Bounds, buffer: *[limits.rank_bytes_max]u8) ?[]const 
     return key;
 }
 
+/// Which key of an evenly spaced column to give: the key at `index` of a
+/// column of `ticket_count` tickets.
+pub const EvenKey = struct {
+    index: u32,
+    ticket_count: u32,
+};
+
+/// The counts that evenly spaced keys use: the middle half, leaving a quarter
+/// free at each end.
+const count_middle: u32 = @divFloor(count_end, 2);
+
+comptime {
+    // A full column still spaces its keys at least two counts apart, so the
+    // nudge past a count ending in "0" in `key_even` never reaches the next key.
+    std.debug.assert(@divFloor(count_middle, limits.ticket_count_max + 1) >= 2);
+}
+
+/// The key at `place.index` when a whole column of `place.ticket_count`
+/// tickets is re-keyed, written into `buffer`. The keys are four-character
+/// counts spaced evenly over the middle half of the counts, so they leave a
+/// quarter of the counts free at each end: a re-keyed column goes on counting
+/// for millions of appends and prepends before it needs anything longer.
+pub fn key_even(place: EvenKey, buffer: *[limits.rank_bytes_max]u8) []const u8 {
+    std.debug.assert(place.ticket_count >= 1);
+    std.debug.assert(place.ticket_count <= limits.ticket_count_max);
+    std.debug.assert(place.index < place.ticket_count);
+    const step: u32 = @divFloor(count_middle, place.ticket_count + 1);
+    // The comptime check above.
+    std.debug.assert(step >= 2);
+    const span = step * (place.ticket_count + 1);
+    std.debug.assert(span < count_end);
+    const start = @divFloor(count_end - span, 2);
+    var count = start + (place.index + 1) * step;
+    if (count % base == 0) count += 1;
+    std.debug.assert(count >= 1);
+    std.debug.assert(count < count_end);
+    const key = write_count(count, buffer);
+    assert_key(key);
+    std.debug.assert(key.len == limits.rank_even_bytes);
+    return key;
+}
+
 /// The next count after `low`'s first characters (missing ones read as "0"),
 /// skipping a count that ends in "0". Past the largest count it falls back to
 /// the shortest key after `low`.
@@ -287,6 +329,55 @@ test "random inserts keep the column in order" {
     for (column[0 .. insert_count - 1], column[1..insert_count]) |earlier, later| {
         try std.testing.expect(std.mem.order(u8, earlier, later) == .lt);
     }
+}
+
+// Checks every key for small columns and a sample of a full one: each key is
+// short, never ends in "0" and sorts after the one before. The first and last
+// leave at least a million counts free at the ends, so appends and prepends
+// after a re-key are still four-character counts.
+test "evenly spaced keys increase and leave room at both ends" {
+    const ticket_counts = [_]u32{ 1, 2, 3, 1_000, limits.ticket_count_max };
+    const room_count_min: u32 = 1_000_000;
+    for (ticket_counts) |ticket_count| {
+        var previous: ?[limits.rank_even_bytes]u8 = null;
+        // A full column is sampled every 997th key, plus its last two keys.
+        const sample_step: u32 = if (ticket_count > 1_000) 997 else 1;
+        var index: u32 = 0;
+        while (index < ticket_count) : (index += sample_step) {
+            try expect_even_key(.{ .index = index, .ticket_count = ticket_count }, &previous);
+        }
+        if (ticket_count > 1_000) {
+            previous = null;
+            const last_two = [_]u32{ ticket_count - 2, ticket_count - 1 };
+            for (last_two) |last_index| {
+                const place: EvenKey = .{ .index = last_index, .ticket_count = ticket_count };
+                try expect_even_key(place, &previous);
+            }
+        }
+        var first_buffer: [limits.rank_bytes_max]u8 = undefined;
+        var last_buffer: [limits.rank_bytes_max]u8 = undefined;
+        var next_buffer: [limits.rank_bytes_max]u8 = undefined;
+        const first = key_even(.{ .index = 0, .ticket_count = ticket_count }, &first_buffer);
+        const last_place: EvenKey = .{ .index = ticket_count - 1, .ticket_count = ticket_count };
+        const last = key_even(last_place, &last_buffer);
+        try std.testing.expect(count_of(first) >= room_count_min);
+        try std.testing.expect(count_end - count_of(last) >= room_count_min);
+        const prepend = key_between(.{ .low = null, .high = first }, &next_buffer).?;
+        try std.testing.expectEqual(limits.rank_even_bytes, prepend.len);
+        const append = key_between(.{ .low = last, .high = null }, &next_buffer).?;
+        try std.testing.expectEqual(limits.rank_even_bytes, append.len);
+    }
+}
+
+/// Checks the key at `place`: four characters, not ending in "0", after
+/// `previous` when there is one, which it then replaces.
+fn expect_even_key(place: EvenKey, previous: *?[limits.rank_even_bytes]u8) !void {
+    var buffer: [limits.rank_bytes_max]u8 = undefined;
+    const key = key_even(place, &buffer);
+    try std.testing.expectEqual(limits.rank_even_bytes, key.len);
+    try std.testing.expect(key[key.len - 1] != digits[0]);
+    if (previous.*) |earlier| try std.testing.expect(std.mem.order(u8, &earlier, key) == .lt);
+    previous.* = key[0..limits.rank_even_bytes].*;
 }
 
 /// Checks that the key between `bounds` is `expected`.

@@ -177,7 +177,7 @@ The operator asked that a move changes one row, not every ticket next to it. So 
 - **`board.rank.key_between`** is a pure function. Between two keys it gives the shortest key strictly between them. At either end of a column (one key missing) it counts up or down on 4 characters instead (`V001`, `V002`, …), because a run of shortest keys at an end would grow one character every five or so tickets and force a re-key every few hundred new tickets. The counts last for over 7 million tickets at each end before they fall back to the shortest key. Keys never end in `0`, the smallest character, so there is always room between two keys. (Changed on 23/11/2026 in M14.9; the first design had the shortest key everywhere.)
 - **Keys get longer** when many moves land in the same gap: about one character for every five moves into one spot, so over 300 moves into one spot before a re-key.
   - Keys are limited to 64 bytes.
-  - When a new key would be longer than that, the server gives that whole (parent, stage) new, evenly spaced keys, in the same transaction.
+  - When a new key would be longer than that, the server gives that whole (parent, stage) new, evenly spaced keys, in the same transaction. The keys are 4-character counts over the middle half of the counts (`board.rank.key_even`), so a quarter stays free at each end: about 3.6 million appends and prepends after a re-key still get 4-character keys.
   - This is rare, but it is slow on a huge column. The bench records the time for 1,000,000 tickets.
 - **The API still takes `(column, index)`** for `moveTicket`, as today. The server turns the index into a key:
   - It reads the keys at `index - 1` and `index` in that (parent, stage), leaving out the moved ticket, then calls `key_between`.
