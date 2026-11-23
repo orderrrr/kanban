@@ -1,6 +1,7 @@
-//! The level reads: one ticket with its trail, a level's first pages, and a
-//! column's next page. Each runs on a reader, in one read transaction, so it
-//! sees the board as one change left it.
+//! The level reads: one ticket with its trail, a level's first pages, a
+//! column's next page, and a page of a ticket's comments. Each runs on a
+//! reader, in one read transaction, so it sees the board as one change left
+//! it.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -9,6 +10,8 @@ const Store = @import("Store.zig");
 const Ticket = @import("Ticket.zig");
 const Trail = @import("Trail.zig");
 const tickets = @import("tickets.zig");
+const comments = @import("comments.zig");
+const Comment = @import("Comment.zig");
 const Connection = @import("Connection.zig");
 const TicketCard = @import("TicketCard.zig");
 const Statements = @import("Statements.zig");
@@ -359,6 +362,110 @@ fn progress_of(reader: *Connection, parent: ?u32) Connection.Error!TicketCard.Pr
         progress.set(try row.stage(statement, 0), count);
     }
     return progress;
+}
+
+/// Which comments a page of them starts at: those rolled up under `ticket`,
+/// from the newest when `before` is null, else those older than comment
+/// `before`. Named, so the two numbers cannot be swapped.
+pub const CommentCursor = struct { ticket: u32, before: ?u32 };
+
+/// One page of the comments rolled up under a ticket, newest first, and the
+/// number to read the next page before: null when no more follow. Comment
+/// numbers only grow, so a page's place never moves.
+pub const CommentPage = struct {
+    /// The first `comment_count` are set.
+    comments: [board.limits.comment_page_comment_count]Comment,
+    comment_count: u32,
+    next: ?u32,
+
+    /// The comments given.
+    pub fn slice(page: *const CommentPage) []const Comment {
+        std.debug.assert(page.comment_count <= board.limits.comment_page_comment_count);
+        return page.comments[0..page.comment_count];
+    }
+
+    /// Reads the comments `cursor` names on `reader`, inside its read
+    /// transaction. It asks for one comment past the page: when that one is
+    /// there, more follow, and `next` is the last comment given.
+    pub fn read(
+        page: *CommentPage,
+        reader: *Connection,
+        cursor: *const CommentCursor,
+    ) Connection.Error!void {
+        std.debug.assert(reader.database.in_transaction());
+        const limit: i64 = board.limits.comment_page_comment_count + 1;
+        page.comment_count = 0;
+        page.next = null;
+        if (cursor.before) |before| {
+            const statement = reader.statements.get(.comment_page_after);
+            defer statement.reset();
+            try statement.bind_all(&.{
+                .{ .integer = cursor.ticket },
+                .{ .integer = before },
+                .{ .integer = limit },
+            });
+            try page.read_rows(statement);
+        } else {
+            const statement = reader.statements.get(.comment_page_first);
+            defer statement.reset();
+            try statement.bind_all(&.{ .{ .integer = cursor.ticket }, .{ .integer = limit } });
+            try page.read_rows(statement);
+        }
+    }
+
+    /// The rows of a bound page statement, newest first, and `next` when one
+    /// row more than the page is there.
+    fn read_rows(page: *CommentPage, statement: *sqlite.Statement) Connection.Error!void {
+        std.debug.assert(page.comment_count == 0);
+        while (try statement.step() == .row) {
+            if (page.comment_count == board.limits.comment_page_comment_count) {
+                page.next = page.comments[page.comment_count - 1].number;
+                break;
+            }
+            const comment = &page.comments[page.comment_count];
+            try comment.read(statement);
+            // The statement orders by the roll-up's own key, so each number is
+            // below the one before it.
+            if (page.comment_count >= 1) {
+                std.debug.assert(comment.number < page.comments[page.comment_count - 1].number);
+            }
+            page.comment_count += 1;
+        }
+    }
+};
+
+/// Reads the comments `cursor` names, on ticket `cursor.ticket` and on every
+/// ticket under it, newest first, into `page`. A ticket not on the board is
+/// `NotFound`.
+pub fn list_comments(
+    reader: *Connection,
+    cursor: *const CommentCursor,
+    page: *CommentPage,
+) ReadError!void {
+    std.debug.assert(cursor.ticket >= 1);
+    if (cursor.before) |before| std.debug.assert(before >= 1);
+    try reader.read(list_comments_snapshot, .{ cursor, page });
+    std.debug.assert(page.comment_count <= board.limits.comment_page_comment_count);
+    if (page.next) |next| {
+        std.debug.assert(page.comment_count == board.limits.comment_page_comment_count);
+        std.debug.assert(next == page.comments[page.comment_count - 1].number);
+    }
+    // Newest first, all of them older than the cursor.
+    for (page.slice(), 0..) |*comment, index| {
+        if (cursor.before) |before| std.debug.assert(comment.number < before);
+        if (index >= 1) std.debug.assert(comment.number < page.comments[index - 1].number);
+    }
+}
+
+/// The part of `list_comments` inside its read transaction.
+fn list_comments_snapshot(
+    reader: *Connection,
+    cursor: *const CommentCursor,
+    page: *CommentPage,
+) ReadError!void {
+    std.debug.assert(reader.database.in_transaction());
+    if (try lookup.depth_of(reader, cursor.ticket) == null) return error.NotFound;
+    try page.read(reader, cursor);
 }
 
 // Makes a chain three deep and reads the deepest: its trail is the two above
@@ -906,4 +1013,205 @@ test "changes last after the store is closed and opened again" {
     try tickets.create(&reopened, &new, &testing.now, &created);
     try std.testing.expectEqual(4, created.number);
     try testing.expect_counts(&reopened);
+}
+
+/// The most pages a test's `comment_count` comments take.
+fn test_comment_page_count_max(comment_count: u32) u32 {
+    return @divFloor(comment_count, board.limits.comment_page_comment_count) + 2;
+}
+
+/// Pages the comments rolled up under `cursor.ticket` from `cursor` to the
+/// end, newest first, and counts how often each appears, by number, into
+/// `seen`, which the caller zeroes.
+fn test_comments_rest(reader: *Connection, cursor: *const CommentCursor, seen: []u32) !void {
+    var page: CommentPage = undefined;
+    var before = cursor.before;
+    var page_index: u32 = 0;
+    while (true) : (page_index += 1) {
+        std.debug.assert(page_index < test_comment_page_count_max(@intCast(seen.len)));
+        try list_comments(reader, &.{ .ticket = cursor.ticket, .before = before }, &page);
+        for (page.slice()) |*comment| seen[comment.number] += 1;
+        before = page.next orelse break;
+    }
+}
+
+/// Every comment rolled up under ticket `number`, newest first, page after
+/// page, written into `numbers`, for a test.
+fn test_comments_all(reader: *Connection, number: u32, numbers: []u32) ![]const u32 {
+    var page: CommentPage = undefined;
+    var count: u32 = 0;
+    var before: ?u32 = null;
+    var page_index: u32 = 0;
+    while (true) : (page_index += 1) {
+        std.debug.assert(page_index < test_comment_page_count_max(@intCast(numbers.len)));
+        try list_comments(reader, &.{ .ticket = number, .before = before }, &page);
+        for (page.slice()) |*comment| {
+            std.debug.assert(count < numbers.len);
+            numbers[count] = comment.number;
+            count += 1;
+        }
+        before = page.next orelse break;
+    }
+    return numbers[0..count];
+}
+
+// Makes a chain 32 deep and adds one comment at the top and one on the
+// deepest ticket. The deepest one is rolled up to every ticket above it; the
+// top one shows only on the top ticket.
+test "a comment rolls up to every ticket above it, at depth 1 and 32" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    var parent: ?u32 = null;
+    for (0..board.limits.depth_max) |_| {
+        const new: tickets.New = .{ .parent = parent, .name = "Level", .dates = null };
+        try tickets.create(&store, &new, &testing.now, &made);
+        parent = made.number;
+    }
+    var comment: Comment = undefined;
+    try comments.add(&store, 1, "At the top", &testing.now, &comment);
+    try comments.add(&store, board.limits.depth_max, "At the bottom", &testing.now, &comment);
+
+    const reader = &store.readers[0];
+    var numbers: [8]u32 = undefined;
+    try std.testing.expectEqualSlices(u32, &.{ 2, 1 }, try test_comments_all(reader, 1, &numbers));
+    try std.testing.expectEqualSlices(u32, &.{2}, try test_comments_all(reader, 16, &numbers));
+    const deepest = board.limits.depth_max;
+    try std.testing.expectEqualSlices(u32, &.{2}, try test_comments_all(reader, deepest, &numbers));
+    try std.testing.expectError(error.NotFound, test_comments_all(reader, 99, &numbers));
+}
+
+// Adds 120 comments over a ticket and its sub-ticket, then pages the
+// ticket's roll-up: 50, 50 and 20, every comment once, newest first.
+test "paging a ticket's comments to the end gives every one once, newest first" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const chain = [_]tickets.New{
+        .{ .parent = null, .name = "Login", .dates = null },
+        .{ .parent = 1, .name = "Form", .dates = null },
+    };
+    for (&chain) |*new| try tickets.create(&store, new, &testing.now, &made);
+    var comment: Comment = undefined;
+    for (0..120) |index| {
+        const on: u32 = if (index % 2 == 0) 1 else 2;
+        try comments.add(&store, on, "Note", &testing.now, &comment);
+    }
+
+    var expected: [120]u32 = undefined;
+    for (&expected, 0..) |*number, index| number.* = @intCast(120 - index);
+    var numbers: [200]u32 = undefined;
+    const paged = try test_comments_all(&store.readers[0], 1, &numbers);
+    try std.testing.expectEqualSlices(u32, &expected, paged);
+}
+
+// Reads the first page of 120 comments, then adds new ones and removes old
+// ones not yet seen, and the cursor's own comment, before reading on. Every
+// comment older than the page that stayed appears once; the new ones belong
+// before the cursor, so they do not.
+test "paging comments while others are added and removed skips and repeats none" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    const comment_count = 120;
+    const newer_count = 5;
+    var comment: Comment = undefined;
+    for (0..comment_count) |_| try comments.add(&store, 1, "Note", &testing.now, &comment);
+
+    const reader = &store.readers[0];
+    var page: CommentPage = undefined;
+    try list_comments(reader, &.{ .ticket = 1, .before = null }, &page);
+    var seen: [comment_count + newer_count + 1]u32 = @splat(0);
+    for (page.slice()) |*shown| seen[shown.number] += 1;
+    const cursor = page.next.?;
+    const oldest_shown = comment_count - board.limits.comment_page_comment_count + 1;
+    try std.testing.expectEqual(oldest_shown, cursor);
+
+    for (0..newer_count) |_| try comments.add(&store, 1, "Newer", &testing.now, &comment);
+    const removed = [_]u32{ cursor, 70, 40, 1 };
+    for (removed) |gone| try comments.remove(&store, gone);
+    try test_comments_rest(reader, &.{ .ticket = 1, .before = cursor }, &seen);
+    for (seen[1 .. comment_count + 1], 1..) |times, number| {
+        // The cursor's own comment was on the first page.
+        const was_removed = std.mem.indexOfScalar(u32, removed[1..], @intCast(number)) != null;
+        try std.testing.expectEqual(@as(u32, if (was_removed) 0 else 1), times);
+    }
+    for (seen[comment_count + 1 ..]) |times| try std.testing.expectEqual(0, times);
+}
+
+// The edges of the page: a ticket with no comments, with exactly one page,
+// and with one past it; and a cursor below the oldest comment.
+test "a comment page is empty, exactly full, or full with one more after it" {
+    const Case = struct { comment_count: u32, first_page: u32, more: bool };
+    const page_size = board.limits.comment_page_comment_count;
+    const cases = [_]Case{
+        .{ .comment_count = 0, .first_page = 0, .more = false },
+        .{ .comment_count = page_size, .first_page = page_size, .more = false },
+        .{ .comment_count = page_size + 1, .first_page = page_size, .more = true },
+    };
+    for (cases) |case| {
+        var directory = sqlite.testing.temporary_directory();
+        defer directory.cleanup();
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+
+        var made: Ticket = undefined;
+        const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+        try tickets.create(&store, &new, &testing.now, &made);
+        var comment: Comment = undefined;
+        for (0..case.comment_count) |_| {
+            try comments.add(&store, 1, "Note", &testing.now, &comment);
+        }
+
+        const reader = &store.readers[0];
+        var page: CommentPage = undefined;
+        try list_comments(reader, &.{ .ticket = 1, .before = null }, &page);
+        try std.testing.expectEqual(case.first_page, page.comment_count);
+        try std.testing.expectEqual(case.more, page.next != null);
+        try list_comments(reader, &.{ .ticket = 1, .before = 1 }, &page);
+        try std.testing.expectEqual(0, page.comment_count);
+        try std.testing.expectEqual(null, page.next);
+    }
+}
+
+// A sub-ticket with comments is removed: its comments leave its parent's
+// roll-up, and the parent's own comment stays.
+test "a removed ticket's comments leave its parent's roll-up" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const chain = [_]tickets.New{
+        .{ .parent = null, .name = "Login", .dates = null },
+        .{ .parent = 1, .name = "Form", .dates = null },
+    };
+    for (&chain) |*new| try tickets.create(&store, new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try comments.add(&store, 1, "On the parent", &testing.now, &comment);
+    try comments.add(&store, 2, "On the sub-ticket", &testing.now, &comment);
+    var numbers: [8]u32 = undefined;
+    const reader = &store.readers[0];
+    try std.testing.expectEqualSlices(u32, &.{ 2, 1 }, try test_comments_all(reader, 1, &numbers));
+
+    try tickets.remove(&store, 2);
+    try std.testing.expectEqualSlices(u32, &.{1}, try test_comments_all(reader, 1, &numbers));
+    try testing.expect_counts(&store);
 }
