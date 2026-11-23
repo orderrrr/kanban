@@ -10,6 +10,10 @@ const store = @import("store");
 /// The longest request body. It holds the longest text a request carries, a
 /// description, even with every character escaped.
 pub const body_bytes_max: u32 = 64 * 1024;
+/// The memory one body's JSON parse may use: the copy of a string grows to
+/// about 1.5 times its length while it is decoded, so twice the body holds
+/// any body's copies.
+pub const parse_bytes_max: u32 = 2 * body_bytes_max;
 /// The longest request head: the request line and every header.
 pub const head_bytes_max: u32 = 16 * 1024;
 /// How long one read from, or one write to, a client's socket may wait, so a
@@ -46,7 +50,7 @@ comptime {
     // A request thread's head and body fit its memory, and one such thread
     // for each reader fits the memory target beside the store's caches and
     // the reserve.
-    std.debug.assert(head_bytes_max + body_bytes_max <= request_kib_max * 1024);
+    std.debug.assert(head_bytes_max + body_bytes_max + parse_bytes_max <= request_kib_max * 1024);
     std.debug.assert(store.Store.cache_kib_max +
         store.Store.reader_count_max * request_kib_max + other_kib_reserve <=
         store.settings.memory_kib_max);
