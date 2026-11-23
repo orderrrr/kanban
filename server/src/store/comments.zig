@@ -12,6 +12,7 @@ const tickets = @import("tickets.zig");
 const Ticket = @import("Ticket.zig");
 const levels = @import("levels.zig");
 const lookup = @import("lookup.zig");
+const row = @import("row.zig");
 const testing = @import("testing.zig");
 
 /// What `add` can refuse, and its failures.
@@ -83,6 +84,52 @@ fn add_locked(
     });
     try writer.run(.ticket_comment_count_add, &.{ .{ .integer = number }, .{ .integer = 1 } });
     try writer.run(.totals_comments_add, &.{.{ .integer = 1 }});
+}
+
+/// What `remove` can refuse, and its failures.
+pub const RemoveError = error{NotFound} || Connection.Error;
+
+/// Removes comment `number` from the board, with its roll-up rows. Refused
+/// for a comment not on the board (`NotFound`). Its number is never given
+/// again.
+pub fn remove(store: *Store, number: u32) RemoveError!void {
+    std.debug.assert(number >= 1);
+    try store.writer.change(remove_locked, .{number});
+}
+
+/// The part of `remove` inside its transaction.
+fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(number >= 1);
+    // The delete is the lookup too: no row is `NotFound`, and a refusal after
+    // it rolls the delete back with everything else.
+    const ticket = try remove_comment_row(writer, number) orelse return error.NotFound;
+    std.debug.assert(ticket >= 1);
+    // The comment counted on its ticket and on the board, so neither count is
+    // 0 in a sound file, and no ticket counts more than the board.
+    const ticket_comment_count = try writer.count(.ticket_comment_count, &.{
+        .{ .integer = ticket },
+    });
+    const comment_count = try writer.count(.totals_comments, &.{});
+    if (ticket_comment_count == 0) return error.Corrupt;
+    if (comment_count == 0) return error.Corrupt;
+    if (ticket_comment_count > comment_count) return error.Corrupt;
+    try writer.run(.ticket_comment_count_add, &.{ .{ .integer = ticket }, .{ .integer = -1 } });
+    try writer.run(.totals_comments_add, &.{.{ .integer = -1 }});
+}
+
+/// Deletes comment `number`, its roll-up rows going by the cascade, and gives
+/// the ticket it was on, or null when it is not on the board.
+fn remove_comment_row(writer: *Connection, number: u32) Connection.Error!?u32 {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(number >= 1);
+    const statement = writer.statements.get(.comment_delete);
+    defer statement.reset();
+    try statement.bind_all(&.{.{ .integer = number }});
+    if (try statement.step() == .done) return null;
+    const ticket = try row.number(statement, 0);
+    if (try statement.step() != .done) return error.Corrupt;
+    return ticket;
 }
 
 /// A comment to roll up: the ticket it is on, that ticket's depth, and the
@@ -331,4 +378,66 @@ test "comment number 99,999,999 is given and the next is refused, after its text
     const more = add(&store, 2, "One more", &testing.now, &comment);
     try std.testing.expectError(error.CommentLimit, more);
     try test_expect_text_first(&store, 2);
+}
+
+// Adds two comments and removes the first: its ticket's count goes down, a
+// second remove of it is `NotFound`, and the next comment's number is one
+// never given before.
+test "a comment is removed, once, and its number is never given again" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try add(&store, 1, "First", &testing.now, &comment);
+    try add(&store, 1, "Second", &testing.now, &comment);
+
+    try remove(&store, 1);
+    const level_top: ?u32 = null;
+    const card: TestCard = .{ .parent = level_top, .number = 1 };
+    try std.testing.expectEqual(1, try test_comment_count(&store, card));
+    try std.testing.expectError(error.NotFound, remove(&store, 1));
+    try std.testing.expectError(error.NotFound, remove(&store, 9));
+    try add(&store, 1, "Third", &testing.now, &comment);
+    try std.testing.expectEqual(3, comment.number);
+    try remove(&store, 2);
+    try remove(&store, 3);
+    try std.testing.expectEqual(0, try test_comment_count(&store, card));
+}
+
+// Damaged counts set by SQL under a comment, one at a time: its ticket
+// counting none, the board counting none, and the ticket counting more than
+// the board. Each remove is `Corrupt`, and a second try is `Corrupt` too, not
+// `NotFound`: the refused remove deleted nothing.
+test "a remove of a comment under damaged counts is Corrupt and deletes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try add(&store, 1, "First", &testing.now, &comment);
+    const damaged = [_][:0]const u8{
+        "UPDATE ticket SET comment_count = 0",
+        "UPDATE totals SET comments = 0",
+        "UPDATE ticket SET comment_count = 2",
+    };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        try std.testing.expectError(error.Corrupt, remove(&store, 1));
+        try std.testing.expectError(error.Corrupt, remove(&store, 1));
+        try store.writer.database.exec(
+            "UPDATE ticket SET comment_count = 1; UPDATE totals SET comments = 1",
+        );
+    }
+    try remove(&store, 1);
 }
