@@ -510,3 +510,58 @@ test "a ticket remove under a board count below its own comments is Corrupt" {
     const card: TestCard = .{ .parent = level_top, .number = 1 };
     try std.testing.expectEqual(2, try test_comment_count(&store, card));
 }
+
+// Damaged counts set by SQL, one at a time: the board counting more comments
+// than numbers were ever given, and a ticket counting more than the board.
+// Each add is `Corrupt`; with the counts put back, the next add takes the next
+// unused number, so the refused adds wrote nothing.
+test "an add under damaged counts is Corrupt and writes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    var comment: Comment = undefined;
+    try add(&store, 1, "First", &testing.now, &comment);
+    const damaged = [_][:0]const u8{
+        "UPDATE sqlite_sequence SET seq = 0 WHERE name = 'comment'",
+        "UPDATE ticket SET comment_count = 2",
+    };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        const refused = add(&store, 1, "Second", &testing.now, &comment);
+        try std.testing.expectError(error.Corrupt, refused);
+        try store.writer.database.exec(
+            "UPDATE sqlite_sequence SET seq = 1 WHERE name = 'comment'; " ++
+                "UPDATE ticket SET comment_count = 1",
+        );
+    }
+    try add(&store, 1, "Second", &testing.now, &comment);
+    try std.testing.expectEqual(2, comment.number);
+    try testing.expect_counts(&store);
+}
+
+// The longest comment, 2,000 characters of four bytes, goes through `add`
+// and comes back whole; one character more is too long.
+test "a comment of 2,000 characters is added whole, and 2,001 is too long" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &new, &testing.now, &made);
+    const longest = comptime testing.repeated("😀", board.limits.comment_chars_max);
+    var comment: Comment = undefined;
+    try add(&store, 1, longest, &testing.now, &comment);
+    try std.testing.expectEqualStrings(longest, comment.text());
+    const too_long = longest ++ "x";
+    try std.testing.expectError(error.TooLong, add(&store, 1, too_long, &testing.now, &comment));
+    try testing.expect_counts(&store);
+}

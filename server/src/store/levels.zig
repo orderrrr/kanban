@@ -1068,8 +1068,8 @@ test "a column under a missing parent is NotFound, and an empty one gives no car
 }
 
 // Changes a board, closes the store and opens the same file again: the order,
-// a description, a removal and the next number all last, as the page's
-// "after a reload" cases expect.
+// a description, a removal, the comments and their roll-up, and the next
+// numbers all last, as the page's "after a reload" cases expect.
 test "changes last after the store is closed and opened again" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -1083,6 +1083,13 @@ test "changes last after the store is closed and opened again" {
         try tickets.move(&store, 2, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
         try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
         try tickets.remove(&store, 3);
+        // Comments on ticket 1 and on its sub-ticket 4; the first one goes.
+        const sub: tickets.New = .{ .parent = 1, .name = "Form", .dates = null };
+        try tickets.create(&store, &sub, &testing.now, &made);
+        var comment: Comment = undefined;
+        try comments.add(&store, 1, "Gone", &testing.now, &comment);
+        try comments.add(&store, 4, "Kept", &testing.now, &comment);
+        try comments.remove(&store, 1);
     }
 
     var reopened: Store = undefined;
@@ -1105,7 +1112,14 @@ test "changes last after the store is closed and opened again" {
     var created: Ticket = undefined;
     const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
     try tickets.create(&reopened, &new, &testing.now, &created);
-    try std.testing.expectEqual(4, created.number);
+    try std.testing.expectEqual(5, created.number);
+    // The kept comment is still rolled up to ticket 1, and the next comment
+    // takes a number above the removed one.
+    var numbers: [4]u32 = undefined;
+    try std.testing.expectEqualSlices(u32, &.{2}, try test_comments_all(reader, 1, &numbers));
+    var comment: Comment = undefined;
+    try comments.add(&reopened, 1, "After", &testing.now, &comment);
+    try std.testing.expectEqual(3, comment.number);
     try testing.expect_counts(&reopened);
 }
 
