@@ -515,3 +515,14 @@ test "migration 1's nesting check is the board's depth limit" {
     );
     try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
 }
+
+// Looks for the stage CHECK built from `board.Stage`'s numbers, as the depth
+// test does for the depth limit.
+test "migration 1's stage check covers exactly the board's stages" {
+    const stages = comptime std.enums.values(board.Stage);
+    const check = comptime std.fmt.comptimePrint("CHECK (stage BETWEEN {d} AND {d})", .{
+        stages[0].number(),
+        stages[stages.len - 1].number(),
+    });
+    try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
+}

@@ -3,6 +3,7 @@
 
 pub const limits = @import("limits.zig");
 pub const refusal = @import("refusal.zig");
+pub const Stage = @import("stage.zig").Stage;
 
 // Pulls the tests of every declaration in this module into its test step.
 test {
