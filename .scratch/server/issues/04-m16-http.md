@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: claimed, plan waiting for approval
+Status: in progress
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 03 (M15, signed off)
@@ -49,7 +49,7 @@ Carried from M14 and M15 (recorded on their tickets and in the design's M16 row)
   - On a failure after rows are sent, the connection is closed.
   - Each has a write timeout, as a slow client holds a reader.
 
-## Test seams (proposed, waiting for the operator's approval)
+## Test seams (approved by the operator on 23/11/2026)
 
 - **`api` pure parts**, with no socket and no store:
   - `Route.parse`: method and target to a route;
@@ -200,3 +200,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M16
   - `--check` keeps the binary test in `build.zig`, and it lets the operator migrate a file without serving it.
   - No signal handling: a kill leaves the WAL file sound.
   - Every answer streams to the socket after the store call, so no answer buffer is sized to the largest answer (a page of 50 comments with `\u` escapes could be 2.4 MB).
+- 23/11/2026: the operator approved the plan and its test seams (through comms-3256), with the three decisions as recommended: the fixed thread pool with one writer mutex and `Connection: close`; `--web <dir>` read at run time; the JSON shapes as written. Condition: the design shows how M21's 64 event streams, and any streamed `/mcp` answer in M17, fit without holding the request threads. Done in design section 5 ("the hand-off"): a request thread checks the head, then hands the socket to the stream pool and goes back to the queue. Not built in M16. Run all 24 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.

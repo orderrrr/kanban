@@ -322,6 +322,13 @@ Why 50 and 100:
 - 64 open streams. The 65th gets `503`, and that page reads its level again every 10 seconds instead.
 - The server sends a comment line (`:`) every 15 seconds, so proxies keep the stream open.
 - Event streams use their own fixed pool of threads, so they cannot use up the request threads.
+- **How a stream leaves the request threads (the hand-off):**
+  - A request thread reads the head of `GET /api/events` and runs the usual Host and Origin checks, as for any request.
+  - It then hands the socket to the stream pool and goes back to the queue at once. It never writes the stream itself.
+  - The stream pool has one slot for each of the 64 streams. One stream thread waits on every slot's socket and on the event queue, and writes each event and each 15-second `:` line, with the usual write timeout. A slow stream is closed, and that page reconnects.
+  - When every slot is full, the request thread answers `503` itself before the hand-off.
+  - A streamed answer from `/mcp` (M17), if one is ever needed, uses the same hand-off and pool. Its own requests stay on the request threads.
+  - So the request threads (M16: one for each reader, `Connection: close`) only ever hold a request for its one read and one answer.
 
 ## 6. The HTTP API
 
