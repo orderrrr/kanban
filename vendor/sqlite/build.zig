@@ -44,6 +44,8 @@ pub fn build(b: *std.Build) void {
         .root_source_file = header.getOutput(),
         .target = target,
         .optimize = optimize,
+        // The header's types come from libc, as the library's do.
+        .link_libc = true,
     });
     module.linkLibrary(library);
 }

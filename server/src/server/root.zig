@@ -6,5 +6,4 @@ pub const main = @import("main.zig").main;
 // Pulls the tests of every declaration in this module into its test step.
 test {
     @import("std").testing.refAllDecls(@This());
-    _ = @import("main.zig");
 }

@@ -1,11 +1,47 @@
 const std = @import("std");
 
+/// The modules of the server, with what they import.
+const Modules = struct {
+    sqlite: *std.Build.Module,
+    store: *std.Build.Module,
+    server: *std.Build.Module,
+};
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .whitelist = null, .default_target = .{} });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = null });
+    const modules = build_modules(b, target, optimize);
+    const executable = b.addExecutable(.{ .name = "server", .root_module = modules.server });
+    b.installArtifact(executable);
+
+    // One test step per module, so one module's tests can run alone while it is worked on;
+    // `zig build test` runs them all.
+    const test_all = b.step("test", "Run every module's tests");
+    _ = build_module_tests(b, test_all, "sqlite", modules.sqlite);
+    _ = build_module_tests(b, test_all, "store", modules.store);
+    const test_server = build_module_tests(b, test_all, "server", modules.server);
+
+    // The built binary itself, run on a new file in the build cache: it must
+    // migrate the file and exit 0. Part of `test-server` and `test`.
+    const binary_run = b.addRunArtifact(executable);
+    binary_run.addArg("--db");
+    _ = binary_run.addOutputFileArg("board.db");
+    binary_run.expectExitCode(0);
+    // The log line it prints shows that it made a new board at schema version 1.
+    binary_run.expectStdErrMatch("is ready (made a new board): schema version 1,");
+    test_server.dependOn(&binary_run.step);
+    test_all.dependOn(&binary_run.step);
+}
+
+/// Makes the `sqlite` and `store` modules (each exported on its own) and the
+/// executable's module, wired to the vendored packages.
+fn build_modules(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) Modules {
     const log = b.dependency("log", .{ .target = target, .optimize = optimize }).module("log");
     const sqlite3_package = b.dependency("sqlite3", .{ .target = target, .optimize = optimize });
-    const sqlite3 = sqlite3_package.module("sqlite3");
     // `zig build test -Dsnapshot=true` rewrites the snapshot files instead of
     // checking against them.
     const snapshot_update = b.option(bool, "snapshot", "Update snapshots") orelse false;
@@ -13,16 +49,17 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .snapshot = snapshot_update,
-        // Relative to the test run's working directory, which is `server/` (below).
+        // Relative to the test run's working directory, which is `server/`.
         .@"snapshot-dir" = @as([]const u8, "snapshots"),
     });
-    const snapshot = snapshot_package.module("snapshot");
 
+    // Only `sqlite` calls C (SQLite), so only it links libc.
     const sqlite = b.addModule("sqlite", .{
         .root_source_file = b.path("src/sqlite/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "sqlite3", .module = sqlite3 }},
+        .link_libc = true,
+        .imports = &.{.{ .name = "sqlite3", .module = sqlite3_package.module("sqlite3") }},
     });
     const store = b.addModule("store", .{
         .root_source_file = b.path("src/store/root.zig"),
@@ -31,7 +68,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "sqlite", .module = sqlite },
             .{ .name = "log", .module = log },
-            .{ .name = "snapshot", .module = snapshot },
+            .{ .name = "snapshot", .module = snapshot_package.module("snapshot") },
         },
     });
     const server = b.createModule(.{
@@ -44,39 +81,24 @@ pub fn build(b: *std.Build) void {
             .{ .name = "log", .module = log },
         },
     });
-    const executable = b.addExecutable(.{ .name = "server", .root_module = server });
-    b.installArtifact(executable);
+    return .{ .sqlite = sqlite, .store = store, .server = server };
+}
 
-    // One test step per module, so one module's tests can run alone while it is worked on;
-    // `zig build test` runs them all.
-    const test_all = b.step("test", "Run every module's tests");
-    var test_server: ?*std.Build.Step = null;
-    const modules = [_]struct { name: []const u8, module: *std.Build.Module }{
-        .{ .name = "sqlite", .module = sqlite },
-        .{ .name = "store", .module = store },
-        .{ .name = "server", .module = server },
-    };
-    for (modules) |entry| {
-        const tests = b.addTest(.{ .name = entry.name, .root_module = entry.module });
-        const run = b.addRunArtifact(tests);
-        // Tests run in `server/` wherever `zig build` starts, so the snapshot
-        // folder and the temporary files are always found in the same place.
-        run.setCwd(b.path("."));
-        const step_name = b.fmt("test-{s}", .{entry.name});
-        const step = b.step(step_name, b.fmt("Run the {s} module's tests", .{entry.name}));
-        step.dependOn(&run.step);
-        test_all.dependOn(&run.step);
-        if (entry.module == server) test_server = step;
-    }
-
-    // The built binary itself, run on a new file in the build cache: it must
-    // migrate the file and exit 0. Part of `test-server` and `test`.
-    const binary_run = b.addRunArtifact(executable);
-    binary_run.addArg("--db");
-    _ = binary_run.addOutputFileArg("board.db");
-    binary_run.expectExitCode(0);
-    // The log line it prints shows that it made a new board at schema version 1.
-    binary_run.expectStdErrMatch("is ready (made a new board): schema version 1,");
-    test_server.?.dependOn(&binary_run.step);
-    test_all.dependOn(&binary_run.step);
+/// Adds the step `test-<name>` that runs `module`'s tests, makes `test_all`
+/// run them too, and gives the step.
+fn build_module_tests(
+    b: *std.Build,
+    test_all: *std.Build.Step,
+    name: []const u8,
+    module: *std.Build.Module,
+) *std.Build.Step {
+    const tests = b.addTest(.{ .name = name, .root_module = module });
+    const run = b.addRunArtifact(tests);
+    // Tests run in `server/` wherever `zig build` starts, so the snapshot
+    // folder and the temporary files are always found in the same place.
+    run.setCwd(b.path("."));
+    const step = b.step(b.fmt("test-{s}", .{name}), b.fmt("Run the {s} module's tests", .{name}));
+    step.dependOn(&run.step);
+    test_all.dependOn(&run.step);
+    return step;
 }
