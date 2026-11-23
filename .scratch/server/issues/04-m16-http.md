@@ -72,7 +72,7 @@ Carried from M14 and M15 (recorded on their tickets and in the design's M16 row)
 ## Plan
 
 `api` module:
-- [ ] 1. **`api` module skeleton.** `src/api/root.zig`, wired in `build.zig` with `board`, `store` and `log`, with its own test step (`test-api`). Test: the step runs.
+- [x] 1. **`api` module skeleton.** `src/api/root.zig`, wired in `build.zig` with `board`, `store` and `log`, with its own test step (`test-api`). Test: the step runs.
 - [ ] 2. **`api.limits`.**
   - Request body: 64 KiB. Request head: 16 KiB.
   - Socket read and write timeout: 10 s.
@@ -201,3 +201,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M16
   - No signal handling: a kill leaves the WAL file sound.
   - Every answer streams to the socket after the store call, so no answer buffer is sized to the largest answer (a page of 50 comments with `\u` escapes could be 2.4 MB).
 - 23/11/2026: the operator approved the plan and its test seams (through comms-3256), with the three decisions as recommended: the fixed thread pool with one writer mutex and `Connection: close`; `--web <dir>` read at run time; the JSON shapes as written. Condition: the design shows how M21's 64 event streams, and any streamed `/mcp` answer in M17, fit without holding the request threads. Done in design section 5 ("the hand-off"): a request thread checks the head, then hands the socket to the stream pool and goes back to the queue. Not built in M16. Run all 24 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.
+- 23/11/2026, item 1 built test first: `zig build test-api` failed with "no such step" (red), then ran (green). Reviews: `STYLE.md` 1.3 (`root.zig` holds only imports, re-exports and the one `refAllDecls` block) and `TIGER_STYLE.md` and `mr-review` (a test pinned `board`'s limit value) are one fix: the wiring test goes, and `refAllDecls` shows the step runs. `mr-review` nits: `api` imports only `board`, `store` and `log`, as planned, and the executable imports `api` in item 23, when it first uses it. Not taken: `mr-review`'s "`server` never imports `sqlite`" (`main.zig` does).

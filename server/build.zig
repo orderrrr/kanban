@@ -5,6 +5,7 @@ const Modules = struct {
     board: *std.Build.Module,
     sqlite: *std.Build.Module,
     store: *std.Build.Module,
+    api: *std.Build.Module,
     server: *std.Build.Module,
 };
 
@@ -21,6 +22,7 @@ pub fn build(b: *std.Build) void {
     _ = build_module_tests(b, test_all, "board", modules.board);
     _ = build_module_tests(b, test_all, "sqlite", modules.sqlite);
     _ = build_module_tests(b, test_all, "store", modules.store);
+    _ = build_module_tests(b, test_all, "api", modules.api);
     const test_server = build_module_tests(b, test_all, "server", modules.server);
 
     // The built binary itself, run on a new file in the build cache: it must
@@ -35,8 +37,8 @@ pub fn build(b: *std.Build) void {
     test_all.dependOn(&binary_run.step);
 }
 
-/// Makes the `board`, `sqlite` and `store` modules (each exported on its own) and the
-/// executable's module, wired to the vendored packages.
+/// Makes the `board`, `sqlite`, `store` and `api` modules (each exported on its own)
+/// and the executable's module, wired to the vendored packages.
 fn build_modules(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -80,6 +82,16 @@ fn build_modules(
             .{ .name = "snapshot", .module = snapshot_package.module("snapshot") },
         },
     });
+    const api = b.addModule("api", .{
+        .root_source_file = b.path("src/api/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "board", .module = board },
+            .{ .name = "store", .module = store },
+            .{ .name = "log", .module = log },
+        },
+    });
     const server = b.createModule(.{
         .root_source_file = b.path("src/server/root.zig"),
         .target = target,
@@ -90,7 +102,7 @@ fn build_modules(
             .{ .name = "log", .module = log },
         },
     });
-    return .{ .board = board, .sqlite = sqlite, .store = store, .server = server };
+    return .{ .board = board, .sqlite = sqlite, .store = store, .api = api, .server = server };
 }
 
 /// Adds the step `test-<name>` that runs `module`'s tests, makes `test_all`
