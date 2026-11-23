@@ -6,6 +6,7 @@ pub const body = @import("body.zig");
 pub const Changes = @import("Changes.zig");
 pub const checks = @import("checks.zig");
 pub const column_cursor = @import("column_cursor.zig");
+pub const Connections = @import("Connections.zig");
 pub const limits = @import("limits.zig");
 pub const Query = @import("Query.zig");
 pub const request = @import("request.zig");
