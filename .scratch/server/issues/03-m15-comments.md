@@ -50,7 +50,7 @@ Carried from M14 (recorded on its ticket and in the design):
 
 `board` module:
 - [x] 1. **`board.limits` for comments.** `comment_chars_max` (2,000), `comment_count_max` (10,000,000), `ticket_comment_count_max` (10,000), `comment_page_comment_count` (50), and `whole_board_count_max` (10,000, the limit of the two temporary reads). Derived: `comment_bytes_max`. Comptime checks against the others (for example, a comment number fits `generated_number_max`).
-- [ ] 2. **`board.refusal.CommentLimit`.** Add it to the error set, at the end of `order`, with the code `comment_limit`. Test: the codes match `types.ts`'s `ApiErrorCode`, minus `sub_ticket_limit` only.
+- [x] 2. **`board.refusal.CommentLimit`.** Add it to the error set, at the end of `order`, with the code `comment_limit`. Test: the codes match `types.ts`'s `ApiErrorCode`, minus `sub_ticket_limit` only.
 - [ ] 3. **`board.comment_id`.** `parse("C-12")` gives 12, and `format(12, buffer)` gives "C-12". A malformed ID gives `InvalidId`: no prefix, lower case `c-`, a leading zero, 0, over 99,999,999, extra text. It shares the number rules with `ticket_id`, written once. Tests: the cases in `types.test.ts`.
 - [ ] 4. **`board.text.clean_comment`.** The same trim; `Blank` for nothing left; `TooLong` past 2,000 code points. Tests: line breaks kept, exactly 2,000 four-byte characters pass and 2,001 fail, only spaces gives `Blank`.
 
@@ -80,3 +80,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M15
 - 23/11/2026: the operator approved the plan and its test seams (through comms-3256). Run all 16 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.
 - 23/11/2026, item 1: constants with comptime checks (each against its parent limit), so no runtime test. The page size is `comment_page_comment_count`, after `level_page_card_count`, not the plan's `comment_page_count`.
 - 23/11/2026, item 1 reviews. `STYLE.md`: no findings. All three: the byte-limit comment names comments too. `mr-review` and `TIGER_STYLE.md`: the whole-board comment says "no bigger than", as the checks are `<=`. All applied.
+- 23/11/2026, item 2 built test first: the codes test with `comment_limit` added failed (red: one code more than the order), then passed. Reviews: `mr-review` (pass; nothing else switches on `Refusal`), `STYLE.md` and `TIGER_STYLE.md`: no findings.

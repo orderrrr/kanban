@@ -13,6 +13,7 @@ pub const Refusal = error{
     HasSubTickets,
     TicketLimit,
     DepthLimit,
+    CommentLimit,
 };
 
 /// When a request breaks several rules, the first in this order is the one
@@ -30,6 +31,7 @@ pub const order = [_]Refusal{
     error.HasSubTickets,
     error.TicketLimit,
     error.DepthLimit,
+    error.CommentLimit,
 };
 
 comptime {
@@ -66,12 +68,13 @@ pub fn code(refused: Refusal) []const u8 {
         error.HasSubTickets => "has_sub_tickets",
         error.TicketLimit => "ticket_limit",
         error.DepthLimit => "depth_limit",
+        error.CommentLimit => "comment_limit",
     };
 }
 
 // The expected codes are copied from `web/src/lib/types.ts`'s `ApiErrorCode`, in
 // the order `web/src/lib/api.ts` gives, without `sub_ticket_limit` (there is no
-// limit per level any more) and `comment_limit`, which comes with comments.
+// limit per level any more).
 test "each refusal has the page's code, in the API's order" {
     const expected = [_][]const u8{
         "invalid_id",
@@ -83,6 +86,7 @@ test "each refusal has the page's code, in the API's order" {
         "has_sub_tickets",
         "ticket_limit",
         "depth_limit",
+        "comment_limit",
     };
     try std.testing.expectEqual(expected.len, order.len);
     for (expected, order) |expected_code, refused| {
