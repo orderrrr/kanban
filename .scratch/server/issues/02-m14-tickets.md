@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: in progress
+Status: resolved
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 01 (M13, resolved)
@@ -160,3 +160,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M14
 - 23/11/2026, gate round 2 (on `afea08e..9ba3125`). `mr-review`: pass (it checked the `Store.open` error paths with `Connection.init` and the commit in `change`). `TIGER_STYLE.md`: a connection is built in place through an out pointer (`Connection.init(connection, database)`), so the store does not copy it; `init` asserts no transaction is open; the `open_` prefixes are back (`open_writer`, `open_reader`, `open_writer_has_schema_objects`). `STYLE.md` 4.1: each open path cleans up in one place (`open_writer` does every writer step, so one `catch` records SQLite's words and closes the database; the same for each reader), as Zig 0.17 has no `errdefer |err|`. `STYLE.md` 4.4: `Connection.close` is `deinit`, to pair with `init`. `mr-review` and `TIGER_STYLE.md` nits: the assertion in `cursor_after` that was true by construction is gone; the reopen test closes its first store on a failure. All applied.
 - 23/11/2026, gate round 3 (on `9ba3125..90596e5`). All three: the reopen test's `errdefer` stayed armed after its first close, so a failing test could close a store twice; each store now lives in its own block with a `defer`. `TIGER_STYLE.md`: `open_writer` gives the schema version and `open` keeps it, so the helper changes no store state but the writer it builds; a failed open leaves `store` undefined (`mr-review` nit); the helper's parameter is `database`, as the writer is the `Connection`; a blank line before the allocation. `mr-review`: the production open and close paths pass. All applied.
 - 23/11/2026, gate round 4 (on `90596e5..207242f`). `mr-review`: pass. All three (`STYLE.md` 4.1 and 4.4): one `errdefer store.* = undefined` right after the store's first fill makes every failed open leave the store undefined, not only a failed writer. `STYLE.md` 3.6: `schema_version_opened` starts undefined, as 0 means "a new file". `TIGER_STYLE.md`: the schema version is asserted where `open_writer` gives it and where `open` keeps it; the reopen test gives each store its own variable (`store` in its block, then `reopened`). All applied.
+- 23/11/2026, gate round 5 (on `207242f..bd669d1`): `mr-review`, `STYLE.md` and `TIGER_STYLE.md` found nothing new. The gate is passed and M14 is resolved.
