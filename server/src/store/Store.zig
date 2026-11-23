@@ -267,7 +267,7 @@ test "a file with tables but no schema version is refused and left as it is" {
     try std.testing.expect(std.mem.indexOf(u8, recorded, "notes.db") != null);
     try std.testing.expect(std.mem.indexOf(u8, recorded, "not a kanban board") != null);
 
-    // Nothing in the file changed: its one table, its version, its journal mode.
+    // Nothing in the file changed: its one table, its row, its version, its journal mode.
     var other = try sqlite.Database.open(path, .read_only);
     defer other.close();
 
