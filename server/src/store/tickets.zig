@@ -63,10 +63,7 @@ fn create_locked(
     std.debug.assert(writer.database.in_transaction());
     const parent_depth: u8 = if (new.parent) |parent| try depth_of(writer, parent) else 0;
     const name = try board.text.clean_name(new.name);
-    const schedule: board.Schedule = if (new.dates) |dates| try board.Schedule.parse_dates(.{
-        .start = dates.start,
-        .due = dates.due,
-    }) else .none;
+    const schedule = try schedule_of(if (new.dates) |*dates| dates else null);
     const ticket_count = try writer.count(.totals_tickets, &.{});
     const number_last = try writer.count_or_null(.number_last, &.{}) orelse 0;
     // Every ticket on the board took a number, and none was given twice.
@@ -88,6 +85,7 @@ fn create_locked(
         return error.Corrupt;
     };
 
+    const date_values = schedule_values(&schedule);
     const insert = writer.statements.get(.ticket_insert);
     defer insert.reset();
     try insert.bind_all(&.{
@@ -96,8 +94,8 @@ fn create_locked(
         .{ .integer = stage.number() },
         .{ .text = rank },
         .{ .text = name },
-        if (schedule == .dates) .{ .text = &schedule.dates.start } else .null,
-        if (schedule == .dates) .{ .text = &schedule.dates.due } else .null,
+        date_values[0],
+        date_values[1],
         .{ .text = now },
     });
     if (try insert.step() != .row) return error.Corrupt;
@@ -157,6 +155,64 @@ fn rename_locked(
     std.debug.assert(ticket.number == number);
     std.debug.assert(std.mem.eql(u8, ticket.name(), name_clean));
     try writer.database.commit();
+}
+
+/// What `set_schedule` can refuse, and its failures.
+pub const SetScheduleError = error{ NotFound, BadSchedule } || Failure;
+
+/// Schedules ticket `number` from `dates.start` to `dates.due`, or clears its
+/// schedule when `dates` is null, at time `now`, and gives it back in
+/// `ticket`. Refused, in order: a ticket not on the board (`NotFound`), then
+/// dates that are not real or out of order (`BadSchedule`).
+pub fn set_schedule(
+    store: *Store,
+    number: u32,
+    dates: ?*const Dates,
+    now: *const Time,
+    ticket: *Ticket,
+) SetScheduleError!void {
+    std.debug.assert(number >= 1);
+    assert_time(now);
+    try store.writer.change(set_schedule_locked, .{ number, dates, now, ticket });
+}
+
+/// The part of `set_schedule` inside its transaction, the commit included.
+fn set_schedule_locked(
+    writer: *Connection,
+    number: u32,
+    dates: ?*const Dates,
+    now: *const Time,
+    ticket: *Ticket,
+) SetScheduleError!void {
+    std.debug.assert(writer.database.in_transaction());
+    // Only for `NotFound`, the first refusal in order.
+    _ = try depth_of(writer, number);
+    const schedule = try schedule_of(dates);
+    const date_values = schedule_values(&schedule);
+    try update(writer, .ticket_set_schedule, &.{
+        .{ .integer = number },
+        date_values[0],
+        date_values[1],
+        .{ .text = now },
+    }, ticket);
+    std.debug.assert(ticket.number == number);
+    std.debug.assert(std.meta.eql(ticket.schedule, schedule));
+    try writer.database.commit();
+}
+
+/// The schedule `dates` give: none when null, or real dates in order.
+fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
+    const given = dates orelse return .none;
+    return board.Schedule.parse_dates(.{ .start = given.start, .due = given.due });
+}
+
+/// The start and due values to bind for `schedule`: two nulls for none. The
+/// text points into `schedule`, which must outlive the step.
+fn schedule_values(schedule: *const board.Schedule) [2]sqlite.Statement.Value {
+    return switch (schedule.*) {
+        .none => .{ .null, .null },
+        .dates => |*dates| .{ .{ .text = &dates.start }, .{ .text = &dates.due } },
+    };
 }
 
 /// Runs `statement_name`, an `UPDATE` of one ticket that gives it back, with
@@ -493,5 +549,62 @@ test "a rename is refused for a missing ticket, then for the name" {
         const refusal = first_in_order(case.broken);
         const renamed = rename(&store, case.number, case.name, &test_now, &ticket);
         try std.testing.expectError(refusal, renamed);
+    }
+}
+
+// Sets a schedule, changes it, then clears it, on one ticket.
+test "a schedule is set, changed and cleared" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+
+    const week: Dates = .{ .start = "2026-11-23", .due = "2026-11-30" };
+    try set_schedule(&store, 1, &week, &test_now, &ticket);
+    try std.testing.expectEqualStrings("2026-11-23", &ticket.schedule.dates.start);
+    try std.testing.expectEqualStrings("2026-11-30", &ticket.schedule.dates.due);
+    const one_day: Dates = .{ .start = "2026-12-01", .due = "2026-12-01" };
+    try set_schedule(&store, 1, &one_day, &test_now, &ticket);
+    try std.testing.expectEqualStrings("2026-12-01", &ticket.schedule.dates.start);
+    try std.testing.expectEqualStrings("2026-12-01", &ticket.schedule.dates.due);
+    const dates_none: ?*const Dates = null;
+    try set_schedule(&store, 1, dates_none, &test_now, &ticket);
+    try std.testing.expectEqual(board.Schedule.none, ticket.schedule);
+    try std.testing.expectEqualStrings("Login", ticket.name());
+}
+
+// One case for each refusal and for the pair of neighbours in the error order.
+test "a schedule is refused for a missing ticket, then for its dates" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    const week: Dates = .{ .start = "2026-11-23", .due = "2026-11-30" };
+    const bad_dates: Dates = .{ .start = "2026-13-01", .due = "2026-12-01" };
+    const late_start: Dates = .{ .start = "2026-12-02", .due = "2026-12-01" };
+    const Case = struct {
+        number: u32,
+        dates: ?*const Dates,
+        broken: []const board.refusal.Refusal,
+    };
+    const cases = [_]Case{
+        .{ .number = 2, .dates = &week, .broken = &.{error.NotFound} },
+        .{ .number = 2, .dates = null, .broken = &.{error.NotFound} },
+        .{ .number = 1, .dates = &bad_dates, .broken = &.{error.BadSchedule} },
+        .{ .number = 1, .dates = &late_start, .broken = &.{error.BadSchedule} },
+        .{ .number = 2, .dates = &bad_dates, .broken = &.{ error.BadSchedule, error.NotFound } },
+    };
+    for (&cases) |*case| {
+        const refusal = first_in_order(case.broken);
+        const scheduled = set_schedule(&store, case.number, case.dates, &test_now, &ticket);
+        try std.testing.expectError(refusal, scheduled);
     }
 }
