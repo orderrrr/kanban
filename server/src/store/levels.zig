@@ -72,12 +72,16 @@ pub const Cursor = struct {
 /// The cursor past `card`: its number and its key as it is now, in a column
 /// re-keyed `rekey_count` times.
 fn cursor_after(card: *const TicketCard, rekey_count: u32) Cursor {
-    return .{
+    std.debug.assert(card.rank_bytes >= 1);
+    std.debug.assert(board.rank.is_key(card.rank()));
+    const cursor: Cursor = .{
         .number = card.number,
         .rekey_count = rekey_count,
         .rank_buffer = card.rank_buffer,
         .rank_bytes = card.rank_bytes,
     };
+    std.debug.assert(cursor.number == card.number);
+    return cursor;
 }
 
 /// One column: the tickets in `stage` under `parent` (null at the top).
@@ -203,11 +207,15 @@ pub fn Page(comptime card_count_max: u32) type {
                 const number = try row.number(statement, 0);
                 try card.read(statement, try progress_of(reader, number));
             }
-            const rekey_count = try rekey_count_of(reader, .{
-                .parent = column.parent,
-                .stage = column.stage,
-            });
-            try page.end(column, rekey_count);
+            if (try page.read_first_end(column)) {
+                const rekey_count = try rekey_count_of(reader, .{
+                    .parent = column.parent,
+                    .stage = column.stage,
+                });
+                page.next = cursor_after(&page.cards[page.card_count - 1], rekey_count);
+            } else {
+                page.next = null;
+            }
         }
 
         /// Reads the cards of `column` after `after_key` on `reader`, inside
@@ -248,8 +256,8 @@ pub fn Page(comptime card_count_max: u32) type {
         }
 
         /// Checks the page against its column's count, kept with every change,
-        /// and sets the cursor.
-        fn end(page: *PageSized, column: ColumnCount, rekey_count: u32) error{Corrupt}!void {
+        /// and says whether more cards follow it.
+        fn read_first_end(page: *const PageSized, column: ColumnCount) error{Corrupt}!bool {
             if (page.card_count > column.count) return error.Corrupt;
             if (page.card_count < card_count_max) {
                 // A short page holds the whole column.
@@ -257,9 +265,9 @@ pub fn Page(comptime card_count_max: u32) type {
             }
             if (page.card_count < column.count) {
                 std.debug.assert(page.card_count == card_count_max);
-                page.next = cursor_after(&page.cards[page.card_count - 1], rekey_count);
+                return true;
             } else {
-                page.next = null;
+                return false;
             }
         }
     };
@@ -646,8 +654,8 @@ fn test_backlog(store: *Store, count: u32) !void {
 }
 
 /// The most pages a test column of up to `ticket_count` tickets has.
-fn test_page_count_max(ticket_count: usize) usize {
-    return ticket_count / board.limits.column_page_card_count + 2;
+fn test_page_count_max(ticket_count: u32) u32 {
+    return @divFloor(ticket_count, board.limits.column_page_card_count) + 2;
 }
 
 /// Reads every page of `column` from the start, its level's first page then
@@ -666,9 +674,9 @@ fn test_page_all(store: *Store, column: Column, numbers: []u32) ![]const u32 {
     }
     var page: ColumnPage = undefined;
     var after = first.next;
-    var page_index: usize = 0;
+    var page_index: u32 = 0;
     while (after) |*cursor| : (page_index += 1) {
-        std.debug.assert(page_index < test_page_count_max(numbers.len));
+        std.debug.assert(page_index < test_page_count_max(@intCast(numbers.len)));
         try list_column(reader, column, cursor, &page);
         for (page.slice()) |*card| {
             std.debug.assert(count < numbers.len);
@@ -690,9 +698,9 @@ fn test_page_rest(
 ) !void {
     var page: ColumnPage = undefined;
     var cursor: ?Cursor = after.*;
-    var page_index: usize = 0;
+    var page_index: u32 = 0;
     while (cursor) |*from| : (page_index += 1) {
-        std.debug.assert(page_index < test_page_count_max(seen.len));
+        std.debug.assert(page_index < test_page_count_max(@intCast(seen.len)));
         try list_column(reader, column, from, &page);
         for (page.slice()) |*card| seen[card.number] += 1;
         cursor = page.next;

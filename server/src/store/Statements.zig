@@ -205,7 +205,7 @@ const explain_row_count_max: u32 = 16;
 
 /// The bytes of one `EXPLAIN QUERY PLAN` text: the longest statement is about
 /// 240 bytes, and a longer one fails the test with `NoSpaceLeft`.
-const explain_bytes_max = 1024;
+const explain_bytes_max: u32 = 1024;
 
 /// How many steps of `statement_sql`'s plan on `database` read a whole table
 /// that grows with the board: a `SCAN` of any table but the allowed ones, or

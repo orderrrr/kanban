@@ -14,6 +14,20 @@ step_count: u8,
 /// trail, down to and including that ticket.
 pub const step_count_max = board.limits.depth_max;
 
+/// One ticket of a trail.
+pub const Step = struct {
+    number: u32,
+    /// The name is the first `name_bytes` bytes.
+    name_buffer: [board.limits.name_bytes_max]u8,
+    name_bytes: u8,
+
+    /// The ticket's name.
+    pub fn name(step: *const Step) []const u8 {
+        std.debug.assert(step.name_bytes >= 1);
+        return step.name_buffer[0..step.name_bytes];
+    }
+};
+
 const Trail = @This();
 
 /// Reads the trail that ends at `parent` (null at the top, an empty trail) on
@@ -58,17 +72,3 @@ pub fn last(trail: *const Trail) ?*const Step {
     if (trail.step_count == 0) return null;
     return &trail.steps[trail.step_count - 1];
 }
-
-/// One ticket of a trail.
-pub const Step = struct {
-    number: u32,
-    /// The name is the first `name_bytes` bytes.
-    name_buffer: [board.limits.name_bytes_max]u8,
-    name_bytes: u8,
-
-    /// The ticket's name.
-    pub fn name(step: *const Step) []const u8 {
-        std.debug.assert(step.name_bytes >= 1);
-        return step.name_buffer[0..step.name_bytes];
-    }
-};
