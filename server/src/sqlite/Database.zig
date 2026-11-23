@@ -133,7 +133,7 @@ pub fn rollback(database: *Database) errors.Error!void {
 }
 
 /// Whether a transaction is open. SQLite reports the opposite, "autocommit".
-fn in_transaction(database: *const Database) bool {
+pub fn in_transaction(database: *const Database) bool {
     return c.sqlite3_get_autocommit(database.handle) == 0;
 }
 

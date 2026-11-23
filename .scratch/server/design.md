@@ -93,7 +93,7 @@ At open, the server sets:
 | `synchronous` | `NORMAL` | Safe in WAL mode, because a crash of the server loses no committed change. A power failure can lose the last few changes. It is much faster than `FULL`. |
 | `foreign_keys` | `ON` | Comments and sub-tickets cannot point at a missing ticket. |
 | `busy_timeout` | 5000 ms | Only a backup tool would ever hold a lock. |
-| `cache_size` | -65536 (64 MiB) | Holds the hot pages of a large board. |
+| `cache_size` | -65536 (64 MiB) on the writer, -16384 (16 MiB) on each reader | Holds the hot pages of a large board, while 8 readers and the writer stay within the 256 MiB memory target. |
 | `temp_store` | `MEMORY` | |
 
 - **One writer:**
