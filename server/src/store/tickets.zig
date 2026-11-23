@@ -284,3 +284,99 @@ test "a create that fails after its insert leaves nothing behind" {
     try create(&store, &new, &test_now, &ticket);
     try std.testing.expectEqual(1, ticket.number);
 }
+
+/// SQL that sets the board's ticket count to `count`, for the limit tests.
+fn test_set_ticket_count(comptime count: u32) [:0]const u8 {
+    return std.fmt.comptimePrint("UPDATE totals SET tickets = {d}", .{count});
+}
+
+/// SQL that sets the last number given to `number`, for the limit tests.
+fn test_set_number_last(comptime number: u32) [:0]const u8 {
+    return std.fmt.comptimePrint(
+        "UPDATE sqlite_sequence SET seq = {d} WHERE name = 'ticket'",
+        .{number},
+    );
+}
+
+// The count and the last number are set by SQL, so the test needs no million
+// creates. They are set together, as with no removals: more tickets than
+// numbers given would be `Corrupt`.
+test "the millionth ticket is made and the next is refused" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    const new: New = .{ .parent = null, .name = "Form", .dates = null };
+    try create(&store, &new, &test_now, &ticket);
+    const below = board.limits.ticket_count_max - 1;
+    try store.writer.database.exec(comptime test_set_ticket_count(below));
+    try store.writer.database.exec(comptime test_set_number_last(below));
+    try create(&store, &new, &test_now, &ticket);
+    try std.testing.expectEqual(board.limits.ticket_count_max, ticket.number);
+    try std.testing.expectError(error.TicketLimit, create(&store, &new, &test_now, &ticket));
+}
+
+// The last number is set by SQL, one below the largest, so the test needs no
+// hundred million creates.
+test "number 99,999,999 is given and the next is refused" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    const new: New = .{ .parent = null, .name = "Form", .dates = null };
+    try create(&store, &new, &test_now, &ticket);
+    const below = board.limits.generated_number_max - 1;
+    try store.writer.database.exec(comptime test_set_number_last(below));
+    try create(&store, &new, &test_now, &ticket);
+    try std.testing.expectEqual(board.limits.generated_number_max, ticket.number);
+    try std.testing.expectError(error.TicketLimit, create(&store, &new, &test_now, &ticket));
+}
+
+// Makes a chain of tickets 32 deep, then one more. It also checks the order
+// among the last refusals at depth 33: a bad schedule, then a full board or
+// one out of numbers, then the depth.
+test "a ticket is made at depth 32 and refused at depth 33, after the other limits" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    var parent: ?u32 = null;
+    for (0..board.limits.depth_max) |_| {
+        const level: New = .{ .parent = parent, .name = "Level", .dates = null };
+        try create(&store, &level, &test_now, &ticket);
+        parent = ticket.number;
+    }
+    try std.testing.expectEqual(board.limits.depth_max, ticket.number);
+    const deeper: New = .{ .parent = parent, .name = "Level", .dates = null };
+    try std.testing.expectError(error.DepthLimit, create(&store, &deeper, &test_now, &ticket));
+    const bad_dates: Dates = .{ .start = "2026-02-30", .due = "2026-03-01" };
+    const both: New = .{ .parent = parent, .name = "Level", .dates = bad_dates };
+    const schedule_first = first_in_order(&.{ error.DepthLimit, error.BadSchedule });
+    try std.testing.expectError(schedule_first, create(&store, &both, &test_now, &ticket));
+
+    // A full board: the last number is set too, as more tickets than numbers
+    // given is `Corrupt`.
+    const full = board.limits.ticket_count_max;
+    try store.writer.database.exec(comptime test_set_ticket_count(full));
+    try store.writer.database.exec(comptime test_set_number_last(full));
+    const limit_first = first_in_order(&.{ error.DepthLimit, error.TicketLimit });
+    try std.testing.expectError(limit_first, create(&store, &deeper, &test_now, &ticket));
+    const all_three = first_in_order(&.{ error.DepthLimit, error.TicketLimit, error.BadSchedule });
+    try std.testing.expectError(all_three, create(&store, &both, &test_now, &ticket));
+
+    // A board out of numbers, but not full.
+    try store.writer.database.exec(comptime test_set_ticket_count(board.limits.depth_max));
+    const numbers_used = board.limits.generated_number_max;
+    try store.writer.database.exec(comptime test_set_number_last(numbers_used));
+    try std.testing.expectError(limit_first, create(&store, &deeper, &test_now, &ticket));
+    try std.testing.expectError(all_three, create(&store, &both, &test_now, &ticket));
+}
