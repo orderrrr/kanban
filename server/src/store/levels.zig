@@ -1177,6 +1177,7 @@ test "a comment rolls up to every ticket above it, at depth 1 and 32" {
     const deepest = board.limits.depth_max;
     try std.testing.expectEqualSlices(u32, &.{2}, try test_comments_all(reader, deepest, &numbers));
     try std.testing.expectError(error.NotFound, test_comments_all(reader, 99, &numbers));
+    try testing.expect_counts(&store);
 }
 
 // Adds 120 comments over a ticket and its sub-ticket, then pages the
@@ -1205,6 +1206,7 @@ test "paging a ticket's comments to the end gives every one once, newest first" 
     var numbers: [200]u32 = undefined;
     const paged = try test_comments_all(&store.readers[0], 1, &numbers);
     try std.testing.expectEqualSlices(u32, &expected, paged);
+    try testing.expect_counts(&store);
 }
 
 // Reads the first page of 120 comments, then adds new ones and removes old
@@ -1245,6 +1247,7 @@ test "paging comments while others are added and removed skips and repeats none"
         try std.testing.expectEqual(@as(u32, if (was_removed) 0 else 1), times);
     }
     for (seen[comment_count + 1 ..]) |times| try std.testing.expectEqual(0, times);
+    try testing.expect_counts(&store);
 }
 
 // The edges of the page: a ticket with no comments, with exactly one page,
@@ -1280,6 +1283,7 @@ test "a comment page is empty, exactly full, or full with one more after it" {
         try list_comments(reader, &.{ .ticket = 1, .before = 1 }, &page);
         try std.testing.expectEqual(0, page.comment_count);
         try std.testing.expectEqual(null, page.next);
+        try testing.expect_counts(&store);
     }
 }
 
@@ -1369,6 +1373,7 @@ test "the whole-board reads give every ticket in board order and every comment o
     collect = .{};
     try list_all_comments(TestCollect, reader, &collect);
     try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3 }, collect.slice());
+    try testing.expect_counts(&store);
 }
 
 // One ticket and one comment are on the board, and the counts are set by

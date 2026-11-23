@@ -214,6 +214,7 @@ test "a comment is added to a ticket at the top and at depth 3" {
     try std.testing.expectEqual(1, try test_comment_count(&store, top_card));
     try std.testing.expectEqual(1, try test_comment_count(&store, .{ .parent = 2, .number = 3 }));
     try std.testing.expectEqual(0, try test_comment_count(&store, .{ .parent = 1, .number = 2 }));
+    try testing.expect_counts(&store);
 }
 
 // One case for each refusal before the limits, which have their own tests,
@@ -250,6 +251,7 @@ test "a comment is refused for a missing ticket, then for its text, in order" {
     try std.testing.expectEqual(1, comment.number);
     const top_card: TestCard = .{ .parent = level_top, .number = 1 };
     try std.testing.expectEqual(1, try test_comment_count(&store, top_card));
+    try testing.expect_counts(&store);
 }
 
 /// The counts a limit test sets by SQL, named as `add` names them: the
@@ -378,6 +380,7 @@ test "comment number 99,999,999 is given and the next is refused, after its text
     const more = add(&store, 2, "One more", &testing.now, &comment);
     try std.testing.expectError(error.CommentLimit, more);
     try test_expect_text_first(&store, 2);
+    try testing.expect_counts(&store);
 }
 
 // Adds two comments and removes the first: its ticket's count goes down, a
@@ -408,6 +411,7 @@ test "a comment is removed, once, and its number is never given again" {
     try remove(&store, 2);
     try remove(&store, 3);
     try std.testing.expectEqual(0, try test_comment_count(&store, card));
+    try testing.expect_counts(&store);
 }
 
 // Damaged counts set by SQL under a comment, one at a time: its ticket
@@ -440,6 +444,7 @@ test "a remove of a comment under damaged counts is Corrupt and deletes nothing"
         );
     }
     try remove(&store, 1);
+    try testing.expect_counts(&store);
 }
 
 // A sub-ticket with two comments is removed: its comments are gone (removing

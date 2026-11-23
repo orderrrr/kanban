@@ -8,6 +8,8 @@ const Store = @import("Store.zig");
 const Diagnostics = @import("Diagnostics.zig");
 const tickets = @import("tickets.zig");
 const Ticket = @import("Ticket.zig");
+const Comment = @import("Comment.zig");
+const comments = @import("comments.zig");
 
 /// The time the tests make every change at.
 pub const now: tickets.Time = "2026-11-23T10:00:00.000Z".*;
@@ -110,7 +112,7 @@ pub fn plan_names(database: *sqlite.Database, statement_sql: []const u8, text: [
 }
 
 /// The queries the counts check runs, each giving how many counts disagree
-/// with the tickets themselves.
+/// with the tickets and comments themselves.
 const count_checks = [_][:0]const u8{
     // A column of tickets whose count is missing or wrong.
     \\SELECT count(*) FROM (
@@ -132,10 +134,31 @@ const count_checks = [_][:0]const u8{
     // The board's total, missing or wrong.
     \\SELECT (SELECT tickets FROM totals) IS NOT (SELECT count(*) FROM ticket)
     ,
+    // A ticket whose own comment count is wrong.
+    \\SELECT count(*) FROM ticket
+    \\WHERE comment_count != (SELECT count(*) FROM comment WHERE comment.ticket = ticket.number)
+    ,
+    // The board's total of comments, missing or wrong.
+    \\SELECT (SELECT comments FROM totals) IS NOT (SELECT count(*) FROM comment)
+    ,
+    // Roll-up rows that are not exactly a comment's ticket and every ticket
+    // above it: each row missing from the real chain, and each row on it that
+    // is not on the chain (a wrong ticket, or one no longer on the board).
+    \\WITH RECURSIVE chain(comment, ancestor) AS (
+    \\  SELECT number, ticket FROM comment
+    \\  UNION ALL
+    \\  SELECT chain.comment, ticket.parent FROM chain
+    \\  JOIN ticket ON ticket.number = chain.ancestor WHERE ticket.parent IS NOT NULL)
+    \\SELECT (SELECT count(*) FROM (SELECT comment, ancestor FROM chain
+    \\    EXCEPT SELECT comment, ancestor FROM comment_rollup))
+    \\  + (SELECT count(*) FROM (SELECT comment, ancestor FROM comment_rollup
+    \\    EXCEPT SELECT comment, ancestor FROM chain))
+    ,
 };
 
-/// How many counts disagree with the tickets: the column counts, the count
-/// rows of removed parents, and the board's total. `rekey_count` counts no
+/// How many counts disagree with the tickets and comments: the column counts,
+/// the count rows of removed parents, the board's totals, each ticket's own
+/// comment count, and each comment's roll-up rows. `rekey_count` counts no
 /// tickets, so no ticket row says what it should be, and it is not checked.
 /// It reads on the writer, so it also sees a test's own open changes. It is
 /// the one SQL read of the tests' own: no store read gives the real counts.
@@ -152,14 +175,14 @@ pub fn mismatch_count(store: *Store) !u32 {
     return mismatches;
 }
 
-/// Checks that every count agrees with the tickets. Each change test ends
+/// Checks that every count agrees with the tickets and comments. Each change test ends
 /// with it.
 pub fn expect_counts(store: *Store) !void {
     try std.testing.expectEqual(0, try mismatch_count(store));
 }
 
 // A sound board has no mismatch; each count changed by SQL is found.
-test "the counts check finds every count that disagrees with the tickets" {
+test "the counts check finds every count that disagrees with the tickets or comments" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
@@ -169,6 +192,9 @@ test "the counts check finds every count that disagrees with the tickets" {
     var made: Ticket = undefined;
     try tickets.create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &now, &made);
     try tickets.create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &now, &made);
+    try tickets.create(&store, &.{ .parent = 1, .name = "Field", .dates = null }, &now, &made);
+    var comment: Comment = undefined;
+    try comments.add(&store, 2, "Looks good", &now, &comment);
     try std.testing.expectEqual(0, try mismatch_count(&store));
     // Each case with the number of checks that find it, so each check has a
     // case that it alone finds.
@@ -182,14 +208,27 @@ test "the counts check finds every count that disagrees with the tickets" {
         .{ .sql = "INSERT INTO stage_count VALUES (0, 3, 1, 0)", .mismatches = 1 },
         // A count row under a parent not on the board: the third check alone.
         .{ .sql = "INSERT INTO stage_count VALUES (9, 0, 0, 0)", .mismatches = 1 },
-        // A wrong board total, and a missing one: the fourth check alone.
-        .{ .sql = "UPDATE totals SET tickets = 3", .mismatches = 1 },
-        .{ .sql = "DELETE FROM totals", .mismatches = 1 },
+        // A wrong board total of tickets: the fourth check alone.
+        .{ .sql = "UPDATE totals SET tickets = 4", .mismatches = 1 },
+        // A ticket's own comment count wrong: the fifth check alone.
+        .{ .sql = "UPDATE ticket SET comment_count = 5 WHERE number = 2", .mismatches = 1 },
+        // A wrong board total of comments: the sixth check alone.
+        .{ .sql = "UPDATE totals SET comments = 7", .mismatches = 1 },
+        // A comment missing a roll-up row: the seventh check alone.
+        .{ .sql = "DELETE FROM comment_rollup WHERE ancestor = 1", .mismatches = 1 },
+        // A roll-up row on a sibling in place of the comment's own ticket: the
+        // seventh check, for the row missing and the row on the wrong ticket.
+        .{ .sql = "UPDATE comment_rollup SET ancestor = 3 WHERE ancestor = 2", .mismatches = 2 },
+        // No totals row at all: both totals checks.
+        .{ .sql = "DELETE FROM totals", .mismatches = 2 },
     };
     for (damaged) |case| {
         try store.writer.database.exec("SAVEPOINT damage");
         try store.writer.database.exec(case.sql);
-        try std.testing.expectEqual(case.mismatches, try mismatch_count(&store));
+        std.testing.expectEqual(case.mismatches, try mismatch_count(&store)) catch |failure| {
+            std.debug.print("case: {s}\n", .{case.sql});
+            return failure;
+        };
         try store.writer.database.exec("ROLLBACK TO damage");
         try store.writer.database.exec("RELEASE damage");
     }
