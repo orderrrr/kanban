@@ -81,7 +81,6 @@ fn cursor_after(card: *const TicketCard, rekey_count: u32) Cursor {
         .rank_buffer = card.rank_buffer,
         .rank_bytes = card.rank_bytes,
     };
-    std.debug.assert(cursor.number == card.number);
     return cursor;
 }
 
@@ -875,6 +874,7 @@ test "changes last after the store is closed and opened again" {
     defer directory.cleanup();
     var store: Store = undefined;
     try testing.store_open(&store, &directory);
+    errdefer store.close();
 
     try test_backlog(&store, 3);
     var made: Ticket = undefined;

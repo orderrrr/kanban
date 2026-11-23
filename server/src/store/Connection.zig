@@ -16,18 +16,20 @@ const Connection = @This();
 /// A failure this connection's helpers can give: SQLite's, or a damaged file.
 pub const Error = sqlite.Error || error{Corrupt};
 
-/// Takes `database`, set up and at the newest schema, and prepares every
-/// statement on it. On a failure the caller still owns `database`, with
-/// SQLite's words on it.
-pub fn init(database: sqlite.Database) sqlite.Error!Connection {
-    var connection: Connection = .{ .database = database, .statements = undefined };
+/// Builds `connection` in place from `database`, set up and at the newest
+/// schema, and prepares every statement on it. On a failure the caller still
+/// owns `database`, with SQLite's words on it.
+pub fn init(connection: *Connection, database: sqlite.Database) sqlite.Error!void {
+    std.debug.assert(!database.in_transaction());
+    connection.* = .{ .database = database, .statements = undefined };
+    errdefer connection.* = undefined;
     try connection.statements.prepare(&connection.database);
-    return connection;
+    std.debug.assert(!connection.database.in_transaction());
 }
 
 /// Finalizes the statements, then closes the connection: SQLite refuses to
 /// close a connection that still has a statement.
-pub fn close(connection: *Connection) void {
+pub fn deinit(connection: *Connection) void {
     connection.statements.finalize();
     connection.database.close();
     connection.* = undefined;
