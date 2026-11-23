@@ -37,6 +37,10 @@ pub const socket_timeout_ms: u32 = 10_000;
 pub const connection_queue_count: u32 = 64;
 /// The port when `--port` is not given.
 pub const port_default: u16 = 4180;
+/// The lowest port the server listens on: a browser leaves port 80 out of
+/// its Host header, which the Host check would then refuse, and the ports
+/// below 1,024 are the system's.
+pub const port_min: u16 = 1024;
 /// The fixed memory of one request thread, at most: its stack and its worker
 /// (its head, target, body, JSON parse and answer buffers, and its space for
 /// one store call's result), made at start-up. `Worker` checks it.
@@ -59,7 +63,7 @@ comptime {
     std.debug.assert(socket_timeout_ms >= 1_000);
     // Every request thread can have a connection waiting for it.
     std.debug.assert(connection_queue_count >= store.Store.reader_count_max);
-    std.debug.assert(port_default >= 1024);
+    std.debug.assert(port_default >= port_min);
     // One request thread for each reader fits the memory target beside the
     // store's caches and the reserve (`Worker` checks a thread's own memory).
     std.debug.assert(store.Store.cache_kib_max +

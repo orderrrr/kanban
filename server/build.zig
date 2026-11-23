@@ -99,6 +99,7 @@ fn build_modules(
         .imports = &.{
             .{ .name = "sqlite", .module = sqlite },
             .{ .name = "store", .module = store },
+            .{ .name = "api", .module = api },
             .{ .name = "log", .module = log },
         },
     });
