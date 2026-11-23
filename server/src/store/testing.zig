@@ -2,7 +2,6 @@
 //! text at a limit.
 
 const std = @import("std");
-const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
 const Store = @import("Store.zig");
@@ -11,6 +10,7 @@ const tickets = @import("tickets.zig");
 const Ticket = @import("Ticket.zig");
 const Comment = @import("Comment.zig");
 const comments = @import("comments.zig");
+const time = @import("time.zig");
 
 /// The time the tests make every change at.
 pub const now: time.Time = "2026-11-23T10:00:00.000Z".*;
@@ -58,49 +58,65 @@ const explain_row_count_max: u32 = 16;
 /// 240 bytes, and a longer one fails the test with `NoSpaceLeft`.
 const explain_bytes_max: u32 = 1024;
 
-/// What one plan holds: how many of its steps read a whole table that grows
-/// with the board (a `SCAN` of any table but the allowed ones, or an
-/// automatic index, which SQLite builds by reading a whole table), and
-/// whether a step names `text`.
-const PlanCheck = struct { scan_count: u32, names_text: bool };
+/// The steps of one statement's `EXPLAIN QUERY PLAN`, read one at a time.
+/// Some statements (an upsert) have no steps, and nested foreign-key actions
+/// (a cascade's own cascade) do not show in a plan.
+const Plan = struct {
+    explain: sqlite.Statement,
+    row_count: u32,
 
-/// Plans `statement_sql` on `database` and checks each step. Some statements
-/// (an upsert) have no plan rows, and nested foreign-key actions (a
-/// cascade's own cascade) do not show in a plan.
-fn plan_check(database: *sqlite.Database, statement_sql: []const u8, text: []const u8) !PlanCheck {
-    var buffer: [explain_bytes_max]u8 = undefined;
-    const explain = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
-        statement_sql,
-    }, 0);
-    var plan = try database.prepare(explain);
-    defer plan.finalize();
-
-    var check: PlanCheck = .{ .scan_count = 0, .names_text = false };
-    var row_count: u32 = 0;
-    while (try plan.step() == .row) : (row_count += 1) {
-        std.debug.assert(row_count < explain_row_count_max);
-        const detail = plan.column_text(explain_detail_column);
-        if (std.mem.indexOf(u8, detail, "AUTOMATIC") != null) check.scan_count += 1;
-        if (std.mem.startsWith(u8, detail, "SCAN ")) {
-            const table = std.mem.sliceTo(detail["SCAN ".len..], ' ');
-            if (!scan_allowed(table)) check.scan_count += 1;
-        }
-        if (std.mem.indexOf(u8, detail, text) != null) check.names_text = true;
+    fn init(plan: *Plan, database: *sqlite.Database, statement_sql: []const u8) !void {
+        var buffer: [explain_bytes_max]u8 = undefined;
+        const explain = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
+            statement_sql,
+        }, 0);
+        plan.* = .{ .explain = try database.prepare(explain), .row_count = 0 };
     }
-    return check;
-}
+
+    fn deinit(plan: *Plan) void {
+        plan.explain.finalize();
+    }
+
+    /// What the next step does, or null after the last.
+    fn next_detail(plan: *Plan) !?[]const u8 {
+        if (try plan.explain.step() == .done) return null;
+        std.debug.assert(plan.row_count < explain_row_count_max);
+        plan.row_count += 1;
+        return plan.explain.column_text(explain_detail_column);
+    }
+};
 
 /// How many steps of `statement_sql`'s plan on `database` read a whole table
-/// that grows with the board.
+/// that grows with the board: a `SCAN` of any table but the allowed ones, or
+/// an automatic index, which SQLite builds by reading a whole table.
 pub fn plan_scan_count(database: *sqlite.Database, statement_sql: []const u8) !u32 {
-    return (try plan_check(database, statement_sql, "SCAN ")).scan_count;
+    var plan: Plan = undefined;
+    try plan.init(database, statement_sql);
+    defer plan.deinit();
+
+    var scan_count: u32 = 0;
+    while (try plan.next_detail()) |detail| {
+        if (std.mem.indexOf(u8, detail, "AUTOMATIC") != null) scan_count += 1;
+        if (std.mem.startsWith(u8, detail, "SCAN ")) {
+            const table = std.mem.sliceTo(detail["SCAN ".len..], ' ');
+            if (!scan_allowed(table)) scan_count += 1;
+        }
+    }
+    return scan_count;
 }
 
 /// Whether a step of `statement_sql`'s plan on `database` names `text`, such
 /// as the index it should use.
 pub fn plan_names(database: *sqlite.Database, statement_sql: []const u8, text: []const u8) !bool {
     std.debug.assert(text.len >= 1);
-    return (try plan_check(database, statement_sql, text)).names_text;
+    var plan: Plan = undefined;
+    try plan.init(database, statement_sql);
+    defer plan.deinit();
+
+    while (try plan.next_detail()) |detail| {
+        if (std.mem.indexOf(u8, detail, text) != null) return true;
+    }
+    return false;
 }
 
 /// Whether `table` is one a statement may read whole.

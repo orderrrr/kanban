@@ -1,11 +1,11 @@
 //! One comment as `add` returns it and the comment reads give it.
 
 const std = @import("std");
-const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
 const migrations = @import("migrations.zig");
 const row = @import("row.zig");
+const time = @import("time.zig");
 
 number: u32,
 /// The ticket the comment is on itself.

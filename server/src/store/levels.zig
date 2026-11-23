@@ -497,27 +497,28 @@ pub fn list_all_comments(
     try reader.read(WholeBoardRead(Visitor).list_all_comments_snapshot, .{visitor});
 }
 
-/// The parts of the two whole-board reads inside their read transactions,
-/// for one `Visitor` type. A type of its own, as `Connection.read` needs a
-/// function whose return type is known.
 /// Where a ticket sits in board order: its parent (null at the top, which
 /// comes first) and its stage.
 const Place = struct {
     parent: ?u32,
     stage: board.Stage,
 
-    /// Whether `place` comes before `other` in board order.
-    fn before(place: *const Place, other: *const Place) bool {
-        if (place.parent) |parent| {
-            const other_parent = other.parent orelse return false;
-            if (parent != other_parent) return parent < other_parent;
-        } else {
-            if (other.parent != null) return true;
-        }
-        return place.stage.number() < other.stage.number();
+    /// Whether `place` comes at or after `other` in board order.
+    fn at_or_after(place: *const Place, other: *const Place) bool {
+        if (place.parent) |parent| std.debug.assert(parent >= 1);
+        if (other.parent) |parent| std.debug.assert(parent >= 1);
+        const parent = place.parent orelse {
+            return other.parent == null and place.stage.number() >= other.stage.number();
+        };
+        const other_parent = other.parent orelse return true;
+        if (parent != other_parent) return parent > other_parent;
+        return place.stage.number() >= other.stage.number();
     }
 };
 
+/// The parts of the two whole-board reads inside their read transactions,
+/// for one `Visitor` type. A type of its own, as `Connection.read` needs a
+/// function whose return type is known.
 fn WholeBoardRead(comptime Visitor: type) type {
     return struct {
         const Error = WholeBoardError || Visitor.Error;
@@ -541,7 +542,7 @@ fn WholeBoardRead(comptime Visitor: type) type {
                 const place: Place = .{ .parent = ticket.parent, .stage = ticket.stage };
                 // The statement follows the `ticket_place` index: parents
                 // (the top first) and, under one parent, stages never go down.
-                if (previous) |before| std.debug.assert(!place.before(&before));
+                if (previous) |before| std.debug.assert(place.at_or_after(&before));
                 previous = place;
                 try visitor.ticket(&ticket);
             }

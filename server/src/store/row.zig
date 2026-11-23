@@ -4,9 +4,9 @@
 //! means a damaged file: `Corrupt`.
 
 const std = @import("std");
-const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
+const time = @import("time.zig");
 
 /// The integer in `column`, refused unless SQLite holds an integer there.
 pub fn integer(statement: *const sqlite.Statement, column: u16) error{Corrupt}!i64 {

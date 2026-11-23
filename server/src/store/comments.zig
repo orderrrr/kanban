@@ -3,13 +3,13 @@
 //! nothing at all.
 
 const std = @import("std");
-const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
 const Store = @import("Store.zig");
 const Comment = @import("Comment.zig");
 const Connection = @import("Connection.zig");
 const tickets = @import("tickets.zig");
+const time = @import("time.zig");
 const Ticket = @import("Ticket.zig");
 const levels = @import("levels.zig");
 const lookup = @import("lookup.zig");
@@ -237,18 +237,22 @@ test "a comment is refused for a missing ticket, then for its text, in order" {
     const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
     try tickets.create(&store, &new, &testing.now, &made);
     const too_long = comptime testing.repeated("x", board.limits.comment_chars_max + 1);
-    const Case = struct { number: u32, text: []const u8, broken: []const board.refusal.Refusal };
+    const Case = struct {
+        ticket_number: u32,
+        text: []const u8,
+        broken: []const board.refusal.Refusal,
+    };
     const cases = [_]Case{
-        .{ .number = 2, .text = "Looks good", .broken = &.{error.NotFound} },
-        .{ .number = 1, .text = " \n ", .broken = &.{error.Blank} },
-        .{ .number = 1, .text = too_long, .broken = &.{error.TooLong} },
-        .{ .number = 2, .text = "", .broken = &.{ error.Blank, error.NotFound } },
-        .{ .number = 2, .text = too_long, .broken = &.{ error.TooLong, error.NotFound } },
+        .{ .ticket_number = 2, .text = "Looks good", .broken = &.{error.NotFound} },
+        .{ .ticket_number = 1, .text = " \n ", .broken = &.{error.Blank} },
+        .{ .ticket_number = 1, .text = too_long, .broken = &.{error.TooLong} },
+        .{ .ticket_number = 2, .text = "", .broken = &.{ error.Blank, error.NotFound } },
+        .{ .ticket_number = 2, .text = too_long, .broken = &.{ error.TooLong, error.NotFound } },
     };
     var comment: Comment = undefined;
     for (&cases) |*case| {
         const refusal = testing.first_in_order(case.broken);
-        const added = add(&store, case.number, case.text, &testing.now, &comment);
+        const added = add(&store, case.ticket_number, case.text, &testing.now, &comment);
         try std.testing.expectError(refusal, added);
     }
     // Nothing refused was added, and no number was used.
@@ -302,15 +306,17 @@ fn test_limit_store_open(store: *Store, directory: *std.testing.TmpDir) !void {
     try std.testing.expectEqual(1, comment.ticket);
 }
 
-/// Checks that a comment breaking one of the limits and a text rule too is
-/// refused for the text, which comes first in the order, on ticket `number`.
-fn test_expect_text_first(store: *Store, number: u32) !void {
+/// Checks that a comment on ticket `ticket_number` breaking one of the limits
+/// and a text rule too is refused for the text, which comes first in the order.
+fn test_expect_text_first(store: *Store, ticket_number: u32) !void {
     var comment: Comment = undefined;
     const too_long = comptime testing.repeated("x", board.limits.comment_chars_max + 1);
     const long_first = testing.first_in_order(&.{ error.CommentLimit, error.TooLong });
-    try std.testing.expectError(long_first, add(store, number, too_long, &testing.now, &comment));
+    const long_added = add(store, ticket_number, too_long, &testing.now, &comment);
+    try std.testing.expectError(long_first, long_added);
     const blank_first = testing.first_in_order(&.{ error.CommentLimit, error.Blank });
-    try std.testing.expectError(blank_first, add(store, number, " ", &testing.now, &comment));
+    const blank_added = add(store, ticket_number, " ", &testing.now, &comment);
+    try std.testing.expectError(blank_first, blank_added);
 }
 
 // The counts are set by SQL, so the test needs no ten million adds. On the

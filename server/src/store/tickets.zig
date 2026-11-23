@@ -12,8 +12,8 @@ const Connection = @import("Connection.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
 const lookup = @import("lookup.zig");
-const testing = @import("testing.zig");
 const time = @import("time.zig");
+const testing = @import("testing.zig");
 
 /// A schedule as the request gives it, both dates as text, not yet checked.
 pub const Dates = board.Schedule.DateTexts;
