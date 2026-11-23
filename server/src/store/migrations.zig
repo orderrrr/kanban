@@ -46,6 +46,8 @@ const copy_suffix = ".before-";
 
 /// The statement that records a migration's number, before the number.
 const set_version_prefix = "PRAGMA user_version = ";
+/// What goes before a migration's number in the words about its failure.
+const context_prefix = "migration ";
 /// The digits of the largest `u31`, 2147483647.
 const version_digits_max = 10;
 
@@ -127,7 +129,7 @@ fn migrate_copy(
     // `VACUUM INTO` itself refuses a file that is there and not empty. This
     // check is here to name that failure `CopyExists` for the operator, and it
     // also keeps an empty file of that name.
-    if (try copy_exists(copy_path)) {
+    if (try copy_exists(copy_path, diagnostics)) {
         diagnostics.record("a copy from an earlier migration is in the way: {s}", .{copy_path});
         return error.CopyExists;
     }
@@ -141,14 +143,18 @@ fn migrate_copy(
 }
 
 /// Whether a file is at `copy_path`. SQLite opens a missing file read-only only
-/// to fail, so a successful open means one is there.
-fn copy_exists(copy_path: [:0]const u8) sqlite.Error!bool {
+/// to fail, so a successful open means one is there. Any other failure is
+/// described in `diagnostics`, since it happened on a connection of its own.
+fn copy_exists(copy_path: [:0]const u8, diagnostics: *Diagnostics) sqlite.Error!bool {
     std.debug.assert(copy_path.len > 0);
     var earlier = sqlite.Database.open(copy_path, .read_only) catch |open_error| {
-        return switch (open_error) {
-            error.CantOpen => false,
-            else => open_error,
-        };
+        switch (open_error) {
+            error.CantOpen => return false,
+            else => {
+                diagnostics.record("cannot check for an earlier copy at {s}", .{copy_path});
+                return open_error;
+            },
+        }
     };
     earlier.close();
     return true;
@@ -165,10 +171,10 @@ fn migrate_apply(
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(migration.number >= 1);
     std.debug.assert(migration.sql.len > 0);
-    var buffer: [set_version_prefix.len + version_digits_max + 1]u8 = undefined;
+    var set_version_buffer: [set_version_prefix.len + version_digits_max + 1]u8 = undefined;
     comptime std.debug.assert(std.math.maxInt(u31) < std.math.pow(u64, 10, version_digits_max));
     const set_version = std.fmt.bufPrintSentinel(
-        &buffer,
+        &set_version_buffer,
         set_version_prefix ++ "{d}",
         .{migration.number},
         0,
@@ -176,11 +182,10 @@ fn migrate_apply(
 
     try writer.begin_immediate();
     migrate_apply_locked(writer, migration, set_version) catch |apply_error| {
-        var context_buffer: [32]u8 = undefined;
-        // "migration " and the ten digits of a `u31` fit.
-        const context = std.fmt.bufPrint(&context_buffer, "migration {d}", .{
+        var context_buffer: [context_prefix.len + version_digits_max]u8 = undefined;
+        const context = std.fmt.bufPrint(&context_buffer, context_prefix ++ "{d}", .{
             migration.number,
-        }) catch unreachable;
+        }) catch unreachable; // The buffer holds the prefix and every `u31`.
         // SQLite's words first: the rollback would replace them.
         diagnostics.record_sqlite_failure(writer, apply_error, context);
         // The migration's own failure is the one to report. If the rollback
@@ -207,6 +212,9 @@ fn migrate_apply_locked(
     set_version: [:0]const u8,
 ) Error!void {
     std.debug.assert(writer.in_transaction());
+    std.debug.assert(migration.number >= 1);
+    std.debug.assert(migration.sql.len > 0);
+    std.debug.assert(set_version.len > 0);
     // Under the lock, the file must still be one version behind: another
     // process that migrated it first would make this migration run twice.
     const schema_version_locked = try schema_version(writer);
