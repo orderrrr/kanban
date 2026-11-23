@@ -14,20 +14,44 @@ const trimmed_bytes = " \t\r\n";
 /// HTTP layer refuses anything else as malformed. The result is a slice of
 /// `text`, not a copy.
 pub fn clean_name(text: []const u8) error{ Blank, TooLong }![]const u8 {
-    std.debug.assert(std.unicode.utf8ValidateSlice(text));
-    const name = std.mem.trim(u8, text, trimmed_bytes);
+    const name = try trim_within(text, limits.name_chars_max);
     if (name.len == 0) return error.Blank;
+    std.debug.assert(name.len <= limits.name_bytes_max);
+    return name;
+}
+
+/// A ticket's description as stored: `text` trimmed, which may leave it empty,
+/// refused when more than `limits.description_chars_max` characters are left
+/// (`TooLong`). As for `clean_name`: characters are Unicode code points, `text`
+/// is valid UTF-8, and the result is a slice of `text`, not a copy.
+pub fn clean_description(text: []const u8) error{TooLong}![]const u8 {
+    const description = try trim_within(text, limits.description_chars_max);
+    std.debug.assert(description.len <= limits.description_bytes_max);
+    return description;
+}
+
+/// `text` trimmed, refused as `TooLong` when more than `chars_max` code points
+/// are left.
+fn trim_within(text: []const u8, chars_max: u32) error{TooLong}![]const u8 {
+    std.debug.assert(std.unicode.utf8ValidateSlice(text));
+    std.debug.assert(chars_max >= 1);
+    const trimmed = std.mem.trim(u8, text, trimmed_bytes);
     // A code point takes at most 4 bytes, so more bytes than that many code
     // points allow means too many code points; checking first bounds the count.
-    if (name.len > limits.name_bytes_max) return error.TooLong;
+    const bytes_max: u32 = chars_max * 4;
+    if (trimmed.len > bytes_max) return error.TooLong;
     // `text` is valid UTF-8 (asserted above), and trimming ASCII bytes from the
     // ends never splits a sequence, so the count cannot fail.
-    const chars: u32 = @intCast(std.unicode.utf8CountCodepoints(name) catch unreachable);
-    if (chars > limits.name_chars_max) return error.TooLong;
-    std.debug.assert(chars >= 1);
-    std.debug.assert(std.mem.indexOfScalar(u8, trimmed_bytes, name[0]) == null);
-    std.debug.assert(std.mem.indexOfScalar(u8, trimmed_bytes, name[name.len - 1]) == null);
-    return name;
+    const chars: u32 = @intCast(std.unicode.utf8CountCodepoints(trimmed) catch unreachable);
+    if (chars > chars_max) return error.TooLong;
+    if (trimmed.len > 0) {
+        std.debug.assert(std.mem.indexOfScalar(u8, trimmed_bytes, trimmed[0]) == null);
+        const last = trimmed[trimmed.len - 1];
+        std.debug.assert(std.mem.indexOfScalar(u8, trimmed_bytes, last) == null);
+    } else {
+        // Nothing was left after the trim.
+    }
+    return trimmed;
 }
 
 test "a name is trimmed of ASCII white space only" {
@@ -53,6 +77,28 @@ test "a name of 32 characters is kept and 33 is too long" {
     const widest = comptime repeated("😀", 32);
     try std.testing.expectEqualStrings(widest, try clean_name(widest));
     try std.testing.expectError(error.TooLong, clean_name(comptime repeated("😀", 33)));
+}
+
+test "a description keeps its line breaks and loses only its ends" {
+    const text = "\n  Users sign in with their email.\n\nNeeds a reset email.  \t";
+    const kept = "Users sign in with their email.\n\nNeeds a reset email.";
+    try std.testing.expectEqualStrings(kept, try clean_description(text));
+}
+
+test "a description of only white space is empty" {
+    try std.testing.expectEqualStrings("", try clean_description(" \r\n\t "));
+    try std.testing.expectEqualStrings("", try clean_description(""));
+}
+
+// The same three checks as for names, at 4,000 characters.
+test "a description of 4,000 characters is kept and 4,001 is too long" {
+    const full = comptime repeated("é", 4_000);
+    try std.testing.expectEqualStrings(full, try clean_description(full));
+    try std.testing.expectError(error.TooLong, clean_description(comptime repeated("é", 4_001)));
+    try std.testing.expectEqualStrings(full, try clean_description(" " ++ full ++ "\n"));
+    const widest = comptime repeated("😀", 4_000);
+    try std.testing.expectEqualStrings(widest, try clean_description(widest));
+    try std.testing.expectError(error.TooLong, clean_description(comptime repeated("😀", 4_001)));
 }
 
 /// `piece` written `count` times, for tests of long text. Call it at comptime.
