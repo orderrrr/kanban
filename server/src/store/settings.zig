@@ -16,9 +16,10 @@ const shared =
 /// The writer's page cache: 64 MiB, so the pages a change touches on a large
 /// board stay in memory.
 pub const cache_kib_writer = 64 * 1024;
-/// Each reader's page cache: 16 MiB. `Store` checks that the writer's and every
-/// reader's caches fit `memory_kib_max`.
-pub const cache_kib_reader = 16 * 1024;
+/// Each reader's page cache: 12 MiB. `Store` checks that the writer's and every
+/// reader's caches fit `memory_kib_max`, and `api.limits` that they also leave
+/// room for each request thread and for the rest of the process.
+pub const cache_kib_reader = 12 * 1024;
 /// The design's memory target for the whole server: 256 MiB.
 pub const memory_kib_max = 256 * 1024;
 

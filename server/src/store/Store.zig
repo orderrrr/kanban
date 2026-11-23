@@ -18,8 +18,12 @@ reader_count: u8,
 schema_version_opened: u31,
 
 /// The most read connections one store opens: as many as fit the design's
-/// memory target with the writer's cache (checked below).
+/// memory target with the writer's cache (checked below, and with the request
+/// threads in `api.limits`).
 pub const reader_count_max = 12;
+
+/// The writer's and every reader's page caches together, at most.
+pub const cache_kib_max = settings.cache_kib_writer + reader_count_max * settings.cache_kib_reader;
 
 /// Everything that can stop a store from opening. `NotABoard`: the file has a
 /// schema but no board schema version (another program made it, or its
@@ -31,7 +35,6 @@ const Store = @This();
 comptime {
     std.debug.assert(reader_count_max >= 1);
     std.debug.assert(reader_count_max <= std.math.maxInt(u8));
-    const cache_kib_max = settings.cache_kib_writer + reader_count_max * settings.cache_kib_reader;
     std.debug.assert(cache_kib_max <= settings.memory_kib_max);
 }
 
