@@ -1,0 +1,106 @@
+# M13: Skeleton and SQLite
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: in progress
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Blocked by: none
+
+## Goal
+
+Start the Zig server in `server/`. It opens one SQLite file with the settings in the design (section 3) and brings the file to the newest schema with numbered migrations. It does not answer HTTP yet (M16).
+
+Done when:
+- `zig build test` passes. The tests cover:
+  - a new file migrated to version 1;
+  - a second start that changes nothing;
+  - a newer file refused;
+  - an older file copied before it is migrated;
+  - the settings read back;
+  - a schema snapshot.
+- `server --db <file>` migrates a file and exits cleanly.
+- The gate is passed: `mr-review`, `STYLE.md` and `TIGER_STYLE.md`, each in a separate subagent.
+
+Seams under test (approved by the operator on 23/11/2026):
+- the `sqlite` module's public types: `Database` and `Statement`;
+- `store.migrate` with a list of migrations given by the test;
+- `store.Store.open` on a temporary file;
+- the `server` executable's argument parser.
+
+Out of scope: tickets and comments (M14 and M15), HTTP (M16), the reader pool's use by requests (M16), and the bench (M20).
+
+## Plan
+
+- [ ] 1. **Build skeleton.**
+  - Add `server/build.zig` and `server/build.zig.zon` (Zig 0.17).
+  - Add the modules `sqlite` and `store` (`b.addModule`) and the executable `server`.
+  - Add one test step per module (`zig build test-sqlite`, `test-store`, `test-server`) and `zig build test` to run them all.
+  - Add one empty test per module, so each step runs.
+  - Add `vendor/log` as a path dependency.
+- [ ] 2. **Vendor SQLite.**
+  - Put the amalgamation of the latest SQLite release (`sqlite3.c`, `sqlite3.h`) in `vendor/sqlite/`, with its version and SHA3-256 hash from sqlite.org.
+  - Add a row in `vendor/README.md` (public domain, no local changes).
+  - `build.zig` compiles it with `SQLITE_THREADSAFE=2`, `SQLITE_DQS=0`, `SQLITE_DEFAULT_MEMSTATUS=0`, `SQLITE_OMIT_LOAD_EXTENSION` and `SQLITE_OMIT_DEPRECATED`.
+  - Test: `sqlite3_libversion()` gives the vendored version.
+- [ ] 3. **`sqlite.Error` and the result-code mapping.** One function turns a SQLite result code into a Zig error (`Busy`, `Constraint`, `Corrupt`, `ReadOnly`, `Full`, `CantOpen`, `Misuse`, `Other`). The connection keeps SQLite's message for the log. Test: each mapped code, and an unknown code gives `Other`.
+- [ ] 4. **`sqlite.Database`: `open` and `close`.**
+  - `open` takes a path and a mode (`read_write_create` or `read_only`) and always sets `SQLITE_OPEN_NOMUTEX` and `SQLITE_OPEN_EXRESCODE`. `close` is its pair.
+  - Test: a temporary file opens and closes.
+  - Test: opening a missing file read-only gives `CantOpen`.
+- [ ] 5. **`sqlite.Database.exec`.** Runs SQL text with one or more statements and no results (`sqlite3_exec`), for migrations and settings. Test: two `CREATE TABLE` statements in one call; bad SQL gives an error with a message.
+- [ ] 6. **`sqlite.Statement`: `prepare` and `finalize`.** `Database.prepare` compiles one statement, and `finalize` is its pair. Test: a good statement prepares; a statement with extra text after it is refused, so no SQL is silently ignored.
+- [ ] 7. **`Statement.bind`.** Binds `i64`, text and null by position. Test: insert one row with each kind, then read the row back with the `sqlite3` C calls.
+- [ ] 8. **`Statement.step` and the column readers.**
+  - `step` returns `row` or `done`.
+  - The column readers are `int`, `text` (valid until the next step) and `isNull`.
+  - `reset` makes the statement ready to run again.
+  - Test: read three rows in order, then `done`. Run the same statement again after `reset`.
+- [ ] 9. **`Database.transaction` helpers.** `beginImmediate`, `commit` and `rollback`.
+  - Test: rolled-back rows are gone.
+  - Test: committed rows stay after the file is reopened.
+- [ ] 10. **`store.settings`.** One function applies the settings table in design section 3 to a write connection. Read connections get `query_only` and the same `busy_timeout` and `cache_size`. Test: each setting reads back on a temporary file, and `journal_mode` reads `wal`.
+- [ ] 11. **Migration 1.**
+  - `server/src/store/migrations/0001_initial.sql` holds the schema in design section 3: `ticket`, `stage_count`, `comment`, `comment_rollup` and `totals`, with their indexes.
+  - `store.migrations` is the embedded list `{ number, sql }`.
+  - Test: the schema after migration 1 matches a snapshot of `sqlite_schema` (`vendor/snapshot`).
+- [ ] 12. **`store.migrate`: apply newer migrations.**
+  - It reads `user_version`, then runs each newer migration from the list it is given, in order.
+  - Each migration runs in its own transaction, which also sets `user_version`.
+  - Test: a new file ends at version 1.
+  - Test: a second run changes nothing.
+  - Test, with a list of two test migrations: a file at version 1 ends at 2.
+  - Test: a migration that fails leaves the file at its old version.
+- [ ] 13. **`store.migrate`: refuse a newer file.** A file whose `user_version` is higher than the last migration in the list gives `error.SchemaNewer`, and nothing in the file changes. Test.
+- [ ] 14. **`store.migrate`: copy before migrating.**
+  - A file at a version above 0 that needs a migration is first copied with `VACUUM INTO '<file>.before-<n>'`. If that copy already exists, `migrate` fails instead of overwriting it.
+  - Test: the copy is at the old version, and the file is at the new one.
+  - Test: a new file gets no copy.
+  - Test: an existing copy stops the migration.
+- [ ] 15. **`store.Store`: `open` and `close`.**
+  - `open(path, readers)` opens the write connection, applies the settings, migrates, then opens `readers` read-only connections.
+  - `close` closes them in reverse order.
+  - Allocation happens only in `open`, as TigerStyle asks.
+  - Test: open a temporary file with 8 readers, read `user_version` through a reader, then close.
+- [ ] 16. **`server` arguments.**
+  - A parser for `--db <path>` (required) and `--readers <n>` (default 8, from 1 to 64).
+  - Test: good arguments are parsed.
+  - Test: a missing `--db`, an unknown flag, or `--readers` outside 1 to 64 each gives a usage error.
+- [ ] 17. **`server` main.**
+  - It parses the arguments and opens the store.
+  - It logs the file, its schema version and the SQLite version with `vendor/log`, then closes the store and exits 0.
+  - On an error, it logs once and exits 1.
+  - Test (build step): run the binary on a temporary file, then check the exit code and the file's version.
+- [ ] 18. **Docs.**
+  - `server/BRIEF.md` (what the server is, and its stack).
+  - `server/MILESTONES.md` (the table from the design).
+  - The `server` line in `kanban/CLAUDE.md`'s module list.
+  - The module plan updated: SQLite in place of Postgres, the `server/` layout, and MCP from M17.
+
+Each item gets the three reviews, its findings applied, and its own commit (`M13.1: build skeleton`, and so on). Nothing is pushed.
+
+## Comments
+
+- 23/11/2026: the plan is written from [the design](../design.md), after the operator's answers to its section 11.
+- 23/11/2026: the operator approved the plan and its test seams.

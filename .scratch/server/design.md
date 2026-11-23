@@ -1,0 +1,478 @@
+# Server, web client and MCP server: design and milestones
+
+Status: the operator answered the decisions on 23/11/2026 (section 11). M13 is planned in [issues/01-m13-skeleton.md](issues/01-m13-skeleton.md). Nothing is built yet.
+
+## The request
+
+The operator, 20/11 to 23/11/2026:
+
+> I like this as a POC. can we now move to a server and a client.. and make an MCP server to interact the same as the client. I would like this to be the main plane of interaction to management. can we have it run on a small sqlite db and lets make sure it runs fast and scales to a large amount. and is able to be updated with more and more features as we go.
+
+What this design takes from it:
+
+- One server owns the board. The web page and an MCP client (Claude Code, for example) are two equal ways in, with the same operations.
+- The board lives in one SQLite file.
+- "Fast" and "a large amount" get target numbers (section 4), and a test proves each one.
+- A new feature follows one fixed path through the code (section 9).
+
+What exists today:
+
+- `web/` is a static SvelteKit site with no server. `web/src/lib/api.ts` defines the `Api` contract. `types.ts` holds the types, the limits and the error codes. `fake-api.ts` implements the contract in the browser and saves the board to `localStorage`.
+- The module plan (`.scratch/kanban/assets/module-plan.md`, 03/11/2026) chose a Zig server with Postgres and the modules `board`, `store`, `api` and `server`. It also put MCP inside the server.
+- `vendor/` holds the operator's Zig libraries `log` and `snapshot`, already fixed for Zig 0.17. The machine has Zig 0.17.1 and Node 26.13.1.
+
+This design keeps the module plan and changes it in three places:
+
+- SQLite replaces Postgres, so the pg.zig research is no longer needed.
+- MCP is built straight after the HTTP API.
+- Each level of the board is read one page at a time, not the whole board at once.
+
+## 1. Shape
+
+```
+ browser (web build)  ──HTTP /api, SSE /api/events──┐
+                                                    ├──  kanban server  ──  board.db (SQLite, WAL)
+ MCP client (Claude)  ──HTTP /mcp (Streamable)──────┘
+```
+
+- **One process**, the `server` executable, opens the SQLite file. It is the only writer. No other program opens the file while the server runs.
+- **Both clients reach the same operations.**
+  - Each operation is written once, in `board` (the rules) and `store` (the SQL).
+  - The HTTP routes in `api` call these operations, and so do the MCP tools in `mcp`.
+  - The routes and the tools are thin adapters. They read the input, call the operation, and write the output.
+  - So the web page and MCP cannot disagree about a rule.
+- **The server also serves the web build** (`web/build/`) at `/`. The page and the API then have the same origin, so the server needs no CORS.
+- **The Zig code lives in `server/`**, next to `web/`. It is one build (`server/build.zig`), and each module is exported on its own with its own test step, as in the module plan:
+  - `sqlite`: a thin wrapper over the C API;
+  - `board`: the rules and the position keys;
+  - `store`: the schema, the migrations and the SQL;
+  - `api`: the HTTP routes;
+  - `mcp`: the MCP tools;
+  - `server`: the executable.
+
+### Where MCP runs: inside the server (Option A, decided)
+
+MCP is an HTTP endpoint (`POST /mcp`) on the same server. It uses the MCP "Streamable HTTP" transport.
+
+Reasons:
+- The module plan chose this.
+- A tool calls the operation directly, with no second HTTP client and no second copy of the error mapping.
+- There is one process to start, watch and secure.
+- Claude Code connects to HTTP MCP servers directly: `claude mcp add --transport http kanban http://127.0.0.1:4180/mcp`.
+
+A separate process (Option B) would only be needed for a client that speaks MCP over stdio and nothing else. If one is ever needed, a small stdio bridge can be added without changing the server.
+
+## 2. Language and stack (decided: Zig)
+
+- **The language and libraries:**
+  - Zig 0.17, `std.http.Server` and `std.json`.
+  - SQLite as its single C file (the amalgamation, public domain). It is vendored in `vendor/sqlite/`, and `server/build.zig` compiles it. Nothing is fetched.
+  - A small `sqlite` Zig module that wraps the C API.
+  - MCP written by hand (section 7), because there is no MCP SDK for Zig.
+- **Why Zig:**
+  - The module plan, `docs/STYLE.md`, `docs/TIGER_STYLE.md`, the three-review gate and `vendor/` were all made for it.
+  - It builds one static binary, with no runtime and with fixed memory.
+- **The main cost: the rules exist twice**, in `fake-api.ts` and in `board`.
+  - In M18, the tests in `fake-api.test.ts` become one contract suite.
+  - The suite runs against the fake `Api` and against the HTTP `Api` on a real server. A difference between them then fails a test.
+- **Other costs:**
+  - The `sqlite` wrapper and the MCP subset are extra code.
+  - Each Zig release can break `std.Io` and `std.http`, so upgrades cost time.
+
+TypeScript on Node was the other option. Its costs: Node at runtime, npm dependencies, no style guide for a server, and the Zig work so far dropped.
+
+## 3. SQLite
+
+### Connection and settings
+
+At open, the server sets:
+
+| Setting | Value | Why |
+|---|---|---|
+| `journal_mode` | `WAL` | Readers do not block the writer, and the writer does not block readers. |
+| `synchronous` | `NORMAL` | Safe in WAL mode, because a crash of the server loses no committed change. A power failure can lose the last few changes. It is much faster than `FULL`. |
+| `foreign_keys` | `ON` | Comments and sub-tickets cannot point at a missing ticket. |
+| `busy_timeout` | 5000 ms | Only a backup tool would ever hold a lock. |
+| `cache_size` | -65536 (64 MiB) | Holds the hot pages of a large board. |
+| `temp_store` | `MEMORY` | |
+
+- **One writer:**
+  - One write connection, behind a mutex.
+  - Every change is one `BEGIN IMMEDIATE` … `COMMIT` transaction. So the server checks the rules and the limits inside the same transaction that writes the change, and two changes cannot race.
+- **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default).
+- SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
+
+### Schema (migration 1)
+
+```sql
+CREATE TABLE ticket (
+  number        INTEGER PRIMARY KEY AUTOINCREMENT,  -- "TL-" || number; never reused
+  parent        INTEGER REFERENCES ticket(number),  -- NULL at the top level
+  depth         INTEGER NOT NULL CHECK (depth BETWEEN 1 AND 32),
+  stage         INTEGER NOT NULL CHECK (stage BETWEEN 0 AND 3),  -- backlog, todo, in_progress, done
+  rank          TEXT NOT NULL,                      -- position key: byte order is board order
+  name          TEXT NOT NULL,
+  start_date    TEXT,                               -- YYYY-MM-DD
+  due_date      TEXT,
+  description   TEXT NOT NULL DEFAULT '',
+  comment_count INTEGER NOT NULL DEFAULT 0,         -- comments on this ticket itself
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  CHECK ((start_date IS NULL) = (due_date IS NULL))
+);
+CREATE UNIQUE INDEX ticket_place ON ticket (coalesce(parent, 0), stage, rank);
+CREATE INDEX ticket_parent ON ticket (parent);
+
+-- How many tickets sit directly under each parent (0 = the top level) in each
+-- stage: the column counts and every card's progress bar, without counting rows.
+CREATE TABLE stage_count (
+  parent INTEGER NOT NULL,
+  stage  INTEGER NOT NULL,
+  count  INTEGER NOT NULL,
+  PRIMARY KEY (parent, stage)
+) WITHOUT ROWID;
+
+CREATE TABLE comment (
+  number INTEGER PRIMARY KEY AUTOINCREMENT,         -- "C-" || number
+  ticket INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  text   TEXT NOT NULL,
+  at     TEXT NOT NULL                              -- UTC, as Date.toISOString gives
+);
+CREATE INDEX comment_ticket ON comment (ticket);
+
+-- One row per comment and per ticket at or above the commented ticket, so the
+-- comments rolled up under any ticket read newest first from one index range.
+CREATE TABLE comment_rollup (
+  ancestor INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  comment  INTEGER NOT NULL REFERENCES comment(number) ON DELETE CASCADE,
+  PRIMARY KEY (ancestor, comment)
+) WITHOUT ROWID;
+
+-- The board totals, in one row, for the limits.
+CREATE TABLE totals (
+  one      INTEGER PRIMARY KEY CHECK (one = 1),
+  tickets  INTEGER NOT NULL,
+  comments INTEGER NOT NULL
+);
+INSERT INTO totals VALUES (1, 0, 0);
+```
+
+Notes:
+- **IDs:** the database stores numbers, and the API shows `TL-n` and `C-n`. `AUTOINCREMENT` keeps the rule "numbers are never reused".
+- **Parent and depth never change**, because no operation moves a ticket to another parent. So the server stores `depth` when it creates a ticket, and the depth limit is a check on the parent row. The trail to a ticket is at most 32 lookups by primary key.
+- **Counts are kept, not counted.** Each change updates `stage_count`, `totals` and `comment_count` in the same transaction. Counting 1,000,000 rows on every read would be too slow.
+- **Rolled-up comments:**
+  - Adding a comment writes one `comment_rollup` row for each ticket from the commented one up to the top: at most 32 rows.
+  - A ticket's sidebar then reads its newest 50 comments from one index range, whatever the size of its subtree.
+  - Cost: the table has about (comments × average depth) rows. The bench in M20 records the file size.
+
+### Position keys
+
+The operator asked that a move changes one row, not every ticket next to it. So the order inside each (parent, stage) comes from `rank`, a sortable text key:
+
+- **What a key is:** a short string over the 62 characters `0-9A-Za-z`, compared byte by byte. This is fractional indexing, as Figma and Linear use it.
+  - A new ticket at the end of Backlog gets a key after the last one.
+  - A ticket moved between two tickets gets a key between their two keys.
+  - Only the moved ticket's row changes.
+- **`board.keyBetween(before, after)`** is a pure function. It gives the shortest key strictly between the two keys; either key can be missing, meaning the start or the end.
+- **Keys get longer** when many moves land in the same gap: about one character for every six moves into one spot.
+  - Keys are limited to 64 bytes.
+  - When a new key would be longer than that, the server gives that whole (parent, stage) new, evenly spaced keys, in the same transaction.
+  - This is rare, but it is slow on a huge column. The bench records the time for 1,000,000 tickets.
+- **The API still takes `(column, index)`** for `moveTicket`, as today. The server turns the index into a key:
+  - It reads the keys at `index - 1` and `index` in that (parent, stage), leaving out the moved ticket, then calls `keyBetween`.
+  - At index 0 and at the end, it reads the first or the last key through the index, which is quick at any size.
+  - At other indexes, SQLite steps past `index` entries of the index (`LIMIT 2 OFFSET index - 1`). The time grows with the index, not with the size of the column. In practice the page only drops cards where it has loaded them, so the index is at most a few hundred.
+  - `stage_count` gives the column length, so the check for `bad_position` is quick.
+
+### Migrations
+
+- Migrations are numbered SQL files: `server/src/store/migrations/0001_initial.sql`, then `0002_….sql`, and so on. They are embedded in the binary (`@embedFile`), so the binary carries its own schema.
+- At start-up the server:
+  1. reads `PRAGMA user_version` (0 for a new file);
+  2. runs each migration with a higher number, in order, each in one transaction that also sets `user_version` to its number;
+  3. refuses to start if `user_version` is higher than its last migration, because an old binary must not write to a newer schema.
+- Before it migrates a file that already has data (`user_version` > 0), the server copies the file with `VACUUM INTO '<file>.before-<n>'`. A failed migration then loses nothing.
+- Migrations only go forward. To undo one, a new migration reverses it.
+- Tests run the migrations on an empty file and on a file at each earlier version. They check the final schema against a snapshot (`vendor/snapshot`).
+
+### First data
+
+A new file starts as an empty board. The seed in `web/src/lib/seed.ts` stays only for the tests and the fake `Api`.
+
+## 4. Speed and scale
+
+### Targets
+
+These targets assume one machine (the operator's laptop or a small server) and one SQLite file.
+
+| What | Target | Today (`types.ts`) |
+|---|---|---|
+| Tickets on the board, at every level | 1,000,000 | 1,024 |
+| Tickets in one level (the top level, or under one ticket) | 1,000,000 (the board total; no limit of its own) | 64 under one ticket |
+| Nesting depth | 32 (unchanged) | 32 |
+| Comments on the board | 10,000,000 | 10,000 |
+| Comments on one ticket itself | 10,000 | no limit of its own |
+| Generated numbers | 99,999,999 (unchanged, 8 digits) | same |
+| Text limits (name 32, description 4000, comment 2000) | unchanged | same |
+| Position key | 64 bytes | n/a |
+| Request body | 64 KiB | n/a |
+| Read of one level (first page of each column), server time, 99th percentile | ≤ 10 ms | n/a |
+| Next page of one column, 99th percentile | ≤ 10 ms | n/a |
+| One change (a move to index 0, an index up to 1,000 or the end; any other edit), 99th percentile | ≤ 5 ms | n/a |
+| Load test mix: 50 clients, 2,000 reads/s and 200 changes/s | the 99th percentiles above still met; no errors | n/a |
+| A change reaches another open page (SSE) | ≤ 200 ms at the 99th percentile | n/a |
+| Start-up on a full-size file | ≤ 1 s | n/a |
+| Memory of the server process | ≤ 256 MiB at full size | n/a |
+
+Changes to `types.ts` (in M19, when the page switches to level reads):
+- `ticketsMax` changes from 1,024 to 1,000,000.
+- `subTicketsMax` is removed, and so is the error code `sub_ticket_limit`. A level holds up to the board total.
+- `commentsMax` changes from 10,000 to 10,000,000.
+- `ticketCommentsMax` (10,000) and `rankBytesMax` (64) are new.
+- `depthMax`, `generatedNumberMax` and the text limits stay.
+
+The server enforces the new limits from M14.
+
+### Level reads and paging
+
+The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are scoped to one view and paged:
+
+- **`getLevel(parent: string | null)`** returns:
+  - `trail`: the tickets from the top down to `parent`;
+  - `parent`: the parent ticket itself, with its description (null at the top);
+  - `columns`: for each of the four stages, its total `count`, its first **50** tickets in board order, and `next`, a cursor for more (null when there are no more).
+- **`listColumn(parent, column, after)`** returns the next **100** tickets of one column after the cursor, plus a new `next`.
+- **Card data:** each ticket in a column is a `TicketCard`:
+  - the `Ticket` without its description;
+  - `progress`: its sub-tickets' counts by stage, from `stage_count`;
+  - `commentCount`;
+  - `rank`, the position key. Clients only compare it, so that a ticket from a live update can go in the right place among loaded cards.
+- **The cursor** is the `rank` of the last ticket returned. A key still marks a place in the order after that ticket moves away, so paging never skips or repeats a ticket that did not move.
+- **`listComments(ticketId, before)`** returns the comments on the ticket and on every ticket under it, newest first, **50** at a time, from `comment_rollup`.
+- **Changes stay as they are:** each returns the whole updated `Ticket`.
+
+Why 50 and 100:
+- 50 cards fill a column on a large screen about three times over, so the first read shows a full board.
+- 4 × 50 cards is about 40 KB of JSON, well inside 10 ms.
+- 100 per further page keeps scrolling smooth, with the same per-row cost.
+
+**What the page does:**
+- Each column shows its total count in the header.
+- When the operator scrolls within 10 cards of a column's last loaded card, the page loads that column's next page and adds it at the end.
+- A drop between two loaded cards sends their index, as today. Loaded cards are always one unbroken run from the top, so the index is right.
+- The comments sidebar loads 50 more comments when the operator scrolls near its end.
+
+### How tests prove each target
+
+- **Limits:** each limit gets an API test at the limit and one past it, and the one past it must get the right error code. These tests seed the file with SQL directly, not through a million API calls, so they stay fast.
+- **Speed:** a `bench` executable (`zig build bench`):
+  1. builds a full-size file: 1,000,000 tickets over all 32 levels, and 10,000,000 comments;
+  2. starts the server on that file;
+  3. runs the load test mix from 50 client threads for 60 seconds;
+  4. reports p50, p99 and the largest time for each operation, and fails if a 99th percentile is over its target.
+- **The one-level case:** the bench also builds a second file with one level holding 1,000,000 sub-tickets. On it, the bench measures and records:
+  - the level read and the next-page read;
+  - a move to index 0, 1,000, 500,000 and the end;
+  - one full re-keying of that column.
+  The targets apply to the level read, the next page, and the moves to 0, 1,000 and the end. The move to 500,000 and the re-keying are recorded only, because their time grows with the index or the column (section 3).
+- **Other measurements:** start-up time, the SSE delay with two listening clients, and the file size.
+- **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on a full table scan (`SCAN ticket`, `SCAN comment`). A missing index then fails at once, not only in the bench.
+- The bench runs at every milestone gate from M20 onwards, and its report goes on the ticket.
+
+## 5. Live updates
+
+**Server-sent events:**
+- The page opens `GET /api/events` with the browser's `EventSource`.
+- After each committed change, the server sends one event to every open stream. This includes changes from MCP and from another browser.
+
+**Why SSE:**
+- Updates only go one way, from the server to the page. Changes already go through the normal routes.
+- `EventSource` comes with the browser and reconnects by itself.
+- Polling would cost a request per page every few seconds, and the page would see changes late.
+- WebSocket would add a protocol, for no gain here.
+
+**Events:** each event has an ID that goes up by one, and a JSON body:
+- `ticket`: the `TicketCard`, for a create or a change of name, dates or description;
+- `moved`: the `TicketCard`, with its new stage and `rank`;
+- `ticketRemoved`: the ticket ID;
+- `comment`: the comment;
+- `commentRemoved`: the comment ID.
+
+**How the page uses them:**
+- The page applies an event only when the ticket is on the level it shows.
+- It places a ticket by its `rank`, among the cards it has loaded.
+- If the `rank` falls after the last loaded card of a column, the page changes only that column's count. The ticket appears when the operator scrolls to it.
+- The page's own changes also come back as events. The page ignores an event when its state already matches.
+
+**Gaps:**
+- The server keeps the last 1,024 events in memory.
+- After a reconnect, if the `Last-Event-ID` is older than that, or from before a restart, the server sends `reload`. The page then reads its level again.
+- Each event ID carries the server's start-up number, so the server can tell a restart from a gap.
+- The server does not store events.
+
+**Limits:**
+- 64 open streams. The 65th gets `503`, and that page reads its level again every 10 seconds instead.
+- The server sends a comment line (`:`) every 15 seconds, so proxies keep the stream open.
+- Event streams use their own fixed pool of threads, so they cannot use up the request threads.
+
+## 6. The HTTP API
+
+Every route takes and gives JSON (`Content-Type: application/json`). IDs in the path are `TL-n` or `C-n`.
+
+| Method and path | `Api` method | Body in, or query | Answer |
+|---|---|---|---|
+| `GET /api/levels/top`, `GET /api/levels/{id}` | `getLevel` | | `Level` |
+| `GET /api/levels/{top or id}/columns/{column}?after=<cursor>` | `listColumn` | | `ColumnPage` |
+| `GET /api/tickets/{id}` | `getTicket` | | `Ticket` with trail |
+| `POST /api/tickets` | `createTicket` | `{ name, schedule, parent }` | `201`, `Ticket` |
+| `PUT /api/tickets/{id}/name` | `renameTicket` | `{ name }` | `Ticket` |
+| `PUT /api/tickets/{id}/schedule` | `setSchedule` | `{ schedule }` | `Ticket` |
+| `PUT /api/tickets/{id}/description` | `setDescription` | `{ description }` | `Ticket` |
+| `PUT /api/tickets/{id}/place` | `moveTicket` | `{ column, index }` | `Ticket` |
+| `DELETE /api/tickets/{id}` | `removeTicket` | | `204` |
+| `GET /api/tickets/{id}/comments?before=C-n` | `listComments` | | `CommentPage` |
+| `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
+| `DELETE /api/comments/{id}` | `removeComment` | | `204` |
+| `GET /api/board`, `GET /api/comments` | `listTickets`, `listComments` (all) | | `Ticket[]`, `TicketComment[]` |
+| `GET /api/events` | (section 5, M21) | | SSE stream |
+| `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
+| `GET /*` | the web build | | files |
+
+- **The two whole-board routes (`GET /api/board`, `GET /api/comments`) are temporary.**
+  - They let the page move to the server in M18 with its reads unchanged.
+  - M19 removes them, when the page switches to level reads.
+  - Until then they refuse a board over 10,000 tickets with `503`, so they cannot stall the server.
+- **`PUT` routes send the wanted state, not a step**, so a repeated request changes nothing. This is the same rule as `moveTicket` today.
+
+**Errors** keep the shape in `types.ts`:
+- A refused request gets `{ "code": "<ApiErrorCode>" }`:
+  - `404` for `not_found`;
+  - `409` for `has_sub_tickets`;
+  - `422` for every other code.
+- The error order in `api.ts` stays.
+- A malformed request gets `400` with no body. Examples: bad JSON, a missing field, a wrong type, an unknown route, or a bad cursor.
+- A body over 64 KiB gets `413`.
+- A refused Host or Origin gets `403` (section 8).
+- A server fault gets `500` with no body, and the server logs the cause with `vendor/log`.
+- The page treats `400`, `403`, `413`, `500` and `503` as faults, not as the user's input.
+
+**Swapping the fake `Api` for an HTTP `Api` (M18):**
+1. Add `web/src/lib/http-api.ts` with `createHttpApi(fetch): Api`. Each method is one `fetch` call:
+   - a `2xx` answer gives the parsed body;
+   - a `404`, `409` or `422` answer with a known code throws `ApiError(code)`;
+   - every other answer throws a plain `Error`.
+2. Change `+layout.svelte` to call `createHttpApi(fetch)` instead of `createFakeApi(localStorage, …)`. No component changes, because `Api` is the only door to data (`WEB_STYLE.md` 1.3).
+3. Keep `fake-api.ts` for the component tests, so they stay fast and need no server.
+4. Turn `fake-api.test.ts` into a contract suite: one test body, run against `createFakeApi` and against `createHttpApi` on a server started on a fresh temporary file.
+5. For `npm run dev`, Vite sends `/api` and `/mcp` to the local server (`server.proxy`). `npm run build` still writes static files, and the server serves them.
+6. `localStorage` is then used only by the tests.
+
+In M19, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full `listComments` are removed.
+
+## 7. The MCP tools
+
+**Transport:**
+- MCP Streamable HTTP at `POST /mcp`. The server answers each request with one JSON response and never streams, because no tool needs to.
+- The server keeps no MCP session.
+- It handles these methods: `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`.
+- `GET /mcp` gets `405`, which the spec allows.
+- M17 pins one protocol revision and records it.
+
+**Tools:** one per operation. Inputs are JSON Schema, and outputs are both text and `structuredContent`.
+
+| Tool | Input | Returns |
+|---|---|---|
+| `get_level` | `parent?` (`TL-n`; leave it out for the top level) | A board summary: the trail; then each column with its count, its first 50 tickets (ID, name, dates, overdue mark, progress such as "2 done, 1 in progress", comment count) and a cursor. |
+| `list_column` | `parent?`, `column`, `after` | The next 100 tickets of one column, and a cursor. |
+| `get_ticket` | `id` | The ticket, with its stage, dates, description and trail, the first page of its sub-tickets per column, and its 20 newest comments (rolled up). |
+| `create_ticket` | `name`, `parent?`, `start?`, `due?` | The new ticket. |
+| `rename_ticket` | `id`, `name` | The ticket. |
+| `set_schedule` | `id`, `start` and `due` (both or neither; both null clears them) | The ticket. |
+| `set_description` | `id`, `description` | The ticket. |
+| `move_ticket` | `id`, `column` (`backlog`, `todo`, `in_progress` or `done`), `index?` (defaults to the end) | The ticket and its new place. |
+| `remove_ticket` | `id` | "Removed TL-n." |
+| `list_comments` | `ticket_id`, `before?` | 50 comments, newest first, rolled up, and a cursor. |
+| `add_comment` | `ticket_id`, `text` | The comment. |
+| `remove_comment` | `id` | "Removed C-n." |
+
+- The reads return summaries and pages, never the whole board, so a large board does not fill the agent's context.
+- **Refusals:** a refused call returns `isError: true`, with the `ApiErrorCode` in `structuredContent` and one plain sentence in the text, for example: "TL-7 has sub-tickets, so it can't be removed."
+- **Same operations:** each tool calls the same operation as its route. A contract test runs one case per tool through `/mcp` and compares the answer with the route's answer.
+- **Live updates:** from M21, a change made through MCP sends the same SSE event as a change from the page.
+- **The tool contract:** agents read the tool names and descriptions, so these are part of the contract. New tools can be added at any time. A rename or a removal is a breaking change and goes to the operator.
+
+## 8. Access (decided: local only now)
+
+- The server listens on `127.0.0.1` only. The port is given at start-up (default `4180`).
+- There is no login and no token.
+- Any web page open in the same browser can still send requests to `127.0.0.1`, so the server checks every request:
+  - **Host:** a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` gets `403`. This blocks DNS rebinding, and the MCP spec asks for it for local servers.
+  - **Origin:** a request with an `Origin` header that is not the server's own gets `403`.
+  - **JSON only:** a change must have `Content-Type: application/json`. A plain HTML form cannot send that without a preflight request, and the server does not allow preflight requests.
+
+**Later, when another machine must reach the board:**
+- A bearer token in `Authorization`, read at start-up from a file with mode `0600`.
+- A session cookie for the page (`HttpOnly`, `SameSite=Strict`).
+- TLS, or a TLS proxy in front.
+
+Users and roles stay with the later release that the module plan names.
+
+## 9. Room to grow
+
+A new feature takes the same five steps each time. No step changes code that already works:
+
+1. **A migration:** `server/src/store/migrations/000N_<feature>.sql`.
+2. **An operation:** the rule goes in `board`, as one function. Its SQL goes in `store`, in one transaction. The operation is written once.
+3. **A route:** one row in the `api` route table. It reads the input, calls the operation, and writes the output.
+4. **An MCP tool:** one row in the `mcp` tool table: the name, the description, the input schema, and a call to the same operation.
+5. **The `Api`:** one method each in `api.ts`, `http-api.ts` and `fake-api.ts`, and one contract test that runs against both `Api`s and through MCP.
+
+Example, search:
+- the migration adds an FTS5 table, `ticket_search`, kept up to date by triggers;
+- the operation is `searchTickets(text)`;
+- the route is `GET /api/search?q=`;
+- the tool is `search_tickets`;
+- the `Api` gets `searchTickets`.
+
+The page and the server are built and shipped together from one repo, so the HTTP API needs no version number. MCP tools are only added, never changed in place.
+
+## 10. Milestones
+
+Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for the operator to approve, and the gate in `CLAUDE.md`. Zig milestones get three reviews: `mr-review`, `STYLE.md` and `TIGER_STYLE.md`. Web milestones get two: `mr-review` and `WEB_STYLE.md`.
+
+| # | Goal | Done when |
+|---|---|---|
+| M13 | **Skeleton and SQLite.** `server/build.zig` with the modules; SQLite vendored; the `sqlite` wrapper; the settings; migration 1 (section 3); the migration runner with the `VACUUM INTO` copy and the refusal of a newer file; a `server` executable that opens a file and migrates it. | `zig build test` passes. The tests cover: a new file migrated to version 1; a second start that changes nothing; a newer file refused; an older file copied before it is migrated; the settings read back; a schema snapshot. `server --db <file>` migrates a file and exits cleanly. Gate passed. |
+| M14 | **Tickets in the store.** `board.keyBetween` and re-keying; create, rename, set dates, set description, move and remove, each in one transaction with the rules, the error order and the new limits; the counts kept; the level reads `getLevel`, `listColumn` and `getTicket` with the trail. | Zig tests pass. They cover every ticket case in `fake-api.test.ts`, each limit at its edge and one past it, the order after moves (including re-keying), paging through a column while tickets move, and the counts after each change. The query-plan test finds no full scans. Gate passed. |
+| M15 | **Comments in the store.** Add and remove comments; `comment_rollup` rows; removal with the ticket; the comment limits; paged, rolled-up `listComments`; the temporary whole-board reads. | Zig tests pass. They cover every comment case in `fake-api.test.ts`, the roll-up at depth 1 and 32, and paging. The query-plan test passes. Gate passed. |
+| M16 | **HTTP API.** All the routes in section 6 except `/api/events` and `/mcp`; the error shape; the 64 KiB body limit; the Host, Origin and JSON checks; the `--port` flag; serving `web/build`. | API tests start the server on a temporary file. They cover each route, each error code, each refused request, and cursors across pages. Gate passed. |
+| M17 | **MCP.** `/mcp` with the transport subset and the tools in section 7; the pinned protocol revision. | Every tool passes a contract test through `/mcp` that matches its route. Claude Code connects with `claude mcp add --transport http`, and an agent reads a level, pages a column and makes each change. Gate passed. |
+| M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |
+| M19 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
+| M20 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
+| M21 | **Live updates.** `/api/events`; the event buffer; `reload` after a gap; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
+
+Order:
+- **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.
+- **M18 and M19:** the page moves to the server, and then to level reads.
+- **M20:** proof of the targets on what the page and MCP both use.
+- **M21:** live updates last, because they depend on `rank` and on level reads in the page.
+
+## 11. Decisions (answered by the operator, 23/11/2026)
+
+1. **Server language: Zig.** The module plan, the guides, the gate and `vendor/` fit it. The contract suite (M18) keeps the two copies of the rules the same.
+2. **Milestone order: MCP straight after the HTTP API.** The page moves to the server after MCP.
+   - Level reads are built into the store from M14 and into the API from M16, so nothing is rewritten.
+   - Only the page's switch to level reads is a later milestone (M19).
+3. **Access: local only now.** The server listens on `127.0.0.1`, with Host, Origin and JSON-only checks. A bearer token comes later.
+4. **First data: an empty board.** The seed stays for the tests and the fake `Api`.
+5. **Scale: the targets in section 4, with one change.** Sub-tickets work like any ticket.
+   - Any one level, the top level included, holds up to the board total of 1,000,000 tickets.
+   - The 1,000 sub-tickets limit is removed.
+   - Order uses position keys, so a move changes one row.
+   - `moveTicket` keeps its `(column, index)` input, and the server turns the index into a key.
+   - Each column of a level is paged: 50 tickets first, then 100 at a time, with a cursor.
+   - The bench has a case with 1,000,000 sub-tickets in one level.
+   - On the page, a column loads more tickets when the operator scrolls near its end.
+6. **MCP position: inside the server** (Option A, section 1).
