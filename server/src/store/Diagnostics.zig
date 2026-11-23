@@ -3,6 +3,7 @@
 //! by the caller with the error.
 
 const std = @import("std");
+const sqlite = @import("sqlite");
 
 text_buffer: [text_bytes_max]u8 = undefined,
 text_bytes: u16 = 0,
@@ -27,16 +28,51 @@ pub fn record(diagnostics: *Diagnostics, comptime format: []const u8, arguments:
     };
     std.debug.assert(writer.end <= text_bytes_max);
     diagnostics.text_bytes = @intCast(writer.end);
-    std.debug.assert(diagnostics.text_bytes == writer.end);
+    // Every caller records some words, so a record is never empty.
+    std.debug.assert(diagnostics.text_bytes > 0);
+}
+
+/// Keeps SQLite's message from `connection`, after `context` (such as
+/// "migration 2") when there is one, if `failure` came from SQLite and nothing
+/// was recorded first. The store's own errors (`SchemaNewer` and the like)
+/// leave the connection's message as it was before, so it is not theirs. Call
+/// it straight after the failure, before anything else runs on `connection`.
+pub fn record_sqlite_failure(
+    diagnostics: *Diagnostics,
+    connection: *const sqlite.Database,
+    failure: anyerror,
+    context: ?[]const u8,
+) void {
+    std.debug.assert(diagnostics.text_bytes <= text_bytes_max);
+    if (diagnostics.text()) |_| return;
+    if (came_from_sqlite(failure)) {
+        const message = connection.message() orelse return;
+        if (context) |words| {
+            diagnostics.record("{s}: {s}", .{ words, message });
+        } else {
+            diagnostics.record("{s}", .{message});
+        }
+        std.debug.assert(diagnostics.text() != null);
+    } else {
+        // Not SQLite's failure, so SQLite has nothing to say about it.
+    }
+}
+
+/// Whether `failure` is one of `sqlite.Error`'s, which SQLite itself gave.
+fn came_from_sqlite(failure: anyerror) bool {
+    const sqlite_error_names = @typeInfo(sqlite.Error).error_set.error_names.?;
+    comptime std.debug.assert(sqlite_error_names.len > 0);
+    inline for (sqlite_error_names) |name| {
+        if (failure == @field(anyerror, name)) return true;
+    }
+    return false;
 }
 
 /// The recorded text, or null when nothing was recorded.
 pub fn text(diagnostics: *const Diagnostics) ?[]const u8 {
     std.debug.assert(diagnostics.text_bytes <= text_bytes_max);
     if (diagnostics.text_bytes == 0) return null;
-    const recorded = diagnostics.text_buffer[0..diagnostics.text_bytes];
-    std.debug.assert(recorded.len > 0);
-    return recorded;
+    return diagnostics.text_buffer[0..diagnostics.text_bytes];
 }
 
 test "a recorded text reads back, and nothing recorded reads as null" {
@@ -52,4 +88,22 @@ test "a text longer than the buffer is cut at its end" {
     const long: [text_bytes_max + 10]u8 = @splat('x');
     diagnostics.record("{s}", .{&long});
     try std.testing.expectEqual(text_bytes_max, diagnostics.text().?.len);
+}
+
+test "SQLite's words are kept for SQLite's failures only" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    const failure = database.exec("CREATE TABLE;");
+    try std.testing.expectError(error.Other, failure);
+
+    var store_failure: Diagnostics = .{};
+    store_failure.record_sqlite_failure(&database, error.SchemaNewer, null);
+    try std.testing.expectEqual(null, store_failure.text());
+
+    var sqlite_failure: Diagnostics = .{};
+    sqlite_failure.record_sqlite_failure(&database, error.Other, "migration 2");
+    const recorded = sqlite_failure.text().?;
+    try std.testing.expect(std.mem.startsWith(u8, recorded, "migration 2: "));
+    try std.testing.expect(std.mem.indexOf(u8, recorded, "syntax error") != null);
 }

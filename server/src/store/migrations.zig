@@ -175,10 +175,14 @@ fn migrate_apply(
     ) catch unreachable; // The buffer holds the prefix, every `u31` and the zero.
 
     try writer.begin_immediate();
-    errdefer {
-        if (writer.message()) |text| {
-            diagnostics.record("migration {d}: {s}", .{ migration.number, text });
-        }
+    migrate_apply_locked(writer, migration, set_version) catch |apply_error| {
+        var context_buffer: [32]u8 = undefined;
+        // "migration " and the ten digits of a `u31` fit.
+        const context = std.fmt.bufPrint(&context_buffer, "migration {d}", .{
+            migration.number,
+        }) catch unreachable;
+        // SQLite's words first: the rollback would replace them.
+        diagnostics.record_sqlite_failure(writer, apply_error, context);
         // The migration's own failure is the one to report. If the rollback
         // fails as well, the log says so; the caller closes the connection after
         // the error, and closing a connection undoes its open transaction.
@@ -188,7 +192,21 @@ fn migrate_apply(
                 rollback_error,
             }, @src());
         };
-    }
+        return apply_error;
+    };
+    std.debug.assert(!writer.in_transaction());
+    const schema_version_after = try schema_version(writer);
+    std.debug.assert(schema_version_after == migration.number);
+}
+
+/// The part of `migrate_apply` inside its transaction: the check under the
+/// lock, the migration, its number and the commit.
+fn migrate_apply_locked(
+    writer: *sqlite.Database,
+    migration: *const Migration,
+    set_version: [:0]const u8,
+) Error!void {
+    std.debug.assert(writer.in_transaction());
     // Under the lock, the file must still be one version behind: another
     // process that migrated it first would make this migration run twice.
     const schema_version_locked = try schema_version(writer);
@@ -198,9 +216,6 @@ fn migrate_apply(
     std.debug.assert(writer.in_transaction());
     try writer.exec(set_version);
     try writer.commit();
-    std.debug.assert(!writer.in_transaction());
-    const schema_version_after = try schema_version(writer);
-    std.debug.assert(schema_version_after == migration.number);
 }
 
 /// The most schema objects a snapshot reads; migration 1 makes 9.
@@ -378,7 +393,9 @@ test "a migration that fails leaves the file at its old version" {
     try migrate(&database, failing[0..1], &diagnostics);
     try std.testing.expectError(error.Other, migrate(&database, &failing, &diagnostics));
     // SQLite's words reach the operator, though the rollback came after them.
-    try std.testing.expect(std.mem.startsWith(u8, diagnostics.text().?, "migration 2: "));
+    const recorded = diagnostics.text().?;
+    try std.testing.expect(std.mem.startsWith(u8, recorded, "migration 2: "));
+    try std.testing.expect(std.mem.indexOf(u8, recorded, "syntax error") != null);
     try std.testing.expectEqual(1, try schema_version(&database));
     // The statement before the failing one was undone with it.
     try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));

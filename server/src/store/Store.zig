@@ -59,7 +59,7 @@ pub fn open(
 
     store.open_writer(diagnostics) catch |open_error| {
         // SQLite's own words, read before the errdefer closes the connection.
-        record_sqlite_message(diagnostics, &store.writer, open_error);
+        diagnostics.record_sqlite_failure(&store.writer, open_error, null);
         return open_error;
     };
 
@@ -68,34 +68,11 @@ pub fn open(
         reader.* = try sqlite.Database.open(path, .read_only);
         store.reader_count += 1;
         settings.apply_reader(reader) catch |reader_error| {
-            record_sqlite_message(diagnostics, reader, reader_error);
+            diagnostics.record_sqlite_failure(reader, reader_error, null);
             return reader_error;
         };
     }
     std.debug.assert(store.reader_count == reader_count);
-}
-
-/// Copies SQLite's message from `connection` into `diagnostics`, if `failure`
-/// came from SQLite and nothing deeper recorded a reason first. The store's own
-/// errors (`SchemaNewer` and the like) leave the connection's message as it was
-/// before, so it is not theirs.
-fn record_sqlite_message(
-    diagnostics: *Diagnostics,
-    connection: *const sqlite.Database,
-    failure: Error,
-) void {
-    if (diagnostics.text() != null) return;
-    switch (failure) {
-        error.Busy,
-        error.Constraint,
-        error.Full,
-        error.CantOpen,
-        error.ReadOnly,
-        error.Corrupt,
-        error.Other,
-        => if (connection.message()) |text| diagnostics.record("{s}", .{text}),
-        error.SchemaNewer, error.SchemaUnknown, error.CopyExists, error.WalUnavailable => {},
-    }
 }
 
 /// Checks the writer's file, sets the writer up and migrates the file. A file

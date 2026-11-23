@@ -93,7 +93,7 @@ fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: 
             "check what else writes to the file",
         else => null,
     };
-    std.debug.assert(found == null or found.?.len > 0);
+    if (found) |text| std.debug.assert(text.len > 0);
     log.Logger.err("cannot open {s}: {t}{s}{s}{s}{s}", .{
         path,
         open_error,
