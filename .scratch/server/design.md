@@ -380,6 +380,8 @@ Every route takes and gives JSON (`Content-Type: application/json`). IDs in the 
 3. Keep `fake-api.ts` for the component tests, so they stay fast and need no server.
 4. Turn `fake-api.test.ts` into a contract suite: one test body, run against `createFakeApi` and against `createHttpApi` on a server started on a fresh temporary file.
 5. For `npm run dev`, Vite sends `/api` and `/mcp` to the local server (`server.proxy`). `npm run build` still writes static files, and the server serves them.
+   - The server's Host and Origin checks (section 8) refuse Vite's own `localhost:5173`. So the proxy sets `changeOrigin: true` (Host) and rewrites `Origin` to the server's own in its `proxyReq` hook. The server stays strict, with no setting for a dev origin.
+   - The page keeps the browser's default referrer policy. With `no-referrer`, a browser sends `Origin: null` on the page's own changes, and the server refuses them.
 6. `localStorage` is then used only by the tests.
 
 In M19, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full `listComments` are removed.

@@ -1,6 +1,7 @@
 //! The board's HTTP API: each request becomes one call to `store`, and its
 //! answer is written as JSON.
 
+pub const checks = @import("checks.zig");
 pub const column_cursor = @import("column_cursor.zig");
 pub const limits = @import("limits.zig");
 pub const Query = @import("Query.zig");
