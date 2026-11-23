@@ -18,6 +18,7 @@ pub const Migration = struct {
 /// Every migration, in the order they run.
 pub const all = [_]Migration{
     .{ .number = 1, .sql = @embedFile("migrations/0001_initial.sql") },
+    .{ .number = 2, .sql = @embedFile("migrations/0002_rekey_count.sql") },
 };
 
 comptime {

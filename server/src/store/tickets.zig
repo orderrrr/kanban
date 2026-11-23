@@ -7,6 +7,7 @@ const sqlite = @import("sqlite");
 const board = @import("board");
 const Store = @import("Store.zig");
 const Ticket = @import("Ticket.zig");
+const levels = @import("levels.zig");
 const Connection = @import("Connection.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
@@ -407,6 +408,8 @@ fn rekey(writer: *Connection, parent: i64, stage: board.Stage) Failure!void {
     if (place_count < 1) return error.Corrupt;
     if (place_count > board.limits.ticket_count_max) return error.Corrupt;
     try writer.run(.place_park, &place);
+    // Cursors from before this re-key know their keys are gone.
+    try writer.run(.rekey_count_add, &place);
     var index: u32 = 0;
     while (index < place_count) : (index += 1) {
         const number = try parked_first(writer, &place) orelse return error.Corrupt;
@@ -955,38 +958,46 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
 }
 
 /// The numbers of the tickets in `stage` under `parent` (null at the top), in
-/// board order, written into `numbers`. It reads on a reader with the
-/// store's own `column_first` statement, the SQL the level reads run, so the
-/// move tests see the order without SQL of their own until those reads exist.
+/// board order, written into `numbers`: the column's first page, from its
+/// level, enough for every column these tests make.
 fn test_column(
     store: *Store,
     parent: ?u32,
     stage: board.Stage,
     numbers: []u32,
 ) ![]const u32 {
-    const statement = store.readers[0].statements.get(.column_first);
-    defer statement.reset();
-    try statement.bind_all(&.{
-        .{ .integer = parent orelse Statements.parent_top },
-        .{ .integer = stage.number() },
-        .{ .integer = @intCast(numbers.len) },
-    });
-    var count: u32 = 0;
-    while (try statement.step() == .row) : (count += 1) {
-        std.debug.assert(count < numbers.len);
-        numbers[count] = try row.number(statement, 0);
-    }
-    return numbers[0..count];
+    var level: levels.Level = undefined;
+    try levels.get_level(&store.readers[0], parent, &level);
+    const page = &level.columns.getPtr(stage).page;
+    try std.testing.expectEqual(null, page.next);
+    std.debug.assert(page.card_count <= numbers.len);
+    for (page.slice(), 0..) |*card, index| numbers[index] = card.number;
+    return numbers[0..page.card_count];
 }
 
-/// The key of ticket `number`, copied into `buffer`, read as `test_column`
-/// reads, with the store's own `ticket_place` statement.
+/// The key of ticket `number` in the top level's Backlog, as its level gives
+/// it, copied into `buffer`.
 fn test_rank(store: *Store, number: u32, buffer: *[board.limits.rank_bytes_max]u8) ![]const u8 {
-    const statement = store.readers[0].statements.get(.ticket_place);
-    defer statement.reset();
-    try statement.bind_all(&.{.{ .integer = number }});
-    try std.testing.expectEqual(.row, try statement.step());
-    return buffer[0..try row.rank(statement, 2, buffer)];
+    return test_rank_in(store, null, number, buffer);
+}
+
+/// The key of ticket `number` in Backlog under `parent` (null at the top), as
+/// its level gives it, copied into `buffer`.
+fn test_rank_in(
+    store: *Store,
+    parent: ?u32,
+    number: u32,
+    buffer: *[board.limits.rank_bytes_max]u8,
+) ![]const u8 {
+    var level: levels.Level = undefined;
+    try levels.get_level(&store.readers[0], parent, &level);
+    for (level.columns.getPtr(.backlog).page.slice()) |*card| {
+        if (card.number == number) {
+            @memcpy(buffer[0..card.rank_bytes], card.rank());
+            return buffer[0..card.rank_bytes];
+        }
+    }
+    return error.TestUnexpectedResult;
 }
 
 /// Checks that `stage` under `parent` (null at the top) holds exactly
@@ -1057,11 +1068,11 @@ test "a sub-ticket moves among its siblings, and a repeated move changes nothing
     try expect_column(&store, null, .backlog, &.{ 1, 5 });
 
     var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-    const before = try test_rank(&store, 4, &before_buffer);
+    const before = try test_rank_in(&store, 1, 4, &before_buffer);
     for (0..2) |_| {
         try move(&store, 4, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
         var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-        try std.testing.expectEqualStrings(before, try test_rank(&store, 4, &after_buffer));
+        try std.testing.expectEqualStrings(before, try test_rank_in(&store, 1, 4, &after_buffer));
         try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
     }
 }

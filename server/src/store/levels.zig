@@ -48,11 +48,15 @@ fn get_ticket_snapshot(
     try trail.read(reader, ticket.parent);
 }
 
-/// Where a column's next page starts: after the last card a page gave. While
-/// that ticket is still in the column, the next page starts after its key as
-/// it is then; once it has moved away, after the key held here.
+/// Where a column's next page starts: after the last card a page gave.
+/// While the column has not been re-keyed since, every key the page saw is
+/// still in place, so the next page starts after the key held here, even if
+/// that ticket has moved. After a re-key, it starts after that ticket's new
+/// key while the ticket is still in the column, else after the key held here.
 pub const Cursor = struct {
     number: u32,
+    /// The column's re-keys when the page was read.
+    rekey_count: u32,
     /// The key is the first `rank_bytes` bytes.
     rank_buffer: [board.limits.rank_bytes_max]u8,
     rank_bytes: u8,
@@ -63,6 +67,95 @@ pub const Cursor = struct {
         return cursor.rank_buffer[0..cursor.rank_bytes];
     }
 };
+
+/// The cursor past `card`: its number and its key as it is now, in a column
+/// re-keyed `rekey_count` times.
+fn cursor_after(card: *const TicketCard, rekey_count: u32) Cursor {
+    return .{
+        .number = card.number,
+        .rekey_count = rekey_count,
+        .rank_buffer = card.rank_buffer,
+        .rank_bytes = card.rank_bytes,
+    };
+}
+
+/// One column: the tickets in `stage` under `parent` (null at the top).
+pub const Column = struct { parent: ?u32, stage: board.Stage };
+
+/// One page of a column after the first.
+pub const ColumnPage = Page(board.limits.column_page_card_count);
+
+/// Reads the page of `column` after `after`, a cursor from an earlier page,
+/// into `page`, on `reader`. While the column has not been re-keyed since
+/// that page, the page starts after the cursor's key. After a re-key, it
+/// starts after the cursor ticket's current key while that ticket is still in
+/// the column, else after the cursor's key. A parent not on the board is
+/// `NotFound`. The first page of a column comes with its level.
+pub fn list_column(
+    reader: *Connection,
+    column: Column,
+    after: *const Cursor,
+    page: *ColumnPage,
+) ReadError!void {
+    if (column.parent) |number| std.debug.assert(number >= 1);
+    try reader.read(list_column_snapshot, .{ column, after, page });
+    std.debug.assert(page.card_count <= board.limits.column_page_card_count);
+    if (page.next) |*cursor| {
+        std.debug.assert(page.card_count == board.limits.column_page_card_count);
+        std.debug.assert(cursor.number == page.cards[page.card_count - 1].number);
+    }
+}
+
+/// The part of `list_column` inside its read transaction.
+fn list_column_snapshot(
+    reader: *Connection,
+    column: Column,
+    after: *const Cursor,
+    page: *ColumnPage,
+) ReadError!void {
+    std.debug.assert(reader.database.in_transaction());
+    if (column.parent) |number| {
+        const depth = try reader.count_or_null(.ticket_depth, &.{.{ .integer = number }});
+        if (depth == null) return error.NotFound;
+    }
+    var key_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const after_key = try list_column_cursor_key(reader, column, after, &key_buffer);
+    try page.read_after(reader, column, after_key);
+}
+
+/// Where the page after `cursor` starts: the key the cursor holds while the
+/// column has not been re-keyed since; after a re-key, its ticket's key as it
+/// is now while that ticket is still in `column`, else the key it holds. The
+/// cursor comes back from a client, so any other count, higher or lower, is
+/// taken as a re-key: the worst a wrong one does is start the page in the
+/// wrong place.
+fn list_column_cursor_key(
+    reader: *Connection,
+    column: Column,
+    cursor: *const Cursor,
+    buffer: *[board.limits.rank_bytes_max]u8,
+) Connection.Error![]const u8 {
+    std.debug.assert(reader.database.in_transaction());
+    if (try rekey_count_of(reader, column) == cursor.rekey_count) return cursor.rank();
+    const statement = reader.statements.get(.ticket_place);
+    defer statement.reset();
+    try statement.bind_all(&.{.{ .integer = cursor.number }});
+    if (try statement.step() == .done) return cursor.rank();
+    const parent = try row.parent(statement, 0, cursor.number);
+    const stage = try row.stage(statement, 1);
+    const in_column = std.meta.eql(parent, column.parent) and stage == column.stage;
+    if (in_column) return buffer[0..try row.rank(statement, 2, buffer)];
+    return cursor.rank();
+}
+
+/// How many times `column` was re-keyed: 0 for one never counted.
+fn rekey_count_of(reader: *Connection, column: Column) Connection.Error!u32 {
+    std.debug.assert(reader.database.in_transaction());
+    return try reader.count_or_null(.rekey_count, &.{
+        .{ .integer = column.parent orelse Statements.parent_top },
+        .{ .integer = column.stage.number() },
+    }) orelse 0;
+}
 
 /// One column: the tickets in `stage` under `parent` (null at the top), and
 /// how many its count says it holds.
@@ -112,12 +205,53 @@ pub fn Page(comptime card_count_max: u32) type {
                 const number = try row.number(statement, 0);
                 try card.read(statement, try progress_of(reader, number));
             }
-            try page.end(column);
+            const rekey_count = try rekey_count_of(reader, .{
+                .parent = column.parent,
+                .stage = column.stage,
+            });
+            try page.end(column, rekey_count);
+        }
+
+        /// Reads the cards of `column` after `after_key` on `reader`, inside
+        /// its read transaction, each with its progress. It asks for one card
+        /// past the page: when that one is there, more follow, and the cursor
+        /// is set past the last card given.
+        pub fn read_after(
+            page: *PageSized,
+            reader: *Connection,
+            column: Column,
+            after_key: []const u8,
+        ) Connection.Error!void {
+            std.debug.assert(reader.database.in_transaction());
+            // The HTTP layer checks a cursor's key before it reaches the store.
+            std.debug.assert(board.rank.is_key(after_key));
+            const statement = reader.statements.get(.column_after);
+            defer statement.reset();
+            try statement.bind_all(&.{
+                .{ .integer = column.parent orelse Statements.parent_top },
+                .{ .integer = column.stage.number() },
+                .{ .text = after_key },
+                .{ .integer = card_count_max + 1 },
+            });
+            page.card_count = 0;
+            page.next = null;
+            while (try statement.step() == .row) {
+                if (page.card_count == card_count_max) {
+                    const rekey_count = try rekey_count_of(reader, column);
+                    page.next = cursor_after(&page.cards[page.card_count - 1], rekey_count);
+                    break;
+                }
+                const card = &page.cards[page.card_count];
+                const number = try row.number(statement, 0);
+                try card.read(statement, try progress_of(reader, number));
+                page.card_count += 1;
+            }
+            std.debug.assert(page.card_count <= card_count_max);
         }
 
         /// Checks the page against its column's count, kept with every change,
         /// and sets the cursor.
-        fn end(page: *PageSized, column: ColumnCount) error{Corrupt}!void {
+        fn end(page: *PageSized, column: ColumnCount, rekey_count: u32) error{Corrupt}!void {
             if (page.card_count > column.count) return error.Corrupt;
             if (page.card_count < card_count_max) {
                 // A short page holds the whole column.
@@ -125,12 +259,7 @@ pub fn Page(comptime card_count_max: u32) type {
             }
             if (page.card_count < column.count) {
                 std.debug.assert(page.card_count == card_count_max);
-                const last = &page.cards[page.card_count - 1];
-                page.next = .{
-                    .number = last.number,
-                    .rank_buffer = last.rank_buffer,
-                    .rank_bytes = last.rank_bytes,
-                };
+                page.next = cursor_after(&page.cards[page.card_count - 1], rekey_count);
             } else {
                 page.next = null;
             }
@@ -507,4 +636,220 @@ test "a level whose counts disagree with its rows is Corrupt" {
     try store.writer.database.exec("UPDATE stage_count SET count = 3");
     try get_level(reader, level_top, &level);
     try std.testing.expectEqual(3, level.columns.getPtr(.backlog).count);
+}
+
+/// Makes `count` tickets in the top level's Backlog, numbered 1 to `count`.
+fn test_backlog(store: *Store, count: u32) !void {
+    var made: Ticket = undefined;
+    for (0..count) |_| {
+        const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
+        try tickets.create(store, &new, &testing.now, &made);
+    }
+}
+
+/// The most pages a test column of up to `ticket_count` tickets has.
+fn test_page_count_max(ticket_count: usize) usize {
+    return ticket_count / board.limits.column_page_card_count + 2;
+}
+
+/// Reads every page of `column` from the start, its level's first page then
+/// the pages after it, for a test, and writes the numbers in order into
+/// `numbers`.
+fn test_page_all(store: *Store, column: Column, numbers: []u32) ![]const u32 {
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    try get_level(reader, column.parent, &level);
+    const first = &level.columns.getPtr(column.stage).page;
+    var count: u32 = 0;
+    for (first.slice()) |*card| {
+        std.debug.assert(count < numbers.len);
+        numbers[count] = card.number;
+        count += 1;
+    }
+    var page: ColumnPage = undefined;
+    var after = first.next;
+    var page_index: usize = 0;
+    while (after) |*cursor| : (page_index += 1) {
+        std.debug.assert(page_index < test_page_count_max(numbers.len));
+        try list_column(reader, column, cursor, &page);
+        for (page.slice()) |*card| {
+            std.debug.assert(count < numbers.len);
+            numbers[count] = card.number;
+            count += 1;
+        }
+        after = page.next;
+    }
+    return numbers[0..count];
+}
+
+/// Pages from `after` to the end of `column` and counts how often each
+/// ticket appears, by number, into `seen`, which the caller zeroes.
+fn test_page_rest(reader: *Connection, column: Column, after: Cursor, seen: []u32) !void {
+    var page: ColumnPage = undefined;
+    var cursor: ?Cursor = after;
+    var page_index: usize = 0;
+    while (cursor) |*from| : (page_index += 1) {
+        std.debug.assert(page_index < test_page_count_max(seen.len));
+        try list_column(reader, column, from, &page);
+        for (page.slice()) |*card| seen[card.number] += 1;
+        cursor = page.next;
+    }
+}
+
+/// The first page of the top level's Backlog, read with its level into
+/// `level`, and each of its tickets counted once into `seen`.
+fn test_first_page(store: *Store, level: *Level, seen: []u32) !*const LevelColumn {
+    try get_level(&store.readers[0], null, level);
+    const backlog = level.columns.getPtr(.backlog);
+    for (backlog.page.slice()) |*card| seen[card.number] += 1;
+    return backlog;
+}
+
+// Makes 250 tickets in Backlog and pages through them, 50 with the level,
+// then 100 at a time: every ticket once, in order, and no cursor after the
+// last page.
+test "paging a column to the end gives every ticket once, in order" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 250);
+    var expected: [250]u32 = undefined;
+    for (&expected, 1..) |*number, index| number.* = @intCast(index);
+    var numbers: [300]u32 = undefined;
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    const paged = try test_page_all(&store, column, &numbers);
+    try std.testing.expectEqualSlices(u32, &expected, paged);
+}
+
+// The level's first page ends at ticket 50. That ticket is then dragged down
+// past the next page, or up to the top, before the rest is paged: every
+// ticket that did not move appears exactly once.
+test "dragging the cursor's ticket between two pages skips and repeats nothing" {
+    const drags = [_]u32{ 200, 0 };
+    for (drags) |index| {
+        var directory = sqlite.testing.temporary_directory();
+        defer directory.cleanup();
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+
+        try test_backlog(&store, 250);
+        const column: Column = .{ .parent = null, .stage = .backlog };
+        var seen: [251]u32 = @splat(0);
+        var level: Level = undefined;
+        const cursor = (try test_first_page(&store, &level, &seen)).page.next.?;
+        try std.testing.expectEqual(50, cursor.number);
+
+        var made: Ticket = undefined;
+        const position: tickets.Position = .{ .stage = .backlog, .index = index };
+        try tickets.move(&store, 50, position, &testing.now, &made);
+        try test_page_rest(&store.readers[0], column, cursor, &seen);
+        for (seen[1..], 1..) |times, number| {
+            if (number == 50) continue;
+            try std.testing.expectEqual(1, times);
+        }
+    }
+}
+
+// The level's first page ends at ticket 50. Then the bottom ticket moves to
+// index 150, 500 times, which re-keys the column: the top ticket's key
+// changes, and the level's cursor now carries the count. The rest is paged
+// after ticket 50's new key: tickets 1 to 150 never moved, and each appears
+// exactly once.
+test "a re-key between two pages skips and repeats nothing while the cursor's ticket stays" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 250);
+    const reader = &store.readers[0];
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    var seen: [251]u32 = @splat(0);
+    var level: Level = undefined;
+    const first = try test_first_page(&store, &level, &seen);
+    const top_before = first.page.slice()[0];
+    const cursor = first.page.next.?;
+    try std.testing.expectEqual(0, cursor.rekey_count);
+
+    var made: Ticket = undefined;
+    for (0..500) |_| {
+        var numbers: [300]u32 = undefined;
+        const order = try test_page_all(&store, column, &numbers);
+        const position: tickets.Position = .{ .stage = .backlog, .index = 150 };
+        try tickets.move(&store, order[order.len - 1], position, &testing.now, &made);
+    }
+    var after: Level = undefined;
+    try get_level(reader, null, &after);
+    const top_after = after.columns.getPtr(.backlog).page.slice()[0];
+    try std.testing.expectEqual(top_before.number, top_after.number);
+    try std.testing.expect(!std.mem.eql(u8, top_before.rank(), top_after.rank()));
+    try std.testing.expect(after.columns.getPtr(.backlog).page.next.?.rekey_count >= 1);
+
+    try test_page_rest(reader, column, cursor, &seen);
+    for (seen[1..151]) |times| try std.testing.expectEqual(1, times);
+}
+
+// The column's re-key count is raised by SQL, with no key changed, so each
+// exit of the cursor rule runs on a column whose order is known: a cursor
+// whose ticket is still there, a count ahead of the column's (as a client
+// might send), a ticket moved to another stage, and one removed. Each next
+// page starts right after the cursor's place.
+test "a cursor from before a re-key starts the page in the right place on every path" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 160);
+    const reader = &store.readers[0];
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    var seen: [161]u32 = @splat(0);
+    var level: Level = undefined;
+    const cursor = (try test_first_page(&store, &level, &seen)).page.next.?;
+    try std.testing.expectEqual(50, cursor.number);
+    try store.writer.database.exec("UPDATE stage_count SET rekey_count = rekey_count + 1");
+    var page: ColumnPage = undefined;
+
+    try list_column(reader, column, &cursor, &page);
+    try std.testing.expectEqual(51, page.slice()[0].number);
+    var ahead = cursor;
+    ahead.rekey_count += 5;
+    try list_column(reader, column, &ahead, &page);
+    try std.testing.expectEqual(51, page.slice()[0].number);
+    var made: Ticket = undefined;
+    try tickets.move(&store, 50, .{ .stage = .done, .index = 0 }, &testing.now, &made);
+    try list_column(reader, column, &cursor, &page);
+    try std.testing.expectEqual(51, page.slice()[0].number);
+    try tickets.remove(&store, 50);
+    try list_column(reader, column, &cursor, &page);
+    try std.testing.expectEqual(51, page.slice()[0].number);
+}
+
+// A parent not on the board is `NotFound`; an empty column under a real
+// parent, never counted, gives an empty page and no cursor.
+test "a column under a missing parent is NotFound, and an empty one gives no cards" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 1);
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    try get_level(reader, null, &level);
+    const cursor = cursor_after(&level.columns.getPtr(.backlog).page.slice()[0], 0);
+    var page: ColumnPage = undefined;
+    const missing: Column = .{ .parent = 9, .stage = .backlog };
+    try std.testing.expectError(error.NotFound, list_column(reader, missing, &cursor, &page));
+    const empty: Column = .{ .parent = 1, .stage = .todo };
+    try list_column(reader, empty, &cursor, &page);
+    try std.testing.expectEqual(0, page.card_count);
+    try std.testing.expectEqual(null, page.next);
 }

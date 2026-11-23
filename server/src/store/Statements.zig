@@ -72,6 +72,11 @@ pub const Name = enum(u8) {
     stage_count,
     /// Adds ?3 (1 or -1) to the count of stage ?2 under parent ?1.
     stage_count_add,
+    /// Adds 1 to the re-keys of stage ?2 under parent ?1.
+    rekey_count_add,
+    /// Reads the re-keys of stage ?2 under parent ?1; no row when the column
+    /// was never counted.
+    rekey_count,
     /// Deletes the counts under parent ?1, when that ticket is removed.
     stage_counts_delete,
     /// Reads the tickets on the board.
@@ -120,6 +125,9 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .stage_count = "SELECT count FROM stage_count WHERE parent = ?1 AND stage = ?2",
     .stage_count_add = "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3) " ++
         "ON CONFLICT (parent, stage) DO UPDATE SET count = count + excluded.count",
+    .rekey_count_add = "UPDATE stage_count SET rekey_count = rekey_count + 1 " ++
+        "WHERE parent = ?1 AND stage = ?2",
+    .rekey_count = "SELECT rekey_count FROM stage_count WHERE parent = ?1 AND stage = ?2",
     .stage_counts_delete = "DELETE FROM stage_count WHERE parent = ?1",
     .totals_tickets = "SELECT tickets FROM totals",
     .totals_tickets_add = "UPDATE totals SET tickets = tickets + ?1",
@@ -160,10 +168,10 @@ pub fn get(statements: *Statements, name: Name) *sqlite.Statement {
     return statements.list.getPtr(name);
 }
 
-test "every statement prepares on the first schema" {
+test "every statement prepares on the newest schema" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    try database.exec(migrations.all[0].sql);
+    for (migrations.all) |migration| try database.exec(migration.sql);
 
     var statements: Statements = undefined;
     try statements.prepare(&database);
@@ -176,7 +184,7 @@ test "every statement prepares on the first schema" {
 test "a statement that fails to prepare finalizes the ones before it" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    try database.exec(migrations.all[0].sql);
+    for (migrations.all) |migration| try database.exec(migration.sql);
     try database.exec("DROP TABLE totals");
 
     var statements: Statements = undefined;
