@@ -62,6 +62,34 @@ pub fn close(database: *Database) void {
     database.* = undefined;
 }
 
+/// Runs `sql`: one or more statements, such as a migration or a setting. Any
+/// rows they give are not read. The statements before a failing one have
+/// already run, so a caller that needs all or nothing wraps them in a
+/// transaction. On a failure, read `message` before the next call on the
+/// connection.
+pub fn exec(database: *Database, sql: [:0]const u8) errors.Error!void {
+    std.debug.assert(sql.len > 0);
+    // No callback, so rows are not read. No pointer for the error text either:
+    // `message` reads it from the connection, so there is nothing to free.
+    const code = c.sqlite3_exec(database.handle, sql.ptr, null, null, null);
+    if (code != c.SQLITE_OK) {
+        // The connection holds the code `exec` returns, so `message` describes it.
+        std.debug.assert(c.sqlite3_extended_errcode(database.handle) == code);
+        return errors.error_from_code(code);
+    }
+}
+
+/// SQLite's message about the most recent call on this connection, for the
+/// log. Read it straight after the failed call: the next call on the connection
+/// replaces it.
+pub fn message(database: *const Database) []const u8 {
+    // After a call that worked there is no failure to describe.
+    std.debug.assert(c.sqlite3_errcode(database.handle) != c.SQLITE_OK);
+    const text = std.mem.span(c.sqlite3_errmsg(database.handle));
+    std.debug.assert(text.len > 0);
+    return text;
+}
+
 /// The version of the SQLite library linked into this binary.
 pub fn linked_version() []const u8 {
     const linked = std.mem.span(c.sqlite3_libversion());
@@ -120,6 +148,33 @@ test "a file in a missing directory cannot be made" {
     const path = testing.temporary_path(&buffer, &directory, "missing/board.db");
 
     try std.testing.expectError(error.CantOpen, Database.open(path, .read_write_create));
+}
+
+test "exec runs several statements in one call" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    try database.exec("CREATE TABLE first (value INTEGER); CREATE TABLE second (value INTEGER);");
+    // Each insert succeeds only if its table was made.
+    try database.exec("INSERT INTO first VALUES (1); INSERT INTO second VALUES (2);");
+}
+
+test "exec refuses bad SQL and keeps SQLite's message" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    try std.testing.expectError(error.Other, database.exec("CREATE TABLE;"));
+    try std.testing.expect(std.mem.indexOf(u8, database.message(), "syntax error") != null);
 }
 
 test "the linked library is the vendored release" {
