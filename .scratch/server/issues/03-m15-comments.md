@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: in progress
+Status: resolved
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 02 (M14, signed off)
@@ -118,3 +118,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M15
 - 23/11/2026, gate round 3 (the three reviews on `893c2e9..5025efc`; `mr-review` PASS). Applied in one commit: `at_or_after`'s top branch splits its `and` into two returns (`TIGER_STYLE.md`); `Plan.init`'s text is `explain_sql`, apart from the `explain` statement (`TIGER_STYLE.md`); `Plan.row_count` defaults to 0 (`STYLE.md` 3.6) and `deinit` poisons the plan (`STYLE.md` 4.4); `comments.zig` imports `time.zig` last before `testing`, as `tickets.zig` does (`mr-review`, `TIGER_STYLE.md` note); the whole-board test has a sub-ticket under ticket 2 too, so the order check runs across two parents (`mr-review`; flipping `parent > other_parent` fails it, checked).
 - 23/11/2026, gate round 4 (the three reviews on `5025efc..ac976dc`; `STYLE.md` no findings, `mr-review` PASS). Applied in one commit: `at_or_after`'s top branch tests `other.parent == null` first, so the split guard reads positively (`TIGER_STYLE.md`); the whole-board test's comment is wrapped at the file's width again (`mr-review` nit).
 - 23/11/2026, gate round 5 (the three reviews on `ac976dc..a0210d1`): no findings from any of the three. **Gate passed.** The milestone waits for the operator's sign-off before it is resolved.
+- 23/11/2026: the operator signed off M15 (through comms-3256). Resolved.
