@@ -27,11 +27,24 @@ pub const rank_even_bytes: u8 = 4;
 pub const level_page_card_count: u32 = 50;
 /// The cards in one column on every read after the first.
 pub const column_page_card_count: u32 = 100;
+/// The longest comment, in characters after trimming.
+pub const comment_chars_max: u32 = 2_000;
+/// The most comments on the board, on every ticket together.
+pub const comment_count_max: u32 = 10_000_000;
+/// The most comments on one ticket itself. Its sub-tickets' comments are their
+/// own; the ticket only shows them rolled up.
+pub const ticket_comment_count_max: u32 = 10_000;
+/// The comments on one page of a ticket's rolled-up comments.
+pub const comment_page_comment_count: u32 = 50;
+/// The most tickets, or comments, the two temporary whole-board reads give.
+/// A bigger board is refused, so those reads cannot stall the server.
+pub const whole_board_count_max: u32 = 10_000;
 
-/// UTF-8 takes at most 4 bytes for one code point, so these hold any name or
-/// description within its limit.
+/// UTF-8 takes at most 4 bytes for one code point, so these hold any name,
+/// description or comment within its limit.
 pub const name_bytes_max: u32 = name_chars_max * 4;
 pub const description_bytes_max: u32 = description_chars_max * 4;
+pub const comment_bytes_max: u32 = comment_chars_max * 4;
 
 comptime {
     // Every ticket can have its own number.
@@ -43,4 +56,13 @@ comptime {
     std.debug.assert(rank_bytes_max >= 2 * rank_even_bytes);
     std.debug.assert(level_page_card_count >= 1);
     std.debug.assert(level_page_card_count <= column_page_card_count);
+    // Every comment can have its own number, and one ticket can hold the most
+    // comments a ticket may have.
+    std.debug.assert(comment_count_max <= generated_number_max);
+    std.debug.assert(ticket_comment_count_max <= comment_count_max);
+    std.debug.assert(comment_page_comment_count >= 1);
+    std.debug.assert(comment_page_comment_count <= ticket_comment_count_max);
+    // The whole-board reads serve boards no bigger than the board's limits.
+    std.debug.assert(whole_board_count_max <= ticket_count_max);
+    std.debug.assert(whole_board_count_max <= comment_count_max);
 }
