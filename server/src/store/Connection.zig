@@ -81,19 +81,42 @@ pub fn change(
     std.debug.assert(!connection.database.in_transaction());
 }
 
-/// Undoes the open transaction after a change failed. When SQLite failed,
-/// its words are logged first, as the rollback replaces them; a refusal has
-/// none and logs nothing. The change's own failure is the one to report: a
-/// failed rollback is logged too, and SQLite undoes the transaction when the
-/// connection closes.
+/// Runs `snapshot` in one read transaction, as `snapshot(connection,
+/// arguments...)`, which must return `E!void`, then ends the transaction. On
+/// any failure, the end included, the transaction is ended and the failure
+/// returned, so the connection is always ready for the next read.
+pub fn read(
+    connection: *Connection,
+    comptime snapshot: anytype,
+    arguments: anytype,
+) @typeInfo(@TypeOf(snapshot)).@"fn".return_type.? {
+    std.debug.assert(!connection.database.in_transaction());
+    try connection.database.begin_read();
+    @call(.auto, snapshot, .{connection} ++ arguments) catch |read_error| {
+        connection.rollback(read_error);
+        return read_error;
+    };
+    connection.database.commit() catch |commit_error| {
+        connection.rollback(commit_error);
+        return commit_error;
+    };
+    std.debug.assert(!connection.database.in_transaction());
+}
+
+/// Ends the open transaction, undoing it, after a change or a read failed.
+/// When SQLite failed, its words are logged first, as the rollback replaces
+/// them; a refusal has none and logs nothing. The first failure is the one to
+/// report: a failed rollback is logged too, and SQLite undoes the transaction
+/// when the connection closes.
 pub fn rollback(connection: *Connection, failure: anyerror) void {
     if (Diagnostics.came_from_sqlite(failure)) {
         if (connection.database.message()) |message| {
-            log.Logger.warn("a change failed ({t}): {s}", .{ failure, message }, @src());
+            log.Logger.warn("a transaction failed ({t}): {s}", .{ failure, message }, @src());
         }
     }
     connection.database.rollback() catch |rollback_error| {
-        log.Logger.warn("rollback after a failed change failed: {t}", .{rollback_error}, @src());
+        const words = "rollback after a failed transaction failed: {t}";
+        log.Logger.warn(words, .{rollback_error}, @src());
         return;
     };
     std.debug.assert(!connection.database.in_transaction());

@@ -125,6 +125,16 @@ pub fn begin_immediate(database: *Database) errors.Error!void {
     std.debug.assert(database.in_transaction());
 }
 
+/// Starts a transaction that only reads. In WAL mode its first read fixes the
+/// view of the file, so every read inside it sees the same committed state,
+/// while the writer goes on.
+pub fn begin_read(database: *Database) errors.Error!void {
+    std.debug.assert(!database.in_transaction());
+    errdefer std.debug.assert(!database.in_transaction());
+    try database.exec("BEGIN DEFERRED");
+    std.debug.assert(database.in_transaction());
+}
+
 /// Makes the open transaction's changes last. On a failure the transaction may
 /// still be open; call `rollback`, which is safe either way.
 pub fn commit(database: *Database) errors.Error!void {

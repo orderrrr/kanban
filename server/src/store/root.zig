@@ -10,6 +10,8 @@ pub const Store = @import("Store.zig");
 pub const Ticket = @import("Ticket.zig");
 pub const TicketCard = @import("TicketCard.zig");
 pub const tickets = @import("tickets.zig");
+pub const levels = @import("levels.zig");
+pub const Trail = @import("Trail.zig");
 
 // Pulls the tests of every declaration in this module into its test step.
 test {

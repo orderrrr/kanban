@@ -7,10 +7,10 @@ const sqlite = @import("sqlite");
 const board = @import("board");
 const Store = @import("Store.zig");
 const Ticket = @import("Ticket.zig");
-const Diagnostics = @import("Diagnostics.zig");
 const Connection = @import("Connection.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
+const testing = @import("testing.zig");
 
 /// A failure any change can give: SQLite's, or a damaged file.
 pub const Failure = Connection.Error;
@@ -591,27 +591,16 @@ fn assert_time(time: *const Time) void {
     std.debug.assert(time[23] == 'Z');
 }
 
-/// The time the tests make every change at.
-const test_now: Time = "2026-11-23T10:00:00.000Z".*;
-
-/// A store on a new file in `directory`, for a test.
-fn test_store_open(store: *Store, directory: *std.testing.TmpDir) !void {
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = sqlite.testing.temporary_path(&buffer, directory, "board.db");
-    var diagnostics: Diagnostics = .{};
-    try store.open(path, 1, &diagnostics);
-}
-
 test "a ticket is made at the top level and under a parent" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var top: Ticket = undefined;
     const new: New = .{ .parent = null, .name = "  Login page\n", .dates = null };
-    try create(&store, &new, &test_now, &top);
+    try create(&store, &new, &testing.now, &top);
     try std.testing.expectEqual(1, top.number);
     try std.testing.expectEqual(null, top.parent);
     try std.testing.expectEqual(board.Stage.backlog, top.stage);
@@ -621,7 +610,7 @@ test "a ticket is made at the top level and under a parent" {
 
     var sub: Ticket = undefined;
     const dates: Dates = .{ .start = "2026-11-24", .due = "2026-11-30" };
-    try create(&store, &.{ .parent = 1, .name = "Form", .dates = dates }, &test_now, &sub);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = dates }, &testing.now, &sub);
     try std.testing.expectEqual(2, sub.number);
     try std.testing.expectEqual(1, sub.parent.?);
     try std.testing.expectEqualStrings("2026-11-24", &sub.schedule.dates.start);
@@ -645,7 +634,7 @@ test "a ticket is refused for a missing parent, its name or its schedule, in ord
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     const bad_dates: Dates = .{ .start = "2026-02-30", .due = "2026-03-01" };
@@ -683,10 +672,10 @@ test "a ticket is refused for a missing parent, its name or its schedule, in ord
     var ticket: Ticket = undefined;
     for (&cases) |*case| {
         const refusal = first_in_order(case.broken);
-        try std.testing.expectError(refusal, create(&store, &case.new, &test_now, &ticket));
+        try std.testing.expectError(refusal, create(&store, &case.new, &testing.now, &ticket));
     }
     // Nothing refused was made, and no number was used.
-    try create(&store, &.{ .parent = null, .name = "Form", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Form", .dates = null }, &testing.now, &ticket);
     try std.testing.expectEqual(1, ticket.number);
 }
 
@@ -696,27 +685,17 @@ test "a create that fails after its insert leaves nothing behind" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     try store.writer.database.exec("CREATE TRIGGER fail BEFORE INSERT ON stage_count " ++
         "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
     var ticket: Ticket = undefined;
     const new: New = .{ .parent = null, .name = "Form", .dates = null };
-    try std.testing.expectError(error.Constraint, create(&store, &new, &test_now, &ticket));
+    try std.testing.expectError(error.Constraint, create(&store, &new, &testing.now, &ticket));
     try store.writer.database.exec("DROP TRIGGER fail");
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
     try std.testing.expectEqual(1, ticket.number);
-}
-
-/// `piece` written `count` times, for test text at a limit. It fills a fixed
-/// array, so even a description's 4,001 characters build quickly.
-fn test_repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
-    @setEvalBranchQuota(10 * piece.len * count);
-    var text: [piece.len * count]u8 = undefined;
-    for (0..count) |index| @memcpy(text[index * piece.len ..][0..piece.len], piece);
-    const result = text;
-    return &result;
 }
 
 /// SQL that sets the board's ticket count to `count`, for the limit tests.
@@ -739,18 +718,18 @@ test "the millionth ticket is made and the next is refused" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     const new: New = .{ .parent = null, .name = "Form", .dates = null };
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
     const below = board.limits.ticket_count_max - 1;
     try store.writer.database.exec(comptime test_set_ticket_count(below));
     try store.writer.database.exec(comptime test_set_number_last(below));
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
     try std.testing.expectEqual(board.limits.ticket_count_max, ticket.number);
-    try std.testing.expectError(error.TicketLimit, create(&store, &new, &test_now, &ticket));
+    try std.testing.expectError(error.TicketLimit, create(&store, &new, &testing.now, &ticket));
 }
 
 // The last number is set by SQL, one below the largest, so the test needs no
@@ -759,17 +738,17 @@ test "number 99,999,999 is given and the next is refused" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     const new: New = .{ .parent = null, .name = "Form", .dates = null };
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
     const below = board.limits.generated_number_max - 1;
     try store.writer.database.exec(comptime test_set_number_last(below));
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
     try std.testing.expectEqual(board.limits.generated_number_max, ticket.number);
-    try std.testing.expectError(error.TicketLimit, create(&store, &new, &test_now, &ticket));
+    try std.testing.expectError(error.TicketLimit, create(&store, &new, &testing.now, &ticket));
 }
 
 // Makes a chain of tickets 32 deep, then one more. It also checks the order
@@ -779,23 +758,23 @@ test "a ticket is made at depth 32 and refused at depth 33, after the other limi
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     var parent: ?u32 = null;
     for (0..board.limits.depth_max) |_| {
         const level: New = .{ .parent = parent, .name = "Level", .dates = null };
-        try create(&store, &level, &test_now, &ticket);
+        try create(&store, &level, &testing.now, &ticket);
         parent = ticket.number;
     }
     try std.testing.expectEqual(board.limits.depth_max, ticket.number);
     const deeper: New = .{ .parent = parent, .name = "Level", .dates = null };
-    try std.testing.expectError(error.DepthLimit, create(&store, &deeper, &test_now, &ticket));
+    try std.testing.expectError(error.DepthLimit, create(&store, &deeper, &testing.now, &ticket));
     const bad_dates: Dates = .{ .start = "2026-02-30", .due = "2026-03-01" };
     const both: New = .{ .parent = parent, .name = "Level", .dates = bad_dates };
     const schedule_first = first_in_order(&.{ error.DepthLimit, error.BadSchedule });
-    try std.testing.expectError(schedule_first, create(&store, &both, &test_now, &ticket));
+    try std.testing.expectError(schedule_first, create(&store, &both, &testing.now, &ticket));
 
     // A full board: the last number is set too, as more tickets than numbers
     // given is `Corrupt`.
@@ -803,16 +782,16 @@ test "a ticket is made at depth 32 and refused at depth 33, after the other limi
     try store.writer.database.exec(comptime test_set_ticket_count(full));
     try store.writer.database.exec(comptime test_set_number_last(full));
     const limit_first = first_in_order(&.{ error.DepthLimit, error.TicketLimit });
-    try std.testing.expectError(limit_first, create(&store, &deeper, &test_now, &ticket));
+    try std.testing.expectError(limit_first, create(&store, &deeper, &testing.now, &ticket));
     const all_three = first_in_order(&.{ error.DepthLimit, error.TicketLimit, error.BadSchedule });
-    try std.testing.expectError(all_three, create(&store, &both, &test_now, &ticket));
+    try std.testing.expectError(all_three, create(&store, &both, &testing.now, &ticket));
 
     // A board out of numbers, but not full.
     try store.writer.database.exec(comptime test_set_ticket_count(board.limits.depth_max));
     const numbers_used = board.limits.generated_number_max;
     try store.writer.database.exec(comptime test_set_number_last(numbers_used));
-    try std.testing.expectError(limit_first, create(&store, &deeper, &test_now, &ticket));
-    try std.testing.expectError(all_three, create(&store, &both, &test_now, &ticket));
+    try std.testing.expectError(limit_first, create(&store, &deeper, &testing.now, &ticket));
+    try std.testing.expectError(all_three, create(&store, &both, &testing.now, &ticket));
 }
 
 // Renames a top-level ticket (the name is trimmed) and a sub-ticket (to 32
@@ -821,19 +800,19 @@ test "a ticket at any level is renamed, up to 32 characters" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
-    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &testing.now, &ticket);
 
-    try rename(&store, 1, " Login page\t", &test_now, &ticket);
+    try rename(&store, 1, " Login page\t", &testing.now, &ticket);
     try std.testing.expectEqual(1, ticket.number);
     try std.testing.expectEqualStrings("Login page", ticket.name());
     // 32 characters of two bytes each.
-    const longest = comptime test_repeated("é", board.limits.name_chars_max);
-    try rename(&store, 2, longest, &test_now, &ticket);
+    const longest = comptime testing.repeated("é", board.limits.name_chars_max);
+    try rename(&store, 2, longest, &testing.now, &ticket);
     try std.testing.expectEqual(2, ticket.number);
     try std.testing.expectEqual(1, ticket.parent.?);
     try std.testing.expectEqualStrings(longest, ticket.name());
@@ -846,12 +825,12 @@ test "a rename is refused for a missing ticket, then for the name" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
-    const too_long = comptime test_repeated("é", board.limits.name_chars_max + 1);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    const too_long = comptime testing.repeated("é", board.limits.name_chars_max + 1);
     const Case = struct { number: u32, name: []const u8, broken: []const board.refusal.Refusal };
     const cases = [_]Case{
         .{ .number = 2, .name = "Form", .broken = &.{error.NotFound} },
@@ -862,7 +841,7 @@ test "a rename is refused for a missing ticket, then for the name" {
     };
     for (&cases) |*case| {
         const refusal = first_in_order(case.broken);
-        const renamed = rename(&store, case.number, case.name, &test_now, &ticket);
+        const renamed = rename(&store, case.number, case.name, &testing.now, &ticket);
         try std.testing.expectError(refusal, renamed);
     }
 }
@@ -872,22 +851,22 @@ test "a schedule is set, changed and cleared" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
 
     const week: Dates = .{ .start = "2026-11-23", .due = "2026-11-30" };
-    try set_schedule(&store, 1, &week, &test_now, &ticket);
+    try set_schedule(&store, 1, &week, &testing.now, &ticket);
     try std.testing.expectEqualStrings("2026-11-23", &ticket.schedule.dates.start);
     try std.testing.expectEqualStrings("2026-11-30", &ticket.schedule.dates.due);
     const one_day: Dates = .{ .start = "2026-12-01", .due = "2026-12-01" };
-    try set_schedule(&store, 1, &one_day, &test_now, &ticket);
+    try set_schedule(&store, 1, &one_day, &testing.now, &ticket);
     try std.testing.expectEqualStrings("2026-12-01", &ticket.schedule.dates.start);
     try std.testing.expectEqualStrings("2026-12-01", &ticket.schedule.dates.due);
     const dates_none: ?*const Dates = null;
-    try set_schedule(&store, 1, dates_none, &test_now, &ticket);
+    try set_schedule(&store, 1, dates_none, &testing.now, &ticket);
     try std.testing.expectEqual(board.Schedule.none, ticket.schedule);
     try std.testing.expectEqualStrings("Login", ticket.name());
 }
@@ -897,11 +876,11 @@ test "a schedule is refused for a missing ticket, then for its dates" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
     const week: Dates = .{ .start = "2026-11-23", .due = "2026-11-30" };
     const bad_dates: Dates = .{ .start = "2026-13-01", .due = "2026-12-01" };
     const late_start: Dates = .{ .start = "2026-12-02", .due = "2026-12-01" };
@@ -919,7 +898,7 @@ test "a schedule is refused for a missing ticket, then for its dates" {
     };
     for (&cases) |*case| {
         const refusal = first_in_order(case.broken);
-        const scheduled = set_schedule(&store, case.number, case.dates, &test_now, &ticket);
+        const scheduled = set_schedule(&store, case.number, case.dates, &testing.now, &ticket);
         try std.testing.expectError(refusal, scheduled);
     }
 }
@@ -930,21 +909,21 @@ test "a description keeps its line breaks, holds 4,000 characters and clears" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
 
     const text = "\n  Users sign in.\r\n\nThen they see the board.\t\n";
-    try set_description(&store, 1, text, &test_now, &ticket);
+    try set_description(&store, 1, text, &testing.now, &ticket);
     const kept = "Users sign in.\r\n\nThen they see the board.";
     try std.testing.expectEqualStrings(kept, ticket.description());
     // 4,000 characters of four bytes: the whole description buffer.
-    const longest = comptime test_repeated("😀", board.limits.description_chars_max);
-    try set_description(&store, 1, longest, &test_now, &ticket);
+    const longest = comptime testing.repeated("😀", board.limits.description_chars_max);
+    try set_description(&store, 1, longest, &testing.now, &ticket);
     try std.testing.expectEqualStrings(longest, ticket.description());
-    try set_description(&store, 1, " \n\t", &test_now, &ticket);
+    try set_description(&store, 1, " \n\t", &testing.now, &ticket);
     try std.testing.expectEqualStrings("", ticket.description());
     try std.testing.expectEqualStrings("Login", ticket.name());
 }
@@ -956,12 +935,12 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
-    const too_long = comptime test_repeated("é", board.limits.description_chars_max + 1);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    const too_long = comptime testing.repeated("é", board.limits.description_chars_max + 1);
     const Case = struct { number: u32, text: []const u8, broken: []const board.refusal.Refusal };
     const cases = [_]Case{
         .{ .number = 2, .text = "Users sign in.", .broken = &.{error.NotFound} },
@@ -970,7 +949,7 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
     };
     for (&cases) |*case| {
         const refusal = first_in_order(case.broken);
-        const described = set_description(&store, case.number, case.text, &test_now, &ticket);
+        const described = set_description(&store, case.number, case.text, &testing.now, &ticket);
         try std.testing.expectError(refusal, described);
     }
 }
@@ -1024,31 +1003,32 @@ test "a ticket moves to the top, the bottom, within a column and to another" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     for (0..4) |_| {
-        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
     }
     try expect_column(&store, null, .backlog, &.{ 1, 2, 3, 4 });
 
-    try move(&store, 3, .{ .stage = .backlog, .index = 0 }, &test_now, &ticket);
+    try move(&store, 3, .{ .stage = .backlog, .index = 0 }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 3, 1, 2, 4 });
-    try move(&store, 3, .{ .stage = .backlog, .index = 3 }, &test_now, &ticket);
+    try move(&store, 3, .{ .stage = .backlog, .index = 3 }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 1, 2, 4, 3 });
-    try move(&store, 1, .{ .stage = .backlog, .index = 2 }, &test_now, &ticket);
+    try move(&store, 1, .{ .stage = .backlog, .index = 2 }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 2, 4, 1, 3 });
 
-    try move(&store, 4, .{ .stage = .done, .index = 0 }, &test_now, &ticket);
+    try move(&store, 4, .{ .stage = .done, .index = 0 }, &testing.now, &ticket);
     try std.testing.expectEqual(board.Stage.done, ticket.stage);
     try expect_column(&store, null, .backlog, &.{ 2, 1, 3 });
     try expect_column(&store, null, .done, &.{4});
     // The counts moved with ticket 4: Backlog has 2 others for ticket 2, and
     // Done has 1.
-    const past_bottom = move(&store, 2, .{ .stage = .backlog, .index = 3 }, &test_now, &ticket);
+    const past_bottom = move(&store, 2, .{ .stage = .backlog, .index = 3 }, &testing.now, &ticket);
     try std.testing.expectError(error.BadPosition, past_bottom);
-    try move(&store, 2, .{ .stage = .done, .index = 1 }, &test_now, &ticket);
+    try move(&store, 2, .{ .stage = .done, .index = 1 }, &testing.now, &ticket);
     try expect_column(&store, null, .done, &.{ 4, 2 });
 }
 
@@ -1059,26 +1039,27 @@ test "a sub-ticket moves among its siblings, and a repeated move changes nothing
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
     for (0..3) |_| {
-        try create(&store, &.{ .parent = 1, .name = "Step", .dates = null }, &test_now, &ticket);
+        try create(&store, &.{ .parent = 1, .name = "Step", .dates = null }, &testing.now, &ticket);
     }
-    try create(&store, &.{ .parent = null, .name = "Search", .dates = null }, &test_now, &ticket);
+    const card: New = .{ .parent = null, .name = "Search", .dates = null };
+    try create(&store, &card, &testing.now, &ticket);
 
     // Index 2 is the bottom among the 2 other siblings; the top-level
     // tickets do not count.
-    try move(&store, 2, .{ .stage = .backlog, .index = 2 }, &test_now, &ticket);
+    try move(&store, 2, .{ .stage = .backlog, .index = 2 }, &testing.now, &ticket);
     try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
     try expect_column(&store, null, .backlog, &.{ 1, 5 });
 
     var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const before = try test_rank(&store, 4, &before_buffer);
     for (0..2) |_| {
-        try move(&store, 4, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+        try move(&store, 4, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
         var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         try std.testing.expectEqualStrings(before, try test_rank(&store, 4, &after_buffer));
         try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
@@ -1092,12 +1073,13 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     for (0..2) |_| {
-        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
     }
     const Case = struct { number: u32, position: Position, broken: []const board.refusal.Refusal };
     const missing = error.NotFound;
@@ -1112,11 +1094,11 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
     };
     for (&cases) |*case| {
         const refusal = first_in_order(case.broken);
-        const moved = move(&store, case.number, case.position, &test_now, &ticket);
+        const moved = move(&store, case.number, case.position, &testing.now, &ticket);
         try std.testing.expectError(refusal, moved);
     }
-    try move(&store, 1, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
-    try move(&store, 1, .{ .stage = .todo, .index = 0 }, &test_now, &ticket);
+    try move(&store, 1, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
+    try move(&store, 1, .{ .stage = .todo, .index = 0 }, &testing.now, &ticket);
 }
 
 // Moves the bottom ticket of ten to index 1, 500 times, and makes the same
@@ -1127,14 +1109,15 @@ test "500 moves into one spot re-key the column and keep the order" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     const count = 10;
     var ticket: Ticket = undefined;
     var expected: [count]u32 = undefined;
     for (&expected) |*number| {
-        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
         number.* = ticket.number;
     }
     var rekeyed = false;
@@ -1143,7 +1126,7 @@ test "500 moves into one spot re-key the column and keep the order" {
         // The top ticket never moves, so its key changes only in a re-key.
         var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         const before = try test_rank(&store, expected[0], &before_buffer);
-        try move(&store, bottom, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+        try move(&store, bottom, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
         std.mem.copyBackwards(u32, expected[2..], expected[1 .. count - 1]);
         expected[1] = bottom;
         var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -1160,16 +1143,17 @@ test "a create after the last key that fits re-keys the column" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     for (0..2) |_| {
-        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
     }
     const longest_last = "UPDATE ticket SET rank = printf('%.64c', 'z') WHERE number = 2";
     try store.writer.database.exec(longest_last);
-    try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 1, 2, 3 });
     var buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const rekeyed = try test_rank(&store, 2, &buffer);
@@ -1183,19 +1167,20 @@ test "a move into another stage re-keys that stage when no key fits" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     for (0..3) |_| {
-        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
     }
-    try move(&store, 3, .{ .stage = .todo, .index = 0 }, &test_now, &ticket);
+    try move(&store, 3, .{ .stage = .todo, .index = 0 }, &testing.now, &ticket);
     try store.writer.database.exec("UPDATE ticket SET rank = printf('%.63c', 'V') || '1' " ++
         "WHERE number = 1");
     try store.writer.database.exec("UPDATE ticket SET rank = printf('%.63c', 'V') || '2' " ++
         "WHERE number = 2");
-    try move(&store, 3, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+    try move(&store, 3, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 1, 3, 2 });
     try expect_column(&store, null, .todo, &.{});
     var buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -1209,12 +1194,13 @@ test "a re-key of a column whose count is past the limit is Corrupt" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     for (0..2) |_| {
-        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
     }
     const longest_last = "UPDATE ticket SET rank = printf('%.64c', 'z') WHERE number = 2";
     try store.writer.database.exec(longest_last);
@@ -1223,7 +1209,7 @@ test "a re-key of a column whose count is past the limit is Corrupt" {
         .{board.limits.ticket_count_max + 1},
     ));
     const new: New = .{ .parent = null, .name = "Card", .dates = null };
-    try std.testing.expectError(error.Corrupt, create(&store, &new, &test_now, &ticket));
+    try std.testing.expectError(error.Corrupt, create(&store, &new, &testing.now, &ticket));
 }
 
 // Removes a leaf, then a parent once its sub-ticket is gone. The column
@@ -1232,13 +1218,14 @@ test "a leaf is removed, a parent once its sub-tickets go, and no number is reus
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
-    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &test_now, &ticket);
-    try create(&store, &.{ .parent = null, .name = "Search", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &testing.now, &ticket);
+    const card: New = .{ .parent = null, .name = "Search", .dates = null };
+    try create(&store, &card, &testing.now, &ticket);
 
     try remove(&store, 2);
     try expect_column(&store, 1, .backlog, &.{});
@@ -1246,9 +1233,9 @@ test "a leaf is removed, a parent once its sub-tickets go, and no number is reus
     try remove(&store, 1);
     try expect_column(&store, null, .backlog, &.{3});
     // The count went down with it: ticket 3 has no others to move past.
-    const past = move(&store, 3, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+    const past = move(&store, 3, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
     try std.testing.expectError(error.BadPosition, past);
-    try create(&store, &.{ .parent = null, .name = "Board", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Board", .dates = null }, &testing.now, &ticket);
     try std.testing.expectEqual(4, ticket.number);
     try expect_column(&store, null, .backlog, &.{ 3, 4 });
 }
@@ -1259,12 +1246,12 @@ test "a remove is refused for a missing ticket, then for one with sub-tickets" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
-    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    try create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &testing.now, &ticket);
     try std.testing.expectError(error.NotFound, remove(&store, 3));
     try std.testing.expectError(error.HasSubTickets, remove(&store, 1));
     // The refused parent is still there, with its sub-ticket.
@@ -1278,18 +1265,18 @@ test "a remove frees a place on a full board" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
     const new: New = .{ .parent = null, .name = "Card", .dates = null };
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
     const full = board.limits.ticket_count_max;
     try store.writer.database.exec(comptime test_set_ticket_count(full));
     try store.writer.database.exec(comptime test_set_number_last(full));
-    try std.testing.expectError(error.TicketLimit, create(&store, &new, &test_now, &ticket));
+    try std.testing.expectError(error.TicketLimit, create(&store, &new, &testing.now, &ticket));
     try remove(&store, 1);
-    try create(&store, &new, &test_now, &ticket);
+    try create(&store, &new, &testing.now, &ticket);
 }
 
 // A column count of 0, set by SQL, for a ticket that sits in that column:
@@ -1298,11 +1285,11 @@ test "a remove from a column whose count is 0 is Corrupt" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
-    try test_store_open(&store, &directory);
+    try testing.store_open(&store, &directory);
     defer store.close();
 
     var ticket: Ticket = undefined;
-    try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &testing.now, &ticket);
     try store.writer.database.exec("UPDATE stage_count SET count = 0");
     try std.testing.expectError(error.Corrupt, remove(&store, 1));
 }
