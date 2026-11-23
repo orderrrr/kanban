@@ -4,9 +4,9 @@
 //! means a damaged file: `Corrupt`.
 
 const std = @import("std");
+const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
-const tickets = @import("tickets.zig");
 
 /// The integer in `column`, refused unless SQLite holds an integer there.
 pub fn integer(statement: *const sqlite.Statement, column: u16) error{Corrupt}!i64 {
@@ -127,12 +127,12 @@ pub fn comment_text(
 }
 
 /// A UTC time in `column`, written as `Date.toISOString` writes it:
-/// `2026-11-23T10:00:00.000Z`, the shape `tickets.is_time` checks, which the
+/// `2026-11-23T10:00:00.000Z`, the shape `time.is_time` checks, which the
 /// store asserts of every time it writes.
-pub fn time(statement: *const sqlite.Statement, column: u16) error{Corrupt}!tickets.Time {
+pub fn timestamp(statement: *const sqlite.Statement, column: u16) error{Corrupt}!time.Time {
     const value = try text(statement, column);
-    if (!tickets.is_time(value)) return error.Corrupt;
-    return value[0..@sizeOf(tickets.Time)].*;
+    if (!time.is_time(value)) return error.Corrupt;
+    return value[0..@sizeOf(time.Time)].*;
 }
 
 /// A count in `column`, such as a ticket's comments: 0 or more.

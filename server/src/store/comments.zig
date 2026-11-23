@@ -3,6 +3,7 @@
 //! nothing at all.
 
 const std = @import("std");
+const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
 const Store = @import("Store.zig");
@@ -18,36 +19,36 @@ const testing = @import("testing.zig");
 /// What `add` can refuse, and its failures.
 pub const AddError = error{ NotFound, Blank, TooLong, CommentLimit } || Connection.Error;
 
-/// Adds a comment with `text` to ticket `number`, received at time `now`, and
-/// gives it back in `comment`. Refused, in order: a ticket not on the board
-/// (`NotFound`), the text's rules, then the limits: the board is full of
-/// comments, the ticket holds its most, or the numbers are used up
+/// Adds a comment with `text` to ticket `ticket_number`, received at time
+/// `now`, and gives it back in `comment`. Refused, in order: a ticket not on
+/// the board (`NotFound`), the text's rules, then the limits: the board is
+/// full of comments, the ticket holds its most, or the numbers are used up
 /// (`CommentLimit`). The comment is rolled up to the ticket and to every
 /// ticket above it.
 pub fn add(
     store: *Store,
-    number: u32,
+    ticket_number: u32,
     text: []const u8,
-    now: *const tickets.Time,
+    now: *const time.Time,
     comment: *Comment,
 ) AddError!void {
-    std.debug.assert(number >= 1);
-    std.debug.assert(tickets.is_time(now));
-    try store.writer.change(add_locked, .{ number, text, now, comment });
+    std.debug.assert(ticket_number >= 1);
+    std.debug.assert(time.is_time(now));
+    try store.writer.change(add_locked, .{ ticket_number, text, now, comment });
 }
 
 /// The part of `add` inside its transaction.
 fn add_locked(
     writer: *Connection,
-    number: u32,
+    ticket_number: u32,
     text: []const u8,
-    now: *const tickets.Time,
+    now: *const time.Time,
     comment: *Comment,
 ) AddError!void {
     std.debug.assert(writer.database.in_transaction());
     // `NotFound` first, in order; the depth then says how many roll-up rows
     // the comment takes.
-    const depth = try lookup.depth_of(writer, number) orelse return error.NotFound;
+    const depth = try lookup.depth_of(writer, ticket_number) orelse return error.NotFound;
     const text_clean = try board.text.clean_comment(text);
     const comment_count = try writer.count(.totals_comments, &.{});
     const comment_number_last = try writer.count_or_null(.comment_number_last, &.{}) orelse 0;
@@ -55,7 +56,7 @@ fn add_locked(
     if (comment_count > comment_number_last) return error.Corrupt;
     if (comment_count >= board.limits.comment_count_max) return error.CommentLimit;
     const ticket_comment_count = try writer.count(.ticket_comment_count, &.{
-        .{ .integer = number },
+        .{ .integer = ticket_number },
     });
     if (ticket_comment_count > comment_count) return error.Corrupt;
     if (ticket_comment_count >= board.limits.ticket_comment_count_max) return error.CommentLimit;
@@ -64,7 +65,7 @@ fn add_locked(
     const insert = writer.statements.get(.comment_insert);
     defer insert.reset();
     try insert.bind_all(&.{
-        .{ .integer = number },
+        .{ .integer = ticket_number },
         .{ .text = text_clean },
         .{ .text = now },
     });
@@ -73,37 +74,42 @@ fn add_locked(
     if (try insert.step() != .done) return error.Corrupt;
     // The row read back is the one written, at a number never given before.
     std.debug.assert(comment.number > comment_number_last);
-    std.debug.assert(comment.ticket == number);
+    std.debug.assert(comment.ticket == ticket_number);
     std.debug.assert(std.mem.eql(u8, comment.text(), text_clean));
     std.debug.assert(std.mem.eql(u8, &comment.at, now));
 
     try add_rollup(writer, &.{
-        .ticket_number = number,
+        .ticket_number = ticket_number,
         .ticket_depth = depth,
         .comment_number = comment.number,
     });
-    try writer.run(.ticket_comment_count_add, &.{ .{ .integer = number }, .{ .integer = 1 } });
+    try writer.run(.ticket_comment_count_add, &.{
+        .{ .integer = ticket_number },
+        .{ .integer = 1 },
+    });
     try writer.run(.totals_comments_add, &.{.{ .integer = 1 }});
 }
 
 /// What `remove` can refuse, and its failures.
 pub const RemoveError = error{NotFound} || Connection.Error;
 
-/// Removes comment `number` from the board, with its roll-up rows. Refused
-/// for a comment not on the board (`NotFound`). Its number is never given
-/// again.
-pub fn remove(store: *Store, number: u32) RemoveError!void {
-    std.debug.assert(number >= 1);
-    try store.writer.change(remove_locked, .{number});
+/// Removes comment `comment_number` from the board, with its roll-up rows.
+/// Refused for a comment not on the board (`NotFound`). Its number is never
+/// given again.
+pub fn remove(store: *Store, comment_number: u32) RemoveError!void {
+    std.debug.assert(comment_number >= 1);
+    try store.writer.change(remove_locked, .{comment_number});
 }
 
 /// The part of `remove` inside its transaction.
-fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
+fn remove_locked(writer: *Connection, comment_number: u32) RemoveError!void {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(number >= 1);
+    std.debug.assert(comment_number >= 1);
     // The delete is the lookup too: no row is `NotFound`, and a refusal after
     // it rolls the delete back with everything else.
-    const ticket = try remove_comment_row(writer, number) orelse return error.NotFound;
+    const ticket = try remove_comment_row(writer, comment_number) orelse {
+        return error.NotFound;
+    };
     std.debug.assert(ticket >= 1);
     // The comment counted on its ticket and on the board, so neither count is
     // 0 in a sound file, and no ticket counts more than the board.
@@ -118,14 +124,14 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     try writer.run(.totals_comments_add, &.{.{ .integer = -1 }});
 }
 
-/// Deletes comment `number`, its roll-up rows going by the cascade, and gives
-/// the ticket it was on, or null when it is not on the board.
-fn remove_comment_row(writer: *Connection, number: u32) Connection.Error!?u32 {
+/// Deletes comment `comment_number`, its roll-up rows going by the cascade,
+/// and gives the ticket it was on, or null when it is not on the board.
+fn remove_comment_row(writer: *Connection, comment_number: u32) Connection.Error!?u32 {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(number >= 1);
+    std.debug.assert(comment_number >= 1);
     const statement = writer.statements.get(.comment_delete);
     defer statement.reset();
-    try statement.bind_all(&.{.{ .integer = number }});
+    try statement.bind_all(&.{.{ .integer = comment_number }});
     if (try statement.step() == .done) return null;
     const ticket = try row.number(statement, 0);
     if (try statement.step() != .done) return error.Corrupt;
@@ -199,7 +205,6 @@ test "a comment is added to a ticket at the top and at depth 3" {
         parent = made.number;
     }
 
-    const level_top: ?u32 = null;
     var comment: Comment = undefined;
     try add(&store, 1, "  Looks good\nShip it \n", &testing.now, &comment);
     try std.testing.expectEqual(1, comment.number);
@@ -210,6 +215,7 @@ test "a comment is added to a ticket at the top and at depth 3" {
     try std.testing.expectEqual(2, comment.number);
     try std.testing.expectEqual(3, comment.ticket);
 
+    const level_top: ?u32 = null;
     const top_card: TestCard = .{ .parent = level_top, .number = 1 };
     try std.testing.expectEqual(1, try test_comment_count(&store, top_card));
     try std.testing.expectEqual(1, try test_comment_count(&store, .{ .parent = 2, .number = 3 }));

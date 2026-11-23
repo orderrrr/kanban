@@ -1,11 +1,11 @@
 //! One comment as `add` returns it and the comment reads give it.
 
 const std = @import("std");
+const time = @import("time.zig");
 const sqlite = @import("sqlite");
 const board = @import("board");
 const migrations = @import("migrations.zig");
 const row = @import("row.zig");
-const tickets = @import("tickets.zig");
 
 number: u32,
 /// The ticket the comment is on itself.
@@ -14,7 +14,7 @@ ticket: u32,
 text_buffer: [board.limits.comment_bytes_max]u8,
 text_bytes: u16,
 /// When the store received it.
-at: tickets.Time,
+at: time.Time,
 
 /// The columns `read` takes, in its order, for a `SELECT` on `comment`.
 pub const columns = "number, ticket, text, at";
@@ -27,7 +27,7 @@ pub fn read(comment: *Comment, statement: *const sqlite.Statement) error{Corrupt
     comment.number = try row.number(statement, 0);
     comment.ticket = try row.number(statement, 1);
     comment.text_bytes = try row.comment_text(statement, 2, &comment.text_buffer);
-    comment.at = try row.time(statement, 3);
+    comment.at = try row.timestamp(statement, 3);
     std.debug.assert(comment.text_bytes >= 1);
     std.debug.assert(comment.text_bytes <= board.limits.comment_bytes_max);
 }

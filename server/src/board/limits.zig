@@ -12,7 +12,7 @@ pub const depth_max: u8 = 32;
 pub const name_chars_max: u32 = 32;
 /// The longest description, in characters after trimming.
 pub const description_chars_max: u32 = 4_000;
-/// The largest number in a `TL-` ID: 8 digits.
+/// The largest number in a ticket's or comment's ID (`TL-`, `C-`): 8 digits.
 pub const generated_number_max: u32 = 99_999_999;
 /// The longest position key, in bytes. A longer key means its column is
 /// re-keyed instead.

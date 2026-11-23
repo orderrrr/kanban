@@ -260,10 +260,12 @@ test "no statement reads a whole table that grows" {
         // The two whole-board reads read whole tables by design; a board over
         // the whole-board limit never reaches them. They must still scan, so
         // the list names only what it means to.
-        const whole_board = name == .all_tickets or name == .all_comments;
-        if (whole_board) {
-            try std.testing.expect(scan_count >= 1);
-            continue;
+        switch (name) {
+            .all_tickets, .all_comments => {
+                try std.testing.expect(scan_count >= 1);
+                continue;
+            },
+            else => {},
         }
         if (scan_count != 0) {
             std.debug.print("{t} reads a whole table\n", .{name});

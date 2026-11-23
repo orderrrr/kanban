@@ -13,24 +13,7 @@ const Statements = @import("Statements.zig");
 const row = @import("row.zig");
 const lookup = @import("lookup.zig");
 const testing = @import("testing.zig");
-
-/// A UTC time as `Date.toISOString` writes it: `2026-11-23T10:00:00.000Z`.
-/// The caller gives the time of each change, so tests can fix it.
-pub const Time = [time_shape.len]u8;
-
-/// The shape of a time: `d` for a digit, else that very character.
-const time_shape = "dddd-dd-ddTdd:dd:dd.dddZ";
-
-/// Whether `text` has a time's shape. The store asserts it of every time it
-/// writes and checks it of every time it reads, so the two cannot differ.
-pub fn is_time(text: []const u8) bool {
-    if (text.len != time_shape.len) return false;
-    for (text, time_shape) |character, shape| {
-        const kept = if (shape == 'd') std.ascii.isDigit(character) else character == shape;
-        if (!kept) return false;
-    }
-    return true;
-}
+const time = @import("time.zig");
 
 /// A schedule as the request gives it, both dates as text, not yet checked.
 pub const Dates = board.Schedule.DateTexts;
@@ -60,7 +43,12 @@ pub const CreateError = error{
 /// (`NotFound`), the name's rules, the schedule's, then the limits: the board
 /// is full or out of numbers (`TicketLimit`), or the parent is at the deepest
 /// level (`DepthLimit`).
-pub fn create(store: *Store, new: *const New, now: *const Time, ticket: *Ticket) CreateError!void {
+pub fn create(
+    store: *Store,
+    new: *const New,
+    now: *const time.Time,
+    ticket: *Ticket,
+) CreateError!void {
     assert_time(now);
     if (new.parent) |parent| std.debug.assert(parent >= 1);
     try store.writer.change(create_locked, .{ new, now, ticket });
@@ -70,7 +58,7 @@ pub fn create(store: *Store, new: *const New, now: *const Time, ticket: *Ticket)
 fn create_locked(
     writer: *Connection,
     new: *const New,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) CreateError!void {
     std.debug.assert(writer.database.in_transaction());
@@ -143,7 +131,7 @@ pub fn rename(
     store: *Store,
     number: u32,
     name: []const u8,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) RenameError!void {
     std.debug.assert(number >= 1);
@@ -156,7 +144,7 @@ fn rename_locked(
     writer: *Connection,
     number: u32,
     name: []const u8,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) RenameError!void {
     std.debug.assert(writer.database.in_transaction());
@@ -183,7 +171,7 @@ pub fn set_schedule(
     store: *Store,
     number: u32,
     dates: ?*const Dates,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) SetScheduleError!void {
     std.debug.assert(number >= 1);
@@ -196,7 +184,7 @@ fn set_schedule_locked(
     writer: *Connection,
     number: u32,
     dates: ?*const Dates,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) SetScheduleError!void {
     std.debug.assert(writer.database.in_transaction());
@@ -225,7 +213,7 @@ pub fn set_description(
     store: *Store,
     number: u32,
     description: []const u8,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) SetDescriptionError!void {
     std.debug.assert(number >= 1);
@@ -238,7 +226,7 @@ fn set_description_locked(
     writer: *Connection,
     number: u32,
     description: []const u8,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) SetDescriptionError!void {
     std.debug.assert(writer.database.in_transaction());
@@ -269,7 +257,7 @@ pub fn move(
     store: *Store,
     number: u32,
     position: Position,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) MoveError!void {
     std.debug.assert(number >= 1);
@@ -282,7 +270,7 @@ fn move_locked(
     writer: *Connection,
     number: u32,
     position: Position,
-    now: *const Time,
+    now: *const time.Time,
     ticket: *Ticket,
 ) MoveError!void {
     std.debug.assert(writer.database.in_transaction());
@@ -587,8 +575,8 @@ fn depth_of(writer: *Connection, number: u32) (error{NotFound} || Connection.Err
 }
 
 /// A time is written as `Date.toISOString` writes it.
-fn assert_time(time: *const Time) void {
-    std.debug.assert(is_time(time));
+fn assert_time(moment: *const time.Time) void {
+    std.debug.assert(time.is_time(moment));
 }
 
 test "a ticket is made at the top level and under a parent" {

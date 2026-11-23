@@ -500,6 +500,24 @@ pub fn list_all_comments(
 /// The parts of the two whole-board reads inside their read transactions,
 /// for one `Visitor` type. A type of its own, as `Connection.read` needs a
 /// function whose return type is known.
+/// Where a ticket sits in board order: its parent (null at the top, which
+/// comes first) and its stage.
+const Place = struct {
+    parent: ?u32,
+    stage: board.Stage,
+
+    /// Whether `place` comes before `other` in board order.
+    fn before(place: *const Place, other: *const Place) bool {
+        if (place.parent) |parent| {
+            const other_parent = other.parent orelse return false;
+            if (parent != other_parent) return parent < other_parent;
+        } else {
+            if (other.parent != null) return true;
+        }
+        return place.stage.number() < other.stage.number();
+    }
+};
+
 fn WholeBoardRead(comptime Visitor: type) type {
     return struct {
         const Error = WholeBoardError || Visitor.Error;
@@ -512,7 +530,7 @@ fn WholeBoardRead(comptime Visitor: type) type {
             defer statement.reset();
             try statement.bind_all(&.{});
             var ticket: Ticket = undefined;
-            var previous: ?struct { parent: u32, stage: u8 } = null;
+            var previous: ?Place = null;
             var row_count: u32 = 0;
             while (try statement.step() == .row) : (row_count += 1) {
                 // The count is kept with every change; more rows than it
@@ -520,19 +538,11 @@ fn WholeBoardRead(comptime Visitor: type) type {
                 // this bounds the loop.
                 if (row_count >= ticket_count) return error.Corrupt;
                 try ticket.read(statement);
-                const place = .{
-                    .parent = ticket.parent orelse 0,
-                    .stage = ticket.stage.number(),
-                };
+                const place: Place = .{ .parent = ticket.parent, .stage = ticket.stage };
                 // The statement follows the `ticket_place` index: parents
-                // and, under one parent, stages never go down.
-                if (previous) |before| {
-                    std.debug.assert(before.parent <= place.parent);
-                    if (before.parent == place.parent) {
-                        std.debug.assert(before.stage <= place.stage);
-                    }
-                }
-                previous = .{ .parent = place.parent, .stage = place.stage };
+                // (the top first) and, under one parent, stages never go down.
+                if (previous) |before| std.debug.assert(!place.before(&before));
+                previous = place;
                 try visitor.ticket(&ticket);
             }
         }
@@ -545,7 +555,7 @@ fn WholeBoardRead(comptime Visitor: type) type {
             defer statement.reset();
             try statement.bind_all(&.{});
             var comment: Comment = undefined;
-            var previous: u32 = 0;
+            var previous: ?u32 = null;
             var row_count: u32 = 0;
             while (try statement.step() == .row) : (row_count += 1) {
                 // The count is kept with every change; more rows than it
@@ -554,7 +564,7 @@ fn WholeBoardRead(comptime Visitor: type) type {
                 if (row_count >= comment_count) return error.Corrupt;
                 try comment.read(statement);
                 // The statement orders by number, the primary key.
-                std.debug.assert(comment.number > previous);
+                if (previous) |before| std.debug.assert(comment.number > before);
                 previous = comment.number;
                 try visitor.comment(&comment);
             }
@@ -1143,16 +1153,16 @@ fn test_comments_rest(reader: *Connection, cursor: *const CommentCursor, seen: [
     }
 }
 
-/// Every comment rolled up under ticket `number`, newest first, page after
+/// Every comment rolled up under ticket `ticket_number`, newest first, page after
 /// page, written into `numbers`, for a test.
-fn test_comments_all(reader: *Connection, number: u32, numbers: []u32) ![]const u32 {
+fn test_comments_all(reader: *Connection, ticket_number: u32, numbers: []u32) ![]const u32 {
     var page: CommentPage = undefined;
     var count: u32 = 0;
     var before: ?u32 = null;
     var page_index: u32 = 0;
     while (true) : (page_index += 1) {
         std.debug.assert(page_index < test_comment_page_count_max(@intCast(numbers.len)));
-        try list_comments(reader, &.{ .ticket = number, .before = before }, &page);
+        try list_comments(reader, &.{ .ticket = ticket_number, .before = before }, &page);
         for (page.slice()) |*comment| {
             std.debug.assert(count < numbers.len);
             numbers[count] = comment.number;
@@ -1209,14 +1219,15 @@ test "paging a ticket's comments to the end gives every one once, newest first" 
         .{ .parent = 1, .name = "Form", .dates = null },
     };
     for (&chain) |*new| try tickets.create(&store, new, &testing.now, &made);
+    const comment_count: u32 = 120;
     var comment: Comment = undefined;
-    for (0..120) |index| {
+    for (0..comment_count) |index| {
         const on: u32 = if (index % 2 == 0) 1 else 2;
         try comments.add(&store, on, "Note", &testing.now, &comment);
     }
 
-    var expected: [120]u32 = undefined;
-    for (&expected, 0..) |*number, index| number.* = @intCast(120 - index);
+    var expected: [comment_count]u32 = undefined;
+    for (&expected, 0..) |*number, index| number.* = comment_count - @as(u32, @intCast(index));
     var numbers: [200]u32 = undefined;
     const paged = try test_comments_all(&store.readers[0], 1, &numbers);
     try std.testing.expectEqualSlices(u32, &expected, paged);
@@ -1237,8 +1248,8 @@ test "paging comments while others are added and removed skips and repeats none"
     var made: Ticket = undefined;
     const new: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
     try tickets.create(&store, &new, &testing.now, &made);
-    const comment_count = 120;
-    const newer_count = 5;
+    const comment_count: u32 = 120;
+    const newer_count: u32 = 5;
     var comment: Comment = undefined;
     for (0..comment_count) |_| try comments.add(&store, 1, "Note", &testing.now, &comment);
 
@@ -1443,14 +1454,14 @@ test "the whole-board reads refuse a board over 10,000, and a count below the ro
             .corrupt => try std.testing.expectError(error.Corrupt, tickets_given),
         }
         collect = .{};
-        const comment_read = list_all_comments(TestCollect, reader, &collect);
+        const comments_given = list_all_comments(TestCollect, reader, &collect);
         switch (case.comments) {
-            .passes => try comment_read,
+            .passes => try comments_given,
             .too_large => {
-                try std.testing.expectError(error.BoardTooLarge, comment_read);
+                try std.testing.expectError(error.BoardTooLarge, comments_given);
                 try std.testing.expectEqual(0, collect.count);
             },
-            .corrupt => try std.testing.expectError(error.Corrupt, comment_read),
+            .corrupt => try std.testing.expectError(error.Corrupt, comments_given),
         }
     }
 }
