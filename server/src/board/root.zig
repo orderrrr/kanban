@@ -2,6 +2,7 @@
 //! limits and the position keys that order tickets.
 
 pub const limits = @import("limits.zig");
+pub const refusal = @import("refusal.zig");
 
 // Pulls the tests of every declaration in this module into its test step.
 test {
