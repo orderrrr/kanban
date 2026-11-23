@@ -33,7 +33,7 @@ Out of scope: tickets and comments (M14 and M15), HTTP (M16), the reader pool's 
 
 ## Plan
 
-- [ ] 1. **Build skeleton.**
+- [x] 1. **Build skeleton.**
   - Add `server/build.zig` and `server/build.zig.zon` (Zig 0.17).
   - Add the modules `sqlite` and `store` (`b.addModule`) and the executable `server`.
   - Add one test step per module (`zig build test-sqlite`, `test-store`, `test-server`) and `zig build test` to run them all.
@@ -104,3 +104,6 @@ Each item gets the three reviews, its findings applied, and its own commit (`M13
 
 - 23/11/2026: the plan is written from [the design](../design.md), after the operator's answers to its section 11.
 - 23/11/2026: the operator approved the plan and its test seams.
+- 23/11/2026, decided without asking: Zig function and variable names are `snake_case`, as `TIGER_STYLE.md` says. `STYLE.md` overrides Tiger Style only for file names (rule 1.1), so the plan's `keyBetween` and `beginImmediate` become `key_between` and `begin_immediate`. Calls into `std` keep std's names.
+- 23/11/2026, decided without asking: the Zig code is one build in `server/`, next to `web/`. The executable's root file is `server/src/server/main.zig`, not a `root.zig`, because nothing imports it.
+- 23/11/2026, item 1 reviews. `mr-review`: pass, three nits, all applied: the test runs are named after their module, so a failure says which module failed; the module comments in `root.zig` use `//!`; the comment in `main.zig` no longer claims what `main` does not do yet. `STYLE.md`: no findings. `TIGER_STYLE.md`: three findings, all applied: the `standard*Option` calls pass their options explicitly; the test-step comment says why; each `refAllDecls` test says what it is for.

@@ -1,0 +1,10 @@
+.{
+    .name = .kanban_server,
+    .version = "0.0.0",
+    .minimum_zig_version = "0.17.0",
+    .fingerprint = 0x3242a00e72dd8ecb,
+    .dependencies = .{
+        .log = .{ .path = "../vendor/log" },
+    },
+    .paths = .{""},
+}
