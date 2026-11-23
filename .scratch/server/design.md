@@ -1,6 +1,6 @@
 # Server, web client and MCP server: design and milestones
 
-Status: the operator answered the decisions on 23/11/2026 (section 11). M13 is planned in [issues/01-m13-skeleton.md](issues/01-m13-skeleton.md). Nothing is built yet.
+Status: the operator answered the decisions on 23/11/2026 (section 11). Each milestone's plan and record is in `issues/`; the server is built to M16 (the HTTP API).
 
 ## The request
 
@@ -332,7 +332,7 @@ Why 50 and 100:
 
 ## 6. The HTTP API
 
-Every route takes and gives JSON (`Content-Type: application/json`). IDs in the path are `TL-n` or `C-n`.
+Every API route takes and gives JSON (`Content-Type: application/json`), but for a `204` and an error with no body; the web build's files have their own types. IDs in the path are `TL-n` or `C-n`.
 
 | Method and path | `Api` method | Body in, or query | Answer |
 |---|---|---|---|
@@ -359,17 +359,46 @@ Every route takes and gives JSON (`Content-Type: application/json`). IDs in the 
   - Until then they refuse a board over 10,000 tickets (the board route) or 10,000 comments (the comments route) with `503`, so they cannot stall the server.
 - **`PUT` routes send the wanted state, not a step**, so a repeated request changes nothing. This is the same rule as `moveTicket` today.
 
+**Answer shapes** (built in M16; M19 adds the level reads' shapes to `types.ts`):
+- `Ticket` and `TicketComment` are as in `types.ts`.
+- `TicketCard`: `{ id, name, column, schedule, parent, progress: { backlog, todo, in_progress, done }, commentCount, rank }`.
+- `Level`: `{ trail: [{ id, name }], parent: Ticket | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top.
+- `ColumnPage`: `{ cards, next }`. `next` is the cursor text, or `null` at the column's end. The cursor is `<number>.<rekey_count>.<key>`, in `0-9`, `A-Z`, `a-z` and `.` only; clients treat it as opaque and send it back as `after=`.
+- The ticket route: the `Ticket` and `trail: [{ id, name }]`, from the top down to its parent.
+- `CommentPage`: `{ comments, next }`. `next` is the last comment's ID (`C-n`) for `before=`, or `null` at the end.
+- A `PUT` answers `200` with the `Ticket`; a create `201`; a removal `204` with no body and no length.
+- A JSON answer has no length: it ends when the connection closes.
+
 **Errors** keep the shape in `types.ts`:
 - A refused request gets `{ "code": "<ApiErrorCode>" }`:
   - `404` for `not_found`;
   - `409` for `has_sub_tickets`;
   - `422` for every other code.
 - The error order in `api.ts` stays.
-- A malformed request gets `400` with no body. Examples: bad JSON, a missing field, a wrong type, an unknown route, or a bad cursor.
-- A body over 64 KiB gets `413`.
+- A malformed request gets `400` with no body, before any rule. Examples: bad JSON, a missing, unknown or repeated field, a wrong type, an index that is not a safe whole number, an unknown route, method or query name, a bad cursor (`before=C-0` included), a `POST` or `PUT` without `Content-Type: application/json` or without a length, a request target over 1 KiB, a head over 16 KiB, a repeated Host or Origin, or an `Expect` other than `100-continue`.
+- A body over 64 KiB gets `413`, from its `Content-Length` before a byte is read, or once a chunked body passes the limit.
 - A refused Host or Origin gets `403` (section 8).
-- A server fault gets `500` with no body, and the server logs the cause with `vendor/log`.
+- A safe index that no column can hold (below 0, or very large) is `bad_position`, after `not_found`, as an index past the end is.
+- `503` with no body: a whole-board read over its limit, or every request thread busy and the queue of 64 full.
+- A server fault gets `500` with no body, and the server logs the cause with `vendor/log`. A client fault (a cut head, a client that left) is not logged as one.
+- If a whole-board read fails after rows went out, the answer stays cut short (no closing `]`), and the connection closes: the client sees bad JSON, and treats it as a fault.
+- Every answer closes the connection (`Connection: close`).
 - The page treats `400`, `403`, `413`, `500` and `503` as faults, not as the user's input.
+
+**The web build** (`--web <dir>`, read at run time, so a new web build needs no new binary):
+- `GET /` is `index.html`; `GET /<path>` is that file, with a Content-Type from its extension (html, js, css, json, svg, png, ico, woff2, txt; any other is `application/octet-stream`). A query is ignored.
+- A path with `..`, `\`, `%`, a NUL byte, an empty part or a part starting with `.`, a missing file, a name too long, or no `--web` at all gets `404` with no body. A symlink in the build may not lead out of it (refused by the kernel on macOS and FreeBSD).
+- A file goes out a piece at a time, with its length, never read whole.
+
+**How the server serves** (decided by the operator, M16):
+- One thread accepts connections into a queue of 64. When the queue is full, it answers `503` itself, at once.
+- One request thread for each store reader (`--readers`, default 8) takes each connection: one request, one answer, then it closes the connection. Each thread has its own reader and its own fixed memory (its worker, about 626 KB, made once at start-up) and a 1 MiB stack.
+- Changes take turns at the one writer under one lock; reads run on the thread's own reader, so they never wait for a change.
+- Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once.
+- After an answer, the thread shuts down its sending side and drops what the client still sends (briefly), so an answer given before the body was read is not lost to a reset.
+- The listening socket sets `SO_REUSEADDR` only, so a restart listens at once, but a second server on the same port fails to start.
+- From M21, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).
+- The server runs until it is killed; SQLite's WAL keeps the file sound. `--check` opens and migrates the file, then exits.
 
 **Swapping the fake `Api` for an HTTP `Api` (M18):**
 1. Add `web/src/lib/http-api.ts` with `createHttpApi(fetch): Api`. Each method is one `fetch` call:
@@ -420,12 +449,12 @@ In M19, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are a
 
 ## 8. Access (decided: local only now)
 
-- The server listens on `127.0.0.1` only. The port is given at start-up (default `4180`).
+- The server listens on `127.0.0.1` only. The port is given at start-up (`--port`, 1,024 to 65,535, default `4180`). A browser leaves port 80 out of its Host header, and the ports below 1,024 are the system's.
 - There is no login and no token.
 - Any web page open in the same browser can still send requests to `127.0.0.1`, so the server checks every request:
-  - **Host:** a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` gets `403`. This blocks DNS rebinding, and the MCP spec asks for it for local servers.
-  - **Origin:** a request with an `Origin` header that is not the server's own gets `403`.
-  - **JSON only:** a change must have `Content-Type: application/json`. A plain HTML form cannot send that without a preflight request, and the server does not allow preflight requests.
+  - **Host:** a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` gets `403`. This blocks DNS rebinding, and the MCP spec asks for it for local servers. A missing Host is `403`, and a repeated one `400`.
+  - **Origin:** a request with an `Origin` header that is not the server's own (`http://127.0.0.1:<port>` or `http://localhost:<port>`) gets `403`; `null` is refused too. A repeated Origin is `400`.
+  - **JSON only:** a `POST` or `PUT` must have `Content-Type: application/json` (with `charset=utf-8` at most), else `400`. A plain HTML form cannot send that without a preflight request, and the server does not allow preflight requests (`OPTIONS` is `400`). A `DELETE` needs none: a form cannot send one.
 
 **Later, when another machine must reach the board:**
 - A bearer token in `Authorization`, read at start-up from a file with mode `0600`.

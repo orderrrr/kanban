@@ -29,8 +29,9 @@ pub const target_bytes_max: u32 = 1024;
 pub const thread_stack_bytes: u32 = 1024 * 1024;
 /// The longest request head: the request line and every header.
 pub const head_bytes_max: u32 = 16 * 1024;
-/// How long one read from, or one write to, a client's socket may wait, so a
-/// slow or idle client holds a request thread for this long at most.
+/// How long one read from, or one write to, a client's socket may wait: an
+/// idle client holds a request thread for this long at most (each read gets
+/// its own wait, so one that sends a little at a time can hold it longer).
 pub const socket_timeout_ms: u32 = 10_000;
 /// The accepted connections that may wait for a request thread. One more is
 /// answered `503` at once.
