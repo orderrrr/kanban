@@ -132,6 +132,15 @@ pub fn rollback(database: *Database) errors.Error!void {
     std.debug.assert(!database.in_transaction());
 }
 
+/// The full path of the connection's file, as SQLite resolved it when it opened.
+/// It is empty for a database in memory.
+pub fn filename(database: *const Database) [:0]const u8 {
+    const name = c.sqlite3_db_filename(database.handle, "main");
+    // "main" is always a database of an open connection.
+    std.debug.assert(name != null);
+    return std.mem.span(name);
+}
+
 /// Whether a transaction is open. SQLite reports the opposite, "autocommit".
 pub fn in_transaction(database: *const Database) bool {
     return c.sqlite3_get_autocommit(database.handle) == 0;

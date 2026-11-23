@@ -34,8 +34,14 @@ comptime {
 ///   (for example, a newer binary migrated it), so this binary must not write
 ///   to it;
 /// - `SchemaUnknown`: its `user_version` is not one this code writes
-///   (negative), or it changed while a migration waited for the lock.
-pub const Error = sqlite.Error || error{ SchemaNewer, SchemaUnknown };
+///   (negative), or it changed while a migration waited for the lock;
+/// - `CopyExists`: the copy made before a migration is already there, from an
+///   earlier attempt, and is kept rather than overwritten.
+pub const Error = sqlite.Error || error{ SchemaNewer, SchemaUnknown, CopyExists };
+
+/// What follows the file's path in the name of its copy, before the number of
+/// the first migration about to run: `board.db.before-2`.
+const copy_suffix = ".before-";
 
 /// The statement that records a migration's number, before the number.
 const set_version_prefix = "PRAGMA user_version = ";
@@ -45,15 +51,25 @@ const version_digits_max = 10;
 /// Brings the file to the last migration in `list`: runs, in order, each one
 /// with a number above the file's `user_version`. Each runs in its own
 /// transaction with the new `user_version`, so a file is always at one version.
-/// A file past the end of `list` is refused and not changed.
+/// A file past the end of `list` is refused and not changed. A file that
+/// already has data (a version above 0) is first copied beside itself, so a
+/// failed migration loses nothing.
 pub fn migrate(writer: *sqlite.Database, list: []const Migration) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(list.len > 0);
     const version_before = try version(writer);
     if (version_before > list.len) return error.SchemaNewer;
+    if (version_before > 0) {
+        if (version_before < list.len) {
+            try migrate_copy(writer, version_before + 1);
+        } else {
+            // Nothing to run, so nothing to copy.
+            std.debug.assert(version_before == list.len);
+        }
+    }
     for (list, 1..) |migration, number| {
         std.debug.assert(migration.number == number);
-        if (migration.number > version_before) try apply(writer, migration);
+        if (migration.number > version_before) try migrate_apply(writer, migration);
     }
     const version_after = try version(writer);
     std.debug.assert(version_after == list.len);
@@ -76,8 +92,49 @@ pub fn version(database: *sqlite.Database) Error!u31 {
     return @intCast(number);
 }
 
+/// Copies the file to `<file>.before-<migration_next>`, where `migration_next`
+/// is the first migration about to run. An existing copy is never overwritten.
+fn migrate_copy(writer: *sqlite.Database, migration_next: u31) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    std.debug.assert(migration_next >= 2);
+    const path = writer.filename();
+    // Only a file with data is copied, and a database in memory has no file.
+    std.debug.assert(path.len > 0);
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = std.fmt.bufPrintSentinel(&buffer, "{s}" ++ copy_suffix ++ "{d}", .{
+        path,
+        migration_next,
+    }, 0) catch return error.CantOpen; // A path too long for a copy beside it.
+
+    // `VACUUM INTO` itself refuses a file that is there and not empty. This
+    // check is here to name that failure `CopyExists` for the operator, and it
+    // also keeps an empty file of that name.
+    if (try copy_exists(copy_path)) return error.CopyExists;
+    var vacuum = try writer.prepare("VACUUM INTO ?1");
+    defer vacuum.finalize();
+
+    try vacuum.bind(1, .{ .text = copy_path });
+    const result = try vacuum.step();
+    std.debug.assert(result == .done);
+    std.debug.assert(!writer.in_transaction());
+}
+
+/// Whether a file is at `copy_path`. SQLite opens a missing file read-only only
+/// to fail, so a successful open means one is there.
+fn copy_exists(copy_path: [:0]const u8) Error!bool {
+    std.debug.assert(copy_path.len > 0);
+    var earlier = sqlite.Database.open(copy_path, .read_only) catch |open_error| {
+        return switch (open_error) {
+            error.CantOpen => false,
+            else => open_error,
+        };
+    };
+    earlier.close();
+    return true;
+}
+
 /// Runs one migration and records its number, together or not at all.
-fn apply(writer: *sqlite.Database, migration: Migration) Error!void {
+fn migrate_apply(writer: *sqlite.Database, migration: Migration) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(migration.number >= 1);
     std.debug.assert(migration.sql.len > 0);
@@ -235,6 +292,10 @@ test "a second run on a migrated file changes nothing" {
     // Running migration 1 again would fail: its table already exists.
     try migrate(&database, test_list[0..1]);
     try std.testing.expectEqual(1, try version(&database));
+    // With nothing to run there is nothing to copy.
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, "board.db.before-2");
+    try std.testing.expectError(error.CantOpen, sqlite.Database.open(copy_path, .read_only));
 }
 
 test "a file with a negative version is refused" {
@@ -299,4 +360,69 @@ test "a file from a newer binary is refused and left as it is" {
     try std.testing.expectError(error.SchemaNewer, migrate(&database, test_list[0..1]));
     try std.testing.expectEqual(2, try version(&database));
     try database.exec("INSERT INTO second VALUES (7)");
+}
+
+test "a file with data is copied before it is migrated" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, test_list[0..1]);
+    try migrate(&database, &test_list);
+
+    try std.testing.expectEqual(2, try version(&database));
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, "board.db.before-2");
+    var copy = try sqlite.Database.open(copy_path, .read_only);
+    defer copy.close();
+
+    try std.testing.expectEqual(1, try version(&copy));
+}
+
+test "a new file gets no copy" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, &test_list);
+
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, "board.db.before-1");
+    try std.testing.expectError(error.CantOpen, sqlite.Database.open(copy_path, .read_only));
+}
+
+test "an existing copy stops the migration" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try migrate(&database, test_list[0..1]);
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, "board.db.before-2");
+    {
+        var earlier = try sqlite.Database.open(copy_path, .read_write_create);
+        defer earlier.close();
+
+        try earlier.exec("CREATE TABLE kept (value INTEGER)");
+    }
+
+    try std.testing.expectError(error.CopyExists, migrate(&database, &test_list));
+    try std.testing.expectEqual(1, try version(&database));
+    // The earlier copy is kept as it was.
+    var earlier = try sqlite.Database.open(copy_path, .read_only);
+    defer earlier.close();
+
+    try earlier.exec("SELECT * FROM kept");
 }
