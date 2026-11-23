@@ -508,8 +508,8 @@ const Place = struct {
         if (place.parent) |parent| std.debug.assert(parent >= 1);
         if (other.parent) |parent| std.debug.assert(parent >= 1);
         const parent = place.parent orelse {
-            if (other.parent != null) return false;
-            return place.stage.number() >= other.stage.number();
+            if (other.parent == null) return place.stage.number() >= other.stage.number();
+            return false;
         };
         const other_parent = other.parent orelse return true;
         if (parent != other_parent) return parent > other_parent;
@@ -1365,9 +1365,9 @@ const TestCollect = struct {
     }
 };
 
-// Makes tickets over two levels, two parents and two stages, and comments out of ticket order,
-// then reads the whole board: the tickets by parent, stage and key, the
-// comments oldest first.
+// Makes tickets over two levels, two parents and two stages, and comments
+// out of ticket order, then reads the whole board: the tickets by parent,
+// stage and key, the comments oldest first.
 test "the whole-board reads give every ticket in board order and every comment oldest first" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
