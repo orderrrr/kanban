@@ -35,19 +35,22 @@ pub fn build(b: *std.Build) void {
         },
     });
     const server = b.createModule(.{
-        .root_source_file = b.path("src/server/main.zig"),
+        .root_source_file = b.path("src/server/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
+            .{ .name = "sqlite", .module = sqlite },
             .{ .name = "store", .module = store },
             .{ .name = "log", .module = log },
         },
     });
-    b.installArtifact(b.addExecutable(.{ .name = "server", .root_module = server }));
+    const executable = b.addExecutable(.{ .name = "server", .root_module = server });
+    b.installArtifact(executable);
 
     // One test step per module, so one module's tests can run alone while it is worked on;
     // `zig build test` runs them all.
     const test_all = b.step("test", "Run every module's tests");
+    var test_server: ?*std.Build.Step = null;
     const modules = [_]struct { name: []const u8, module: *std.Build.Module }{
         .{ .name = "sqlite", .module = sqlite },
         .{ .name = "store", .module = store },
@@ -63,5 +66,17 @@ pub fn build(b: *std.Build) void {
         const step = b.step(step_name, b.fmt("Run the {s} module's tests", .{entry.name}));
         step.dependOn(&run.step);
         test_all.dependOn(&run.step);
+        if (entry.module == server) test_server = step;
     }
+
+    // The built binary itself, run on a new file in the build cache: it must
+    // migrate the file and exit 0. Part of `test-server` and `test`.
+    const binary_run = b.addRunArtifact(executable);
+    binary_run.addArg("--db");
+    _ = binary_run.addOutputFileArg("board.db");
+    binary_run.expectExitCode(0);
+    // The log line it prints shows that the file is ready at schema version 1.
+    binary_run.expectStdErrMatch("is ready: schema version 1,");
+    test_server.?.dependOn(&binary_run.step);
+    test_all.dependOn(&binary_run.step);
 }

@@ -14,12 +14,12 @@ pub const reader_count_default = 8;
 
 /// What to print when the arguments are wrong.
 pub const usage = std.fmt.comptimePrint(
-    "usage: server --db <file> [--readers <1 to {d}>]\n",
+    "usage: server --db <file> [--readers <1 to {d}>]",
     .{store.Store.reader_count_max},
 );
 
 /// The most arguments `parse` reads: two flags, each with one value.
-const arguments_max = 4;
+pub const arguments_max = 4;
 
 const Arguments = @This();
 

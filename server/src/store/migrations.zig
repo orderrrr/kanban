@@ -109,7 +109,11 @@ fn migrate_copy(writer: *sqlite.Database, migration_next: u31) Error!void {
     // `VACUUM INTO` itself refuses a file that is there and not empty. This
     // check is here to name that failure `CopyExists` for the operator, and it
     // also keeps an empty file of that name.
-    if (try copy_exists(copy_path)) return error.CopyExists;
+    if (try copy_exists(copy_path)) {
+        // Only this function knows the copy's name, and the operator must move it.
+        log.Logger.err("a copy from an earlier migration is in the way: {s}", .{copy_path}, @src());
+        return error.CopyExists;
+    }
     var vacuum = try writer.prepare("VACUUM INTO ?1");
     defer vacuum.finalize();
 
