@@ -59,9 +59,9 @@ pub const Name = enum(u8) {
     /// Moves every key in stage ?2 under parent ?1 past the alphabet, in the
     /// same order: the first pass of a re-key.
     place_park,
-    /// Reads the numbers of the parked tickets in stage ?2 under parent ?1, in
-    /// key order.
-    place_parked,
+    /// Reads the number of the first parked ticket in stage ?2 under parent
+    /// ?1; no row when none is left.
+    place_parked_first,
     /// Reads the first ?3 cards in stage ?2 under parent ?1.
     column_first,
     /// Reads the next ?4 cards after key ?3 in stage ?2 under parent ?1.
@@ -110,8 +110,8 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     // "~" sorts after every character of the alphabet, so parked keys keep
     // their order, never meet a real key, and are never a key `is_key` keeps.
     .place_park = "UPDATE ticket SET rank = '~' || rank WHERE " ++ place,
-    .place_parked = "SELECT number FROM ticket WHERE " ++ place ++ " AND rank >= '~' " ++
-        "ORDER BY rank",
+    .place_parked_first = "SELECT number FROM ticket WHERE " ++ place ++ " AND rank >= '~' " ++
+        "ORDER BY rank LIMIT 1",
     .column_first = "SELECT " ++ TicketCard.columns ++ " FROM ticket WHERE " ++ place ++
         " ORDER BY rank LIMIT ?3",
     .column_after = "SELECT " ++ TicketCard.columns ++ " FROM ticket WHERE " ++ place ++

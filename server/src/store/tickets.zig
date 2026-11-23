@@ -74,20 +74,21 @@ fn create_locked(
 
     const column_parent: i64 = new.parent orelse Statements.parent_top;
     const stage: board.Stage = .backlog;
-    var last_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-    const last = try end_key(writer, .last, .{
-        .parent = column_parent,
-        .stage = stage,
-        .number_left_out = Statements.ticket_none,
-    }, &last_buffer);
-    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-    // A count past the last key gives four characters for millions of creates
-    // at one end. After that, or after a long key that the tickets past it left
-    // last, there is no key: the column needs a re-key, which only moves do
-    // yet, so the board refuses as a damaged file would.
-    const rank = board.rank.key_between(.{ .low = last, .high = null }, &rank_buffer) orelse {
-        return error.Corrupt;
-    };
+    const stage_count = try writer.count_or_null(.stage_count, &.{
+        .{ .integer = column_parent },
+        .{ .integer = stage.number() },
+    }) orelse 0;
+    var key_buffers: KeyBuffers = undefined;
+    // At the bottom of Backlog, after every ticket there.
+    const rank = try key_at(writer, .{
+        .others = .{
+            .parent = column_parent,
+            .stage = stage,
+            .number_left_out = Statements.ticket_none,
+        },
+        .index = stage_count,
+        .others_count = stage_count,
+    }, .{ .rank = null }, &key_buffers);
 
     const date_values = schedule_values(&schedule);
     const insert = writer.statements.get(.ticket_insert);
@@ -293,7 +294,7 @@ fn move_locked(
     if (position.index > others_count) return error.BadPosition;
 
     var key_buffers: KeyBuffers = undefined;
-    const bounds = try bounds_at(writer, .{
+    const rank = try key_at(writer, .{
         .others = .{
             .parent = column_parent,
             .stage = position.stage,
@@ -301,15 +302,7 @@ fn move_locked(
         },
         .index = position.index,
         .others_count = others_count,
-    }, &key_buffers);
-    const rank = if (bounds.holds(from.rank)) from.rank else board.rank.key_between(
-        bounds,
-        &key_buffers.new,
-    ) orelse {
-        // The keys either side are too close for a new key: the column needs
-        // a re-key first.
-        return error.Corrupt;
-    };
+    }, .{ .rank = from.rank }, &key_buffers);
 
     try update(writer, .ticket_move, &.{
         .{ .integer = number },
@@ -375,13 +368,77 @@ const KeyBuffers = struct {
     new: [board.limits.rank_bytes_max]u8,
 };
 
+/// The key a ticket already has, to keep when it still fits at its new
+/// position: none for a new ticket.
+const Kept = struct { rank: ?[]const u8 };
+
+/// The key for a ticket at `gap`: `kept.rank` when it already sits between
+/// the keys either side, else a new key between them. When the keys either
+/// side are too close for one, the place is re-keyed first, in the same
+/// transaction. The key is in `buffers`, or is `kept.rank`.
+fn key_at(writer: *Connection, gap: Gap, kept: Kept, buffers: *KeyBuffers) Failure![]const u8 {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(gap.index <= gap.others_count);
+    const bounds = try bounds_at(writer, gap, buffers);
+    if (kept.rank) |key| {
+        if (bounds.holds(key)) return key;
+    }
+    if (board.rank.key_between(bounds, &buffers.new)) |key| return key;
+    try rekey(writer, gap.others.parent, gap.others.stage);
+    const spaced = try bounds_at(writer, gap, buffers);
+    // Evenly spaced keys leave room between every two of them, as
+    // `board.rank` checks at compile time, so a new key always fits now.
+    return board.rank.key_between(spaced, &buffers.new) orelse unreachable;
+}
+
+/// Gives every ticket in `stage` under `parent` (`parent_top` at the top)
+/// new, evenly spaced keys, in the same order. The unique index allows no two
+/// equal keys, so it takes two passes: every key moves past the alphabet
+/// first, then each parked ticket, first in order first, takes its new key.
+fn rekey(writer: *Connection, parent: i64, stage: board.Stage) Failure!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(parent >= 0);
+    const place: [2]sqlite.Statement.Value = .{
+        .{ .integer = parent },
+        .{ .integer = stage.number() },
+    };
+    // A place that needs a re-key holds tickets, so it has a count.
+    const place_count = try writer.count(.stage_count, &place);
+    if (place_count < 1) return error.Corrupt;
+    if (place_count > board.limits.ticket_count_max) return error.Corrupt;
+    try writer.run(.place_park, &place);
+    var index: u32 = 0;
+    while (index < place_count) : (index += 1) {
+        const number = try parked_first(writer, &place) orelse return error.Corrupt;
+        var key_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+        const even: board.rank.EvenKey = .{ .index = index, .ticket_count = place_count };
+        const key = board.rank.key_even(even, &key_buffer);
+        try writer.run(.ticket_set_rank, &.{ .{ .integer = number }, .{ .text = key } });
+    }
+    // The count and the tickets agree: none is left parked.
+    if (try parked_first(writer, &place) != null) return error.Corrupt;
+}
+
+/// The number of the first parked ticket of `place`, or null when none is
+/// left.
+fn parked_first(writer: *Connection, place: *const [2]sqlite.Statement.Value) Failure!?u32 {
+    std.debug.assert(writer.database.in_transaction());
+    const statement = writer.statements.get(.place_parked_first);
+    defer statement.reset();
+    try statement.bind_all(place);
+    if (try statement.step() == .done) return null;
+    const number = try row.number(statement, 0);
+    if (try statement.step() != .done) return error.Corrupt;
+    return number;
+}
+
 /// The keys either side of `gap`, copied into `buffers`: null past the top or
 /// the bottom. The top and the bottom read one key each; any other index
 /// reads the pair at it.
 fn bounds_at(writer: *Connection, gap: Gap, buffers: *KeyBuffers) Failure!board.rank.Bounds {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(gap.others.parent >= 0);
-    std.debug.assert(gap.others.number_left_out >= 1);
+    std.debug.assert(gap.others.number_left_out >= 0);
     std.debug.assert(gap.index <= gap.others_count);
     if (gap.others_count == 0) return .{ .low = null, .high = null };
     if (gap.index == 0) {
@@ -1020,4 +1077,111 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
     }
     try move(&store, 1, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
     try move(&store, 1, .{ .stage = .todo, .index = 0 }, &test_now, &ticket);
+}
+
+// Moves the bottom ticket of ten to index 1, 500 times, and makes the same
+// moves in a plain list. Each new key sits between the top key and the last
+// one placed there, so the keys grow until the column must be re-keyed. The
+// top ticket keeps its key until then, so a changed key shows a re-key.
+test "500 moves into one spot re-key the column and keep the order" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    const count = 10;
+    var ticket: Ticket = undefined;
+    var expected: [count]u32 = undefined;
+    for (&expected) |*number| {
+        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+        number.* = ticket.number;
+    }
+    var rekeyed = false;
+    for (0..500) |_| {
+        const bottom = expected[count - 1];
+        // The top ticket never moves, so its key changes only in a re-key.
+        var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+        const before = try test_rank(&store, expected[0], &before_buffer);
+        try move(&store, bottom, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+        std.mem.copyBackwards(u32, expected[2..], expected[1 .. count - 1]);
+        expected[1] = bottom;
+        var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+        const after = try test_rank(&store, expected[0], &after_buffer);
+        if (!std.mem.eql(u8, before, after)) rekeyed = true;
+        try expect_column(&store, null, .backlog, &expected);
+    }
+    try std.testing.expect(rekeyed);
+}
+
+// The last key is set by SQL to the longest key at the end of the alphabet,
+// so no key fits after it: the create re-keys the column, then appends.
+test "a create after the last key that fits re-keys the column" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    for (0..2) |_| {
+        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    }
+    const longest_last = "UPDATE ticket SET rank = printf('%.64c', 'z') WHERE number = 2";
+    try store.writer.database.exec(longest_last);
+    try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    try expect_column(&store, null, .backlog, &.{ 1, 2, 3 });
+    var buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const rekeyed = try test_rank(&store, 2, &buffer);
+    try std.testing.expectEqual(board.limits.rank_even_bytes, rekeyed.len);
+}
+
+// Two neighbours in Backlog are given the longest keys with nothing between
+// them, by SQL. A ticket moved in from Todo between them re-keys Backlog,
+// which it is not in yet.
+test "a move into another stage re-keys that stage when no key fits" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    for (0..3) |_| {
+        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    }
+    try move(&store, 3, .{ .stage = .todo, .index = 0 }, &test_now, &ticket);
+    try store.writer.database.exec("UPDATE ticket SET rank = printf('%.63c', 'V') || '1' " ++
+        "WHERE number = 1");
+    try store.writer.database.exec("UPDATE ticket SET rank = printf('%.63c', 'V') || '2' " ++
+        "WHERE number = 2");
+    try move(&store, 3, .{ .stage = .backlog, .index = 1 }, &test_now, &ticket);
+    try expect_column(&store, null, .backlog, &.{ 1, 3, 2 });
+    try expect_column(&store, null, .todo, &.{});
+    var buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const rekeyed = try test_rank(&store, 1, &buffer);
+    try std.testing.expectEqual(board.limits.rank_even_bytes, rekeyed.len);
+}
+
+// A count past the board's limit, set by SQL, in a column that must re-key:
+// the store refuses it as a damaged file, not with a crash.
+test "a re-key of a column whose count is past the limit is Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    for (0..2) |_| {
+        try create(&store, &.{ .parent = null, .name = "Card", .dates = null }, &test_now, &ticket);
+    }
+    const longest_last = "UPDATE ticket SET rank = printf('%.64c', 'z') WHERE number = 2";
+    try store.writer.database.exec(longest_last);
+    try store.writer.database.exec(comptime std.fmt.comptimePrint(
+        "UPDATE stage_count SET count = {d}",
+        .{board.limits.ticket_count_max + 1},
+    ));
+    const new: New = .{ .parent = null, .name = "Card", .dates = null };
+    try std.testing.expectError(error.Corrupt, create(&store, &new, &test_now, &ticket));
 }
