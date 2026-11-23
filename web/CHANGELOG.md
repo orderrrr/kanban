@@ -61,9 +61,10 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - A card's progress bar has one part per stage, sized by how many of its sub-tickets are in it:
   Done, In progress, To do and Backlog from the left, in the same colours as the column headings'
   boxes, and stages with none left out. Hovering lists the counts.
-- Text boxes have square corners: the description, the comment box, the "+ New ticket" line and
-  the in-place name and date fields. The description box's left edge lines up with the name
-  above it, and its text sits inside by the box's padding, the same while reading and editing.
+- Text boxes have 6px corners, like the cards. These are the description, the comment box, the
+  "+ New ticket" line and the name and dates fields on a ticket's own view. Card fields stay
+  square. The description box's left edge lines up with the name above it, and its text sits
+  inside by the box's padding, the same while reading and editing.
   The description shows a dashed outline on hover and on keyboard focus.
 - On a ticket's own view, the name and dates fields are boxes like the description: their outline
   sits on their own edge, lined up with the description's, and their text sits 8px inside, the

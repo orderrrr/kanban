@@ -121,9 +121,9 @@
 		margin: 0 0 16px;
 		padding: 6px 8px;
 		border: none;
-		/* On hover or keyboard focus it shows a dashed square outline, like the
-		   "+ New ticket" line. */
-		border-radius: 0;
+		/* On hover or keyboard focus it shows a dashed outline, with rounded
+		   corners like the cards. */
+		border-radius: 6px;
 		outline: 1px dashed transparent;
 		outline-offset: -1px;
 		background: none;
@@ -165,7 +165,7 @@
 		width: 100%;
 		padding: 6px 8px;
 		border: none;
-		border-radius: 0;
+		border-radius: 6px;
 		background: none;
 		font: inherit;
 		color: inherit;

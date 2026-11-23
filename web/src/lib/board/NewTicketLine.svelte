@@ -74,14 +74,14 @@
 {/if}
 
 <style>
-	/* The line sits like an empty card at the end of the column, but square,
-	   like every text box. */
+	/* The line sits like an empty card at the end of the column, with the
+	   same rounded corners as the cards. */
 	.line {
 		display: block;
 		box-sizing: border-box;
 		width: 100%;
 		border: 1px dashed #8c959f;
-		border-radius: 0;
+		border-radius: 6px;
 		background: none;
 		font: inherit;
 		font-size: 0.9rem;
@@ -112,7 +112,9 @@
 		width: 100%;
 		padding: 8px 12px;
 		border: none;
-		border-radius: 0;
+		/* Its corners fit inside the line's 1px border, so its focus ring
+		   follows the line's curve. */
+		border-radius: 5px;
 		background: none;
 		font: inherit;
 	}

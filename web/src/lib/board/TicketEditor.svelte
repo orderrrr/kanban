@@ -187,6 +187,7 @@
 	   have the same padding, so nothing moves when the pencil opens them. */
 	.view input {
 		padding: 2px 8px;
+		border-radius: 6px;
 		outline-offset: -1px;
 	}
 

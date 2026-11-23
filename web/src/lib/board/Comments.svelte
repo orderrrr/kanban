@@ -221,7 +221,7 @@
 		max-height: 40dvh;
 		padding: 6px 8px;
 		border: 1px dashed #8c959f;
-		border-radius: 0;
+		border-radius: 6px;
 		background: none;
 		font: inherit;
 		color: inherit;
