@@ -11,23 +11,29 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `store.tickets`: `create`, `rename`, `set_schedule`, `set_description`, `move` and `remove`. Each refuses with a `board.refusal.Refusal`; a value in the file the store could not have written is `Corrupt`.
   - It keeps the column counts and the board's total beside the tickets (`stage_count`, `totals`), so no read counts rows.
   - `create` and `move` place a ticket with a position key between its neighbours; `move` turns an index among the other tickets into those neighbours. A moved ticket whose key still fits keeps it. When no key fits, the store re-keys the whole column in the same transaction: every ticket there gets a new, evenly spaced key, and the column's re-key count goes up by 1.
-- The level reads run on a reader, each in one read transaction (`store.levels`):
+- The store keeps the board's comments (M15), with the same rules and transactions:
+  - `store.comments`: `add` (to a ticket, refused for a missing ticket, the text's rules, then `comment_limit`: 10,000,000 on the board, 10,000 on one ticket, or numbers used up) and `remove`.
+  - A comment is rolled up: `add` writes one `comment_rollup` row for its ticket and for each ticket above it, so any ticket's comments, and those of its whole subtree, read from one index range.
+  - Each ticket's own `comment_count` and the board's `totals.comments` are kept with every change. Removing a ticket takes its comments off the board's count; the comments and their roll-up rows go by the schema's cascades, found by index (migration 3).
+- The reads run on a reader, each in one read transaction (`store.levels`):
   - `get_ticket`: a ticket with its trail (the tickets above it);
   - `get_level`: a parent (or the top), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
   - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
+  - `list_comments`: a ticket's rolled-up comments, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
+  - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M19). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
 - Today the binary opens the file, logs that it is ready and exits. The HTTP API (M16), MCP (M17) and live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
 
 ## How it is built
 
 - **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-server`).
 - **Modules:**
-  - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket IDs, name and description cleaning, schedules, and the position keys (`board.rank`);
+  - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket and comment IDs, the cleaning of names, descriptions and comments, schedules, and the position keys (`board.rank`);
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
-  - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket changes and the level reads;
+  - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket and comment changes, the level reads and the whole-board reads;
   - `server`: the executable.
   - Later: `api` (HTTP) and `mcp`.
 - **Dependencies** are vendored in `../vendor/` and nothing is fetched: SQLite 3.54.1 (the amalgamation); the operator's `log`, which carries `ztracy` (MIT; off unless `-Denable_ztracy`); and the operator's `snapshot` (tests only). Sources and commits are in `../vendor/README.md`.
-- **Tests:** `zig build test` runs every module's tests and the built binary on a new file. Every change test ends with a counts check, except the few that set the counts by SQL, and a query-plan test fails if any statement reads a whole table that grows. `zig build test -Dsnapshot=true` rewrites the schema snapshot in `snapshots/`.
+- **Tests:** `zig build test` runs every module's tests and the built binary on a new file. Every change test ends with a counts check (tickets, comments and roll-up rows), except the few that set the counts by SQL, and a query-plan test fails if any statement reads a whole table that grows. `zig build test -Dsnapshot=true` rewrites the schema snapshot in `snapshots/`.
 - **Style:** [`docs/STYLE.md`](../docs/STYLE.md) and [`docs/TIGER_STYLE.md`](../docs/TIGER_STYLE.md); functions and variables are `snake_case`, and a file that is a type is `PascalCase` (`STYLE.md` 1.1).
 
 ## Running it
