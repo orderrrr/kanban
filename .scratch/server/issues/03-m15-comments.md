@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: planned (plan waiting for the operator's approval)
+Status: in progress
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 02 (M14, signed off)
@@ -34,7 +34,7 @@ Carried from M14 (recorded on its ticket and in the design):
 - Roll-up rows go without a full scan. `comment_rollup.comment` has a cascade from `comment`, and SQLite finds those rows by that column. Today no index starts with it, so each removed comment scans the whole table.
 - The counts check covers `totals.comments`, each ticket's `comment_count`, and the roll-up rows.
 
-## Test seams (waiting for the operator's approval)
+## Test seams (approved by the operator on 23/11/2026)
 
 - **`board`**, pure functions with no SQLite:
   - `comment_id.parse` and `comment_id.format`;
@@ -77,3 +77,4 @@ Each item gets the three reviews, its findings applied, and its own commit (`M15
   - The whole-board reads hand each row to a function the caller gives, inside one read transaction. 10,000 tickets in `Ticket` buffers would need about 160 MB, and the store keeps no allocator.
   - The comment route refuses over 10,000 comments, as the ticket route does over 10,000 tickets (the design names only the tickets).
   - A page of comments is 50 (design section 5). The MCP `get_ticket`'s 20 newest comments come in M17.
+- 23/11/2026: the operator approved the plan and its test seams (through comms-3256). Run all 16 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.
