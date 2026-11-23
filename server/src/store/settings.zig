@@ -34,10 +34,13 @@ const reader_only =
     \\PRAGMA cache_size = -16384;
 ;
 
+/// SQLite's failures, and `WalUnavailable`: the file cannot use WAL.
+pub const Error = sqlite.Error || error{WalUnavailable};
+
 /// Sets up the one connection that writes, before any transaction. The journal
 /// mode belongs to the file, so this also puts the file in WAL mode, where
 /// readers and the writer do not block each other.
-pub fn apply_writer(writer: *sqlite.Database) (sqlite.Error || error{WalUnavailable})!void {
+pub fn apply_writer(writer: *sqlite.Database) Error!void {
     std.debug.assert(!writer.in_transaction());
     try writer.exec(shared ++ writer_only);
     // SQLite answers a request for a journal mode with the mode it now uses,
