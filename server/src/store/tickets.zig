@@ -200,6 +200,47 @@ fn set_schedule_locked(
     try writer.database.commit();
 }
 
+/// What `set_description` can refuse, and its failures.
+pub const SetDescriptionError = error{ NotFound, TooLong } || Failure;
+
+/// Sets the description of ticket `number` to `description`, trimmed, at time
+/// `now`, and gives it back in `ticket`. Text that trims to nothing clears it.
+/// Refused, in order: a ticket not on the board (`NotFound`), then a
+/// description over the limit (`TooLong`).
+pub fn set_description(
+    store: *Store,
+    number: u32,
+    description: []const u8,
+    now: *const Time,
+    ticket: *Ticket,
+) SetDescriptionError!void {
+    std.debug.assert(number >= 1);
+    assert_time(now);
+    try store.writer.change(set_description_locked, .{ number, description, now, ticket });
+}
+
+/// The part of `set_description` inside its transaction, the commit included.
+fn set_description_locked(
+    writer: *Connection,
+    number: u32,
+    description: []const u8,
+    now: *const Time,
+    ticket: *Ticket,
+) SetDescriptionError!void {
+    std.debug.assert(writer.database.in_transaction());
+    // Only for `NotFound`, the first refusal in order.
+    _ = try depth_of(writer, number);
+    const description_clean = try board.text.clean_description(description);
+    try update(writer, .ticket_set_description, &.{
+        .{ .integer = number },
+        .{ .text = description_clean },
+        .{ .text = now },
+    }, ticket);
+    std.debug.assert(ticket.number == number);
+    std.debug.assert(std.mem.eql(u8, ticket.description(), description_clean));
+    try writer.database.commit();
+}
+
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
     const given = dates orelse return .none;
@@ -606,5 +647,56 @@ test "a schedule is refused for a missing ticket, then for its dates" {
         const refusal = first_in_order(case.broken);
         const scheduled = set_schedule(&store, case.number, case.dates, &test_now, &ticket);
         try std.testing.expectError(refusal, scheduled);
+    }
+}
+
+// Sets a description with line breaks (trimmed only at its ends), then the
+// longest one, then clears it with text that trims to nothing.
+test "a description keeps its line breaks, holds 4,000 characters and clears" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+
+    const text = "\n  Users sign in.\r\n\nThen they see the board.\t\n";
+    try set_description(&store, 1, text, &test_now, &ticket);
+    const kept = "Users sign in.\r\n\nThen they see the board.";
+    try std.testing.expectEqualStrings(kept, ticket.description());
+    // 4,000 characters of four bytes: the whole description buffer.
+    const longest = comptime test_repeated("😀", board.limits.description_chars_max);
+    try set_description(&store, 1, longest, &test_now, &ticket);
+    try std.testing.expectEqualStrings(longest, ticket.description());
+    try set_description(&store, 1, " \n\t", &test_now, &ticket);
+    try std.testing.expectEqualStrings("", ticket.description());
+    try std.testing.expectEqualStrings("Login", ticket.name());
+}
+
+// One case for each refusal and for the pair of neighbours in the error
+// order; the refusal expected is the first in `board.refusal.order` of those
+// broken.
+test "a description is refused for a missing ticket, then past 4,000 characters" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try test_store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &test_now, &ticket);
+    const too_long = comptime test_repeated("é", board.limits.description_chars_max + 1);
+    const Case = struct { number: u32, text: []const u8, broken: []const board.refusal.Refusal };
+    const cases = [_]Case{
+        .{ .number = 2, .text = "Users sign in.", .broken = &.{error.NotFound} },
+        .{ .number = 1, .text = too_long, .broken = &.{error.TooLong} },
+        .{ .number = 2, .text = too_long, .broken = &.{ error.TooLong, error.NotFound } },
+    };
+    for (&cases) |*case| {
+        const refusal = first_in_order(case.broken);
+        const described = set_description(&store, case.number, case.text, &test_now, &ticket);
+        try std.testing.expectError(refusal, described);
     }
 }
