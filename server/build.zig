@@ -4,11 +4,14 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .whitelist = null, .default_target = .{} });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = null });
     const log = b.dependency("log", .{ .target = target, .optimize = optimize }).module("log");
+    const sqlite3_package = b.dependency("sqlite3", .{ .target = target, .optimize = optimize });
+    const sqlite3 = sqlite3_package.module("sqlite3");
 
     const sqlite = b.addModule("sqlite", .{
         .root_source_file = b.path("src/sqlite/root.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "sqlite3", .module = sqlite3 }},
     });
     const store = b.addModule("store", .{
         .root_source_file = b.path("src/store/root.zig"),
@@ -36,7 +39,8 @@ pub fn build(b: *std.Build) void {
         .{ .name = "server", .module = server },
     };
     for (modules) |entry| {
-        const run = b.addRunArtifact(b.addTest(.{ .name = entry.name, .root_module = entry.module }));
+        const tests = b.addTest(.{ .name = entry.name, .root_module = entry.module });
+        const run = b.addRunArtifact(tests);
         const step_name = b.fmt("test-{s}", .{entry.name});
         const step = b.step(step_name, b.fmt("Run the {s} module's tests", .{entry.name}));
         step.dependOn(&run.step);

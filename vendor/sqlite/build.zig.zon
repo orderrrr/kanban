@@ -1,0 +1,7 @@
+.{
+    .name = .sqlite3,
+    .version = "3.54.1",
+    .minimum_zig_version = "0.17.0",
+    .fingerprint = 0x6edcd711618d2fff,
+    .paths = .{ "build.zig", "build.zig.zon", "sqlite3.c", "sqlite3.h" },
+}
