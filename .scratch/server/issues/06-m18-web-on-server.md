@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: claimed
+Status: gate passed, waiting for sign-off
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 05 (M17)
@@ -64,7 +64,7 @@ The page:
 
 Live check and gate:
 - [x] 19. **The board in two browsers.** Build `web/` and `server/`. Start `server --db <temp file> --web web/build` on port 4180. In Chromium (CDP on 9333) and in a separate headless Zen (its own profile, `-no-remote`, BiDi on 9334), from an empty board: create a ticket and a sub-ticket; rename it; set its dates and description; move it to another column and within a column; add and remove a comment; remove a ticket. Reload the page, restart the server, reload again: every change is still there. Also open the page through `vite preview` (4173) and make one change through the proxy. Record the steps and results on this ticket.
-- [ ] 20. **The gate.** As above, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
+- [x] 20. **The gate.** As above, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
 
 ## Out of M18
 
@@ -234,6 +234,8 @@ Risks:
 - WEB_STYLE.md: no findings. mr-review: pass. The reviewer reran the 56 removals on its own copy: the same ten expected survivors, and each new case fails only for its own rule.
 - mr-review nit, applied: the case "with text that is not text" renamed "with text that is a number".
 
+**Round 6** (web mr-review and WEB_STYLE.md of `ad0542f`): all reviews found nothing new. Gate passed (web in round 6, server in round 3). `npm run check`, `npm test` (392 tests) and `zig build test` pass. Waiting for the operator's sign-off before M18 is resolved.
+
 ## Comments
 
 - 24/11/2026: M18 claimed. The plan is waiting for approval.
@@ -241,3 +243,4 @@ Risks:
   1. The limit tests stay fake-only, and `types.ts` keeps its limits until M19.
   2. A Vitest `globalSetup` runs `zig build` in `server/` once, so `npm test` uses a fresh server.
   Run all 20 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.
+- 24/11/2026: all 20 items done and the gate passed (6 rounds). Waiting for the operator's sign-off.
