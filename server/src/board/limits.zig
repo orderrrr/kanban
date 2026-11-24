@@ -36,9 +36,6 @@ pub const comment_count_max: u32 = 10_000_000;
 pub const ticket_comment_count_max: u32 = 10_000;
 /// The comments on one page of a ticket's rolled-up comments.
 pub const comment_page_comment_count: u32 = 50;
-/// The most tickets, or comments, the two temporary whole-board reads give.
-/// A bigger board is refused, so those reads cannot stall the server.
-pub const whole_board_count_max: u32 = 10_000;
 
 /// UTF-8 takes at most 4 bytes for one code point, so these hold any name,
 /// description or comment within its limit.
@@ -62,7 +59,4 @@ comptime {
     std.debug.assert(ticket_comment_count_max <= comment_count_max);
     std.debug.assert(comment_page_comment_count >= 1);
     std.debug.assert(comment_page_comment_count <= ticket_comment_count_max);
-    // The whole-board reads serve boards no bigger than the board's limits.
-    std.debug.assert(whole_board_count_max <= ticket_count_max);
-    std.debug.assert(whole_board_count_max <= comment_count_max);
 }

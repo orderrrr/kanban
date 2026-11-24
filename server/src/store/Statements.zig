@@ -124,11 +124,6 @@ pub const Name = enum(u8) {
     totals_tickets,
     /// Adds ?1 (1 or -1) to the tickets on the board.
     totals_tickets_add,
-    /// Reads every ticket, by parent (0 at the top), then stage, then key: a
-    /// whole-board read, which reads the whole table by design.
-    all_tickets,
-    /// Reads every comment, oldest first: a whole-board read.
-    all_comments,
 };
 
 /// The SQL of each statement.
@@ -202,9 +197,6 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .totals_comments_add = "UPDATE totals SET comments = comments + ?1",
     .totals_tickets = "SELECT tickets FROM totals",
     .totals_tickets_add = "UPDATE totals SET tickets = tickets + ?1",
-    .all_tickets = "SELECT " ++ Ticket.columns ++ " FROM ticket " ++
-        "ORDER BY coalesce(parent, 0), stage, rank",
-    .all_comments = "SELECT " ++ Comment.columns ++ " FROM comment ORDER BY number",
 });
 
 /// A place: the tickets with one parent (?1, 0 at the top) in one stage (?2).
@@ -280,16 +272,6 @@ test "no statement reads a whole table that grows" {
 
     for (std.enums.values(Name)) |name| {
         const scan_count = try testing.plan_scan_count(&database, sql.get(name));
-        // The two whole-board reads read whole tables by design; a board over
-        // the whole-board limit never reaches them. They must still scan, so
-        // the list names only what it means to.
-        switch (name) {
-            .all_tickets, .all_comments => {
-                try std.testing.expect(scan_count >= 1);
-                continue;
-            },
-            else => {},
-        }
         if (scan_count != 0) {
             std.debug.print("{t} reads a whole table\n", .{name});
             return error.TestUnexpectedResult;

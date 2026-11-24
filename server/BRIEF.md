@@ -20,7 +20,6 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `get_level`: a parent with its comment total, or the top (no total), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
   - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
   - `list_comments`: a ticket's rolled-up comments, each with the name of the ticket it is on, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
-  - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M20). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
 - The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
   - answers are JSON, written straight to the socket (a page, a ticket, a level);
@@ -42,7 +41,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - **Modules:**
   - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket and comment IDs, the cleaning of names, descriptions and comments, schedules, and the position keys (`board.rank`);
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
-  - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket and comment changes, the level reads and the whole-board reads;
+  - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket and comment changes, and the level reads;
   - `api`: the HTTP layer: the request checks, the routes, the board's operations (`operations`, which the routes and the tools share), the JSON bodies and answers, the web files, the MCP hook (`McpCall`), the event streams (`Streams`), and the server's threads (`Server`, `Client`, `Connections`);
   - `mcp`: the MCP server: the JSON-RPC message (`Envelope`), the header checks, the answers, the tool table (`tools`), each tool's arguments and call, and `handle`, the hook;
   - `server`: the executable: its arguments, then the store and the server with the MCP hook.
