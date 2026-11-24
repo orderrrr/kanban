@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EventStream, HttpFetch } from './http-api';
 import { noEvents } from './contract-targets';
-import { createHttpApi } from './http-api';
+import { createHttpApi, streamClosed, streamConnecting } from './http-api';
 import type { Ticket, TicketComment } from './types';
 import { ApiError } from './types';
 
@@ -26,8 +26,7 @@ function stubFetch(answer: () => Response, failure: Error | null = null) {
 class StubStream implements EventStream {
 	path = '';
 	closed = false;
-	// 0 connecting, 1 open, 2 closed for good, as `EventSource` counts.
-	readyState = 0;
+	readyState = streamConnecting;
 	listeners = new Map<string, (() => void)[]>();
 
 	addEventListener(type: string, listener: () => void): void {
@@ -36,7 +35,7 @@ class StubStream implements EventStream {
 
 	close(): void {
 		this.closed = true;
-		this.readyState = 2;
+		this.readyState = streamClosed;
 	}
 
 	send(type: string): void {
@@ -340,7 +339,7 @@ describe('watching the board', () => {
 		const { streams, calls } = watched();
 		const first = streams[0];
 		if (first === undefined) throw new Error('no stream');
-		first.readyState = 2;
+		first.readyState = streamClosed;
 		first.send('error');
 		vi.advanceTimersByTime(2_999);
 		expect(streams).toHaveLength(1);
@@ -355,7 +354,7 @@ describe('watching the board', () => {
 		const { streams, stop } = watched();
 		const first = streams[0];
 		if (first === undefined) throw new Error('no stream');
-		first.readyState = 2;
+		first.readyState = streamClosed;
 		first.send('error');
 		stop();
 		vi.advanceTimersByTime(10_000);

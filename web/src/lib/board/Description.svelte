@@ -67,7 +67,9 @@
 			return;
 		}
 		// Focus left to save; bring it back so the typed text isn't left behind,
-		// once the box is enabled again.
+		// once the box is enabled again. The key that asked for this save is
+		// spent, so a later close by a press elsewhere keeps its own focus.
+		closingByKey = false;
 		await tick();
 		box?.focus();
 	}

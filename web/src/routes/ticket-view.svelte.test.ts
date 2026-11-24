@@ -483,6 +483,25 @@ describe('a ticket view', () => {
 		expect(document.activeElement).toBe(document.body);
 	});
 
+	it('forgets a Cmd and Enter whose save was refused, so a later press elsewhere keeps its focus', async () => {
+		await openTicket('Login page');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit the description' }));
+		const box = screen.getByLabelText('Description');
+		await fireEvent.input(box, { target: { value: 'Refused once' } });
+		const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new Error('storage full');
+		});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		box.focus();
+		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+		await screen.findByRole('alert');
+		refuse.mockRestore();
+		// Now a press on something that takes no focus saves it.
+		screen.getByLabelText('Description').blur();
+		await vi.waitFor(() => expect(screen.queryByLabelText('Description')).toBeNull());
+		expect(document.activeElement).toBe(document.body);
+	});
+
 	it('offers to add one when there is none, and Escape puts the saved text back', async () => {
 		await openTicket('Disk space alert');
 		await fireEvent.click(screen.getByRole('button', { name: 'Add a description' }));

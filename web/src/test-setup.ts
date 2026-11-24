@@ -1,3 +1,5 @@
+import { streamConnecting } from './lib/http-api';
+
 // jsdom has no Web Animations, but Svelte asks an element leaving an animated
 // list what animations it is running. Tests run with no motion (`motion.ts`),
 // so the true answer there is always none.
@@ -26,7 +28,7 @@ if (typeof window !== 'undefined' && !('EventSource' in window)) {
 		configurable: true,
 		writable: true,
 		value: class {
-			readonly readyState = 0;
+			readonly readyState = streamConnecting;
 			addEventListener(): void {}
 			close(): void {}
 		}

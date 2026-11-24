@@ -233,8 +233,7 @@
 			flex-wrap: wrap;
 		}
 
-		.dates label,
-		.view .dates label {
+		.dates label {
 			flex: 1 0 8.5em;
 		}
 	}
