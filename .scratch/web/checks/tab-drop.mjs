@@ -38,7 +38,7 @@ try {
 	const level = await call('GET', `/api/levels/${parent}`);
 	await call('PUT', `/api/tickets/${probe}/place`, {
 		column: 'in_progress',
-		index: level.columns.in_progress.cards.length - 1
+		index: level.columns.in_progress.count
 	});
 	await page.navigate(`${origin}/#${parent}`);
 	await pause(800);

@@ -310,9 +310,20 @@ async function scenario() {
 	);
 }
 
+// The board's state as the page would read it: the top level's tickets column
+// by column, each whole from its own level, and their comments (with those of
+// every ticket below), oldest first.
 const expected = `(async () => {
-	const tickets = await fetch('/api/board').then((answer) => answer.json());
-	const comments = await fetch('/api/comments').then((answer) => answer.json());
+	const read = (path) => fetch(path).then((answer) => answer.json());
+	const top = await read('/api/levels/top');
+	const ids = ['backlog', 'todo', 'in_progress', 'done'].flatMap((column) =>
+		top.columns[column].cards.map((card) => card.id)
+	);
+	const tickets = await Promise.all(ids.map(async (id) => (await read('/api/levels/' + id)).parent));
+	const pages = await Promise.all(ids.map((id) => read('/api/tickets/' + id + '/comments')));
+	const comments = pages
+		.flatMap((page) => page.comments)
+		.toSorted((first, second) => Number(first.id.slice(2)) - Number(second.id.slice(2)));
 	return { tickets, comments: comments.map(({ id, ticketId, text }) => ({ id, ticketId, text })) };
 })()`;
 
@@ -320,7 +331,7 @@ function checkState(state, when) {
 	const byId = Object.fromEntries(state.tickets.map((ticket) => [ticket.id, ticket]));
 	const problems = [];
 	if (state.tickets.map((ticket) => ticket.id).join() !== 'TL-3,TL-2,TL-1') {
-		problems.push(`tickets in board order are ${state.tickets.map((ticket) => ticket.id).join()}`);
+		problems.push(`top-level tickets column by column are ${state.tickets.map((ticket) => ticket.id).join()}`);
 	}
 	const first = byId['TL-1'];
 	if (first?.name !== 'Browser checked') problems.push(`TL-1 name ${first?.name}`);
@@ -402,7 +413,7 @@ try {
 		view: document.querySelector('section.ticket-view')?.innerText.slice(0, 600),
 		boxes: [...document.querySelectorAll('textarea')].map((box) => [box.placeholder, box.value, box.disabled]),
 		alerts: [...document.querySelectorAll('[role=alert]')].map((alert) => alert.textContent),
-		ticket: (await fetch('/api/board').then((answer) => answer.json())).find((each) => each.id === 'TL-1')
+		ticket: (await fetch('/api/levels/TL-1').then((answer) => answer.json())).parent
 	}))()`).catch((cause) => 'dump failed: ' + cause.message);
 	log('page:', JSON.stringify(dump, null, 1));
 	process.exitCode = 1;
