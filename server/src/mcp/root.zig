@@ -6,6 +6,7 @@
 pub const arguments = @import("arguments.zig");
 pub const Envelope = @import("Envelope.zig");
 pub const headers = @import("headers.zig");
+pub const Outcome = @import("outcome.zig").Outcome;
 pub const protocol = @import("protocol.zig");
 pub const reply = @import("reply.zig");
 pub const tools = @import("tools.zig");

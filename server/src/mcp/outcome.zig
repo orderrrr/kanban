@@ -1,0 +1,433 @@
+//! What a tool's call gives, and how it is written as the call's result: the
+//! value as `structuredContent` and, as the spec asks, the same JSON as the
+//! text; a removal as a sentence; a refusal or bad arguments as an error
+//! result (`isError: true`) with a plain sentence, so the agent can correct
+//! itself.
+
+const std = @import("std");
+const board = @import("board");
+const store = @import("store");
+const api = @import("api");
+
+const Json = api.answer.Json;
+
+/// What a tool's call gives.
+pub const Outcome = union(enum) {
+    /// What its operation read or changed: the same value its route answers.
+    value: Value,
+    /// What it removed.
+    removed: Id,
+    /// The board refused it, as it refuses the route.
+    refused: Refused,
+    /// Its arguments are not of its shape: the sentence that says what it
+    /// takes.
+    bad_arguments: []const u8,
+
+    /// A value a tool gives: what its operation filled in, in the request
+    /// thread's result slot.
+    pub const Value = union(enum) {
+        level: *const store.levels.Level,
+        column_page: *const store.levels.ColumnPage,
+        ticket_trail: *const api.Worker.TicketTrail,
+        ticket: *const store.Ticket,
+        comment_page: *const store.levels.CommentPage,
+        comment: *const store.Comment,
+
+        /// Writes the value as its route answers it, through the same writers.
+        fn write(value: *const Value, json: *Json) Json.Error!void {
+            const indent_level = json.indent_level;
+            switch (value.*) {
+                .level => |level| try api.answer.level(json, level),
+                .column_page => |page| try api.answer.column_page(json, page),
+                .ticket_trail => |trail| {
+                    try api.answer.ticket_with_trail(json, &trail.ticket, &trail.trail);
+                },
+                .ticket => |ticket| try api.answer.ticket(json, ticket),
+                .comment_page => |page| try api.answer.comment_page(json, page),
+                .comment => |comment| try api.answer.comment(json, comment),
+            }
+            std.debug.assert(json.indent_level == indent_level);
+        }
+
+        /// Writes the value's JSON as one JSON string: written a second
+        /// time, through a writer that escapes it on its way, so no buffer
+        /// holds it whole (a page of comments can be 400 KB).
+        fn write_text(value: *const Value, json: *Json) Json.Error!void {
+            var escape_buffer: [escape_buffer_bytes]u8 = undefined;
+            var escaper: Escaper = undefined;
+            escaper.init(json.writer, &escape_buffer);
+            try json.beginWriteRaw();
+            try json.writer.writeByte('"');
+            var inner: Json = .{ .writer = &escaper.writer, .options = api.answer.options };
+            try value.write(&inner);
+            try escaper.writer.flush();
+            try json.writer.writeByte('"');
+            json.endWriteRaw();
+            std.debug.assert(escaper.writer.end == 0);
+        }
+    };
+
+    /// What a call is about: a ticket or a comment, by its number.
+    pub const Id = union(enum) {
+        ticket: u32,
+        comment: u32,
+
+        /// Writes the ID, such as `TL-4` or `C-9`.
+        pub fn format(id: *const Id, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            switch (id.*) {
+                .ticket => |number| {
+                    std.debug.assert(number >= 1);
+                    var buffer: [board.ticket_id.id_bytes_max]u8 = undefined;
+                    try writer.writeAll(board.ticket_id.format(number, &buffer));
+                },
+                .comment => |number| {
+                    std.debug.assert(number >= 1);
+                    var buffer: [board.comment_id.id_bytes_max]u8 = undefined;
+                    try writer.writeAll(board.comment_id.format(number, &buffer));
+                },
+            }
+        }
+    };
+
+    /// A refusal, and the ID the call was about when there is one: null when
+    /// the ID given was not one (`invalid_id`), or at the top level.
+    pub const Refused = struct {
+        refusal: board.refusal.Refusal,
+        id: ?Id,
+
+        /// The plain sentence for the refusal, in `buffer`.
+        fn sentence(refused: *const Refused, buffer: *[sentence_bytes_max]u8) []const u8 {
+            if (refused.refusal == error.InvalidId) std.debug.assert(refused.id == null);
+            var writer: std.Io.Writer = .fixed(buffer);
+            // Each sentence fits, with the longest ID; see the test.
+            writer.print("{f}", .{refused}) catch unreachable;
+            const text = writer.buffered();
+            std.debug.assert(text.len >= 1);
+            std.debug.assert(text[text.len - 1] == '.');
+            return text;
+        }
+
+        /// Writes the plain sentence for the refusal, naming its ID when it
+        /// has one.
+        pub fn format(refused: *const Refused, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            const end_before = writer.end;
+            const named: Named = .{ .id = &refused.id };
+            switch (refused.refusal) {
+                error.InvalidId => try writer.writeAll(
+                    "That is not an ID: a ticket's is like TL-4, a comment's like C-9.",
+                ),
+                error.NotFound => try writer.print("{f} is not on the board.", .{named}),
+                error.Blank => try writer.writeAll("The name or text is blank."),
+                error.TooLong => try writer.print(
+                    "The text is too long: a name takes {d} characters, a description " ++
+                        "{d} and a comment {d}.",
+                    .{
+                        board.limits.name_chars_max,
+                        board.limits.description_chars_max,
+                        board.limits.comment_chars_max,
+                    },
+                ),
+                error.BadSchedule => try writer.writeAll(
+                    "The dates are not real dates, or the start is after the due date.",
+                ),
+                error.BadPosition => try writer.writeAll(
+                    "The index is past the bottom of the column.",
+                ),
+                error.HasSubTickets => try writer.print(
+                    "{f} has sub-tickets, so it can't be removed.",
+                    .{named},
+                ),
+                error.TicketLimit => try writer.writeAll(
+                    "The board holds as many tickets as it can.",
+                ),
+                error.DepthLimit => try writer.print(
+                    "{f} is at the deepest level, so it can't have sub-tickets.",
+                    .{named},
+                ),
+                error.CommentLimit => try writer.print(
+                    "The board, or {f}, holds as many comments as it can.",
+                    .{named},
+                ),
+            }
+            std.debug.assert(writer.end > end_before);
+        }
+
+        /// The ID a sentence names, or "It" when there is none.
+        const Named = struct {
+            id: *const ?Id,
+
+            pub fn format(named: *const Named, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+                const end_before = writer.end;
+                if (named.id.*) |*id| {
+                    try id.format(writer);
+                } else {
+                    try writer.writeAll("It");
+                }
+                std.debug.assert(writer.end > end_before);
+            }
+        };
+    };
+
+    /// Writes the call's result members: `content` with one text block, and
+    /// `structuredContent` and `isError` when they apply.
+    pub fn write(outcome: *const Outcome, json: *Json) Json.Error!void {
+        // Inside the result, inside the message.
+        std.debug.assert(json.indent_level >= 2);
+        const indent_level = json.indent_level;
+        try json.objectField("content");
+        try json.beginArray();
+        try json.beginObject();
+        try json.objectField("type");
+        try json.write("text");
+        try json.objectField("text");
+        switch (outcome.*) {
+            .value => |*value| try value.write_text(json),
+            .removed => |*removed| {
+                var buffer: [sentence_bytes_max]u8 = undefined;
+                var sentence: std.Io.Writer = .fixed(&buffer);
+                // The longest ID fits the buffer with room to spare.
+                sentence.print("Removed {f}.", .{removed}) catch unreachable;
+                try json.write(sentence.buffered());
+            },
+            .refused => |*refused| {
+                var buffer: [sentence_bytes_max]u8 = undefined;
+                try json.write(refused.sentence(&buffer));
+            },
+            .bad_arguments => |sentence| try json.write(sentence),
+        }
+        try json.endObject();
+        try json.endArray();
+        switch (outcome.*) {
+            .value => |*value| {
+                try json.objectField("structuredContent");
+                try value.write(json);
+            },
+            .removed => {},
+            .refused => |*refused| {
+                try json.objectField("structuredContent");
+                try json.beginObject();
+                try json.objectField("code");
+                try json.write(board.refusal.code(refused.refusal));
+                try json.endObject();
+                try json.objectField("isError");
+                try json.write(true);
+            },
+            .bad_arguments => {
+                try json.objectField("isError");
+                try json.write(true);
+            },
+        }
+        std.debug.assert(json.indent_level == indent_level);
+    }
+};
+
+/// The longest sentence written, with the longest ID.
+const sentence_bytes_max: u32 = 128;
+/// The escaper's own buffer: what it holds before it escapes it on.
+const escape_buffer_bytes: u32 = 256;
+
+/// A writer that escapes what it is given as a JSON string's characters and
+/// passes it on to `target`. Non-ASCII text is passed as it is (the answers'
+/// `escape_unicode` is false), so a character split between two writes is
+/// still whole when both are through.
+const Escaper = struct {
+    target: *std.Io.Writer,
+    writer: std.Io.Writer,
+
+    /// Sets the escaper up in place, as its writer is found from itself.
+    fn init(escaper: *Escaper, target: *std.Io.Writer, buffer: []u8) void {
+        std.debug.assert(buffer.len >= 1);
+        escaper.* = .{
+            .target = target,
+            .writer = .{
+                .vtable = &.{
+                    .drain = drain,
+                    .sendFile = std.Io.Writer.unimplementedSendFile,
+                    .flush = std.Io.Writer.defaultFlush,
+                    .rebase = std.Io.Writer.defaultRebase,
+                },
+                .buffer = buffer,
+            },
+        };
+        std.debug.assert(escaper.writer.end == 0);
+    }
+
+    fn drain(
+        writer: *std.Io.Writer,
+        data: []const []const u8,
+        splat: usize,
+    ) std.Io.Writer.Error!usize {
+        std.debug.assert(data.len >= 1);
+        const escaper: *Escaper = @alignCast(@fieldParentPtr("writer", writer));
+        try escape(escaper.target, writer.buffered());
+        writer.end = 0;
+        var consumed_bytes: usize = 0;
+        for (data[0 .. data.len - 1]) |bytes| {
+            try escape(escaper.target, bytes);
+            consumed_bytes += bytes.len;
+        }
+        const last = data[data.len - 1];
+        for (0..splat) |_| try escape(escaper.target, last);
+        consumed_bytes += last.len * splat;
+        std.debug.assert(writer.end == 0);
+        return consumed_bytes;
+    }
+
+    fn escape(target: *std.Io.Writer, bytes: []const u8) std.Io.Writer.Error!void {
+        std.debug.assert(!api.answer.options.escape_unicode);
+        try std.json.Stringify.encodeJsonStringChars(bytes, api.answer.options, target);
+    }
+};
+
+/// The buffer the tests write a result into.
+const test_answer_bytes: u32 = 8 * 1024;
+
+/// Writes `outcome` as a result's members into `buffer`, and gives the text.
+fn test_write(outcome: *const Outcome, buffer: *[test_answer_bytes]u8) ![]const u8 {
+    var writer: std.Io.Writer = .fixed(buffer);
+    var json: Json = .{ .writer = &writer, .options = api.answer.options };
+    try json.beginObject();
+    try json.objectField("result");
+    try json.beginObject();
+    try outcome.write(&json);
+    try json.endObject();
+    try json.endObject();
+    return writer.buffered();
+}
+
+/// Writes `outcome` as a result's members and checks them.
+fn expect_outcome(comptime expected: []const u8, outcome: *const Outcome) !void {
+    var buffer: [test_answer_bytes]u8 = undefined;
+    const written = try test_write(outcome, &buffer);
+    try std.testing.expectEqualStrings("{\"result\":" ++ expected ++ "}", written);
+}
+
+/// A text block with `text` (JSON string contents).
+fn test_content(comptime text: []const u8) []const u8 {
+    return "{\"content\":[{\"type\":\"text\",\"text\":\"" ++ text ++ "\"}]";
+}
+
+fn test_comment(comment: *store.Comment, words: []const u8) void {
+    comment.* = .{
+        .number = 9,
+        .ticket = 4,
+        .text_buffer = undefined,
+        .text_bytes = @intCast(words.len),
+        .at = "2026-11-23T10:00:00.000Z".*,
+    };
+    @memcpy(comment.text_buffer[0..words.len], words);
+}
+
+// The text is the structured content's JSON, escaped as a JSON string: a
+// quote, a line break and a backslash in the comment are escaped twice.
+test "a value is the structured content and the same JSON as text" {
+    var comment: store.Comment = undefined;
+    test_comment(&comment, "A \"b\"\n\\");
+    const structured =
+        \\{"id":"C-9","ticketId":"TL-4","text":"A \"b\"\n\\","at":"2026-11-23T10:00:00.000Z"}
+    ;
+    const text =
+        \\{\"id\":\"C-9\",\"ticketId\":\"TL-4\",\"text\":\"A \\\"b\\\"\\n\\\\\",
+    ++
+        \\\"at\":\"2026-11-23T10:00:00.000Z\"}
+    ;
+    try expect_outcome(
+        test_content(text) ++ ",\"structuredContent\":" ++ structured ++ "}",
+        &.{ .value = .{ .comment = &comment } },
+    );
+}
+
+// A comment longer than the escaper's buffer, with quotes, line breaks and
+// two-byte characters on each side of its edges, goes through the escaper's
+// drain, not only its flush: the text, read back, is the structured content.
+test "a value longer than the escaper's buffer is escaped whole" {
+    const piece = "\"é\n\\x";
+    var words: [6 * escape_buffer_bytes / piece.len * piece.len]u8 = undefined;
+    for (0..words.len / piece.len) |index| {
+        @memcpy(words[index * piece.len ..][0..piece.len], piece);
+    }
+    var comment: store.Comment = undefined;
+    test_comment(&comment, &words);
+    var buffer: [test_answer_bytes]u8 = undefined;
+    const written = try test_write(&.{ .value = .{ .comment = &comment } }, &buffer);
+
+    const allocator = std.testing.allocator;
+    const Result = struct {
+        result: struct {
+            content: []const struct { type: []const u8, text: []const u8 },
+            structuredContent: std.json.Value,
+        },
+    };
+    const parsed = try std.json.parseFromSlice(Result, allocator, written, .{
+        .duplicate_field_behavior = .@"error",
+        .ignore_unknown_fields = false,
+        .allocate = .alloc_always,
+    });
+    defer parsed.deinit();
+
+    const text = parsed.value.result.content[0].text;
+    const structured = try std.json.Stringify.valueAlloc(
+        allocator,
+        parsed.value.result.structuredContent,
+        api.answer.options,
+    );
+    defer allocator.free(structured);
+
+    try std.testing.expectEqualStrings(structured, text);
+    try std.testing.expect(text.len > escape_buffer_bytes);
+}
+
+test "a removal is a sentence with no structured content" {
+    try expect_outcome(test_content("Removed TL-3.") ++ "}", &.{ .removed = .{ .ticket = 3 } });
+    try expect_outcome(test_content("Removed C-12.") ++ "}", &.{ .removed = .{ .comment = 12 } });
+}
+
+test "a refusal is an error result with its code and a sentence" {
+    const error_tail = ",\"isError\":true}";
+    try expect_outcome(
+        test_content("TL-7 has sub-tickets, so it can't be removed.") ++
+            ",\"structuredContent\":{\"code\":\"has_sub_tickets\"}" ++ error_tail,
+        &.{ .refused = .{ .refusal = error.HasSubTickets, .id = .{ .ticket = 7 } } },
+    );
+    try expect_outcome(
+        test_content("C-5 is not on the board.") ++
+            ",\"structuredContent\":{\"code\":\"not_found\"}" ++ error_tail,
+        &.{ .refused = .{ .refusal = error.NotFound, .id = .{ .comment = 5 } } },
+    );
+}
+
+test "bad arguments are an error result with the sentence only" {
+    const sentence = "The arguments do not fit get_ticket: it takes id.";
+    try expect_outcome(
+        test_content(sentence) ++ ",\"isError\":true}",
+        &.{ .bad_arguments = sentence },
+    );
+}
+
+// Every refusal the board has gets a sentence, with the longest IDs of both
+// kinds and with none; one about a ticket or a comment names its ID.
+test "each refusal has a plain sentence that names its ID" {
+    const longest = board.limits.generated_number_max;
+    const ids = [_]?Outcome.Id{ .{ .ticket = longest }, .{ .comment = longest }, null };
+    const named = [_]board.refusal.Refusal{
+        error.NotFound,
+        error.HasSubTickets,
+        error.DepthLimit,
+        error.CommentLimit,
+    };
+    for (board.refusal.order) |refusal| {
+        for (ids) |id| {
+            // An ID that is not one is not given back.
+            if (refusal == error.InvalidId) {
+                if (id != null) continue;
+            }
+            var buffer: [sentence_bytes_max]u8 = undefined;
+            const refused: Outcome.Refused = .{ .refusal = refusal, .id = id };
+            const sentence = refused.sentence(&buffer);
+            try std.testing.expect(std.ascii.isUpper(sentence[0]));
+            if (id == null) continue;
+            if (std.mem.indexOfScalar(board.refusal.Refusal, &named, refusal) == null) continue;
+            try std.testing.expect(std.mem.indexOf(u8, sentence, "99999999") != null);
+        }
+    }
+}
