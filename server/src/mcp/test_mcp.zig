@@ -10,6 +10,30 @@ const handle = @import("handle.zig").handle;
 
 /// The port the tests' site answers to.
 pub const port: u16 = 4180;
+/// The Host header of a request to that port.
+pub const host = std.fmt.comptimePrint("Host: 127.0.0.1:{d}\r\n", .{port});
+/// The version the server speaks, as the tests send it.
+pub const version = "2026-07-28";
+
+/// The `_meta` every request carries, at the protocol `version_sent`.
+pub fn meta(comptime version_sent: []const u8) []const u8 {
+    return comptime "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"" ++ version_sent ++
+        "\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
+}
+
+/// The MCP headers of a request for `method` that names no tool, at the
+/// protocol `version_sent`.
+pub fn request_headers(comptime method: []const u8, comptime version_sent: []const u8) []const u8 {
+    return comptime "MCP-Protocol-Version: " ++ version_sent ++ "\r\nMcp-Method: " ++ method ++
+        "\r\n";
+}
+
+/// The body of a request with ID 3 for `method`, with no params but `_meta`,
+/// at the protocol `version_sent`.
+pub fn request_body(comptime method: []const u8, comptime version_sent: []const u8) []const u8 {
+    return comptime "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"" ++ method ++ "\",\"params\":{" ++
+        meta(version_sent) ++ "}}";
+}
 
 /// The most a card's JSON takes: its fields, and its name, of up to
 /// `name_bytes_max` bytes, each escaped to at most six (`\u0001`).
@@ -159,29 +183,33 @@ pub const Board = struct {
         const id = board_test.id_next;
         board_test.id_next += 1;
         const body_format = "{{\"jsonrpc\":\"2.0\",\"id\":{d}," ++
-            "\"method\":\"tools/call\",\"params\":{{\"name\":\"{s}\",\"arguments\":{s}," ++
-            "\"_meta\":{{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"," ++
-            "\"io.modelcontextprotocol/clientCapabilities\":{{}}}}}}}}";
-        const body_arguments = .{ id, name, arguments };
-        const body = try std.fmt.bufPrint(&board_test.body_buffer, body_format, body_arguments);
+            "\"method\":\"tools/call\",\"params\":{{\"name\":\"{s}\",\"arguments\":{s},{s}}}}}";
+        const body_arguments = .{ id, name, arguments, meta(version) };
+        const body_buffer = &board_test.body_buffer;
+        const call_body = try std.fmt.bufPrint(body_buffer, body_format, body_arguments);
         var headers_buffer: [256]u8 = undefined;
-        const headers_format = "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\n" ++
+        const headers_format = comptime request_headers("tools/call", version) ++
             "Mcp-Name: {s}\r\n";
-        const headers = try std.fmt.bufPrint(&headers_buffer, headers_format, .{name});
-        return board_test.post(headers, body);
+        const call_headers = try std.fmt.bufPrint(&headers_buffer, headers_format, .{name});
+        return board_test.post(call_headers, call_body);
     }
 
     /// Posts `body` to `/mcp` with the head's `headers` (each line ending in
     /// a line break) after the Host and Content-Type.
-    pub fn post(board_test: *Board, headers: []const u8, body: []const u8) !Answer {
-        if (headers.len > 0) std.debug.assert(std.mem.endsWith(u8, headers, "\r\n"));
-        const request_format = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
+    pub fn post(board_test: *Board, mcp_headers: []const u8, post_body: []const u8) !Answer {
+        if (mcp_headers.len > 0) std.debug.assert(std.mem.endsWith(u8, mcp_headers, "\r\n"));
+        const request_format = "POST /mcp HTTP/1.1\r\n" ++ host ++
             "Content-Type: application/json\r\n{s}Content-Length: {d}\r\n\r\n{s}";
-        const request_arguments = .{ port, headers, body.len, body };
+        const request_arguments = .{ mcp_headers, post_body.len, post_body };
         const request_buffer = &board_test.request_buffer;
         const request_text =
             try std.fmt.bufPrint(request_buffer, request_format, request_arguments);
         return board_test.serve(request_text);
+    }
+
+    /// Sends a request for `method` with ID 3, with no params but `_meta`.
+    pub fn send(board_test: *Board, comptime method: []const u8) !Answer {
+        return board_test.post(request_headers(method, version), request_body(method, version));
     }
 
     /// Makes a ticket under `parent` (null at the top) in the store itself.

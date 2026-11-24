@@ -103,20 +103,11 @@ fn handle_accepted(request: *std.http.Server.Request) error{WriteFailed}!void {
 }
 
 const test_mcp = @import("test_mcp.zig");
+const version = test_mcp.version;
 
-/// The `_meta` every request carries.
-const test_meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"," ++
-    "\"io.modelcontextprotocol/clientCapabilities\":{}}";
-
-/// The headers of a request with no tool, for `method`.
-fn test_headers(comptime method: []const u8) []const u8 {
-    return "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: " ++ method ++ "\r\n";
-}
-
-/// The body of a request with ID 5 for `method`, with no params but `_meta`.
-fn test_body(comptime method: []const u8) []const u8 {
-    return "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"" ++ method ++ "\",\"params\":{" ++
-        test_meta ++ "}}";
+test {
+    // The transport's tests, end to end through the API.
+    _ = @import("test_transport.zig");
 }
 
 // The methods a client discovers the server and its tools with.
@@ -124,19 +115,18 @@ test "server/discover and tools/list give the server and its tools" {
     const board_test = try test_mcp.Board.create();
     defer board_test.destroy();
 
-    const discover_method = "server/discover";
-    var discover = try board_test.post(test_headers(discover_method), test_body(discover_method));
+    var discover = try board_test.send("server/discover");
     defer discover.deinit();
     const discovered = try discover.result();
     try std.testing.expectEqualStrings("complete", discovered.get("resultType").?.string);
     const versions = discovered.get("supportedVersions").?.array.items;
     try std.testing.expectEqualStrings("2026-07-28", versions[0].string);
-    try std.testing.expectEqual(5, discover.json.?.value.object.get("id").?.integer);
+    try std.testing.expectEqual(3, discover.json.?.value.object.get("id").?.integer);
 
-    var list = try board_test.post(test_headers("tools/list"), test_body("tools/list"));
+    var list = try board_test.send("tools/list");
     defer list.deinit();
     const listed = try list.result();
-    try std.testing.expectEqual(12, listed.get("tools").?.array.items.len);
+    try std.testing.expectEqual(tools.table.len, listed.get("tools").?.array.items.len);
     try std.testing.expectEqual(0, listed.get("ttlMs").?.integer);
 }
 
@@ -146,8 +136,9 @@ test "a notification is accepted with no answer" {
     defer board_test.destroy();
 
     const body = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{" ++
-        test_meta ++ "}}";
-    var answer = try board_test.post(test_headers("notifications/cancelled"), body);
+        comptime test_mcp.meta(test_mcp.version) ++ "}}";
+    const mcp_headers = comptime test_mcp.request_headers("notifications/cancelled", version);
+    var answer = try board_test.post(mcp_headers, body);
     defer answer.deinit();
     try std.testing.expectEqual(202, answer.status);
     try std.testing.expectEqualStrings("", answer.body);
@@ -161,18 +152,18 @@ test "an unknown method is not found, and an unknown tool is bad params" {
     defer board_test.destroy();
 
     inline for (.{ "initialize", "ping", "resources/list" }) |method| {
-        var answer = try board_test.post(test_headers(method), test_body(method));
+        var answer = try board_test.send(method);
         defer answer.deinit();
         try std.testing.expectEqual(404, answer.status);
         try std.testing.expectEqual(-32601, try answer.error_code());
-        try std.testing.expectEqual(5, answer.json.?.value.object.get("id").?.integer);
+        try std.testing.expectEqual(3, answer.json.?.value.object.get("id").?.integer);
     }
     var unknown = try board_test.call("delete_board", "{}");
     defer unknown.deinit();
     try std.testing.expectEqual(400, unknown.status);
     try std.testing.expectEqual(-32602, try unknown.error_code());
 
-    var unnamed = try board_test.post(test_headers("tools/call"), test_body("tools/call"));
+    var unnamed = try board_test.send("tools/call");
     defer unnamed.deinit();
     try std.testing.expectEqual(400, unnamed.status);
     try std.testing.expectEqual(-32602, try unnamed.error_code());
