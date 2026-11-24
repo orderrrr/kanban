@@ -1,6 +1,6 @@
 import type { Api } from './api';
 import type { ApiErrorBody, ApiErrorCode, Schedule, Ticket } from './types';
-import { ApiError, apiErrorCodes, isComment, isTicket } from './types';
+import { ApiError, apiErrorCodes, isComment, isLevel, isTicket, isTicketId } from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
 // `fetch`, or in tests a stub that adds the server's address or gives set
@@ -68,6 +68,13 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 	return {
 		async listTickets(): Promise<Ticket[]> {
 			return listOf(await send('GET', '/api/board'), isTicket, 'GET /api/board');
+		},
+		async getLevel(parent) {
+			// The server reads the path part `top` as the top level, so a ticket
+			// ID that is not one is refused here, as the fake refuses it.
+			if (parent !== null && !isTicketId(parent)) throw new ApiError('invalid_id');
+			const path = `/api/levels/${parent === null ? 'top' : pathPart(parent)}`;
+			return answerOf(await send('GET', path), isLevel, `GET ${path}`);
 		},
 		async createTicket(name, schedule, parent) {
 			return change('POST', '/api/tickets', { name, schedule: datesOnly(schedule), parent });

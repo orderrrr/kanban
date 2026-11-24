@@ -62,6 +62,8 @@ export const descriptionCharsMax = 4000;
 // A comment is trimmed the same way and may not be blank.
 export const commentCharsMax = 2000;
 export const commentsMax = 10_000_000; // on the whole board
+// How many cards a level gives of each column at first.
+export const levelPageCards = 50;
 export const ticketCommentsMax = 10_000; // on one ticket itself, not counting its sub-tickets'
 
 // A refusal carries one of these codes; the list lets a client check an

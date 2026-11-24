@@ -222,6 +222,45 @@ describe('the ticket requests', () => {
 	});
 });
 
+describe('the level request', () => {
+	const top = {
+		trail: [],
+		parent: null,
+		parentCommentCount: null,
+		columns: {
+			backlog: { count: 0, cards: [], next: null },
+			todo: { count: 0, cards: [], next: null },
+			in_progress: { count: 0, cards: [], next: null },
+			done: { count: 0, cards: [], next: null }
+		}
+	};
+
+	it('reads the top level', async () => {
+		const { api, sent } = stubFetch(json(200, top));
+		expect(await api.getLevel(null)).toEqual(top);
+		expect(sent).toEqual([{ path: '/api/levels/top', options: { method: 'GET' } }]);
+	});
+
+	it("reads a ticket's level", async () => {
+		const { api, sent } = stubFetch(json(404, { code: 'not_found' }));
+		await rejection(api.getLevel('TL-7'));
+		expect(sent).toEqual([{ path: '/api/levels/TL-7', options: { method: 'GET' } }]);
+	});
+
+	it('refuses an ID that is not a ticket ID, such as top, without sending it', async () => {
+		const { api, sent } = stubFetch(json(200, top));
+		const error = await rejection(api.getLevel('top'));
+		expect(error).toBeInstanceOf(ApiError);
+		if (error instanceof ApiError) expect(error.code).toBe('invalid_id');
+		expect(sent).toEqual([]);
+	});
+
+	it('fails an answer that is not a level as a fault', async () => {
+		const { api } = stubFetch(json(200, { ...top, parentCommentCount: 3 }));
+		await expectFault(api.getLevel(null), 'GET /api/levels/top: the answer is not the shape');
+	});
+});
+
 describe('the comment requests', () => {
 	const comment: TicketComment = {
 		id: 'C-1',

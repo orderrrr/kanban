@@ -19,6 +19,8 @@ import {
 	depthMax,
 	descriptionCharsMax,
 	generatedNumberMax,
+	isLevel,
+	levelPageCards,
 	textCharsMax,
 	ticketCommentsMax,
 	ticketsMax
@@ -431,6 +433,93 @@ describe('the limits, as counts', () => {
 		expect(boardCountsFit(ticketsMax, commentsMax)).toBe(true);
 		expect(boardCountsFit(ticketsMax + 1, 0)).toBe(false);
 		expect(boardCountsFit(0, commentsMax + 1)).toBe(false);
+	});
+});
+
+describe('getLevel', () => {
+	// TL-1 at the top with TL-2 under it; under TL-2, `count` tickets in To do
+	// (TL-10 on) and one in Done with a sub-ticket of its own.
+	function nested(count: number): Api {
+		const under = Array.from({ length: count }, (_unused, index) =>
+			ticket(`TL-${index + 10}`, 'TL-2')
+		);
+		const tickets = [
+			ticket('TL-1', null, 'in_progress'),
+			ticket('TL-2', 'TL-1', 'todo'),
+			...under,
+			ticket('TL-3', 'TL-2', 'done'),
+			ticket('TL-4', 'TL-3', 'backlog'),
+			ticket('TL-5', 'TL-3', 'done')
+		];
+		return savedApi(tickets, count + 10);
+	}
+
+	it('gives the top level: no trail, no parent, no comment count', async () => {
+		const level = await nested(0).getLevel(null);
+		expect(isLevel(level)).toBe(true);
+		expect(level.trail).toEqual([]);
+		expect(level.parent).toBeNull();
+		expect(level.parentCommentCount).toBeNull();
+		expect(level.columns.in_progress.cards.map((card) => card.id)).toEqual(['TL-1']);
+		expect(level.columns.in_progress.count).toBe(1);
+		expect(level.columns.todo).toEqual({ count: 0, cards: [], next: null });
+	});
+
+	it("gives a ticket's level: the trail down to it, the ticket, and its sub-tickets as cards", async () => {
+		const level = await nested(2).getLevel('TL-2');
+		expect(isLevel(level)).toBe(true);
+		expect(level.trail).toEqual([
+			{ id: 'TL-1', name: 'Name of TL-1' },
+			{ id: 'TL-2', name: 'Name of TL-2' }
+		]);
+		expect(level.parent).toEqual(ticket('TL-2', 'TL-1', 'todo'));
+		expect(level.columns.todo.cards.map((card) => card.id)).toEqual(['TL-10', 'TL-11']);
+		const done = level.columns.done.cards[0]!;
+		expect(done.id).toBe('TL-3');
+		expect(done.progress).toEqual({ backlog: 1, todo: 0, in_progress: 0, done: 1 });
+		expect('description' in done).toBe(false);
+	});
+
+	it('gives each card a rank that sorts in column order', async () => {
+		const cards = (await nested(3).getLevel('TL-2')).columns.todo.cards;
+		const ranks = cards.map((card) => card.rank);
+		expect(ranks.toSorted()).toEqual(ranks);
+		expect(new Set(ranks).size).toBe(3);
+	});
+
+	it(`gives the first ${levelPageCards} cards of a column and a cursor when it holds more`, async () => {
+		const column = (await nested(levelPageCards + 1).getLevel('TL-2')).columns.todo;
+		expect(column.count).toBe(levelPageCards + 1);
+		expect(column.cards).toHaveLength(levelPageCards);
+		expect(column.cards.at(-1)?.id).toBe(`TL-${levelPageCards + 9}`);
+		expect(column.next).not.toBeNull();
+	});
+
+	it(`gives no cursor for a column of exactly ${levelPageCards}`, async () => {
+		const column = (await nested(levelPageCards).getLevel('TL-2')).columns.todo;
+		expect(column.cards).toHaveLength(levelPageCards);
+		expect(column.next).toBeNull();
+	});
+
+	it("counts a card's own comments, and the parent's with every ticket below it", async () => {
+		const { api } = freshApi();
+		const parent = await api.createTicket('Parent', null, null);
+		const child = await api.createTicket('Child', null, parent.id);
+		const grandchild = await api.createTicket('Grandchild', null, child.id);
+		const other = await api.createTicket('Other', null, null);
+		await api.addComment(other.id, 'Outside the family');
+		await api.addComment(parent.id, 'On the parent');
+		await api.addComment(child.id, 'On the child');
+		await api.addComment(grandchild.id, 'On the grandchild');
+		const level = await api.getLevel(parent.id);
+		expect(level.parentCommentCount).toBe(3);
+		expect(level.columns.backlog.cards[0]?.commentCount).toBe(1);
+	});
+
+	it('refuses a malformed ID, then a ticket that is not there', async () => {
+		const api = nested(0);
+		await expectRefused(api.getLevel('TL-0'), 'invalid_id');
+		await expectRefused(api.getLevel('TL-5555'), 'not_found');
 	});
 });
 

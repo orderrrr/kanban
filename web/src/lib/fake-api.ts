@@ -1,7 +1,16 @@
 import type { Api } from './api';
 import { seedComments, seedTickets } from './seed';
-import { childrenOf, placeAt, trailTo } from './tickets';
-import type { IsoDate, Schedule, Ticket, TicketComment } from './types';
+import { childrenOf, familyOf, placeAt, trailTo } from './tickets';
+import type {
+	Column,
+	IsoDate,
+	Level,
+	LevelColumn,
+	Schedule,
+	Ticket,
+	TicketCard,
+	TicketComment
+} from './types';
 import {
 	ApiError,
 	charCount,
@@ -18,6 +27,7 @@ import {
 	isSchedule,
 	isTicket,
 	isTicketId,
+	levelPageCards,
 	textCharsMax,
 	ticketCommentsMax,
 	ticketsMax,
@@ -83,6 +93,28 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 	return {
 		async listTickets() {
 			return structuredClone(board.tickets);
+		},
+
+		async getLevel(parent) {
+			const levelColumns = (under: string | null): Record<Column, LevelColumn> => ({
+				backlog: levelColumn(board, under, 'backlog'),
+				todo: levelColumn(board, under, 'todo'),
+				in_progress: levelColumn(board, under, 'in_progress'),
+				done: levelColumn(board, under, 'done')
+			});
+			if (parent === null) {
+				return { trail: [], parent: null, parentCommentCount: null, columns: levelColumns(null) };
+			}
+			requireString(parent, 'parent');
+			const ticket = findTicket(board, parent);
+			const family = familyOf(board.tickets, parent);
+			const level: Level = {
+				trail: trailTo(board.tickets, parent).map(({ id, name }) => ({ id, name })),
+				parent: structuredClone(ticket),
+				parentCommentCount: board.comments.filter((comment) => family.has(comment.ticketId)).length,
+				columns: levelColumns(parent)
+			};
+			return level;
 		},
 
 		async createTicket(name, schedule, parent) {
@@ -203,6 +235,34 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 		watch() {
 			return () => {};
 		}
+	};
+}
+
+// One column of the level under `parent`: its count and its first page.
+function levelColumn(board: Board, parent: string | null, column: Column): LevelColumn {
+	const inColumn = childrenOf(board.tickets, parent).filter((ticket) => ticket.column === column);
+	const cards = inColumn
+		.slice(0, levelPageCards)
+		.map((ticket, index) => cardOf(board, ticket, index));
+	const next = inColumn.length > levelPageCards ? String(levelPageCards) : null;
+	return { count: inColumn.length, cards, next };
+}
+
+// The card of `ticket`, at `index` in its column. The fake's rank is that
+// index as fixed-width digits, so ranks sort as the column does.
+function cardOf(board: Board, ticket: Ticket, index: number): TicketCard {
+	const under = childrenOf(board.tickets, ticket.id);
+	const progress = { backlog: 0, todo: 0, in_progress: 0, done: 0 };
+	for (const child of under) progress[child.column] += 1;
+	return {
+		id: ticket.id,
+		name: ticket.name,
+		column: ticket.column,
+		schedule: structuredClone(ticket.schedule),
+		parent: ticket.parent,
+		progress,
+		commentCount: board.comments.filter((comment) => comment.ticketId === ticket.id).length,
+		rank: String(index).padStart(8, '0')
 	};
 }
 

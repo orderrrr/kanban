@@ -44,7 +44,7 @@ Limits and the contract's shapes:
 - [x] 3. **The level shapes.** `TicketCard`, `Level`, `ColumnPage` and `CommentPage` in `types.ts`, each with its answer check (`isTicketCard`, `isLevel`, `isColumnPage`, `isCommentPage`). Tests: a whole value passes; each field wrong or missing fails. *For M19's decisions:* `Level.parentCommentCount` and each paged comment's `ticketName` (see the shapes above).
 
 The fake:
-- [ ] 4. **`getLevel` in the `Api` and the fake.** `api.ts` gains `getLevel(parent)`. The fake builds it from its board: the trail, the parent, and for each column its count, first 50 cards (progress and comment count counted from the board, `rank` from the place in the column) and a cursor. Tests: the top level, a ticket's level, an empty column, a column of 51, `invalid_id` and `not_found`.
+- [x] 4. **`getLevel` in the `Api` and the fake.** `api.ts` gains `getLevel(parent)`. The fake builds it from its board: the trail, the parent, and for each column its count, first 50 cards (progress and comment count counted from the board, `rank` from the place in the column) and a cursor. Tests: the top level, a ticket's level, an empty column, a column of 51, `invalid_id` and `not_found`.
 - [ ] 5. **`listColumn` in the `Api` and the fake.** The next 100 cards after a cursor. The fake's cursor is how many cards came before (decision 3). Tests: paging 260 cards to the end; a cursor that is not one the fake gave is malformed.
 - [ ] 6. **Paged `listComments` in the `Api` and the fake.** `listComments(ticketId, before)`: the ticket's and its sub-tickets' comments, newest first, 50 at a time. Tests: 120 comments paged to the end; the roll-up from a sub-ticket; `invalid_id`, `not_found`, a `before` that is not a comment ID.
 
@@ -191,6 +191,11 @@ Decided here (the operator can change them):
   - Decided: a card must not carry a description; a level's cards must be in their column and under its parent, its trail must end at the parent, and each count must cover the cards given; a rank is any non-empty text (`rankBytesMax` waits for M22); the tests stay in their own file, `level-shapes.test.ts`, with their fixtures.
   - WEB_STYLE.md: `LevelColumn` extends `ColumnPage` and its check reuses `isColumnPage` (2.1); the count-equals-cards edge (7.1); neutral fixture names (6.3).
   - mr-review: tests for a card under another parent, a malformed trail ID and each missing field; a comment cursor must be the page's last comment, as the server asserts.
+- **M20.4** (mr-review, WEB_STYLE.md):
+  - `getLevel(parent)` in `api.ts`, the fake and `http-api.ts`; `levelPageCards` (50) in `types.ts`.
+  - Decided: the HTTP side of each new read is built in its own item (here, 5 and 6), as `http-api.ts` must implement the whole `Api` to compile; item 7 keeps what is left. The fake's first cursor is "50" (a count, decision 3); its rank is the card's index as 8 digits, so ranks sort as the column does.
+  - WEB_STYLE.md: no findings.
+  - mr-review: the HTTP side refuses an ID that is not a ticket ID (such as `top`, which the server reads as the top level) as `invalid_id` before sending, as the fake does; a test fixture the server could not give; a comment outside the family in the count test.
 
 ## Comments
 
