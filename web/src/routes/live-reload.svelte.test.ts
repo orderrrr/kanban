@@ -2,7 +2,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
-import { createFakeApi } from '../lib/fake-api';
+import { createFakeApi, storageKey } from '../lib/fake-api';
+import { stubObservers } from '../lib/stub-observer';
+import { columnPageCards, levelPageCards } from '../lib/types';
 import PageWithApi from './PageWithApi.test.svelte';
 import { testToday } from './test-today';
 
@@ -10,6 +12,7 @@ afterEach(() => {
 	localStorage.clear();
 	location.hash = '';
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 // The page under an `Api` whose `watch` the test drives. Changes made
@@ -29,7 +32,7 @@ function renderWatched() {
 	// Each read of the page reads the open level once, so this counts reads.
 	const reads = vi.spyOn(watched, 'getLevel');
 	const { unmount } = render(PageWithApi, { api: watched });
-	return { api, reads, stop, unmount, changed: () => report() };
+	return { api, watched, reads, stop, unmount, changed: () => report() };
 }
 
 describe('the page, when the board changes elsewhere', () => {
@@ -169,5 +172,210 @@ describe('the page, when the board changes elsewhere', () => {
 		// Each read asks for TL-999, then for the top level.
 		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(4));
 		expect(screen.queryByRole('alert')).toBeNull();
+	});
+});
+
+describe('the page, reading again what it has loaded', () => {
+	// The sub-tickets of TL-1: three pages and some more.
+	const wide = levelPageCards + 2 * columnPageCards + 10;
+
+	// Saves a board where TL-1 has `wide` sub-tickets, TL-2 on, in To do, and
+	// one comment.
+	function saveWideBoard(): void {
+		const ticket = { column: 'todo', schedule: null, description: '' };
+		const subTickets = Array.from({ length: wide }, (_unused, index) => ({
+			...ticket,
+			id: `TL-${index + 2}`,
+			name: `Wide ${index + 1}`,
+			parent: 'TL-1'
+		}));
+		const tickets = [{ ...ticket, id: 'TL-1', name: 'Wide', parent: null }, ...subTickets];
+		const comments = [
+			{ id: 'C-1', ticketId: 'TL-1', text: 'First', at: '2026-11-24T09:00:00.000Z' }
+		];
+		const board = { tickets, generatedNumberNext: wide + 2, comments, commentNumberNext: 2 };
+		localStorage.setItem(storageKey, JSON.stringify(board));
+	}
+
+	function todoCards(): string[] {
+		return within(screen.getByRole('region', { name: 'To do' }))
+			.getAllByRole('article')
+			.map((card) => card.getAttribute('aria-label') ?? '');
+	}
+
+	it('keeps a column loaded to its third page, with a change made elsewhere in it', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { api, changed } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		for (const total of [levelPageCards + columnPageCards, levelPageCards + 2 * columnPageCards]) {
+			const watched = observers.watching()!;
+			watched.observer.show(watched.element);
+			await vi.waitFor(() => expect(todoCards()).toHaveLength(total));
+		}
+		// A card on the third page.
+		await api.renameTicket(`TL-${wide - 10}`, 'Renamed elsewhere');
+		changed();
+		await screen.findByRole('button', { name: 'Renamed elsewhere' });
+		expect(todoCards()).toHaveLength(levelPageCards + 2 * columnPageCards);
+	});
+
+	it('shows a comment added elsewhere in the open sidebar', async () => {
+		saveWideBoard();
+		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
+		location.hash = '#TL-1';
+		const { api, changed } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		const sidebar = within(await screen.findByRole('region', { name: /^Comments/ }));
+		await sidebar.findByText('First');
+		await api.addComment('TL-5', 'Said elsewhere');
+		changed();
+		expect(await sidebar.findByText('Said elsewhere')).toBeTruthy();
+		await vi.waitFor(() => expect(sidebar.getByText('2')).toBeTruthy());
+	});
+
+	it('reads no further page of a column with only its first page loaded', async () => {
+		saveWideBoard();
+		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
+		location.hash = '#TL-1';
+		const { api, changed, watched } = renderWatched();
+		const pages = vi.spyOn(watched, 'listColumn');
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		await api.renameTicket('TL-2', 'Renamed elsewhere');
+		changed();
+		await screen.findByRole('button', { name: 'Renamed elsewhere' });
+		expect(pages).not.toHaveBeenCalled();
+		expect(todoCards()).toHaveLength(levelPageCards);
+	});
+
+	it('shows fewer cards when the column became shorter elsewhere', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { api, changed } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		// All but the first 60 move to Done elsewhere.
+		for (let number = 62; number <= wide + 1; number += 1) {
+			await api.moveTicket(`TL-${number}`, 'done', 0);
+		}
+		changed();
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(60));
+	});
+
+	it('keeps the board and says so when a further page cannot be read again', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		vi.spyOn(watched, 'listColumn').mockRejectedValueOnce(new Error('server down'));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh');
+		expect(todoCards()).toHaveLength(levelPageCards + columnPageCards);
+	});
+
+	it('reads the open sidebar at most twice for a burst of changes', async () => {
+		saveWideBoard();
+		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
+		location.hash = '#TL-1';
+		const { changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await within(await screen.findByRole('region', { name: /^Comments/ })).findByText('First');
+		const commentReads = vi.spyOn(watched, 'listComments');
+		// All five come before the first read of the sidebar, which covers them.
+		for (let call = 0; call < 5; call++) changed();
+		await vi.waitFor(() => expect(commentReads).toHaveBeenCalledTimes(1));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(commentReads).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows a card added elsewhere at the end of a column shown to its end', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { api, changed } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		for (const total of [
+			levelPageCards + columnPageCards,
+			levelPageCards + 2 * columnPageCards,
+			wide
+		]) {
+			const watchedCard = observers.watching()!;
+			watchedCard.observer.show(watchedCard.element);
+			await vi.waitFor(() => expect(todoCards()).toHaveLength(total));
+		}
+		const added = await api.createTicket('Added at the end', null, 'TL-1');
+		await api.moveTicket(added.id, 'todo', wide);
+		changed();
+		await screen.findByRole('button', { name: 'Added at the end' });
+		expect(todoCards()).toHaveLength(wide + 1);
+	});
+
+	it('keeps a page loaded by scrolling while a read was under way', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, reads } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		let release = () => {};
+		reads.mockImplementationOnce(async (parent) => {
+			await new Promise<void>((resolve) => (release = resolve));
+			return createFakeApi(localStorage, testToday, () => new Date()).getLevel(parent);
+		});
+		changed();
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		release();
+		await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThanOrEqual(3));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(todoCards()).toHaveLength(levelPageCards + columnPageCards);
+	});
+
+	it('drops a read whose further pages were under way when the page made a change, and reads again', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		const pages = vi.spyOn(watched, 'listColumn');
+		let release = () => {};
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		pages.mockImplementationOnce(async (parent, column, after) => {
+			// The page as it was before the rename below.
+			const page = await working.listColumn(parent, column, after);
+			await new Promise<void>((resolve) => (release = resolve));
+			return page;
+		});
+		changed();
+		await vi.waitFor(() => expect(pages).toHaveBeenCalled());
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-60' }));
+		const form = within(screen.getByRole('form', { name: 'Edit TL-60' }));
+		await fireEvent.input(form.getByLabelText('Name'), { target: { value: 'Renamed here' } });
+		await fireEvent.click(form.getByRole('button', { name: 'Save' }));
+		await screen.findByRole('button', { name: 'Renamed here' });
+		release();
+		await vi.waitFor(() => expect(pages.mock.calls.length).toBeGreaterThanOrEqual(2));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.getByRole('button', { name: 'Renamed here' })).toBeTruthy();
 	});
 });

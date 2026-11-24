@@ -1,7 +1,7 @@
 import type { Api } from '../api';
 import type { CommentPages } from './comment-pages';
 import type { LevelState } from './level';
-import { withChanged, withCreated, withMoved, withoutCard } from './level';
+import { parentOf, withChanged, withCreated, withMoved, withoutCard } from './level';
 import type { ApiErrorCode, Column, Schedule, Ticket } from '../types';
 import {
 	ApiError,
@@ -95,11 +95,6 @@ export function readsComments(edit: Edit): boolean {
 
 function replaceWith(ticket: Ticket): PageChange {
 	return ({ level, comments }) => ({ level: withChanged(level, ticket), comments });
-}
-
-// The ID of the ticket the level is under, or null at the top level.
-function parentOf(level: LevelState): string | null {
-	return level.parent === null ? null : level.parent.id;
 }
 
 const messages: Record<ApiErrorCode, string> = {

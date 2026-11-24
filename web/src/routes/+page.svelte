@@ -4,14 +4,16 @@
 	import Board from '../lib/board/Board.svelte';
 	import type { CommentPages } from '../lib/board/comment-pages';
 	import { commentPagesFrom, withOlderPage } from '../lib/board/comment-pages';
-	import { levelFrom, withPage } from '../lib/board/level';
+	import type { LevelState } from '../lib/board/level';
+	import { levelFrom, parentOf, withPage } from '../lib/board/level';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
 	import { failureMessage, isPageFault, readsComments, send } from '../lib/board/edits';
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
-	import type { Column, Level } from '../lib/types';
+	import type { Column, ColumnPage, Level } from '../lib/types';
+	import { columns } from '../lib/types';
 	import { ApiError, isTicketId } from '../lib/types';
 
 	const api = getApi();
@@ -82,13 +84,25 @@
 		const changesBefore = changesApplied;
 		const id = openId;
 		try {
-			const level = await readLevel(id);
-			// A change made, or another ticket opened, meanwhile makes this read stale.
+			const shown = load.status === 'loaded' ? load.data.level : null;
+			const level = await readLoadedPages(levelFrom(await readLevel(id)), shown);
+			// A change made, another ticket opened, or a page loaded by scrolling
+			// meanwhile makes this read stale.
 			if (changesApplied !== changesBefore || openId !== id) return true;
+			const levelNow = load.status === 'loaded' ? load.data.level : null;
+			if (levelNow !== shown && levelNow !== null && parentOf(levelNow) === parentOf(level)) {
+				return true;
+			}
 			const wasOpen = openTicket;
 			const comments = load.status === 'loaded' ? load.data.comments : null;
-			load = { status: 'loaded', data: { level: levelFrom(level), comments } };
+			load = { status: 'loaded', data: { level, comments } };
 			levelReads += 1;
+			// The sidebar's pages are read again after a change elsewhere, within
+			// this queue, so a burst costs two reads of them too.
+			if (commentsStale) {
+				commentsStale = false;
+				if (sidebarTicket !== null) await readComments(sidebarTicket, sidebarPages);
+			}
 			if (message === refreshFailed) message = null;
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
@@ -110,6 +124,45 @@
 			message = refreshFailed;
 		}
 		return false;
+	}
+
+	// Reads the further pages of `level`'s columns as far as `shown` had loaded
+	// them, when it is the same level read again, so a change never shortens
+	// a column the operator scrolled; a column shown to its end is read to its
+	// end, so a card added there shows. The columns are read side by side.
+	async function readLoadedPages(level: LevelState, shown: LevelState | null): Promise<LevelState> {
+		if (shown === null || parentOf(shown) !== parentOf(level)) return level;
+		const pages = await Promise.all(
+			columns.map((column) => {
+				const loaded = shown.columns[column];
+				const wanted = loaded.next === null ? Infinity : loaded.cards.length;
+				return readColumnPages(level, column, wanted);
+			})
+		);
+		let state = level;
+		for (const [index, column] of columns.entries()) {
+			for (const page of pages[index] ?? []) state = withPage(state, column, page);
+		}
+		return state;
+	}
+
+	// Reads the pages of `column` after those `level` holds, until at least
+	// `wanted` cards are loaded or the column ends.
+	async function readColumnPages(
+		level: LevelState,
+		column: Column,
+		wanted: number
+	): Promise<ColumnPage[]> {
+		const pages: ColumnPage[] = [];
+		let loaded = level.columns[column].cards.length;
+		let after = level.columns[column].next;
+		while (after !== null && loaded < wanted) {
+			const page = await api.listColumn(parentOf(level), column, after);
+			pages.push(page);
+			loaded += page.cards.length;
+			after = page.next;
+		}
+		return pages;
 	}
 
 	// At most one read is under way. A request meanwhile asks for one more
@@ -136,7 +189,17 @@
 		// The read itself looks at what is shown, which must not start another.
 		untrack(() => void requestRead());
 	});
-	$effect(() => api.watch(() => void requestRead()));
+	// A change elsewhere reads the open level again, with the pages it has
+	// loaded, and the open sidebar's comments.
+	// Whether a change elsewhere left the sidebar's pages to read again.
+	let commentsStale = false;
+
+	$effect(() =>
+		api.watch(() => {
+			commentsStale = true;
+			void requestRead();
+		})
+	);
 
 	// The ticket whose comments the open sidebar shows, or null when it is closed.
 	const sidebarTicket = $derived(commentsOpen && openTicket !== undefined ? openTicket.id : null);
@@ -171,7 +234,8 @@
 		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
 		try {
 			let pages = commentPagesFrom(ticketId, await api.listComments(ticketId, null));
-			const wanted = loaded?.comments.length ?? 0;
+			// Pages shown to the oldest comment are read to it again.
+			const wanted = loaded === null ? 0 : loaded.next === null ? Infinity : loaded.comments.length;
 			while (pages.next !== null && pages.comments.length < wanted) {
 				pages = withOlderPage(pages, await api.listComments(ticketId, pages.next));
 			}
@@ -230,16 +294,18 @@
 		const level = load.data.level;
 		const after = level.columns[column].next;
 		if (after === null) return;
-		const parent = level.parent === null ? null : level.parent.id;
-		const key = `${levelReads} ${column} ${after}`;
+		const parent = parentOf(level);
+		const readsBefore = levelReads;
+		const key = `${readsBefore} ${column} ${after}`;
 		if (pagesUnderWay.has(key)) return;
 		pagesUnderWay.add(key);
 		try {
 			const page = await api.listColumn(parent, column, after);
 			if (load.status !== 'loaded') return;
+			// The level read again meanwhile holds what it read, which a page read
+			// before it may not match.
 			const levelNow = load.data.level;
-			const parentNow = levelNow.parent === null ? null : levelNow.parent.id;
-			if (parentNow !== parent || levelNow.columns[column].next !== after) return;
+			if (levelReads !== readsBefore || levelNow.columns[column].next !== after) return;
 			load = { status: 'loaded', data: { ...load.data, level: withPage(levelNow, column, page) } };
 			if (message === moreFailed) message = null;
 		} catch (error) {

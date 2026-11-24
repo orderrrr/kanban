@@ -5,7 +5,7 @@
 	import { columns } from '../types';
 	import { durationLong, motionAllowed } from '../motion';
 	import type { LevelState, ShownCard } from './level';
-	import { columnCounts } from './level';
+	import { columnCounts, parentOf } from './level';
 	import Column from './Column.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery } from './layout';
@@ -30,7 +30,7 @@
 
 	let { level, today, onEdit, onOpen, onMore }: Props = $props();
 
-	const parent = $derived(level.parent === null ? null : level.parent.id);
+	const parent = $derived(parentOf(level));
 
 	// This gives the cards loaded in `column`, in board order.
 	function loaded(column: ColumnName): ShownCard[] {

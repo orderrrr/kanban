@@ -20,6 +20,11 @@ export type ShownColumn = Omit<LevelColumn, 'cards'> & { cards: ShownCard[] };
 
 export type LevelState = LevelHead & { columns: Record<Column, ShownColumn> };
 
+// Gives the ID of the ticket the level is under, or null at the top level.
+export function parentOf(state: LevelState): string | null {
+	return state.parent === null ? null : state.parent.id;
+}
+
 // Gives how many tickets each column holds, loaded or not.
 export function columnCounts(state: LevelState): Record<Column, number> {
 	return {
