@@ -770,24 +770,23 @@ test "changed and offer never wait on a stuck stream" {
     defer stuck.client_close();
     try stuck.fill();
     const thread = try test_start(&streams);
-    var stopped = false;
-    defer if (!stopped) test_stop(&streams, thread);
+    {
+        errdefer test_stop(&streams, thread);
 
-    try std.testing.expect(streams.offer(stuck.pool));
-    // The stream is live once the pass that writes its head (and waits 1 s)
-    // has begun.
-    try test_wait_live(&streams, 0);
-    // The pool owns and closes its end.
-    const joining = try TestPair.open();
-    defer joining.client_close();
-    const start = std.Io.Timestamp.now(std.testing.io, .awake);
-    streams.changed();
-    try std.testing.expect(streams.offer(joining.pool));
-    const waited_ms = start.untilNow(std.testing.io, .awake).toMilliseconds();
-    try std.testing.expect(waited_ms < 100);
-
+        try std.testing.expect(streams.offer(stuck.pool));
+        // The stream is live once the pass that writes its head (and waits 1 s)
+        // has begun.
+        try test_wait_live(&streams, 0);
+        // The pool owns and closes its end.
+        const joining = try TestPair.open();
+        defer joining.client_close();
+        const start = std.Io.Timestamp.now(std.testing.io, .awake);
+        streams.changed();
+        try std.testing.expect(streams.offer(joining.pool));
+        const waited_ms = start.untilNow(std.testing.io, .awake).toMilliseconds();
+        try std.testing.expect(waited_ms < 100);
+    }
     test_stop(&streams, thread);
-    stopped = true;
     try stuck.expect_end(64 * 1024 * 1024);
 }
 

@@ -1,7 +1,8 @@
 //! The server over TCP: what only real sockets show. Each test starts a
 //! server on a free port, on a store on a new file, with a short socket
-//! timeout. The test side reads with `std.posix.read` and a read timeout, so
-//! a server that never answers fails the test rather than hang it.
+//! timeout or the real one, and short stream timings. The test side reads
+//! with `std.posix.read` and a read timeout, so a server that never answers
+//! fails the test rather than hang it.
 
 const std = @import("std");
 const board = @import("board");
@@ -16,6 +17,11 @@ const Stream = std.Io.net.Stream;
 
 /// How long a test waits on one read before it fails.
 const test_read_timeout_s = 10;
+/// The event streams' write timeout in these tests: short, so the heartbeat
+/// in the tests of streams can be short too.
+const test_stream_write_timeout_ms: u32 = 50;
+/// A short heartbeat, so a stream whose client left is found soon.
+const test_stream_heartbeat_ms: u32 = 100;
 
 /// A server running for one test, with its store, directory and workers.
 const TestServer = struct {
@@ -25,6 +31,12 @@ const TestServer = struct {
     server: Server,
 
     fn start(reader_count: u8, socket_timeout_ms: u32) !*TestServer {
+        return start_streams(reader_count, socket_timeout_ms, limits.stream_heartbeat_ms);
+    }
+
+    /// As `start`, with the event streams' heartbeat every `heartbeat_ms`.
+    fn start_streams(reader_count: u8, socket_timeout_ms: u32, heartbeat_ms: u32) !*TestServer {
+        std.debug.assert(heartbeat_ms > test_stream_write_timeout_ms);
         const allocator = std.testing.allocator;
         const test_server = try allocator.create(TestServer);
         errdefer allocator.destroy(test_server);
@@ -48,8 +60,8 @@ const TestServer = struct {
             .clock = store.time.clock_real,
             .workers = test_server.workers,
             .socket_timeout_ms = socket_timeout_ms,
-            .stream_heartbeat_ms = limits.stream_heartbeat_ms,
-            .stream_write_timeout_ms = limits.stream_write_timeout_ms,
+            .stream_heartbeat_ms = heartbeat_ms,
+            .stream_write_timeout_ms = test_stream_write_timeout_ms,
         });
         return test_server;
     }
@@ -104,6 +116,32 @@ const TestServer = struct {
         return request_test.format(buffer);
     }
 
+    /// Opens an event stream and reads its head, which it checks. A full
+    /// pool's `503` is `TestStreamRefused`; any other refusal fails at once.
+    fn events_open(test_server: *const TestServer) !Stream {
+        const stream = try test_server.connect();
+        errdefer stream.close(io);
+
+        var request_buffer: [512]u8 = undefined;
+        try send(stream, try test_server.request_text(&request_buffer, .GET, "/api/events", null));
+        var head_buffer: [512]u8 = undefined;
+        const head = try read_until(stream, &head_buffer, "\r\n\r\n");
+        if (!std.mem.startsWith(u8, head, events_head_start)) {
+            if (try test_http.status_of(head) == 503) return error.TestStreamRefused;
+            return error.TestUnexpectedStatus;
+        }
+        const content_type = "content-type: text/event-stream\r\n";
+        try std.testing.expect(std.mem.indexOf(u8, head, content_type) != null);
+        try std.testing.expect(std.mem.indexOf(u8, head, "content-length") == null);
+        return stream;
+    }
+
+    /// The status of the answer to `text`, sent on a new connection.
+    fn status_of(test_server: *const TestServer, text: []const u8) !u16 {
+        var answer_buffer: [4096]u8 = undefined;
+        return test_http.status_of(try test_server.exchange(text, &answer_buffer));
+    }
+
     /// Sends `text` on a new connection and reads the whole answer.
     fn exchange(test_server: *const TestServer, text: []const u8, answer_buffer: []u8) ![]const u8 {
         const stream = try test_server.connect();
@@ -128,6 +166,43 @@ fn send(stream: Stream, text: []const u8) !void {
     var stream_writer = stream.writer(io, &write_buffer);
     try stream_writer.interface.writeAll(text);
     try stream_writer.interface.flush();
+}
+
+/// The first line of every event stream's answer.
+const events_head_start = "HTTP/1.1 200 OK\r\n";
+
+/// Reads until `marker` ends what was read, which it gives. A read that times
+/// out is `TestTimedOut`.
+fn read_until(stream: Stream, buffer: []u8, marker: []const u8) ![]const u8 {
+    // An empty marker would end before any read.
+    std.debug.assert(marker.len >= 1);
+    std.debug.assert(buffer.len >= marker.len);
+    var read_bytes: usize = 0;
+    // Each pass reads a byte, or ends.
+    for (0..buffer.len + 1) |_| {
+        if (std.mem.endsWith(u8, buffer[0..read_bytes], marker)) return buffer[0..read_bytes];
+        if (read_bytes == buffer.len) return error.NoSpaceLeft;
+        // One byte at a time, so nothing past the marker is taken.
+        const byte = buffer[read_bytes..][0..1];
+        const count = std.posix.read(stream.socket.handle, byte) catch |cause| {
+            switch (cause) {
+                error.WouldBlock => return error.TestTimedOut,
+                else => return cause,
+            }
+        };
+        if (count == 0) return error.EndOfStream;
+        read_bytes += count;
+    }
+    unreachable; // Each pass read a byte, and the buffer is full by now.
+}
+
+/// Closes `stream` with a reset, not an end: the server's next look at the
+/// socket finds the client gone.
+fn reset(stream: Stream) !void {
+    defer stream.close(io);
+
+    const linger: std.c.linger = .{ .onoff = 1, .linger = 0 };
+    try socket_option_set(stream, std.c.SO.LINGER, std.mem.asBytes(&linger));
 }
 
 /// Reads until the server closes the connection. A read that times out is
@@ -422,4 +497,155 @@ test "the deepest paths fit a request thread's stack" {
     const whole = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
     const whole_answer = try test_server.exchange(whole, answer_buffer);
     try std.testing.expectEqual(200, try test_http.status_of(whole_answer));
+}
+
+// A stream gets its head, and a change from another connection gives it one
+// event, with ID 1, and no board data.
+test "an event stream gets an event after a change from another connection" {
+    const test_server = try TestServer.start(2, limits.socket_timeout_ms);
+    defer test_server.stop();
+    try test_server.tickets_make(1);
+
+    const stream = try test_server.events_open();
+    defer stream.close(io);
+    var request_buffer: [512]u8 = undefined;
+    const rename = try test_server.request_text(
+        &request_buffer,
+        .PUT,
+        "/api/tickets/TL-1/name",
+        "{\"name\":\"Renamed\"}",
+    );
+    try std.testing.expectEqual(200, try test_server.status_of(rename));
+
+    var event_buffer: [256]u8 = undefined;
+    const event = try read_until(stream, &event_buffer, "\n\n");
+    try std.testing.expectEqualStrings("id: 1\nevent: changed\ndata: {}\n\n", event);
+
+    // The next change is the next event, not the first one again.
+    try std.testing.expectEqual(200, try test_server.status_of(rename));
+    const next = try read_until(stream, &event_buffer, "\n\n");
+    try std.testing.expectEqualStrings("id: 2\nevent: changed\ndata: {}\n\n", next);
+}
+
+// The checks of every route come first: a foreign Host or Origin is `403`, a
+// query `400`, and none of them gets a stream.
+test "an events request with a foreign Host or Origin, or a query, is refused" {
+    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    defer test_server.stop();
+    const port = test_server.server.port();
+
+    var buffer: [512]u8 = undefined;
+    const foreign_host = "GET /api/events HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n";
+    try std.testing.expectEqual(403, try test_server.status_of(foreign_host));
+    const foreign_origin = try std.fmt.bufPrint(
+        &buffer,
+        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nOrigin: http://evil.example\r\n\r\n",
+        .{port},
+    );
+    try std.testing.expectEqual(403, try test_server.status_of(foreign_origin));
+    const query = try test_server.request_text(&buffer, .GET, "/api/events?since=1", null);
+    try std.testing.expectEqual(400, try test_server.status_of(query));
+}
+
+// A stream does not hold its request thread: with one thread and a stream
+// open, another request is still answered.
+test "an open stream leaves its request thread free" {
+    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    defer test_server.stop();
+
+    const stream = try test_server.events_open();
+    defer stream.close(io);
+    var request_buffer: [512]u8 = undefined;
+    const board_read = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
+    try std.testing.expectEqual(200, try test_server.status_of(board_read));
+}
+
+// The pool holds 64 streams: the 65th is `503`. Once a client resets its
+// stream, the next heartbeat frees its slot (its peek or its write finds the
+// client gone), and a new stream is taken.
+test "the 65th stream gets 503 until a slot is free" {
+    const test_server = try TestServer.start_streams(
+        1,
+        limits.socket_timeout_ms,
+        test_stream_heartbeat_ms,
+    );
+    defer test_server.stop();
+
+    var streams: [limits.stream_count_max]Stream = undefined;
+    var open_count: u32 = 0;
+    defer for (streams[0..open_count]) |stream| stream.close(io);
+    for (&streams) |*stream| {
+        stream.* = try test_server.events_open();
+        open_count += 1;
+    }
+    var request_buffer: [512]u8 = undefined;
+    const events = try test_server.request_text(&request_buffer, .GET, "/api/events", null);
+    try std.testing.expectEqual(503, try test_server.status_of(events));
+
+    // `open_count` stays the number of open streams, which the `defer`
+    // closes: the reset one leaves it, and the new one takes its place.
+    const reset_index = open_count - 1;
+    open_count -= 1;
+    try reset(streams[reset_index]);
+    // The slot is free from the next heartbeat on: 40 tries, 50 ms apart,
+    // are about 20 heartbeats of 100 ms.
+    const taken = taken: for (0..40) |_| {
+        try io.sleep(.fromMilliseconds(50), .awake);
+        const stream = test_server.events_open() catch |cause| switch (cause) {
+            // `503`: the slot is not free yet.
+            error.TestStreamRefused => continue,
+            else => return cause,
+        };
+        streams[reset_index] = stream;
+        open_count += 1;
+        break :taken true;
+    } else false;
+    if (!taken) return error.TestTimedOut;
+
+    // The other streams still work, and so does the new one: a change
+    // reaches the first and the newest.
+    try test_server.tickets_make(1);
+    const rename = try test_server.request_text(
+        &request_buffer,
+        .PUT,
+        "/api/tickets/TL-1/name",
+        "{\"name\":\"Renamed\"}",
+    );
+    try std.testing.expectEqual(200, try test_server.status_of(rename));
+    for ([_]Stream{ streams[0], streams[reset_index] }) |stream| {
+        var event_buffer: [256]u8 = undefined;
+        // Heartbeats may come before the event: at most one each 100 ms
+        // until the read timeout.
+        var event = try read_until(stream, &event_buffer, "\n\n");
+        const heartbeat_count_max = test_read_timeout_s * 1000 / test_stream_heartbeat_ms;
+        for (0..heartbeat_count_max) |_| {
+            if (!std.mem.eql(u8, event, ":\n\n")) break;
+            event = try read_until(stream, &event_buffer, "\n\n");
+        }
+        try std.testing.expectEqualStrings("id: 1\nevent: changed\ndata: {}\n\n", event);
+    }
+}
+
+// Stopping the server closes every open stream: each client reads the end.
+// A stop that never ended would hang this test, not fail it: `stop` has no
+// deadline of its own.
+test "stop closes the open streams" {
+    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    var streams: [2]Stream = undefined;
+    var open_count: u32 = 0;
+    defer for (streams[0..open_count]) |stream| stream.close(io);
+    {
+        errdefer test_server.stop();
+        for (&streams) |*stream| {
+            stream.* = try test_server.events_open();
+            open_count += 1;
+        }
+    }
+    test_server.stop();
+    // The real heartbeat (15 s) does not come in this test, so nothing comes
+    // between the head and the end.
+    var rest_buffer: [64]u8 = undefined;
+    for (streams) |stream| {
+        try std.testing.expectEqualStrings("", try read_all(stream, &rest_buffer));
+    }
 }
