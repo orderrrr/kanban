@@ -212,6 +212,11 @@ Risks:
 - Decided (operator can change): Node's types reach the page's type check through the test helpers, so `process` or `Buffer` in a component would pass `npm run check`. Accepted as part of the `@types/node` approval; a separate test tsconfig is more setup than the risk needs now.
 - Not applied (mr-review nit): the HTTP `Api` does not check that a refusal's status matches its code; design section 6 asks only for the code, and the page acts on the code.
 
+**Round 2** (the same five reviews of the round 1 fixes, `ae75ece` and `5318688`):
+- Server, STYLE.md and TIGER_STYLE.md: no findings. Server mr-review: pass (the reviewer checked both new MCP cases fail when `Text` takes any string); nits applied: the test comment covers `[50]` too, and the local value in `DatesGiven.of` is `dates`, not `both`.
+- Web, WEB_STYLE.md 7.1 (and mr-review): with the upgrade gone, the table of refused saved boards was refused for missing comments, not for the rule each case names. The helper now writes whole boards, and a "no comments" case keeps that rule; checked by removing the duplicate-ID rule, whose case then fails. A test name lost its "still".
+- Web, mr-review: the changelog line on the fake no longer says only the component tests use it (the contract suite does too); "refused" there is "rejected", as it is not an `ApiError`; the `pathPart` comment says it takes text; `isApiErrorBody` and the target's `isMalformed` comments say what they cover. The string for an ID that is not text is one constant, `idNotText`, used by the HTTP `Api` and the server target.
+
 ## Comments
 
 - 24/11/2026: M18 claimed. The plan is waiting for approval.

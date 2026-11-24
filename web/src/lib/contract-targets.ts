@@ -11,7 +11,7 @@ import { onTestFinished } from 'vitest';
 import type { Api } from './api';
 import type { BoardStorage } from './fake-api';
 import { MalformedRequest, createFakeApi, storageKey } from './fake-api';
-import { createHttpApi } from './http-api';
+import { createHttpApi, idNotText } from './http-api';
 
 export interface StartedBoard {
 	api: Api;
@@ -23,7 +23,8 @@ export interface ContractTarget {
 	name: string;
 	start(): Promise<StartedBoard>;
 	// Whether `error` is how this `Api` fails a malformed request: the fake
-	// throws its own error, and the HTTP `Api` passes on the server's 400.
+	// throws its own error, and the HTTP `Api` passes on the server's 400, or
+	// fails an ID that is not text before it sends anything.
 	isMalformed(error: unknown): boolean;
 }
 
@@ -63,8 +64,7 @@ export const serverTarget: ContractTarget = {
 	name: 'the server',
 	// An ID that is not text never reaches the server (see `http-api.ts`).
 	isMalformed: (error) =>
-		error instanceof Error &&
-		(error.message.endsWith(': 400') || error.message === 'the ID is not text'),
+		error instanceof Error && (error.message.endsWith(': 400') || error.message === idNotText),
 	async start() {
 		const directory = await mkdtemp(join(tmpdir(), 'kanban-contract-'));
 		let server: ChildProcess | null = null;

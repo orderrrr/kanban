@@ -14,8 +14,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - The SvelteKit 3 project: static adapter with SSR off, strict TypeScript, Prettier, and Vitest
   tests for the contract's rules and the seed data. Style rules in `docs/WEB_STYLE.md`.
 - The fake `Api`: the board kept in `localStorage`, seeded on the first visit, and following
-  every rule of the contract. A saved board that can't be read is refused and kept, never
-  replaced. Since the page moved to the server, only the component tests use it.
+  every rule of the contract. A saved board that can't be read is rejected and kept, never
+  replaced.
 - The board: Backlog, To do, In progress and Done columns reaching the bottom of the window, each
   headed by its stage's box, its name and a count. Cards show the ID, name, dates as DD/MM/YYYY,
   an Overdue label (and a red border; no other card has one) and a progress bar of its sub-tickets

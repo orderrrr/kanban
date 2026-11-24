@@ -103,13 +103,14 @@ describe('loading', () => {
 
 	const good = ticket('TL-900', null);
 	const saved = (tickets: unknown[], generatedNumberNext: unknown = 902) =>
-		JSON.stringify({ tickets, generatedNumberNext });
+		JSON.stringify({ tickets, generatedNumberNext, comments: [], commentNumberNext: 1 });
 
 	it.each([
 		['not JSON', 'not json'],
 		['not an object', 'null'],
 		['tickets that are not a list', '{"tickets": 3, "generatedNumberNext": 1}'],
 		['no generatedNumberNext', JSON.stringify({ tickets: [good] })],
+		['no comments', JSON.stringify({ tickets: [good], generatedNumberNext: 902 })],
 		['a generatedNumberNext that is not a whole number', saved([good], 1.5)],
 		['a generatedNumberNext equal to the highest TL number', saved([ticket('TL-5', null)], 5)],
 		['a generatedNumberNext below the highest TL number', saved([ticket('TL-5', null)], 2)],
@@ -259,7 +260,7 @@ describe("loading a saved board's descriptions", () => {
 		['not text', 7],
 		['with spaces at an end', ' padded'],
 		['too long', 'x'.repeat(descriptionCharsMax + 1)]
-	])('still refuses a saved description %s', (_why, description) => {
+	])('refuses a saved description %s', (_why, description) => {
 		const storage = new MemoryStorage();
 		const bad = {
 			id: 'TL-7',
