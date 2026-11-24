@@ -553,10 +553,13 @@ describe('a ticket view', () => {
 		return commentsPanel()
 			.getAllByRole('listitem')
 			.map((item) => {
-				// The comment is the item's last paragraph, after its time and tag.
-				const text = within(item).getAllByRole('paragraph').at(-1)?.textContent ?? '';
-				const on = within(item).queryByRole('button', { name: /^Open / });
-				return on === null ? text : `${on.textContent}: ${text}`;
+				// The comment's text is what its delete button is described by.
+				const remove = within(item).getByRole('button', { name: /^Delete / });
+				const described = remove.getAttribute('aria-describedby') ?? '';
+				const text = document.getElementById(described)?.textContent?.trim() ?? '';
+				// Its own words are "on"; the name and ID sit in elements of their own.
+				const on = within(item).queryByText('on');
+				return on === null ? text : `${on.textContent?.replace(/\s+/g, ' ').trim()}: ${text}`;
 			});
 	}
 
@@ -576,24 +579,120 @@ describe('a ticket view', () => {
 		await openTicket('Login page');
 		await openComments();
 		expect(commentLines()).toEqual([
-			'TL-2: Design note written and approved.',
+			'on Write the design note TL-2: Design note written and approved.',
 			'Kick-off done. Session store agreed with the platform team.',
-			'TL-4: Handler done; waiting on test data for the unit tests.',
-			'TL-6: Test data arrived.\nTwo cases still failing on rounding.'
+			'on Develop with tests TL-4: Handler done; waiting on test data for the unit tests.',
+			'on Unit tests TL-6: Test data arrived.Two cases still failing on rounding.'
 		]);
 	});
 
 	it("shows only a sub-ticket's own comments and those below it, and opens a tagged one", async () => {
 		await openTicket('Login page');
 		const panel = await openComments();
-		await fireEvent.click(panel.getByRole('button', { name: 'Open TL-4' }));
+		await fireEvent.click(panel.getByRole('button', { name: 'Develop with tests' }));
 		await screen.findByRole('heading', { level: 1, name: 'Develop with tests' });
 		// The sidebar stays open on the ticket it opened.
 		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
 		expect(commentLines()).toEqual([
 			'Handler done; waiting on test data for the unit tests.',
-			'TL-6: Test data arrived.\nTwo cases still failing on rounding.'
+			'on Unit tests TL-6: Test data arrived.Two cases still failing on rounding.'
 		]);
+	});
+
+	it('draws a comment as Markdown', async () => {
+		await openTicket('Disk space alert');
+		const panel = await openComments();
+		const box = panel.getByLabelText('Write a comment');
+		await fireEvent.input(box, { target: { value: 'Needs **more** disk.' } });
+		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+		expect((await panel.findByRole('strong')).textContent).toBe('more');
+	});
+
+	it('comes after the header in the page, and leaves the Comments button free', async () => {
+		await openTicket('Login page');
+		await openComments();
+		const headings = screen.getAllByRole('heading').map((heading) => heading.textContent?.trim());
+		expect(headings.indexOf('Login page')).toBeLessThan(
+			headings.findIndex((text) => text?.startsWith('Comments'))
+		);
+		// The header with the button comes before the sidebar, which does not hold it.
+		const toggle = screen.getByRole('button', { name: /^Comments/ });
+		expect(screen.getByRole('complementary').contains(toggle)).toBe(false);
+	});
+
+	describe('a press outside the sidebar', () => {
+		it('closes it, gives focus to the Comments button, and does nothing else', async () => {
+			await openTicket('Login page');
+			await openComments();
+			const card = within(screen.getByRole('article', { name: /^TL-4 / }));
+			const name = card.getByRole('button', { name: 'Develop with tests' });
+			const pressed = await fireEvent.pointerDown(name, { button: 0, isPrimary: true });
+			await fireEvent.click(name, { detail: 1 });
+			expect(pressed).toBe(false);
+			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+			expect(location.hash).toBe('#TL-1');
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Comments/ }));
+		});
+
+		it('is not a press inside it, nor on the Comments button', async () => {
+			await openTicket('Login page');
+			const panel = await openComments();
+			await fireEvent.pointerDown(panel.getByLabelText('Write a comment'), {
+				button: 0,
+				isPrimary: true
+			});
+			expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
+			const toggle = screen.getByRole('button', { name: /^Comments/ });
+			await fireEvent.pointerDown(toggle, { button: 0, isPrimary: true });
+			await fireEvent.click(toggle);
+			// The button's own click closes it, once.
+			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		});
+
+		it('leaves focus, and an editor that has it, where they are', async () => {
+			await openTicket('Login page');
+			await openComments();
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit the description' }));
+			const box = screen.getByLabelText('Description');
+			// Real focus moves; a pointer press stopped by the page does not move it.
+			box.focus();
+			await fireEvent.pointerDown(screen.getByRole('heading', { level: 1 }), {
+				button: 0,
+				isPrimary: true
+			});
+			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+			expect(document.activeElement).toBe(screen.getByLabelText('Description'));
+		});
+
+		it('drops only the click of that press, never a click from the keyboard', async () => {
+			await openTicket('Login page');
+			await openComments();
+			const heading = screen.getByRole('heading', { level: 1 });
+			// A press and a release with no click, as at the end of a drag.
+			await fireEvent.pointerDown(heading, { button: 0, isPrimary: true });
+			await fireEvent.pointerUp(heading, { button: 0, isPrimary: true });
+			const card = within(screen.getByRole('article', { name: /^TL-4 / }));
+			// A click from the keyboard has no pointer behind it: `detail` is 0.
+			await fireEvent.click(card.getByRole('button', { name: 'Develop with tests' }), {
+				detail: 0
+			});
+			expect(location.hash).toBe('#TL-4');
+		});
+
+		it('keeps an unsent comment for when the sidebar opens again', async () => {
+			await openTicket('Login page');
+			const panel = await openComments();
+			await fireEvent.input(panel.getByLabelText('Write a comment'), {
+				target: { value: 'Half written' }
+			});
+			await fireEvent.pointerDown(screen.getByRole('heading', { level: 1 }), {
+				button: 0,
+				isPrimary: true
+			});
+			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+			const again = await openComments();
+			expect(again.getByLabelText('Write a comment')).toHaveProperty('value', 'Half written');
+		});
 	});
 
 	it('adds a comment with Cmd or Ctrl and Enter, not plain Enter, kept after a reload', async () => {
@@ -860,18 +959,17 @@ describe('a ticket view', () => {
 		await vi.waitFor(() => expect(commentLines()).toEqual(['First', 'Second', 'Third']));
 	});
 
-	it('keeps the sidebar open when Escape gives up on a box being drawn', async () => {
+	it('draws no box when a press on the board closes the sidebar', async () => {
 		await openTicket('Login page');
 		await openComments();
 		const region = screen.getByRole('region', { name: 'To do' });
 		await fireEvent.pointerDown(region, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
 		window.dispatchEvent(
-			new PointerEvent('pointermove', { clientX: 60, clientY: 60, isPrimary: true })
+			new PointerEvent('pointermove', { clientX: 600, clientY: 600, isPrimary: true })
 		);
-		await fireEvent.keyDown(window, { key: 'Escape' });
-		await new Promise((resolve) => setTimeout(resolve));
-		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
 		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryAllByRole('article', { name: /, selected$/ })).toHaveLength(0);
 	});
 
 	it('opens a ticket from all tickets without its comments, even after they were open', async () => {

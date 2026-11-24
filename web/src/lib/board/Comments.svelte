@@ -4,20 +4,27 @@
 	import { commentCharsMax } from '../types';
 	import { displayTime } from './dates';
 	import type { OnEdit } from './edits';
+	import Markdown from './Markdown.svelte';
 
 	interface Props {
 		ticket: Ticket;
 		// The comments shown are this ticket's and those of every ticket below
 		// it, oldest first.
 		shown: TicketComment[];
+		// The whole board, to name the ticket each comment was written on.
+		tickets: Ticket[];
+		// What is typed in the box. The view keeps it, so it is still there
+		// when the sidebar opens again, and hears every change.
+		text: string;
+		onText: (text: string) => void;
 		onEdit: OnEdit;
 		onOpen: (id: string) => void;
 		onClose: () => void;
 	}
 
-	let { ticket, shown, onEdit, onOpen, onClose }: Props = $props();
+	let { ticket, shown, tickets, text, onText, onEdit, onOpen, onClose }: Props = $props();
 
-	let text = $state('');
+	const names = $derived(new Map(tickets.map((each) => [each.id, each.name])));
 	let box: HTMLTextAreaElement | null = null;
 	let list: HTMLOListElement | null = null;
 	// It is true while a comment is being added, so a second press can't add it twice.
@@ -31,7 +38,7 @@
 		sending = false;
 		if (!added) return;
 		// Anything typed while it was being added is the next comment, so it stays.
-		if (text === sent) text = '';
+		if (text === sent) onText('');
 		await tick();
 		// Once it is empty again it shrinks back to one line.
 		if (box !== null) fit(box);
@@ -48,6 +55,7 @@
 	// a list that was at the newest comment stays there instead of sliding
 	// under the box. The button shows only after the update, so it waits.
 	async function onBoxInput(event: Event & { currentTarget: HTMLTextAreaElement }): Promise<void> {
+		onText(event.currentTarget.value);
 		const atNewest = list !== null && list.scrollHeight - list.scrollTop - list.clientHeight < 1;
 		fit(event.currentTarget);
 		await tick();
@@ -72,9 +80,9 @@
 
 <section class="comments" aria-labelledby="comments-{ticket.id}">
 	<div class="top">
-		<h3 id="comments-{ticket.id}">
+		<h2 id="comments-{ticket.id}">
 			Comments <span class="count">{shown.length}</span>
-		</h3>
+		</h2>
 		<button
 			type="button"
 			class="close"
@@ -101,19 +109,23 @@
 					<p class="meta">
 						<time datetime={comment.at}>{displayTime(comment.at)}</time>
 						{#if comment.ticketId !== ticket.id}
-							<!-- Written on a ticket below this one: its ID opens it. -->
-							<button
-								type="button"
-								class="on"
-								aria-label="Open {comment.ticketId}"
-								title="Open {comment.ticketId}"
-								onclick={() => onOpen(comment.ticketId)}>{comment.ticketId}</button
+							<!-- Written on a ticket below this one: its name opens it. -->
+							<span class="on"
+								>on <button
+									type="button"
+									class="sub-ticket"
+									onclick={() => onOpen(comment.ticketId)}
+									>{names.get(comment.ticketId) ?? comment.ticketId}</button
+								>
+								<span class="id">{comment.ticketId}</span></span
 							>
 						{/if}
 						<button
 							type="button"
 							class="remove"
-							aria-label="Delete the comment of {displayTime(comment.at)} on {comment.ticketId}"
+							aria-label="Delete the comment of {displayTime(comment.at)} on {names.get(
+								comment.ticketId
+							) ?? comment.ticketId}"
 							aria-describedby="comment-{comment.id}"
 							title="Delete"
 							onclick={() => onEdit({ kind: 'removeComment', commentId: comment.id })}
@@ -126,7 +138,9 @@
 							</svg>
 						</button>
 					</p>
-					<p class="text" id="comment-{comment.id}">{comment.text}</p>
+					<div class="text" id="comment-{comment.id}">
+						<Markdown text={comment.text} topHeading={3} />
+					</div>
 				</li>
 			{/each}
 		</ol>
@@ -135,7 +149,7 @@
 		<label class="write">
 			<span class="visually-hidden">Write a comment</span>
 			<textarea
-				bind:value={text}
+				value={text}
 				rows="1"
 				maxlength={commentCharsMax}
 				placeholder="Write a comment"
@@ -168,17 +182,20 @@
 
 	.top {
 		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
+		align-items: center;
+		padding: 14px 16px;
+		border-bottom: 1px solid #d8dee4;
 	}
 
 	.close {
-		padding: 0 6px;
+		width: 36px;
+		height: 36px;
+		padding: 0;
 		border: none;
-		border-radius: 4px;
+		border-radius: 6px;
 		background: none;
 		font: inherit;
-		font-size: 1.1rem;
+		font-size: 18px;
 		color: #59636e;
 		cursor: pointer;
 	}
@@ -187,12 +204,13 @@
 		background: #eceef1;
 	}
 
-	h3 {
+	h2 {
+		flex: 1;
 		display: flex;
 		gap: 6px;
 		align-items: baseline;
-		margin: 6px 0 8px;
-		font-size: 0.9rem;
+		margin: 0;
+		font-size: 15px;
 	}
 
 	.count {
@@ -203,8 +221,8 @@
 	/* It is pushed to the bottom even when there is no list above it. */
 	.bottom {
 		margin-top: auto;
-		padding-top: 12px;
-		border-top: 1px solid #d1d9e0;
+		padding: 12px 16px;
+		border-top: 1px solid #d8dee4;
 	}
 
 	.write {
@@ -259,36 +277,39 @@
 	.list {
 		flex: 1;
 		min-height: 0;
-		margin: 6px 0 0;
-		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		margin: 0;
+		padding: 12px 16px;
 		overflow-y: auto;
 		list-style: none;
 	}
 
-	.comment {
-		padding: 6px 0;
-		border-top: 1px solid #d1d9e0;
-	}
-
 	.meta {
 		display: flex;
-		gap: 8px;
-		align-items: center;
-		margin: 0 0 2px;
-		font-size: 0.8rem;
+		gap: 6px;
+		align-items: baseline;
+		margin: 0 0 4px;
+		font-size: 12px;
 		color: #59636e;
 	}
 
-	.on {
+	/* The time stays on one line; a long name wraps instead. */
+	time {
+		flex: none;
+	}
+
+	.sub-ticket {
 		padding: 0;
 		border: none;
 		background: none;
 		font: inherit;
-		color: inherit;
+		color: #0969da;
 		cursor: pointer;
 	}
 
-	.on:hover {
+	.sub-ticket:hover {
 		text-decoration: underline;
 	}
 
@@ -322,8 +343,6 @@
 	}
 
 	.text {
-		margin: 0;
-		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
 </style>

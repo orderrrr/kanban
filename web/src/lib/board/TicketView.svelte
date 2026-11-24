@@ -9,6 +9,7 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import PageHeader from './PageHeader.svelte';
+	import { phoneWidth } from './layout';
 	import PanelResizer from './PanelResizer.svelte';
 	import { panelWidthMax, panelWidthMin, panelWidthWithin } from './panel-width';
 	import { readPanelWidth, savePanelWidth } from './view-settings';
@@ -44,8 +45,6 @@
 	// The width the operator chose for the details panel, kept in this browser.
 	let widthChosen = $state(readPanelWidth());
 	const panelWidth = $derived(panelWidthWithin(widthChosen, windowWidth));
-	// Below this width the panel sits above the board (see the styles).
-	const phoneWidth = 700;
 
 	// Whether the line under the name has anything to say.
 	const hasMeta = $derived(ticket.schedule !== null || subTicketCount > 0);
@@ -58,7 +57,35 @@
 	let sidebar = $state<HTMLElement | null>(null);
 
 	// The sidebar's width, which it also slides in by.
-	const sidebarWidth = 380;
+	const sidebarWidth = 360;
+
+	// What is typed in the sidebar's box and not sent yet, kept while the
+	// sidebar is closed.
+	let commentDraft = $state('');
+
+	// A press outside the open sidebar closes it and does nothing else, so a
+	// click to close never changes the board: the press goes no further, and
+	// the pointer click that follows it is dropped. A click from the keyboard
+	// (its `detail` is 0) is never dropped, and the next press or key clears
+	// the mark, as a drag gives no click.
+	let dropNextClick = false;
+
+	function closeOnPressOutside(event: PointerEvent): void {
+		dropNextClick = false;
+		if (!commentsOpen || !(event.target instanceof Node)) return;
+		if (sidebar?.contains(event.target) || toggle?.contains(event.target)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		dropNextClick = true;
+		void closeComments();
+	}
+
+	function dropClickAfterClose(event: MouseEvent): void {
+		if (!dropNextClick || event.detail === 0) return;
+		dropNextClick = false;
+		event.preventDefault();
+		event.stopPropagation();
+	}
 
 	// This ticket's comments and those on every ticket below it, oldest first.
 	// The `Api` lists comments in the order they were written, so keeping its
@@ -69,13 +96,19 @@
 		return comments.filter((comment) => family.has(comment.ticketId));
 	});
 
-	// Closing puts focus back on the toggle when it was in the sidebar, so a
-	// keyboard user carries on from there instead of the top of the page.
+	// Closing puts focus on the toggle, so a keyboard user carries on from
+	// there instead of the top of the page; but focus in an editor outside the
+	// sidebar stays, as leaving the editor would save and close it.
 	async function closeComments(): Promise<void> {
-		const hadFocus = sidebar?.contains(document.activeElement) ?? false;
+		const focus = document.activeElement;
+		const inEditor =
+			focus !== null &&
+			!(sidebar?.contains(focus) ?? false) &&
+			focus.closest('input, textarea, select, form') !== null;
+		const toToggle = !inEditor;
 		onComments(false);
 		await tick();
-		if (hadFocus) toggle?.focus();
+		if (toToggle) toggle?.focus();
 	}
 
 	// Escape closes the sidebar only when nothing else uses it: not in a field
@@ -106,23 +139,17 @@
 	}
 </script>
 
-<svelte:window onkeydown={closeOnEscape} bind:innerWidth={windowWidth} />
+<svelte:window
+	onkeydown={(event) => {
+		dropNextClick = false;
+		closeOnEscape(event);
+	}}
+	onpointerdowncapture={closeOnPressOutside}
+	onclickcapture={dropClickAfterClose}
+	bind:innerWidth={windowWidth}
+/>
 
 <section class="ticket-view" aria-label={ticket.id}>
-	{#if commentsOpen}
-		<!-- The comments open in a sidebar over the board's right side. -->
-		<aside
-			id="comments-panel"
-			class="sidebar"
-			aria-labelledby="comments-{ticket.id}"
-			style:--sidebar-width="{sidebarWidth}px"
-			bind:this={sidebar}
-			{@attach focusIfLost}
-			transition:fly={{ x: sidebarWidth, duration: motion(durationLong), easing }}
-		>
-			<Comments {ticket} {shown} {onEdit} {onOpen} onClose={closeComments} />
-		</aside>
-	{/if}
 	<PageHeader steps={above} current={ticket}>
 		{#snippet actions()}
 			<button
@@ -204,6 +231,30 @@
 		<div class="board-area">
 			<Board {tickets} {comments} parent={ticket.id} {today} {onEdit} {onOpen} />
 		</div>
+		{#if commentsOpen}
+			<!-- The comments open in a sidebar over the board's right side, below
+			     the header, so the Comments button stays in sight. -->
+			<aside
+				id="comments-panel"
+				class="sidebar"
+				aria-labelledby="comments-{ticket.id}"
+				style:--sidebar-width="{sidebarWidth}px"
+				bind:this={sidebar}
+				{@attach focusIfLost}
+				transition:fly={{ x: sidebarWidth, duration: motion(durationLong), easing }}
+			>
+				<Comments
+					{ticket}
+					{shown}
+					{tickets}
+					text={commentDraft}
+					onText={(typed) => (commentDraft = typed)}
+					{onEdit}
+					{onOpen}
+					onClose={closeComments}
+				/>
+			</aside>
+		{/if}
 	</div>
 </section>
 
@@ -219,7 +270,11 @@
 		flex-direction: column;
 	}
 
+	/* The sidebar is placed against this box. */
 	.panes {
+		position: relative;
+		/* The sidebar slides in from past its right edge without widening the page. */
+		overflow: clip;
 		flex: 1;
 		min-height: 0;
 		display: flex;
@@ -246,6 +301,16 @@
 	@media (max-width: 699px) {
 		.panes {
 			flex-direction: column;
+		}
+
+		/* There the page scrolls as a whole, so the sidebar takes the screen. */
+		.sidebar {
+			position: fixed;
+			top: 0;
+			bottom: auto;
+			width: 100vw;
+			/* The visible height, which on phones excludes the browser's toolbars. */
+			height: 100dvh;
 		}
 
 		.details {
@@ -284,18 +349,17 @@
 		color: #59636e;
 	}
 
-	/* The sidebar lies over the right of the board, the window's full height,
-	   so the columns keep their width. */
+	/* It lies over the board's right side, under the header; the board keeps
+	   its width. */
 	.sidebar {
-		position: fixed;
+		position: absolute;
 		top: 0;
 		right: 0;
+		bottom: 0;
 		z-index: 20;
 		box-sizing: border-box;
-		width: min(var(--sidebar-width), 100vw);
-		/* The visible height, which on phones excludes the browser's toolbars. */
-		height: 100dvh;
-		padding: 16px;
+		width: min(var(--sidebar-width), 100%);
+		border-left: 1px solid #d8dee4;
 		background: #fff;
 		box-shadow: -8px 0 24px rgb(31 35 40 / 0.12);
 	}
