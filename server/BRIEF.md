@@ -21,17 +21,20 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
   - `list_comments`: a ticket's rolled-up comments, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
   - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M20). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
-- The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6 but `/api/events`:
+- The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
   - answers are JSON, written straight to the socket (a page, a ticket, a level; the two temporary whole-board arrays row by row from inside the read);
   - `--web <dir>` serves the web build at `/`;
   - one accept thread and a queue of 64 (`503` when full); one request thread for each reader, one request each, then the connection closes; changes take turns at the writer under one lock; every socket read and write times out after 10 s.
+- It serves live reload at `GET /api/events` (M19, `api.Streams`; the design's section 5):
+  - after the usual checks, the request thread hands the socket to the stream pool and goes back to its queue; a 65th stream gets `503`;
+  - one stream thread writes every stream: the head, then `id: <n>`, `event: changed`, `data: {}` after each committed change (from a route or from MCP), and a `:` line every 15 s; each write waits 1 s at most, and a stuck or closed stream is dropped (one stuck stream holds the others back that long; with every stream stuck, one pass takes about 64 s, up to about three times that for slow readers).
 - It serves MCP at `POST /mcp` (M17, `mcp`), revision 2026-07-28 (the design's section 7):
   - after the API's checks, `api` gives the request to the hook `mcp.handle`, so `api` never imports `mcp`;
   - `server/discover`, `tools/list` and `tools/call`; a notification gets `202`; one JSON answer per request, no session, no streaming;
   - twelve tools, one per operation, each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
   - the MCP headers are checked against the body (`-32020`, `-32022`).
-- `--check` only opens and migrates the file, then exits. Live updates (M22) come later; see [MILESTONES.md](MILESTONES.md).
+- `--check` only opens and migrates the file, then exits. Live updates with event kinds (M22) come later, if M21's bench shows they are needed; see [MILESTONES.md](MILESTONES.md).
 
 ## How it is built
 
@@ -40,7 +43,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket and comment IDs, the cleaning of names, descriptions and comments, schedules, and the position keys (`board.rank`);
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
   - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket and comment changes, the level reads and the whole-board reads;
-  - `api`: the HTTP layer: the request checks, the routes, the board's operations (`operations`, which the routes and the tools share), the JSON bodies and answers, the web files, the MCP hook (`McpCall`), and the server's threads (`Server`, `Client`, `Connections`);
+  - `api`: the HTTP layer: the request checks, the routes, the board's operations (`operations`, which the routes and the tools share), the JSON bodies and answers, the web files, the MCP hook (`McpCall`), the event streams (`Streams`), and the server's threads (`Server`, `Client`, `Connections`);
   - `mcp`: the MCP server: the JSON-RPC message (`Envelope`), the header checks, the answers, the tool table (`tools`), each tool's arguments and call, and `handle`, the hook;
   - `server`: the executable: its arguments, then the store and the server with the MCP hook.
 - **Dependencies** are vendored in `../vendor/` and nothing is fetched: SQLite 3.54.1 (the amalgamation); the operator's `log`, which carries `ztracy` (MIT; off unless `-Denable_ztracy`); and the operator's `snapshot` (tests only). Sources and commits are in `../vendor/README.md`.
