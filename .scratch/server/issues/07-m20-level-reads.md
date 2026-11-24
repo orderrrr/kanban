@@ -226,3 +226,8 @@ Decided here (the operator can change them):
   - TIGER_STYLE.md and mr-review (nits): a missing field fails the test with a named error, not a panic; the test's comment says it guards the board the contract case needs.
   - STYLE.md: no findings.
   - Second TIGER_STYLE.md report (follow-up commit): the test is named for what it guards ("fill gives list_comments on TL-1 two ticket names") and says why "Form" comes first (newest first).
+- **M20.16b.1** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - Migration 4 adds `ticket.comment_total` and fills it from `comment_rollup`. mr-review checked the cost at full size: the `ALTER` rewrites no row; the `UPDATE` seeks the roll-up's primary key once per ticket, so it reads each roll-up row about once, once, in the migration's own transaction after the `board.db.before-4` copy.
+  - TIGER_STYLE.md (nits): the column has a bound, `CHECK (comment_total >= 0)`, as the other counts do; the test adds a ticket with no comments (0, not null). The test uses a file, as a file with data is copied before it is migrated. The schema snapshot and the build's check of a new board (schema version 4) follow.
+  - STYLE.md: no findings (3.1: the stored total is kept by the counts check and the writes, as planned).
+  - Plan order: the column has no writer until 16b.3 to 16b.5; the counts check (16b.2) comes after them, as it would fail until then. 16b goes on 4180 only when all of 16b lands.

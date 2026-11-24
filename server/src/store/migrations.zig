@@ -21,6 +21,7 @@ pub const all = [_]Migration{
     .{ .number = 1, .sql = @embedFile("migrations/0001_initial.sql") },
     .{ .number = 2, .sql = @embedFile("migrations/0002_rekey_count.sql") },
     .{ .number = 3, .sql = @embedFile("migrations/0003_comment_rollup_comment.sql") },
+    .{ .number = 4, .sql = @embedFile("migrations/0004_comment_total.sql") },
 };
 
 comptime {
@@ -394,6 +395,44 @@ test "a file at version 1 is migrated to version 2" {
     try migrate(&database, &test_list, &diagnostics);
     try std.testing.expectEqual(2, try schema_version(&database));
     try database.exec("INSERT INTO second VALUES (7)");
+}
+
+// A board made before migration 4: TL-1, TL-2 under it, TL-3 under TL-2,
+// and TL-4 under TL-1, with a comment on TL-1 and one on TL-3, each rolled up
+// its trail. Migration 4 counts, for each ticket, the comments on it and
+// below it: 2, 1, 1, and 0 for TL-4, which has none (not null).
+test "migration 4 fills each ticket's comment total from the roll-up" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, all[0..3], &diagnostics);
+    try database.exec(
+        \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
+        \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 0, 'V', 'Form', 't', 't'),
+        \\  (3, 2, 3, 0, 'V', 'Field', 't', 't'), (4, 1, 2, 0, 'W', 'Notes', 't', 't');
+        \\INSERT INTO comment (number, ticket, text, at)
+        \\VALUES (1, 1, 'On top', '2026-11-23T10:00:00.000Z'),
+        \\  (2, 3, 'Deep', '2026-11-23T10:00:00.000Z');
+        \\INSERT INTO comment_rollup (ancestor, comment) VALUES (1, 1), (3, 2), (2, 2), (1, 2);
+    );
+    try migrate(&database, &all, &diagnostics);
+    try std.testing.expectEqual(all.len, try schema_version(&database));
+
+    var rows = try database.prepare("SELECT number, comment_total FROM ticket ORDER BY number");
+    defer rows.finalize();
+    for ([_][2]i64{ .{ 1, 2 }, .{ 2, 1 }, .{ 3, 1 }, .{ 4, 0 } }) |expected| {
+        try std.testing.expectEqual(.row, try rows.step());
+        try std.testing.expectEqual(expected[0], rows.column_integer(0));
+        try std.testing.expectEqual(expected[1], rows.column_integer(1));
+    }
+    try std.testing.expectEqual(.done, try rows.step());
 }
 
 test "a migration that fails leaves the file at its old version" {
