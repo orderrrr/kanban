@@ -52,7 +52,7 @@ The HTTP `Api`:
 - [x] 7. **The new requests.** *Built in items 4, 5 and 6, each with its request (see M20.4).* `getLevel` (`GET /api/levels/top` or `/api/levels/{id}`), `listColumn` (`…/columns/{column}?after=`) and `listComments` (`GET /api/tickets/{id}/comments?before=`), with the cursor and the comment ID encoded in the query, and each answer checked. Stub-fetch tests: each request and each wrong answer.
 
 The contract suite:
-- [ ] 8. **Contract: level reads.** On both targets: the counts and first cards of each column, a card's progress and comment count, the trail and parent at depth 3, ranks rising down a column, paging 260 cards to the end with nothing skipped or repeated, an empty column, and the refusals in order. The helpers that read the board through `listTickets` move to `getLevel` and `listColumn`.
+- [x] 8. **Contract: level reads.** On both targets: the counts and first cards of each column, a card's progress and comment count, the trail and parent at depth 3, ranks rising down a column, paging 260 cards to the end with nothing skipped or repeated, an empty column, and the refusals in order. The helpers that read the board through `listTickets` move to `getLevel` and `listColumn`.
 - [x] 9. **Contract: comment pages.** On both targets: 120 comments over a ticket and its sub-tickets, paged newest first to the end; the refusals in order.
 
 The page:
@@ -222,6 +222,11 @@ Decided here (the operator can change them):
   - Decided: until item 13 a column shows at most its first 50 cards; the operator's board has no column over 39, so nothing shows differently there. A group dropped just above the 50th card can split until item 12 keeps placed cards (`withMoved`).
   - WEB_STYLE.md: a stale comment.
   - mr-review: a drop below the last loaded card goes just after it, not to the true bottom (a `Place` of before, after the loaded cards, or the bottom); tests for that, a tab drop in the card's own stage (count minus one) and "No tickets" with cards to load; the unused `inStageOrder` export removed; comments made sentences.
+- **M20.8** (mr-review, WEB_STYLE.md; run after 16b landed): on both targets, each column's count and first cards at the top and under a ticket, a card's progress and own comment count, `parentCommentCount` (null at the top, rolled up under a ticket), the trail and parent at depth 3, 260 cards paged to the end in order with ranks rising, and the refusals in order for `getLevel` and `listColumn`. `columnIds` reads pages.
+  - Decided: the HTTP side refuses only the ID `top` locally (the server reads that path part as the top level); every other bad ID goes to the server, which refuses a malformed cursor before `invalid_id`. The earlier local check broke that order on the server target.
+  - WEB_STYLE.md: an assertion that did not fit its test's name removed (7.1).
+  - mr-review: test names for the `top` rule and a test that other bad IDs are sent; `listColumn` refusals with each target's own cursor; each column compared whole.
+  - Deferred to item 15: other contract tests still read the board through `listTickets`.
 
 ## Comments
 

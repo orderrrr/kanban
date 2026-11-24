@@ -3,13 +3,16 @@ import type { Api } from './api';
 import type { ContractTarget } from './contract-targets';
 import { fakeTarget, serverTarget } from './contract-targets';
 import { childrenOf } from './tickets';
-import type { ApiErrorCode, Column, PagedComment, Schedule, TicketComment } from './types';
+import type { ApiErrorCode, Column, Level, PagedComment, Schedule, TicketComment } from './types';
 import {
 	ApiError,
+	columnPageCards,
+	columns,
 	commentCharsMax,
 	commentPageComments,
 	depthMax,
 	descriptionCharsMax,
+	levelPageCards,
 	textCharsMax
 } from './types';
 
@@ -35,11 +38,18 @@ async function expectMalformed(target: ContractTarget, request: Promise<unknown>
 	expect(target.isMalformed(error), String(error)).toBe(true);
 }
 
-// Returns the IDs under `parent` in `column`, in board order.
+// Returns the IDs under `parent` in `column`, in board order, read a page at
+// a time as the page reads them.
 async function columnIds(api: Api, parent: string | null, column: Column): Promise<string[]> {
-	return childrenOf(await api.listTickets(), parent)
-		.filter((ticket) => ticket.column === column)
-		.map((ticket) => ticket.id);
+	const first = (await api.getLevel(parent)).columns[column];
+	const ids = first.cards.map((card) => card.id);
+	let after = first.next;
+	while (after !== null) {
+		const page = await api.listColumn(parent, column, after);
+		ids.push(...page.cards.map((card) => card.id));
+		after = page.next;
+	}
+	return ids;
 }
 
 // Makes `count` top-level tickets, TL-1 to TL-(count), in Backlog in that
@@ -481,6 +491,118 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await api.removeTicket('TL-1');
 			const comments = await api.listAllComments();
 			expect(comments.map((comment) => comment.id)).toEqual(['C-2']);
+		});
+	});
+
+	describe('level reads', () => {
+		it('gives each column its count and first cards, with progress and comment counts', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 3);
+			await api.moveTicket('TL-2', 'done', 0);
+			await api.createTicket('Part one', null, 'TL-1');
+			await api.createTicket('Part two', null, 'TL-1');
+			await api.moveTicket('TL-5', 'in_progress', 0);
+			await api.addComment('TL-1', 'On the ticket');
+			await api.addComment('TL-4', 'On a part');
+			const top = await api.getLevel(null);
+			expect([top.trail, top.parent, top.parentCommentCount]).toEqual([[], null, null]);
+			// Each column as its count and the IDs of its first cards.
+			const shape = (level: Level) =>
+				columns.map((column) => [
+					column,
+					level.columns[column].count,
+					level.columns[column].cards.map((card) => card.id)
+				]);
+			expect(shape(top)).toEqual([
+				['backlog', 2, ['TL-1', 'TL-3']],
+				['todo', 0, []],
+				['in_progress', 0, []],
+				['done', 1, ['TL-2']]
+			]);
+			expect(top.columns.todo).toEqual({ count: 0, cards: [], next: null });
+			const first = top.columns.backlog.cards[0];
+			expect(first).toMatchObject({
+				id: 'TL-1',
+				name: 'Ticket 1',
+				column: 'backlog',
+				schedule: null,
+				parent: null,
+				progress: { backlog: 1, todo: 0, in_progress: 1, done: 0 },
+				commentCount: 1
+			});
+			const under = await api.getLevel('TL-1');
+			expect(under.parentCommentCount).toBe(2);
+			expect(shape(under)).toEqual([
+				['backlog', 1, ['TL-4']],
+				['todo', 0, []],
+				['in_progress', 1, ['TL-5']],
+				['done', 0, []]
+			]);
+		});
+
+		it('gives the trail from the top and the parent at depth 3', async () => {
+			const { api } = await target.start();
+			await chain(api, 3);
+			const level = await api.getLevel('TL-3');
+			expect(level.trail).toEqual([
+				{ id: 'TL-1', name: 'Level 1' },
+				{ id: 'TL-2', name: 'Level 2' },
+				{ id: 'TL-3', name: 'Level 3' }
+			]);
+			expect(level.parent).toEqual({
+				id: 'TL-3',
+				name: 'Level 3',
+				column: 'backlog',
+				schedule: null,
+				parent: 'TL-2',
+				description: ''
+			});
+			expect(level.parentCommentCount).toBe(0);
+		});
+
+		it(`pages a column of 260 to its end, ${levelPageCards} then ${columnPageCards} at a time, ranks rising`, async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 260);
+			const first = (await api.getLevel(null)).columns.backlog;
+			expect(first.count).toBe(260);
+			const cards = [...first.cards];
+			const sizes = [first.cards.length];
+			let after = first.next;
+			while (after !== null && sizes.length < 5) {
+				const page = await api.listColumn(null, 'backlog', after);
+				sizes.push(page.cards.length);
+				cards.push(...page.cards);
+				after = page.next;
+			}
+			expect(sizes).toEqual([
+				levelPageCards,
+				columnPageCards,
+				columnPageCards,
+				260 - levelPageCards - 2 * columnPageCards
+			]);
+			expect(cards.map((card) => card.id)).toEqual(
+				Array.from({ length: 260 }, (_unused, index) => `TL-${index + 1}`)
+			);
+			const ranks = cards.map((card) => card.rank);
+			expect(ranks.every((rank, index) => index === 0 || ranks[index - 1]! < rank)).toBe(true);
+		});
+
+		it('refuses a malformed cursor first, then a malformed ID, then a ticket that is not there', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			await expectMalformed(target, api.listColumn('TL-0', 'backlog', ''));
+			await expectRefused(api.getLevel('TL-0'), 'invalid_id');
+			await expectRefused(api.getLevel('TL-5555'), 'not_found');
+		});
+
+		it('refuses a column page for a malformed ID, then for a ticket that is not there', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, levelPageCards + 1);
+			// Each target's own cursor, as the two give different ones.
+			const next = (await api.getLevel(null)).columns.backlog.next;
+			expect(next).not.toBeNull();
+			await expectRefused(api.listColumn('TL-0', 'backlog', next ?? ''), 'invalid_id');
+			await expectRefused(api.listColumn('TL-5555', 'backlog', next ?? ''), 'not_found');
 		});
 	});
 

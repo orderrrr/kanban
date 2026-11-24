@@ -8,8 +8,7 @@ import {
 	isCommentPage,
 	isComment,
 	isLevel,
-	isTicket,
-	isTicketId
+	isTicket
 } from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
@@ -165,13 +164,14 @@ function ticketPath(id: string): string {
 }
 
 // Gives the path of the level under `parent`. The server reads the part `top`
-// as the top level, so a parent that is not a ticket ID is refused here, as
-// the fake refuses it, and never reaches the server.
+// as the top level, so that one ID, which is not a ticket ID, is refused here,
+// as the fake refuses it. Any other ID goes to the server, which refuses a bad
+// one in the contract order: a malformed cursor first, then `invalid_id`.
 function levelPath(parent: string | null): string {
 	if (parent === null) return '/api/levels/top';
 	// `pathPart` first, so an ID that is not text is a fault, not `invalid_id`.
 	const part = pathPart(parent);
-	if (!isTicketId(parent)) throw new ApiError('invalid_id');
+	if (part === 'top') throw new ApiError('invalid_id');
 	return `/api/levels/${part}`;
 }
 

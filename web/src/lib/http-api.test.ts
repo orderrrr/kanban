@@ -241,13 +241,19 @@ describe('the level request', () => {
 		expect(sent).toEqual([{ path: '/api/levels/top', options: { method: 'GET' } }]);
 	});
 
+	it('sends any other malformed ID for the server to refuse', async () => {
+		const { api, sent } = stubFetch(json(422, { code: 'invalid_id' }));
+		await rejection(api.getLevel('TL-0'));
+		expect(sent[0]?.path).toBe('/api/levels/TL-0');
+	});
+
 	it("reads a ticket's level", async () => {
 		const { api, sent } = stubFetch(json(404, { code: 'not_found' }));
 		await rejection(api.getLevel('TL-7'));
 		expect(sent).toEqual([{ path: '/api/levels/TL-7', options: { method: 'GET' } }]);
 	});
 
-	it('refuses an ID that is not a ticket ID, such as top, without sending it', async () => {
+	it('refuses the ID top, which the server reads as the top level, without sending it', async () => {
 		const { api, sent } = stubFetch(json(200, top));
 		const error = await rejection(api.getLevel('top'));
 		expect(error).toBeInstanceOf(ApiError);
@@ -277,7 +283,7 @@ describe('the column request', () => {
 		expect(sent[0]?.path).toBe('/api/levels/top/columns/done?after=50');
 	});
 
-	it('refuses an ID that is not a ticket ID without sending it', async () => {
+	it('refuses the ID top, which the server reads as the top level, without sending it', async () => {
 		const { api, sent } = stubFetch(json(200, last));
 		const error = await rejection(api.listColumn('top', 'done', '50'));
 		expect(error).toBeInstanceOf(ApiError);
