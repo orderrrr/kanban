@@ -110,14 +110,29 @@ fn slot_write(streams: *Streams, index: u32, text: []const u8) void {
     std.debug.assert(index < limits.stream_count_max);
     std.debug.assert(text.len >= 1);
     std.debug.assert(text.len <= text_bytes_max);
-    const open = streams.slots[index] orelse unreachable; // The caller's own slot.
+    // Only the stream thread frees a slot, and it passes one it found open.
+    const open = streams.slots[index] orelse unreachable;
     std.debug.assert(open.stream.socket.handle >= 0);
     // One send, so a client that reads a byte at a time holds the thread for
     // one write timeout, not one for each byte.
-    Client.send_once(open.stream.socket.handle, text) catch |cause| switch (cause) {
+    send_once(open.stream.socket.handle, text) catch |cause| switch (cause) {
         // The client is stuck or has left: its page reconnects.
         error.WriteFailed => streams.slot_free(index),
     };
+}
+
+/// Sends all of `bytes` on `handle` in one call, waiting at most the
+/// socket's write timeout once. A short send, a timed-out one, or a client
+/// that has gone is `WriteFailed`: the pool's texts fit a socket buffer
+/// whole, so only a stuck or slow client takes less.
+fn send_once(handle: std.posix.fd_t, bytes: []const u8) error{WriteFailed}!void {
+    std.debug.assert(handle >= 0);
+    std.debug.assert(bytes.len >= 1);
+    const result = std.c.send(handle, bytes.ptr, bytes.len, Client.send_flags);
+    // A signal (no handler here interrupts these threads) fails it too.
+    if (result < 0) return error.WriteFailed;
+    std.debug.assert(@as(usize, @intCast(result)) <= bytes.len);
+    if (@as(usize, @intCast(result)) != bytes.len) return error.WriteFailed;
 }
 
 /// Frees slot `index` and closes its stream. Only the stream thread frees a
@@ -128,7 +143,9 @@ fn slot_free(streams: *Streams, index: u32) void {
         streams.mutex.lockUncancelable(streams.io);
         defer streams.mutex.unlock(streams.io);
 
-        const open = streams.slots[index] orelse unreachable; // The caller's own slot.
+        // Only the stream thread frees a slot, and it passes one it found
+        // open.
+        const open = streams.slots[index] orelse unreachable;
         std.debug.assert(open.stream.socket.handle >= 0);
         streams.slots[index] = null;
         break :open open;
@@ -138,7 +155,39 @@ fn slot_free(streams: *Streams, index: u32) void {
     open.close(streams.io);
 }
 
-/// A stream on `handle`, never used for I/O in these tests.
+/// Whether the client of slot `index` has closed its end, found without
+/// waiting: a one-byte peek, which leaves any bytes queued, so the stream is
+/// left as it is. The
+/// end (a read of 0 bytes) or a reset is gone; bytes waiting, or none yet,
+/// are not. A client sends nothing after its request, so bytes waiting are
+/// rare; if it then closed, a later write finds it instead. Only the stream
+/// thread calls it, outside the mutex.
+fn slot_gone(streams: *const Streams, index: u32) bool {
+    std.debug.assert(index < limits.stream_count_max);
+    // Only the stream thread frees a slot, and it passes one it found open.
+    const open = streams.slots[index] orelse unreachable;
+    std.debug.assert(open.stream.socket.handle >= 0);
+    var byte: [1]u8 = undefined;
+    const flags = std.c.MSG.PEEK | std.c.MSG.DONTWAIT;
+    const result = std.c.recv(open.stream.socket.handle, &byte, byte.len, flags);
+    std.debug.assert(result <= @as(isize, byte.len));
+    if (result > 0) return false;
+    if (result == 0) return true;
+    return switch (std.posix.errno(result)) {
+        // Nothing has arrived: the client is still there.
+        .AGAIN => false,
+        // A peek that does not wait is interrupted only in theory; the next
+        // heartbeat checks again.
+        .INTR => false,
+        // The handle is the pool's own open socket, and the buffer is its
+        // own: these are bugs.
+        .BADF, .NOTSOCK, .FAULT, .INVAL => unreachable,
+        // A reset, or a connection that broke: the client has gone.
+        else => true,
+    };
+}
+
+/// A stream on `handle`: a number only, or one end of a `TestPair`.
 fn test_stream(handle: std.posix.fd_t) Stream {
     std.debug.assert(handle >= 0);
     return .{ .socket = .{ .handle = handle, .address = undefined } };
@@ -152,14 +201,17 @@ const test_write_timeout_ms: u32 = 50;
 /// reads with a read timeout so a missing write fails rather than hangs.
 const TestPair = struct {
     pool: Stream,
-    client: std.posix.fd_t,
+    client: Stream,
 
     fn open() !TestPair {
         var handles: [2]std.posix.fd_t = undefined;
         if (std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &handles) != 0) {
             return error.TestUnexpectedResult;
         }
-        const pair: TestPair = .{ .pool = test_stream(handles[0]), .client = handles[1] };
+        const pair: TestPair = .{
+            .pool = test_stream(handles[0]),
+            .client = test_stream(handles[1]),
+        };
         errdefer pair.pool.close(std.testing.io);
         errdefer pair.client_close();
 
@@ -176,7 +228,8 @@ const TestPair = struct {
         // Each read gives a byte at least, or fails.
         for (0..expected.len) |_| {
             if (read_bytes == expected.len) break;
-            const count = try std.posix.read(pair.client, buffer[read_bytes..expected.len]);
+            const rest = buffer[read_bytes..expected.len];
+            const count = try std.posix.read(pair.client.socket.handle, rest);
             if (count == 0) return error.EndOfStream;
             read_bytes += count;
         }
@@ -191,7 +244,7 @@ const TestPair = struct {
         var read_bytes: usize = 0;
         // Each read gives a byte at least, the end, or fails.
         for (0..bytes_max + 1) |_| {
-            const count = try std.posix.read(pair.client, &buffer);
+            const count = try std.posix.read(pair.client.socket.handle, &buffer);
             if (count == 0) return;
             read_bytes += count;
             if (read_bytes > bytes_max) break;
@@ -201,8 +254,7 @@ const TestPair = struct {
 
     /// Closes the client's end.
     fn client_close(pair: *const TestPair) void {
-        const client = test_stream(pair.client);
-        client.close(std.testing.io);
+        pair.client.close(std.testing.io);
     }
 };
 
@@ -256,6 +308,28 @@ test "a slot write to a client that never reads frees the slot after the timeout
     try std.testing.expectEqual(null, streams.slots[0]);
     try std.testing.expect(last_write_ms >= test_write_timeout_ms);
     try pair.expect_end(write_count * text.len);
+}
+
+// A client that is still there is not gone, even when it has sent bytes
+// (which the pool never reads); one that closed its end is. A local pair
+// cannot reset, so the TCP tests reach that case. A client that sent bytes
+// and then closed is not found here, by design: a later write finds it.
+test "a slot whose client closed is gone, and only then" {
+    var streams: Streams = .{ .io = std.testing.io };
+    const staying = try TestPair.open();
+    defer staying.client_close();
+    try std.testing.expect(streams.offer(staying.pool));
+    defer streams.slot_free(0);
+
+    const leaving = try TestPair.open();
+    try std.testing.expect(streams.offer(leaving.pool));
+    defer streams.slot_free(1);
+    leaving.client_close();
+
+    try std.testing.expect(!streams.slot_gone(0));
+    try send_once(staying.client.socket.handle, "x");
+    try std.testing.expect(!streams.slot_gone(0));
+    try std.testing.expect(streams.slot_gone(1));
 }
 
 // Each change adds 1 to the count, which is the next event's ID, from 1. A

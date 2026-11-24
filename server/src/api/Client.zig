@@ -21,7 +21,7 @@ const Client = @This();
 
 /// Whether a write must ask not to be signalled when the client has gone:
 /// on Linux, which has no socket option for it.
-const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
+pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
 
 /// How long `finish` waits for each read of what the client still sends:
 /// short, as nothing is owed to that client any more.
@@ -88,22 +88,6 @@ pub fn options_set(handle: std.posix.fd_t, timeout_ms: u32) error{SocketOption}!
         const on: c_int = 1;
         try option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
     }
-}
-
-/// Sends all of `bytes` on `handle` in one call, waiting at most the
-/// socket's write timeout once. A short send, a timed-out one, or a client
-/// that has gone is `WriteFailed`: for a text that fits a socket buffer
-/// whole, as the stream pool's do, only a stuck or slow client sends less,
-/// and one that reads a byte at a time cannot hold the caller for a timeout
-/// a byte.
-pub fn send_once(handle: std.posix.fd_t, bytes: []const u8) error{WriteFailed}!void {
-    std.debug.assert(handle >= 0);
-    std.debug.assert(bytes.len >= 1);
-    const result = std.c.send(handle, bytes.ptr, bytes.len, send_flags);
-    // A signal (no handler here interrupts these threads) fails it too.
-    if (result < 0) return error.WriteFailed;
-    std.debug.assert(@as(usize, @intCast(result)) <= bytes.len);
-    if (@as(usize, @intCast(result)) != bytes.len) return error.WriteFailed;
 }
 
 /// Ends the connection well after the answer: it sends what is left, says it
