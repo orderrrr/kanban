@@ -108,6 +108,8 @@ const version = test_mcp.version;
 test {
     // The transport's tests, end to end through the API.
     _ = @import("test_transport.zig");
+    // Each tool against its route.
+    _ = @import("test_contract.zig");
 }
 
 // The methods a client discovers the server and its tools with.

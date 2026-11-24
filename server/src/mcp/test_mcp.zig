@@ -207,6 +207,29 @@ pub const Board = struct {
         return board_test.serve(request_text);
     }
 
+    /// Sends `method target` to the HTTP API, with the JSON `json_body`, or
+    /// none when null.
+    pub fn route(
+        board_test: *Board,
+        method: std.http.Method,
+        target: []const u8,
+        json_body: ?[]const u8,
+    ) !Answer {
+        std.debug.assert(std.mem.startsWith(u8, target, "/api/"));
+        const request_buffer = &board_test.request_buffer;
+        const request_text = if (json_body) |route_body|
+            try std.fmt.bufPrint(request_buffer, "{t} {s} HTTP/1.1\r\n" ++ host ++
+                "Content-Type: application/json\r\nContent-Length: {d}\r\n\r\n{s}", .{
+                method, target, route_body.len, route_body,
+            })
+        else
+            try std.fmt.bufPrint(request_buffer, "{t} {s} HTTP/1.1\r\n" ++ host ++ "\r\n", .{
+                method, target,
+            });
+        std.debug.assert(request_text.len >= target.len);
+        return board_test.serve(request_text);
+    }
+
     /// Sends a request for `method` with ID 3, with no params but `_meta`.
     pub fn send(board_test: *Board, comptime method: []const u8) !Answer {
         return board_test.post(request_headers(method, version), request_body(method, version));
