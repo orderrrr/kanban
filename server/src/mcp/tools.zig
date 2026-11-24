@@ -21,8 +21,8 @@ pub const Tool = struct {
     effect: Effect,
     /// A second call with the same arguments changes nothing more.
     idempotent: bool,
-    /// What a call does, or null until the tool is built.
-    call: ?calls.Call,
+    /// What a call does.
+    call: calls.Call,
 
     /// What a tool does to the board, which sets its read-only and
     /// destructive hints: only a read is read-only, only a removal destroys.
@@ -227,7 +227,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = false,
-        .call = null,
+        .call = calls.add_comment,
     },
     .{
         .name = "remove_comment",
@@ -236,7 +236,7 @@ pub const table = [_]Tool{
         .input_schema = object("\"id\":" ++ comment_id, "\"id\""),
         .effect = .removal,
         .idempotent = true,
-        .call = null,
+        .call = calls.remove_comment,
     },
 };
 

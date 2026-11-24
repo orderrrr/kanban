@@ -41,8 +41,7 @@ pub fn handle(call: *const api.McpCall) error{WriteFailed}!void {
     const unknown: reply.Failure = .{ .id = id, .problem = .{ .refused = .invalid_params } };
     const name = envelope.tool_name orelse return handle_error(call.request, &unknown);
     const tool = tools.find(name) orelse return handle_error(call.request, &unknown);
-    const tool_call = tool.call orelse return handle_error(call.request, &unknown);
-    const outcome = tool_call(call, &parse_arena) catch |fault| {
+    const outcome = tool.call(call, &parse_arena) catch |fault| {
         log.Logger.err("MCP tool {s} failed: {t}", .{ tool.name, fault }, @src());
         const failure: reply.Failure = .{ .id = id, .problem = .{ .refused = .internal_error } };
         return handle_error(call.request, &failure);

@@ -73,12 +73,12 @@ pub fn get_ticket(
     const Arguments = arguments.GetTicket;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "get_ticket");
-    const number = ticket_number(given.id) catch return invalid_id;
+    const number = ticket_required(given.id) catch return invalid_id;
     const trail = api.operations.get_ticket(
         call.reader,
         &call.worker.result,
-        number.?,
-    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+        number,
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
     return .{ .value = .{ .ticket_trail = trail } };
 }
 
@@ -97,13 +97,13 @@ pub fn list_comments(
         board.comment_id.parse(text.value) catch return bad_arguments(Arguments, "list_comments")
     else
         null;
-    const number = ticket_number(given.ticket_id) catch return invalid_id;
-    const cursor: store.levels.CommentCursor = .{ .ticket = number.?, .before = before };
+    const number = ticket_required(given.ticket_id) catch return invalid_id;
+    const cursor: store.levels.CommentCursor = .{ .ticket = number, .before = before };
     const page = api.operations.list_comments(
         call.reader,
         &call.worker.result,
         &cursor,
-    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
     return .{ .value = .{ .comment_page = page } };
 }
 
@@ -142,14 +142,14 @@ pub fn rename_ticket(
     const Arguments = arguments.RenameTicket;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "rename_ticket");
-    const number = ticket_number(given.id) catch return invalid_id;
+    const number = ticket_required(given.id) catch return invalid_id;
     const ticket = api.operations.rename_ticket(
         call.changes,
         &call.worker.result,
-        number.?,
+        number,
         given.name.value,
-    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
-    std.debug.assert(ticket.number == number.?);
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(ticket.number == number);
     return .{ .value = .{ .ticket = ticket } };
 }
 
@@ -162,14 +162,14 @@ pub fn set_schedule(
     const Arguments = arguments.SetSchedule;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "set_schedule");
-    const number = ticket_number(given.id) catch return invalid_id;
+    const number = ticket_required(given.id) catch return invalid_id;
     const ticket = api.operations.set_schedule(
         call.changes,
         &call.worker.result,
-        number.?,
+        number,
         if (given.dates) |*both| both else null,
-    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
-    std.debug.assert(ticket.number == number.?);
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(ticket.number == number);
     return .{ .value = .{ .ticket = ticket } };
 }
 
@@ -182,14 +182,14 @@ pub fn set_description(
     const Arguments = arguments.SetDescription;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "set_description");
-    const number = ticket_number(given.id) catch return invalid_id;
+    const number = ticket_required(given.id) catch return invalid_id;
     const ticket = api.operations.set_description(
         call.changes,
         &call.worker.result,
-        number.?,
+        number,
         given.description.value,
-    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
-    std.debug.assert(ticket.number == number.?);
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(ticket.number == number);
     return .{ .value = .{ .ticket = ticket } };
 }
 
@@ -204,7 +204,7 @@ pub fn move_ticket(
     const Arguments = arguments.MoveTicket;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "move_ticket");
-    const number = ticket_number(given.id) catch return invalid_id;
+    const number = ticket_required(given.id) catch return invalid_id;
     const position: store.tickets.Position = .{
         .stage = given.column.stage,
         .index = if (given.index) |index| index.at() else .bottom,
@@ -212,10 +212,10 @@ pub fn move_ticket(
     const ticket = api.operations.move_ticket(
         call.changes,
         &call.worker.result,
-        number.?,
+        number,
         position,
-    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
-    std.debug.assert(ticket.number == number.?);
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(ticket.number == number);
     return .{ .value = .{ .ticket = ticket } };
 }
 
@@ -228,12 +228,50 @@ pub fn remove_ticket(
     const Arguments = arguments.RemoveTicket;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "remove_ticket");
-    const number = ticket_number(given.id) catch return invalid_id;
-    api.operations.remove_ticket(call.changes, number.?) catch |cause| {
-        return refused_or_fault(cause, ticket_of(number));
+    const number = ticket_required(given.id) catch return invalid_id;
+    api.operations.remove_ticket(call.changes, number) catch |cause| {
+        return refused_or_fault(cause, .{ .ticket = number });
     };
-    std.debug.assert(number.? >= 1);
-    return .{ .removed = .{ .ticket = number.? } };
+    std.debug.assert(number >= 1);
+    return .{ .removed = .{ .ticket = number } };
+}
+
+/// `add_comment`.
+pub fn add_comment(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.AddComment;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "add_comment");
+    const number = ticket_required(given.ticket_id) catch return invalid_id;
+    const comment = api.operations.add_comment(
+        call.changes,
+        &call.worker.result,
+        number,
+        given.text.value,
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(comment.ticket == number);
+    return .{ .value = .{ .comment = comment } };
+}
+
+/// `remove_comment`.
+pub fn remove_comment(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.RemoveComment;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "remove_comment");
+    const number = board.comment_id.parse(given.id.value) catch return invalid_id;
+    api.operations.remove_comment(call.changes, number) catch |cause| {
+        return refused_or_fault(cause, .{ .comment = number });
+    };
+    std.debug.assert(number >= 1);
+    std.debug.assert(number <= board.limits.generated_number_max);
+    return .{ .removed = .{ .comment = number } };
 }
 
 /// The outcome of arguments not of `Arguments`' shape, for the tool
@@ -268,6 +306,14 @@ fn in_set(comptime Set: type, comptime name: []const u8) bool {
         if (std.mem.eql(u8, set_name, name)) return true;
     }
     return false;
+}
+
+/// The ticket a required `id` names.
+fn ticket_required(id: arguments.Text) error{InvalidId}!u32 {
+    const number = try board.ticket_id.parse(id.value);
+    std.debug.assert(number >= 1);
+    std.debug.assert(number <= board.limits.generated_number_max);
+    return number;
 }
 
 /// The ID of ticket `number`, or null for the top level.
@@ -724,5 +770,97 @@ test "create_ticket refuses a sub-ticket below the deepest level" {
         .arguments = deepest,
         .code = "depth_limit",
     }};
+    try expect_refusal_cases(board_test, &cases);
+}
+
+// A comment added and removed, as their routes do it.
+test "the comment tools add and remove a comment" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const looks_good = "{\"ticket_id\":\"TL-1\",\"text\":\"Looks good\"}";
+    var added = try board_test.call("add_comment", looks_good);
+    defer added.deinit();
+    const comment = (try added.structured()).object;
+    try std.testing.expectEqualStrings("C-1", comment.get("id").?.string);
+    try std.testing.expectEqualStrings("TL-1", comment.get("ticketId").?.string);
+    try std.testing.expectEqualStrings("Looks good", comment.get("text").?.string);
+
+    var removed = try board_test.call("remove_comment", "{\"id\":\"C-1\"}");
+    defer removed.deinit();
+    try std.testing.expectEqualStrings("Removed C-1.", try removed.text());
+    // A comment of the longest text is taken.
+    const text_longest = "{\"ticket_id\":\"TL-1\",\"text\":\"" ++
+        store.testing.repeated("t", board.limits.comment_chars_max).* ++ "\"}";
+    var longest = try board_test.call("add_comment", text_longest);
+    defer longest.deinit();
+    try std.testing.expectEqualStrings("C-2", (try longest.structured()).object.get("id").?.string);
+    var removed_longest = try board_test.call("remove_comment", "{\"id\":\"C-2\"}");
+    defer removed_longest.deinit();
+
+    // A refusal names the comment.
+    var missing = try board_test.call("remove_comment", "{\"id\":\"C-9\"}");
+    defer missing.deinit();
+    try std.testing.expectEqualStrings("C-9 is not on the board.", try missing.text());
+
+    var listed = try board_test.call("list_comments", "{\"ticket_id\":\"TL-1\"}");
+    defer listed.deinit();
+    const comments = (try listed.structured()).object.get("comments").?.array.items;
+    try std.testing.expectEqual(0, comments.len);
+}
+
+// Each refusal the comment tools can meet, in the routes' error order: a
+// malformed argument, then an ID that is not one, then one not on the
+// board, then the text's rules.
+test "the comment tools refuse as their routes do" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const text_long = "{\"ticket_id\":\"TL-1\",\"text\":\"" ++
+        store.testing.repeated("t", board.limits.comment_chars_max + 1).* ++ "\"}";
+    const cases = [_]RefusalCase{
+        .{
+            .tool = "add_comment",
+            .arguments = "{\"ticket_id\":\"x\"}",
+            .code = null,
+        },
+        .{
+            .tool = "add_comment",
+            .arguments = "{\"ticket_id\":\"x\",\"text\":\" \"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "add_comment",
+            .arguments = "{\"ticket_id\":\"TL-9\",\"text\":\" \"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "add_comment",
+            .arguments = "{\"ticket_id\":\"TL-1\",\"text\":\" \"}",
+            .code = "blank",
+        },
+        .{
+            .tool = "add_comment",
+            .arguments = text_long,
+            .code = "too_long",
+        },
+        .{
+            .tool = "remove_comment",
+            .arguments = "{\"id\":1}",
+            .code = null,
+        },
+        .{
+            .tool = "remove_comment",
+            .arguments = "{\"id\":\"TL-1\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "remove_comment",
+            .arguments = "{\"id\":\"C-9\"}",
+            .code = "not_found",
+        },
+    };
     try expect_refusal_cases(board_test, &cases);
 }
