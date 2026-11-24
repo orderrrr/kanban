@@ -49,7 +49,7 @@ Contract suite:
 - [x] 6. **The two targets.** A test helper with `start(): Promise<{ api, reload }>` for each target. The server target spawns `server/zig-out/bin/server --db <temp file> --port <free port>`, waits for its start-up line, and kills it after the test. A Vitest `globalSetup` runs `zig build` in `server/` once. Test: on each target, a new board lists no tickets and no comments.
 - [x] 7. **Contract: `createTicket`.** The rules from `fake-api.test.ts` that are not limits: trimmed name, next ID, end of Backlog, sub-tickets, numbers never reused after removal and reload, ASCII-only trim, `textCharsMax` and one past it, blank, bad schedule, the error order.
 - [x] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order, and a schedule's extra fields dropped. (Changed 24/11/2026 at the M18.4 review: both `Api`s keep only the two dates, so extra fields are not malformed; item 13 no longer lists them.)
-- [ ] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
+- [x] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
 - [ ] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
 - [ ] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
 - [ ] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
@@ -145,6 +145,10 @@ Risks:
   - No difference between the fake and the server. The fake's "schedules passed in" cases (a copy, a proxy, only the two dates) are in too.
   - WEB_STYLE.md: the proxy case went through `createTicket` under the `setSchedule` heading; it now calls `setSchedule` (Web 7.1).
   - mr-review: the order test also shows `not_found` before `too_long` (trimming makes `blank` and `too_long` exclusive, so `too_long` was the text rule left unordered against the IDs).
+- **M18.9** (mr-review, WEB_STYLE.md):
+  - No difference between the fake and the server, including `bad_position` at `±Number.MAX_SAFE_INTEGER`.
+  - WEB_STYLE.md: the helper `tops` renamed `topLevelTickets` (Web 6.1).
+  - mr-review: pass; applied the nit: the refused moves leave the board unchanged.
 
 ## Comments
 

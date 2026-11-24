@@ -23,6 +23,14 @@ async function columnIds(api: Api, parent: string | null, column: Column): Promi
 		.map((ticket) => ticket.id);
 }
 
+// Makes `count` top-level tickets, TL-1 to TL-(count), in Backlog in that
+// order, on an empty board.
+async function topLevelTickets(api: Api, count: number): Promise<void> {
+	for (let number = 1; number <= count; number += 1) {
+		await api.createTicket(`Ticket ${number}`, null, null);
+	}
+}
+
 // Makes a chain `length` deep, TL-1 at the top down to TL-(length), on an
 // empty board.
 async function chain(api: Api, length: number): Promise<void> {
@@ -208,6 +216,93 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			const schedule = { start: '2026-11-03', due: '2026-11-04', note: 'extra' };
 			const changed = await api.setSchedule('TL-1', schedule);
 			expect(changed.schedule).toEqual({ start: '2026-11-03', due: '2026-11-04' });
+		});
+	});
+
+	describe('moveTicket', () => {
+		it('moves a ticket to the top of another column, keeping its parent', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 2);
+			await api.moveTicket('TL-2', 'done', 0);
+			const moved = await api.moveTicket('TL-1', 'done', 0);
+			expect(moved.column).toBe('done');
+			expect(moved.parent).toBeNull();
+			expect(await columnIds(api, null, 'done')).toEqual(['TL-1', 'TL-2']);
+		});
+
+		it('moves a ticket to the bottom with an index equal to the column without it', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 3);
+			await api.moveTicket('TL-1', 'in_progress', 0);
+			await api.moveTicket('TL-2', 'in_progress', 1);
+			await api.moveTicket('TL-3', 'in_progress', 2);
+			expect(await columnIds(api, null, 'in_progress')).toEqual(['TL-1', 'TL-2', 'TL-3']);
+		});
+
+		it('reorders within a column, counting as if the ticket were already taken out', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 4);
+			await api.moveTicket('TL-1', 'backlog', 3);
+			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-2', 'TL-3', 'TL-4', 'TL-1']);
+			await api.moveTicket('TL-1', 'backlog', 0);
+			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-1', 'TL-2', 'TL-3', 'TL-4']);
+		});
+
+		it('moves a sub-ticket among its siblings only, under the same parent', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Parent', null, null);
+			await api.createTicket('First part', null, 'TL-1');
+			await api.createTicket('Second part', null, 'TL-1');
+			await api.createTicket('Elsewhere', null, null);
+			// Done holds TL-4 at the top level; it does not count under TL-1.
+			await api.moveTicket('TL-4', 'done', 0);
+			await api.moveTicket('TL-2', 'done', 0);
+			await api.moveTicket('TL-3', 'done', 1);
+			expect(await columnIds(api, 'TL-1', 'done')).toEqual(['TL-2', 'TL-3']);
+			const moved = await api.moveTicket('TL-3', 'done', 0);
+			expect(moved).toMatchObject({ id: 'TL-3', column: 'done', parent: 'TL-1' });
+			expect(await columnIds(api, 'TL-1', 'done')).toEqual(['TL-3', 'TL-2']);
+			expect(await columnIds(api, null, 'done')).toEqual(['TL-4']);
+			await expectRefused(api.moveTicket('TL-3', 'done', 2), 'bad_position');
+		});
+
+		it('repeats a move without changing anything', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 3);
+			await api.moveTicket('TL-1', 'done', 0);
+			await api.moveTicket('TL-2', 'done', 1);
+			const once = await api.listTickets();
+			await api.moveTicket('TL-2', 'done', 1);
+			expect(await api.listTickets()).toEqual(once);
+		});
+
+		it('refuses a whole-number index outside the siblings in the column', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 2);
+			const before = await api.listTickets();
+			await expectRefused(api.moveTicket('TL-1', 'done', -1), 'bad_position');
+			await expectRefused(api.moveTicket('TL-1', 'done', 1), 'bad_position');
+			await expectRefused(api.moveTicket('TL-1', 'backlog', 2), 'bad_position');
+			const largest = Number.MAX_SAFE_INTEGER;
+			await expectRefused(api.moveTicket('TL-1', 'done', largest), 'bad_position');
+			await expectRefused(api.moveTicket('TL-1', 'done', -largest), 'bad_position');
+			expect(await api.listTickets()).toEqual(before);
+			expect((await api.moveTicket('TL-1', 'backlog', 1)).column).toBe('backlog');
+			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-2', 'TL-1']);
+		});
+
+		it('refuses a malformed ID before an unknown one, and both before a bad position', async () => {
+			const { api } = await target.start();
+			await expectRefused(api.moveTicket('TL-01', 'done', 99), 'invalid_id');
+			await expectRefused(api.moveTicket('TL-5555', 'done', 99), 'not_found');
+		});
+
+		it('keeps the new order after a reload', async () => {
+			const board = await target.start();
+			await topLevelTickets(board.api, 3);
+			await board.api.moveTicket('TL-3', 'backlog', 0);
+			const again = await board.reload();
+			expect(await columnIds(again, null, 'backlog')).toEqual(['TL-3', 'TL-1', 'TL-2']);
 		});
 	});
 });
