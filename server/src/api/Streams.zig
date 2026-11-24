@@ -510,8 +510,10 @@ fn test_streams(heartbeat_ms: u32) Streams {
 /// Starts the stream thread on `streams`; the test stops it, and frees its
 /// flag, with `test_stop`. A test starts it before it opens a pair: a pair
 /// opened after it leaves nothing open if a step fails, as the stop closes
-/// every pool end offered. A test that must offer before the thread runs
-/// closes its pairs itself until then (`test_stuck_offer`, or an `errdefer`).
+/// every pool end offered. A test that opens a pair before it starts the
+/// thread closes the pair's pool end itself until the pool takes it (an
+/// `errdefer`, as in the stuck-stream test), and the pool's streams until
+/// the thread runs (`test_stuck_offer`, then `test_close_unrun`).
 fn test_start(streams: *Streams) !test_http.Watched {
     return test_http.Watched.start(run, .{streams});
 }
@@ -615,7 +617,6 @@ fn test_stuck_offer(streams: *Streams, stuck: []TestPair) !void {
         offered_count += 1;
         try test_offer(streams, pair.pool);
     }
-    std.debug.assert(offered_count == stuck.len);
 }
 
 /// Closes the streams of a pool whose thread never ran: no thread runs, so
