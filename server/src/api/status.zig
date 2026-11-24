@@ -24,7 +24,7 @@ pub const Fault = error{
     MethodNotAllowed,
     /// `POST /mcp` on a server that serves no MCP.
     McpNotServed,
-    /// `GET /api/events` when every slot of the stream pool is taken.
+    /// `GET /api/events` when the stream pool is full or stopping.
     StreamsFull,
 };
 

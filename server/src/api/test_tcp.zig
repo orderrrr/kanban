@@ -38,17 +38,29 @@ const TestServer = struct {
     server: Server,
 
     fn start(reader_count: u8, socket_timeout_ms: u32) !*TestServer {
-        return start_heartbeat(reader_count, socket_timeout_ms, limits.stream_heartbeat_ms);
+        return start_options(reader_count, .{
+            .socket_timeout_ms = socket_timeout_ms,
+            .heartbeat_ms = limits.stream_heartbeat_ms,
+        });
     }
 
     /// As `start`, with a short heartbeat (`test_stream_heartbeat_ms`) and
     /// the real socket timeout.
     fn start_heartbeat_short(reader_count: u8) !*TestServer {
-        return start_heartbeat(reader_count, limits.socket_timeout_ms, test_stream_heartbeat_ms);
+        return start_options(reader_count, .{
+            .socket_timeout_ms = limits.socket_timeout_ms,
+            .heartbeat_ms = test_stream_heartbeat_ms,
+        });
     }
 
-    /// As `start`, with the event streams' heartbeat every `heartbeat_ms`.
-    fn start_heartbeat(reader_count: u8, socket_timeout_ms: u32, heartbeat_ms: u32) !*TestServer {
+    /// The timings a test server starts with, named so they cannot be
+    /// swapped.
+    const StartOptions = struct { socket_timeout_ms: u32, heartbeat_ms: u32 };
+
+    /// As `start`, with the event streams' heartbeat as `options` gives it.
+    fn start_options(reader_count: u8, options: StartOptions) !*TestServer {
+        const socket_timeout_ms = options.socket_timeout_ms;
+        const heartbeat_ms = options.heartbeat_ms;
         std.debug.assert(heartbeat_ms > test_stream_write_timeout_ms);
         const allocator = std.testing.allocator;
         const test_server = try allocator.create(TestServer);
@@ -73,8 +85,10 @@ const TestServer = struct {
             .clock = store.time.clock_real,
             .workers = test_server.workers,
             .socket_timeout_ms = socket_timeout_ms,
-            .stream_heartbeat_ms = heartbeat_ms,
-            .stream_write_timeout_ms = test_stream_write_timeout_ms,
+            .stream_timings = .{
+                .heartbeat_ms = heartbeat_ms,
+                .write_timeout_ms = test_stream_write_timeout_ms,
+            },
         });
         return test_server;
     }
@@ -190,13 +204,13 @@ fn read_until(stream: Stream, buffer: []u8, marker: []const u8) ![]const u8 {
     // An empty marker would end before any read.
     std.debug.assert(marker.len >= 1);
     std.debug.assert(buffer.len >= marker.len);
-    var read_bytes: u32 = 0;
+    var bytes_read: u32 = 0;
     // Each pass reads a byte, or ends.
     for (0..buffer.len + 1) |_| {
-        if (std.mem.endsWith(u8, buffer[0..read_bytes], marker)) return buffer[0..read_bytes];
-        if (read_bytes == buffer.len) return error.NoSpaceLeft;
+        if (std.mem.endsWith(u8, buffer[0..bytes_read], marker)) return buffer[0..bytes_read];
+        if (bytes_read == buffer.len) return error.NoSpaceLeft;
         // One byte at a time, so nothing past the marker is taken.
-        const byte = buffer[read_bytes..][0..1];
+        const byte = buffer[bytes_read..][0..1];
         const count = std.posix.read(stream.socket.handle, byte) catch |cause| {
             switch (cause) {
                 error.WouldBlock => return error.TestTimedOut,
@@ -205,7 +219,7 @@ fn read_until(stream: Stream, buffer: []u8, marker: []const u8) ![]const u8 {
         };
         if (count == 0) return error.EndOfStream;
         std.debug.assert(count == 1);
-        read_bytes += 1;
+        bytes_read += 1;
     }
     unreachable; // Each pass read a byte, and the buffer is full by now.
 }
@@ -227,14 +241,14 @@ fn read_all(stream: Stream, answer_buffer: []u8) ![]const u8 {
     for (0..answer_buffer.len + 1) |_| {
         if (answer_bytes == answer_buffer.len) return error.NoSpaceLeft;
         const rest = answer_buffer[answer_bytes..];
-        const read_bytes = std.posix.read(stream.socket.handle, rest) catch |cause| {
+        const bytes_read = std.posix.read(stream.socket.handle, rest) catch |cause| {
             switch (cause) {
                 error.WouldBlock => return error.TestTimedOut,
                 else => return cause,
             }
         };
-        if (read_bytes == 0) return answer_buffer[0..answer_bytes];
-        answer_bytes += @intCast(read_bytes);
+        if (bytes_read == 0) return answer_buffer[0..answer_bytes];
+        answer_bytes += @intCast(bytes_read);
     }
     unreachable; // Each pass read a byte, and the buffer is full by now.
 }
@@ -631,7 +645,7 @@ test "the 65th stream gets 503 until a slot is free" {
         // Heartbeats may come before the event: at most one each 100 ms
         // until the read timeout.
         var event = try read_until(stream, &event_buffer, "\n\n");
-        const heartbeat_count_max = test_read_timeout_s * 1000 / test_stream_heartbeat_ms;
+        const heartbeat_count_max = @divFloor(test_read_timeout_s * 1000, test_stream_heartbeat_ms);
         for (0..heartbeat_count_max) |_| {
             if (!std.mem.eql(u8, event, ":\n\n")) break;
             event = try read_until(stream, &event_buffer, "\n\n");
@@ -646,7 +660,9 @@ const test_stop_wait_ms: u32 = 5_000;
 
 /// Stops `test_server` on a thread of its own and waits `test_stop_wait_ms`
 /// at most, so a stop that hangs fails the test. Its thread is then left to
-/// run, with the server and the flag it sets: the test has failed.
+/// run, with the server and the flag it sets: the test has failed. The flag
+/// comes from the page allocator, not the testing one, as it outlives a
+/// failed test on purpose.
 fn stop_within(test_server: *TestServer) !void {
     const Stopper = struct {
         fn run(server: *TestServer, done: *std.Io.Event) void {
@@ -658,7 +674,10 @@ fn stop_within(test_server: *TestServer) !void {
     const done = try std.heap.page_allocator.create(std.Io.Event);
     done.* = .unset;
     const config: std.Thread.SpawnConfig = .{ .stack_size = 256 * 1024, .allocator = null };
-    const thread = try std.Thread.spawn(config, Stopper.run, .{ test_server, done });
+    const thread = std.Thread.spawn(config, Stopper.run, .{ test_server, done }) catch |cause| {
+        std.heap.page_allocator.destroy(done);
+        return cause;
+    };
     const wait: std.Io.Clock.Duration = .{
         .raw = .fromMilliseconds(test_stop_wait_ms),
         .clock = .awake,

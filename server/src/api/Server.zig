@@ -56,12 +56,9 @@ pub const Options = struct {
     /// Each connection's read and write timeout: `limits.socket_timeout_ms`,
     /// or a short one in tests.
     socket_timeout_ms: u32,
-    /// How often the event streams get a heartbeat:
-    /// `limits.stream_heartbeat_ms`, or a short one in tests.
-    stream_heartbeat_ms: u32,
-    /// Each event stream's write timeout: `limits.stream_write_timeout_ms`,
-    /// or a short one in tests.
-    stream_write_timeout_ms: u32,
+    /// The event streams' heartbeat and write timeout: the limits, or short
+    /// ones in tests.
+    stream_timings: Streams.Timings = .{},
 };
 
 pub const ListenError = error{
@@ -89,8 +86,9 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     const reader_count = options.store.reader_count;
     std.debug.assert(options.socket_timeout_ms >= 1);
     // A stuck stream write ends before the next heartbeat is due.
-    std.debug.assert(options.stream_write_timeout_ms >= 1);
-    std.debug.assert(options.stream_heartbeat_ms > options.stream_write_timeout_ms);
+    const timings = &options.stream_timings;
+    std.debug.assert(timings.write_timeout_ms >= 1);
+    std.debug.assert(timings.heartbeat_ms > timings.write_timeout_ms);
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
@@ -103,11 +101,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .io = options.io,
         .mcp = options.mcp,
     };
-    server.streams = .{
-        .io = options.io,
-        .heartbeat_ms = options.stream_heartbeat_ms,
-        .write_timeout_ms = options.stream_write_timeout_ms,
-    };
+    server.streams = .{ .io = options.io, .timings = options.stream_timings };
     server.changes = .{
         .store = options.store,
         .streams = &server.streams,

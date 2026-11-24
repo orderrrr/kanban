@@ -27,6 +27,8 @@ const Changes = @This();
 /// change is counted exactly when it committed.
 pub fn begin(changes: *Changes) Time {
     changes.lock.lockUncancelable(changes.io);
+    // Held until `end_committed` or `end_refused`, which assert it.
+    std.debug.assert(changes.lock.state.load(.monotonic) != .unlocked);
     const now = changes.clock(changes.io);
     std.debug.assert(store_module.time.is_time(&now));
     return now;

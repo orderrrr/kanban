@@ -36,8 +36,6 @@ test "a running server answers server/discover over TCP" {
         .clock = store.time.clock_real,
         .workers = workers,
         .socket_timeout_ms = api.limits.socket_timeout_ms,
-        .stream_heartbeat_ms = api.limits.stream_heartbeat_ms,
-        .stream_write_timeout_ms = api.limits.stream_write_timeout_ms,
     });
     defer server.stop();
 

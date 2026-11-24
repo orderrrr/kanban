@@ -158,9 +158,6 @@ fn handle_route_events(
     std.debug.assert(stream.socket.handle >= 0);
     // `Route.parse` gives the events route for a `GET` only.
     std.debug.assert(request.head.method == .GET);
-    // The pool writes the stream's head on the bare socket: a byte buffered
-    // here would never go out.
-    std.debug.assert(request.server.out.end == 0);
     // As on every API route, a query is malformed: no client sends one.
     try query.expect_empty();
     // The socket is the pool's exactly when the request says it was handed

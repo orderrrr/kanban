@@ -79,12 +79,15 @@ fn expect_contract(case: *const Case, expected: Expected) !void {
     // `fill` writes through the store itself, which counts nothing, so each
     // board's count is the case's own. Every read in the API is a `GET`, and
     // every other method makes one change, so the method gives the count.
-    std.debug.assert(case.method == .GET or case.method == .POST or
-        case.method == .PUT or case.method == .DELETE);
     // `change_id` counts changes from 0: after the case, it is the count.
     const change_count: u64 = switch (expected) {
         .refusal => 0,
-        .success => if (case.method == .GET) 0 else 1,
+        .success => switch (case.method) {
+            .GET => 0,
+            .POST, .PUT, .DELETE => 1,
+            // The cases use these four methods only.
+            else => unreachable,
+        },
     };
     // The contract first: the route and the tool count the same.
     try std.testing.expectEqual(pair.route.streams.change_id, pair.tool.streams.change_id);

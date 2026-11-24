@@ -87,8 +87,10 @@ comptime {
     // is stuck at once, one pass of the stream thread takes about
     // `stream_count_max` × `stream_write_timeout_ms` (64 s): each stuck
     // stream is closed after its first timeout. A client that reads slowly
-    // can make each of its pass's writes (head, event, heartbeat) wait just
-    // under the timeout, so three times that at worst.
+    // can make each of its writes in the pass wait just under the timeout:
+    // a stream that joins in a pass with a change and a heartbeat gets three
+    // (head, event, heartbeat), a live one two at most; so three times that
+    // at worst. A stop ends the pass at its next stream.
     std.debug.assert(stream_write_timeout_ms < stream_heartbeat_ms);
     // A stream waits on a stuck client less than a request does.
     std.debug.assert(stream_write_timeout_ms < socket_timeout_ms);
