@@ -533,6 +533,21 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
         .{ .integer = number },
     });
     if (ticket_comment_count > try writer.count(.totals_comments, &.{})) return error.Corrupt;
+    // With no sub-tickets, its total is its own comments; they leave the
+    // totals of every ticket above it.
+    const ticket_comment_total = try writer.count(.ticket_comment_total, &.{
+        .{ .integer = number },
+    });
+    if (ticket_comment_total != ticket_comment_count) return error.Corrupt;
+    if (ticket_comment_count > board.limits.ticket_comment_count_max) return error.Corrupt;
+    if (ticket_comment_count >= 1) {
+        const depth = try lookup.depth_of(writer, number) orelse return error.Corrupt;
+        try remove_totals_above(writer, .{
+            .parent = location.parent,
+            .depth = depth,
+            .comment_count = ticket_comment_count,
+        });
+    }
 
     // The ticket was found in this transaction, so the delete takes it alone.
     const deleted = try writer.count_or_null(.ticket_delete, &.{.{ .integer = number }});
@@ -544,6 +559,44 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     try writer.run(.totals_tickets_add, &.{.{ .integer = -1 }});
     try writer.run(.totals_comments_add, &.{.{ .integer = -@as(i64, ticket_comment_count) }});
 }
+
+/// Takes `comment_count` off the comment total of every ticket above ticket
+/// `number`, at `depth`, walking up from `parent` one parent at a time: the
+/// comments of `number`, which is being removed. The walk takes exactly
+/// `depth - 1` steps; any other chain, or a total below the count, means a
+/// damaged file. It walks the parents, as `add` does, and not one comment's
+/// roll-up rows: a ticket's comments have no one number to key a set update on.
+fn remove_totals_above(writer: *Connection, above: Above) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(above.comment_count >= 1);
+    std.debug.assert(above.comment_count <= board.limits.ticket_comment_count_max);
+    std.debug.assert(above.depth >= 1);
+    std.debug.assert(above.depth <= board.limits.depth_max);
+    var next = above.parent;
+    var step_count: u32 = 0;
+    // Each pass takes from one ticket above, or ends at the top.
+    for (0..board.limits.depth_max) |_| {
+        const ancestor = next orelse break;
+        const taken = try writer.count_or_null(.ticket_comment_total_add, &.{
+            .{ .integer = ancestor },
+            .{ .integer = -@as(i64, above.comment_count) },
+        });
+        if (taken != ancestor) return error.Corrupt;
+        var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+        // The update just found it in this transaction, so it is on the board.
+        const location = try lookup.location_of(writer, ancestor, &rank_buffer) orelse {
+            return error.Corrupt;
+        };
+        next = location.parent;
+        step_count += 1;
+    } else return error.Corrupt;
+    if (step_count != above.depth - 1) return error.Corrupt;
+    std.debug.assert(step_count < board.limits.depth_max);
+}
+
+/// What `remove_totals_above` takes: a removed ticket's comments, its parent
+/// and its depth.
+const Above = struct { parent: ?u32, depth: u8, comment_count: u32 };
 
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {

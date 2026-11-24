@@ -97,7 +97,9 @@ pub const Name = enum(u8) {
     /// Adds ?2 (1 or -1) to the comments on ticket ?1 itself.
     ticket_comment_count_add,
     /// Adds ?2 to the comment total of ticket ?1 (the comments on it and on
-    /// every ticket below it): 1 for a comment added.
+    /// every ticket below it), and gives back the ticket: 1 for a comment
+    /// added, minus a removed ticket's comments for each ticket above it. No
+    /// row when the total would go below 0 (a damaged file).
     ticket_comment_total_add,
     /// Takes 1 off the comment total of each ticket comment ?1 is rolled up
     /// under (its ticket and every ticket above it), and gives back each
@@ -106,6 +108,8 @@ pub const Name = enum(u8) {
     /// at 0 is left out, so the caller finds fewer tickets than the trail
     /// (a damaged file). One set update, not one per ticket.
     ticket_comment_totals_take,
+    /// Reads the comment total of ticket ?1.
+    ticket_comment_total,
     /// Reads the first ?2 comments rolled up under ticket ?1, newest first.
     comment_page_first,
     /// Reads the next ?3 comments rolled up under ticket ?1, older than
@@ -180,7 +184,8 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .ticket_comment_count_add = "UPDATE ticket SET comment_count = comment_count + ?2 " ++
         "WHERE number = ?1",
     .ticket_comment_total_add = "UPDATE ticket SET comment_total = comment_total + ?2 " ++
-        "WHERE number = ?1",
+        "WHERE number = ?1 AND comment_total + ?2 >= 0 RETURNING number",
+    .ticket_comment_total = "SELECT comment_total FROM ticket WHERE number = ?1",
     .ticket_comment_totals_take = "UPDATE ticket SET comment_total = comment_total - 1 " ++
         "WHERE number IN (SELECT ancestor FROM comment_rollup WHERE comment = ?1) " ++
         "AND comment_total >= 1 RETURNING number",

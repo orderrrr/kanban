@@ -190,10 +190,11 @@ fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void 
             .{ .integer = ancestor },
             .{ .integer = rollup.comment_number },
         });
-        try writer.run(.ticket_comment_total_add, &.{
+        const added = try writer.count_or_null(.ticket_comment_total_add, &.{
             .{ .integer = ancestor },
             .{ .integer = 1 },
         });
+        if (added != ancestor) return error.Corrupt;
         var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         // The ticket was found above, and a parent outlives its sub-tickets.
         const location = try lookup.location_of(writer, ancestor, &rank_buffer) orelse {
@@ -223,7 +224,8 @@ fn test_comment_count(store: *Store, wanted: TestCard) !u32 {
 /// Checks each ticket's comment total, read from the writer, against
 /// `expected`, by ticket number from 1, for a test: no store read gives every
 /// ticket's total. Each ticket's number is its
-/// place plus 1, so it suits a board where no ticket was removed.
+/// place plus 1, so it suits a board whose tickets are numbered 1 up, with no
+/// gap.
 fn test_expect_comment_totals(store: *Store, expected: []const u32) !void {
     var rows = try store.writer.database.prepare(
         "SELECT number, comment_total FROM ticket ORDER BY number",
@@ -288,6 +290,81 @@ test "a comment removed leaves the totals of its ticket and every ticket above i
     try remove(&store, top_number);
     expected[0] = 0;
     try test_expect_comment_totals(&store, &expected);
+    try testing.expect_counts(&store);
+}
+
+// A ticket removed with its comments takes them off the total of every
+// ticket above it: on a chain 32 deep, the deepest has two comments and the
+// top one has one; removing the deepest leaves 1 on ticket 1 and 0 below. A
+// top-level ticket with a comment removed leaves the chain's totals as they
+// were.
+test "a ticket removed with its comments takes them off the totals above it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    const depth = board.limits.depth_max;
+    try testing.chain_make(&store, depth);
+    var comment: Comment = undefined;
+    try add(&store, 1, "At the top", &testing.now, &comment);
+    try add(&store, depth, "At the bottom", &testing.now, &comment);
+    try add(&store, depth, "At the bottom again", &testing.now, &comment);
+    var made: Ticket = undefined;
+    const other: tickets.New = .{ .parent = null, .name = "Other", .dates = null };
+    try tickets.create(&store, &other, &testing.now, &made);
+    try add(&store, made.number, "Elsewhere", &testing.now, &comment);
+
+    var expected: [depth + 1]u32 = @splat(2);
+    expected[0] = 3;
+    expected[depth] = 1;
+    try test_expect_comment_totals(&store, &expected);
+    // A refused remove changes no total.
+    try std.testing.expectError(error.HasSubTickets, tickets.remove(&store, 1));
+    try test_expect_comment_totals(&store, &expected);
+    // The other ticket is the highest number, so the chain stays 1 up.
+    try tickets.remove(&store, made.number);
+    try test_expect_comment_totals(&store, expected[0..depth]);
+    try tickets.remove(&store, depth);
+    var left: [depth - 1]u32 = @splat(0);
+    left[0] = 1;
+    try test_expect_comment_totals(&store, &left);
+    try testing.expect_counts(&store);
+}
+
+// Damaged rows set by SQL, one at a time: a ticket above with less than the
+// removed ticket's comments, the removed ticket's own total not its own
+// comments, and its depth not its chain's. Each remove is `Corrupt` and
+// removes nothing: a second try is `Corrupt` again, and the totals are back.
+test "a ticket remove under damaged comment totals is Corrupt and removes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    var comment: Comment = undefined;
+    try add(&store, 3, "First", &testing.now, &comment);
+    try add(&store, 3, "Second", &testing.now, &comment);
+    const damaged = [_][:0]const u8{
+        "UPDATE ticket SET comment_total = 1 WHERE number = 1",
+        "UPDATE ticket SET comment_total = 3 WHERE number = 3",
+        // A depth that does not match the chain above it.
+        "UPDATE ticket SET depth = 2 WHERE number = 3",
+        "UPDATE ticket SET depth = 4 WHERE number = 3",
+    };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        try std.testing.expectError(error.Corrupt, tickets.remove(&store, 3));
+        try std.testing.expectError(error.Corrupt, tickets.remove(&store, 3));
+        try store.writer.database.exec("UPDATE ticket SET comment_total = 2;" ++
+            " UPDATE ticket SET depth = 3 WHERE number = 3");
+        try test_expect_comment_totals(&store, &.{ 2, 2, 2 });
+    }
+    try tickets.remove(&store, 3);
+    try test_expect_comment_totals(&store, &.{ 0, 0 });
     try testing.expect_counts(&store);
 }
 
