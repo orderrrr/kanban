@@ -41,7 +41,7 @@ Done when (design section 10):
 Limits and the contract's shapes:
 - [x] 1. **The new limits.** `types.ts`: `ticketsMax` 1,000,000; `subTicketsMax` and the code `sub_ticket_limit` removed; `commentsMax` 10,000,000; `ticketCommentsMax` 10,000 (comments on one ticket itself). The fake checks them through small functions of counts (`ticketLimitReached(count)` and the like), tested at each limit and one past it; its own limit tests that built full boards go. The page's limit messages (`edits.ts`) follow.
 - [x] 2. **The seed and its test.** `seed.ts` drops its 64-sub-ticket case (that limit is gone). `seed.test.ts` checks seed names with the shared `isTicket` instead of its own `isCleanText`, which used `String.trim()` and so was stricter than the API (deferred at M18.3a).
-- [ ] 3. **The level shapes.** `TicketCard`, `Level`, `ColumnPage` and `CommentPage` in `types.ts`, each with its answer check (`isTicketCard`, `isLevel`, `isColumnPage`, `isCommentPage`). Tests: a whole value passes; each field wrong or missing fails. *For M19's decisions:* `Level.parentCommentCount` and each paged comment's `ticketName` (see the shapes above).
+- [x] 3. **The level shapes.** `TicketCard`, `Level`, `ColumnPage` and `CommentPage` in `types.ts`, each with its answer check (`isTicketCard`, `isLevel`, `isColumnPage`, `isCommentPage`). Tests: a whole value passes; each field wrong or missing fails. *For M19's decisions:* `Level.parentCommentCount` and each paged comment's `ticketName` (see the shapes above).
 
 The fake:
 - [ ] 4. **`getLevel` in the `Api` and the fake.** `api.ts` gains `getLevel(parent)`. The fake builds it from its board: the trail, the parent, and for each column its count, first 50 cards (progress and comment count counted from the board, `rank` from the place in the column) and a cursor. Tests: the top level, a ticket's level, an empty column, a column of 51, `invalid_id` and `not_found`.
@@ -186,6 +186,11 @@ Decided here (the operator can change them):
   - Decided: the seed keeps its ticket with 64 sub-tickets, as a plain count, not a limit: removing it would renumber every later seed ticket that many tests name (TL-118, TL-119, the next ID TL-120), and it still gives a column that scrolls. The seed test checks tickets with the shared `isTicket`.
   - WEB_STYLE.md: a test that only a ticket's own comments count toward its limit (7.1); a comment made a sentence (6.2).
   - mr-review: pass; nits applied (a helper's comment, the count check in `isBoard`, a test name, import order).
+- **M20.3** (mr-review, WEB_STYLE.md):
+  - `TicketCard`, `TrailStep`, `ColumnPage`, `LevelColumn` (a `ColumnPage` with a count), `Level` (a union: the top level, or a ticket's level with `parentCommentCount`), `PagedComment` and `CommentPage`, with `isTicketCard`, `isLevel`, `isColumnPage` and `isCommentPage`. Checked against the live server's level: its cards pass; its level passes once 16b adds `parentCommentCount`.
+  - Decided: a card must not carry a description; a level's cards must be in their column and under its parent, its trail must end at the parent, and each count must cover the cards given; a rank is any non-empty text (`rankBytesMax` waits for M22); the tests stay in their own file, `level-shapes.test.ts`, with their fixtures.
+  - WEB_STYLE.md: `LevelColumn` extends `ColumnPage` and its check reuses `isColumnPage` (2.1); the count-equals-cards edge (7.1); neutral fixture names (6.3).
+  - mr-review: tests for a card under another parent, a malformed trail ID and each missing field; a comment cursor must be the page's last comment, as the server asserts.
 
 ## Comments
 

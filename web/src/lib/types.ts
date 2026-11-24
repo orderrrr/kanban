@@ -191,6 +191,153 @@ export function isComment(value: unknown): value is TicketComment {
 	return !Number.isNaN(at.getTime()) && at.toISOString() === value.at;
 }
 
+// The level reads' shapes: the page reads one level at a time, a page of
+// cards per column, so it never holds the whole board.
+
+// A ticket as a card on a level: the ticket without its description, with
+// how many of its sub-tickets are in each stage, how many comments it has
+// itself, and its place in its column as an opaque key.
+export interface TicketCard {
+	id: string;
+	name: string;
+	column: Column;
+	schedule: Schedule;
+	parent: string | null;
+	progress: Record<Column, number>;
+	commentCount: number;
+	rank: string;
+}
+
+// One step of a level's trail: a ticket on the way down from the top.
+export interface TrailStep {
+	id: string;
+	name: string;
+}
+
+// One level: the top level (no trail, no parent) or the sub-tickets of one
+// ticket. The trail runs from the top down to the parent. A ticket's level
+// also gives how many comments are on the parent and every ticket below it.
+export type Level =
+	| { trail: []; parent: null; parentCommentCount: null; columns: Record<Column, LevelColumn> }
+	| {
+			trail: TrailStep[];
+			parent: Ticket;
+			parentCommentCount: number;
+			columns: Record<Column, LevelColumn>;
+	  };
+
+// A page of one column's cards, and the cursor for the next page, or null at
+// the column's end.
+export interface ColumnPage {
+	cards: TicketCard[];
+	next: string | null;
+}
+
+// One column of a level: how many tickets it holds, and its first page.
+export interface LevelColumn extends ColumnPage {
+	count: number;
+}
+
+// A comment in a page of comments, with the name of the ticket it is on, as a
+// page covers a ticket and every ticket under it.
+export interface PagedComment extends TicketComment {
+	ticketName: string;
+}
+
+// A page of comments, newest first. `next` is the last comment's ID, for the
+// page after it, or null at the end.
+export interface CommentPage {
+	comments: PagedComment[];
+	next: string | null;
+}
+
+export function isTicketCard(value: unknown): value is TicketCard {
+	if (typeof value !== 'object' || value === null) return false;
+	if ('description' in value) return false;
+	if (!('progress' in value) || !isProgress(value.progress)) return false;
+	if (!('commentCount' in value) || !isCount(value.commentCount)) return false;
+	if (!('rank' in value) || typeof value.rank !== 'string' || value.rank === '') return false;
+	return isTicket({ ...value, description: '' });
+}
+
+export function isLevel(value: unknown): value is Level {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('trail' in value) || !Array.isArray(value.trail)) return false;
+	const trail: unknown[] = value.trail;
+	if (!trail.every(isTrailStep)) return false;
+	if (!('parent' in value) || !('parentCommentCount' in value)) return false;
+	const parent = value.parent;
+	const count = value.parentCommentCount;
+	if (parent === null) {
+		if (trail.length > 0 || count !== null) return false;
+	} else {
+		if (!isTicket(parent) || !isCount(count)) return false;
+		if (trail.at(-1)?.id !== parent.id) return false;
+	}
+	if (!('columns' in value) || typeof value.columns !== 'object' || value.columns === null) {
+		return false;
+	}
+	const levelColumns = value.columns;
+	const parentId = parent === null ? null : parent.id;
+	return columns.every(
+		(column) =>
+			column in levelColumns && isLevelColumn(Reflect.get(levelColumns, column), column, parentId)
+	);
+}
+
+export function isColumnPage(value: unknown): value is ColumnPage {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('cards' in value) || !Array.isArray(value.cards)) return false;
+	const cards: unknown[] = value.cards;
+	if (!cards.every(isTicketCard)) return false;
+	return 'next' in value && isCursor(value.next);
+}
+
+export function isCommentPage(value: unknown): value is CommentPage {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('comments' in value) || !Array.isArray(value.comments)) return false;
+	const comments: unknown[] = value.comments;
+	if (!comments.every(isPagedComment)) return false;
+	if (!('next' in value)) return false;
+	// The cursor is the last comment's ID, so the next page starts after it.
+	return value.next === null || value.next === comments.at(-1)?.id;
+}
+
+function isPagedComment(value: unknown): value is PagedComment {
+	if (!isComment(value)) return false;
+	if (!('ticketName' in value) || typeof value.ticketName !== 'string') return false;
+	return isCleanName(value.ticketName);
+}
+
+function isTrailStep(value: unknown): value is TrailStep {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('id' in value) || typeof value.id !== 'string' || !isTicketId(value.id)) return false;
+	return 'name' in value && typeof value.name === 'string' && isCleanName(value.name);
+}
+
+// A column of a level whose parent is `parentId`: a page of cards, each under
+// that parent and in this column, and a count that covers at least those cards.
+function isLevelColumn(value: unknown, column: Column, parentId: string | null): boolean {
+	if (!isColumnPage(value)) return false;
+	if (!('count' in value) || !isCount(value.count)) return false;
+	if (value.cards.length > value.count) return false;
+	return value.cards.every((card) => card.column === column && card.parent === parentId);
+}
+
+function isProgress(value: unknown): value is Record<Column, number> {
+	if (typeof value !== 'object' || value === null) return false;
+	return columns.every((column) => column in value && isCount(Reflect.get(value, column)));
+}
+
+function isCount(value: unknown): value is number {
+	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+// A column cursor: opaque text, or null at the column's end.
+function isCursor(value: unknown): value is string | null {
+	return value === null || (typeof value === 'string' && value !== '');
+}
+
 // Trims ASCII space, tab, carriage return and line feed, never other Unicode
 // spaces, as the API trims text.
 export function trimText(text: string): string {
