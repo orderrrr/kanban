@@ -27,6 +27,8 @@ pub const columns_qualified = columns_list("comment.");
 /// after them.
 pub const column_count: u16 = column_names.len;
 
+const Comment = @This();
+
 /// `column_names`, each after `prefix`, joined with commas.
 fn columns_list(comptime prefix: []const u8) []const u8 {
     comptime {
@@ -40,10 +42,10 @@ fn columns_list(comptime prefix: []const u8) []const u8 {
 }
 
 comptime {
+    // The plain list goes into a `RETURNING` clause, where a column named with
+    // its table is not allowed: it must stay plain.
     std.debug.assert(std.mem.eql(u8, columns, "number, ticket, text, at"));
 }
-
-const Comment = @This();
 
 /// Fills `comment` from the current row of `statement`, a `SELECT` of
 /// `columns`. A row the store could not have written is `Corrupt`.

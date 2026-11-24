@@ -1219,6 +1219,7 @@ test "a comment page names each comment's own ticket" {
     for ([_]u32{ 1, 2, 3 }) |ticket_number| {
         try comments.add(&store, ticket_number, "Noted", &testing.now, &comment);
     }
+    try testing.expect_counts(&store);
 
     var page: CommentPage = undefined;
     try list_comments(&store.readers[0], &.{ .ticket = 1, .before = null }, &page);

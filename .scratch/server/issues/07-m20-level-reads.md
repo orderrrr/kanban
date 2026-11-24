@@ -208,6 +208,7 @@ Decided here (the operator can change them):
   - STYLE.md 1.4 and TIGER_STYLE.md (second reports): `PageComment` is its own type file, as `Comment` and `Ticket` are; `Statements` imports it, which ends an import loop through `levels`. Its tests read a good joined row (every field) and five ticket names the store could not have written (`Corrupt`).
   - TIGER_STYLE.md: `read` asserts the comment and both bounds of the name; the buffer's doc says the rest is zero; the page test checks there is no next page; the loops say `page_comment`.
   - The JSON writer and the list operation take the new element type only, so the build stays green; `ticketName` goes out in 16a.2.
+  - Late mr-review report (follow-up commit): `store/root.zig` re-exports `PageComment` (in 604f3ee); `Comment`'s helper sits after `@This()`; the check on the plain column list says why it stays plain (`RETURNING` takes no table names); the page test runs the counts check; the query-plan test's comment gives the longest statement as about 300 bytes.
 - **M20.16a.2** (mr-review, STYLE.md, TIGER_STYLE.md):
   - mr-review: the agreed shape and order; MCP's `list_comments` writes through the same `answer.comment_page`, so it needs no change.
   - STYLE.md 3.1 and TIGER_STYLE.md (must-fix) and mr-review: `page_comment` repeated `comment`'s fields. Both now write them through `comment_fields_head` (`id`, `ticketId`) and `comment_fields_tail` (`text`, `at`), with `ticketName` between in a page; two writers, no flag (STYLE.md 5.5).

@@ -63,7 +63,7 @@ const explain_detail_column: u16 = 3;
 const explain_row_count_max: u32 = 16;
 
 /// The bytes of one `EXPLAIN QUERY PLAN` text: the longest statement is about
-/// 240 bytes, and a longer one fails the test with `NoSpaceLeft`.
+/// 300 bytes, and a longer one fails the test with `NoSpaceLeft`.
 const explain_bytes_max: u32 = 1024;
 
 /// The steps of one statement's `EXPLAIN QUERY PLAN`, read one at a time.
