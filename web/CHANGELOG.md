@@ -77,5 +77,5 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - The page reads and changes the board through the kanban server (`http-api.ts`), not this
   browser's `localStorage`. A new server starts with an empty board, and a board kept in the
   browser before is left there unread. When the server cannot be reached, the page says
-  "Something went wrong loading the board." The fake `Api` stays for the component tests.
+  "Something went wrong loading the board." The fake `Api` stays for the component tests and the contract suite.
 - Node 22.22.2, 24.15 or 26 and later, which jsdom needs for component tests.

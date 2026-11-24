@@ -217,6 +217,13 @@ Risks:
 - Web, WEB_STYLE.md 7.1 (and mr-review): with the upgrade gone, the table of refused saved boards was refused for missing comments, not for the rule each case names. The helper now writes whole boards, and a "no comments" case keeps that rule; checked by removing the duplicate-ID rule, whose case then fails. A test name lost its "still".
 - Web, mr-review: the changelog line on the fake no longer says only the component tests use it (the contract suite does too); "refused" there is "rejected", as it is not an `ApiError`; the `pathPart` comment says it takes text; `isApiErrorBody` and the target's `isMalformed` comments say what they cover. The string for an ID that is not text is one constant, `idNotText`, used by the HTTP `Api` and the server target.
 
+**Round 3** (the five reviews of `2be2ba1` and `70bb75f`):
+- Server: mr-review, STYLE.md and TIGER_STYLE.md found nothing new. The server's part of the gate is done. (TIGER_STYLE.md noted that `DatesGiven.of` has no asserts of its own since round 1; round 2's Tiger pass judged it within the rule, as the checks are in `store_dates`, and Tiger counts an average.)
+- Web, mr-review (each proved by removing one rule in a scratch copy): more saved-board cases were refused for a rule other than their own. "no comments" left out `commentNumberNext` too; "a generatedNumberNext that is not a whole number" used 1.5, which is also below the highest number; "a ticket with no parent field" had no description; two cases were not whole boards. Each case is now a whole board with one field changed (`changed`) or left out (`without`), and `902.5` replaces `1.5`. New cases: no `commentNumberNext`, and one that is a fraction or text (deferred by the reviewer as older; cheap, so done). Two HTTP `Api` cases: a server ticket with no `parent`, and one with `parent: "TL-0"`, as the HTTP `Api` checks answers with `isTicket`.
+  - Checked by the agent: with each of these rules removed in turn, a case fails: comments, a whole `commentNumberNext`, a whole `generatedNumberNext`, a parent that is a ticket ID. Removing `'commentNumberNext' in value` or `'parent' in value` alone fails nothing, because the type check on the next line still refuses the board; those two lines are there for TypeScript's narrowing.
+- Web, mr-review: the last changelog line also names the contract suite.
+- Web, WEB_STYLE.md 6.2: three one-line comments made full sentences ("This is the fault…", "Tells whether…").
+
 ## Comments
 
 - 24/11/2026: M18 claimed. The plan is waiting for approval.

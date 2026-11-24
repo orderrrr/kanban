@@ -82,7 +82,7 @@ function ticketPath(id: string): string {
 	return `/api/tickets/${pathPart(id)}`;
 }
 
-// The fault for an ID that is not text, which never reaches the server.
+// This is the fault for an ID that is not text, which never reaches the server.
 export const idNotText = 'the ID is not text';
 
 // Gives the text `id` encoded as one part of a path, however malformed, so
@@ -110,7 +110,7 @@ async function refusalCode(response: Response): Promise<ApiErrorCode | null> {
 	return isApiErrorBody(body) ? body.code : null;
 }
 
-// Whether `value` is a refusal's body with a known code.
+// Tells whether `value` is a refusal's body with a known code.
 function isApiErrorBody(value: unknown): value is ApiErrorBody {
 	if (typeof value !== 'object' || value === null || !('code' in value)) return false;
 	return apiErrorCodes.some((code) => code === value.code);

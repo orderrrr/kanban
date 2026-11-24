@@ -101,10 +101,13 @@ describe('reading an answer', () => {
 	});
 
 	it('fails a 2xx answer that is not JSON, or not the shape asked for, as a fault', async () => {
+		const { parent: _parent, ...withoutParent } = login;
 		const cases = [
 			{ answer: () => new Response('[{"id":', { status: 200 }), text: 'GET /api/board: 200' },
 			{ answer: json(200, { tickets: [] }), text: 'GET /api/board: the answer is not a list' },
-			{ answer: json(200, [{ ...login, id: 'DEV-1' }]), text: 'GET /api/board: the answer' }
+			{ answer: json(200, [{ ...login, id: 'DEV-1' }]), text: 'GET /api/board: the answer' },
+			{ answer: json(200, [{ ...login, parent: 'TL-0' }]), text: 'GET /api/board: the answer' },
+			{ answer: json(200, [withoutParent]), text: 'GET /api/board: the answer' }
 		];
 		for (const { answer, text } of cases) {
 			const { api } = stubFetch(answer);

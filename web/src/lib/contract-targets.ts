@@ -22,7 +22,7 @@ export interface StartedBoard {
 export interface ContractTarget {
 	name: string;
 	start(): Promise<StartedBoard>;
-	// Whether `error` is how this `Api` fails a malformed request: the fake
+	// Tells whether `error` is how this `Api` fails a malformed request: the fake
 	// throws its own error, and the HTTP `Api` passes on the server's 400, or
 	// fails an ID that is not text before it sends anything.
 	isMalformed(error: unknown): boolean;

@@ -104,14 +104,26 @@ describe('loading', () => {
 	const good = ticket('TL-900', null);
 	const saved = (tickets: unknown[], generatedNumberNext: unknown = 902) =>
 		JSON.stringify({ tickets, generatedNumberNext, comments: [], commentNumberNext: 1 });
+	// A whole board with one field changed, so a case is refused for that field.
+	const changed = (field: string, value: unknown) =>
+		JSON.stringify({ ...JSON.parse(saved([good])), [field]: value });
+	// A whole board with one field left out.
+	const without = (field: string) => {
+		const board: Record<string, unknown> = JSON.parse(saved([good]));
+		delete board[field];
+		return JSON.stringify(board);
+	};
 
 	it.each([
 		['not JSON', 'not json'],
 		['not an object', 'null'],
-		['tickets that are not a list', '{"tickets": 3, "generatedNumberNext": 1}'],
-		['no generatedNumberNext', JSON.stringify({ tickets: [good] })],
-		['no comments', JSON.stringify({ tickets: [good], generatedNumberNext: 902 })],
-		['a generatedNumberNext that is not a whole number', saved([good], 1.5)],
+		['tickets that are not a list', changed('tickets', 3)],
+		['no generatedNumberNext', without('generatedNumberNext')],
+		['a generatedNumberNext that is not a whole number', saved([good], 902.5)],
+		['no comments', without('comments')],
+		['no commentNumberNext', without('commentNumberNext')],
+		['a commentNumberNext that is not a whole number', changed('commentNumberNext', 1.5)],
+		['a commentNumberNext that is text', changed('commentNumberNext', '1')],
 		['a generatedNumberNext equal to the highest TL number', saved([ticket('TL-5', null)], 5)],
 		['a generatedNumberNext below the highest TL number', saved([ticket('TL-5', null)], 2)],
 		['duplicate IDs', saved([good, good])],
@@ -148,7 +160,7 @@ describe('loading', () => {
 		['a ticket missing its fields', saved([{}])],
 		[
 			'a ticket with no parent field',
-			saved([{ id: 'TL-900', name: 'x', column: 'todo', schedule: null }])
+			saved([{ id: 'TL-900', name: 'x', column: 'todo', schedule: null, description: '' }])
 		],
 		['a malformed ticket ID', saved([{ ...good, id: 'TL-0' }])],
 		['a typed DEV- ID', saved([{ ...good, id: 'DEV-7' }])],
