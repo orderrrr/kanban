@@ -97,6 +97,11 @@
 		margin: 14px 0 6px;
 	}
 
+	/* The text starts at the top of its box, even with a heading first. */
+	.markdown > :global(:first-child) {
+		margin-top: 0;
+	}
+
 	.markdown :global(:is(ul, ol)) {
 		padding-left: 20px;
 	}

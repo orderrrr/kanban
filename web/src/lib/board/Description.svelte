@@ -3,13 +3,23 @@
 	import type { Ticket } from '../types';
 	import { descriptionCharsMax } from '../types';
 	import type { OnEdit } from './edits';
+	import Markdown from './Markdown.svelte';
 
 	interface Props {
 		ticket: Ticket;
 		onEdit: OnEdit;
+		// Whether a long description folds, as it does on a phone, where the
+		// panel sits above the board and would push it down.
+		folds: boolean;
 	}
 
-	let { ticket, onEdit }: Props = $props();
+	let { ticket, onEdit, folds }: Props = $props();
+
+	// Whether the operator unfolded the description.
+	let unfolded = $state(false);
+	// Whether the text is taller than the fold, so there is something to unfold.
+	let tooTall = $state(false);
+	const folded = $derived(folds && !unfolded);
 
 	// What is being typed while the description is open for editing, or null
 	// while it is only shown.
@@ -64,6 +74,19 @@
 		box.style.height = `${box.scrollHeight}px`;
 	}
 
+	// Measures the folded box whenever its size or its text's size changes. It
+	// measures only while folded: an unfolded box shows all, so it cannot say
+	// whether the text would fit the fold.
+	function measureFold(box: HTMLElement): (() => void) | undefined {
+		if (!folded) return;
+		const observer = new ResizeObserver(() => {
+			tooTall = box.scrollHeight > box.clientHeight + 1;
+		});
+		observer.observe(box);
+		if (box.firstElementChild !== null) observer.observe(box.firstElementChild);
+		return () => observer.disconnect();
+	}
+
 	// It opens focused, at the height of what is already written.
 	function openBox(opened: HTMLTextAreaElement): () => void {
 		box = opened;
@@ -75,23 +98,41 @@
 	}
 </script>
 
-{#if draft === null}
-	<button
-		type="button"
+{#if draft === null && ticket.description === ''}
+	<button type="button" class="add" onclick={open}>Add a description</button>
+{:else if draft === null}
+	<div
 		class="description"
-		class:empty={ticket.description === ''}
-		aria-label={ticket.description === '' ? undefined : 'Edit the description'}
-		aria-describedby={ticket.description === '' ? undefined : `description-${ticket.id}`}
-		title="Edit the description"
-		onclick={open}
+		class:folded
+		class:faded={folded && tooTall}
+		id="description-{ticket.id}"
+		onfocusin={() => (unfolded = folds)}
+		{@attach measureFold}
 	>
-		{#if ticket.description === ''}
-			Add a description
-		{:else}
-			<!-- Named for what it does; the text is read out after the name. -->
-			<span id="description-{ticket.id}">{ticket.description}</span>
+		<div><Markdown text={ticket.description} topHeading={2} /></div>
+	</div>
+	<div class="actions">
+		{#if folds && tooTall}
+			<button
+				type="button"
+				class="link"
+				aria-controls="description-{ticket.id}"
+				onclick={() => (unfolded = !unfolded)}
+			>
+				{unfolded ? 'Show less' : 'Show all'}
+			</button>
 		{/if}
-	</button>
+		<!-- Named for what it does; the text is read out after the name. -->
+		<button
+			type="button"
+			class="link"
+			aria-label="Edit the description"
+			aria-describedby="description-{ticket.id}"
+			onclick={open}
+		>
+			Edit
+		</button>
+	</div>
 {:else}
 	<label class="editing">
 		<span class="visually-hidden">Description</span>
@@ -109,41 +150,74 @@
 {/if}
 
 <style>
-	/* Reads as plain text, line breaks kept, until it is clicked. */
+	/* The Markdown's own text size and line height, so the fold below is
+	   three of its lines. */
 	.description {
+		max-width: 70ch;
+		padding: 0 8px;
+		font-size: 14px;
+		line-height: 1.55;
+		overflow-wrap: anywhere;
+	}
+
+	/* On a phone a long description shows its first three lines. A link below
+	   the fold that takes focus unfolds it, so the box never scrolls itself
+	   to show the link. */
+	.folded {
+		max-height: 3lh;
+		overflow: hidden;
+	}
+
+	/* The last line fades out, so the cut reads as more to come. */
+	.faded {
+		mask-image: linear-gradient(to bottom, #000 40%, transparent);
+	}
+
+	.actions {
+		display: flex;
+		gap: 12px;
+		margin: 4px 0 16px;
+		padding: 0 8px;
+	}
+
+	.link {
+		padding: 0;
+		border: none;
+		background: none;
+		font: inherit;
+		font-size: 0.85rem;
+		color: #0969da;
+		cursor: pointer;
+	}
+
+	.link:hover {
+		text-decoration: underline;
+	}
+
+	/* Reads as a quiet line until it is clicked. */
+	.add {
 		display: block;
 		box-sizing: border-box;
 		width: 100%;
 		max-width: 70ch;
-		/* The box's left edge lines up with the name above, and its text sits
-		   inside by the padding; the outline is drawn on the box's own edge, so
-		   it takes no room and never reaches past the name. */
 		margin: 0 0 16px;
 		padding: 6px 8px;
 		border: none;
-		/* On hover or keyboard focus it shows a dashed outline, with rounded
-		   corners like the cards. */
 		border-radius: 6px;
 		outline: 1px dashed transparent;
 		outline-offset: -1px;
 		background: none;
 		font: inherit;
 		font-size: 0.9rem;
-		color: inherit;
+		color: #59636e;
 		text-align: left;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
 		cursor: text;
 		transition: outline-color var(--duration-short) var(--easing);
 	}
 
-	.description:hover,
-	.description:focus-visible {
+	.add:hover,
+	.add:focus-visible {
 		outline-color: #8c959f;
-	}
-
-	.empty {
-		color: #59636e;
 	}
 
 	/* The box starts at the same edge as the name, never past it. */

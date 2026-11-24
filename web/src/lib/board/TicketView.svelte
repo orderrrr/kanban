@@ -190,7 +190,7 @@
 					</p>
 				{/if}
 			{/if}
-			<Description {ticket} {onEdit} />
+			<Description {ticket} {onEdit} folds={windowWidth < phoneWidth} />
 		</section>
 		{#if windowWidth >= phoneWidth}
 			<PanelResizer

@@ -324,23 +324,109 @@ describe('a ticket view', () => {
 		expect(document.title).toBe('Disk alerts · Ticket Board');
 	});
 
-	it('shows the description with its line breaks, edits it on click, and saves on leaving', async () => {
+	describe('the description', () => {
+		function details() {
+			return within(screen.getByRole('region', { name: 'Ticket details' }));
+		}
+
+		// jsdom has no layout: the description's box reports `full` pixels of
+		// text in a box `shown` pixels high, and the observer reports at once.
+		function layOut(full: number, shown: number): void {
+			vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(full);
+			vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(shown);
+			vi.stubGlobal(
+				'ResizeObserver',
+				class {
+					readonly report: () => void;
+					constructor(report: () => void) {
+						this.report = report;
+					}
+					observe(): void {
+						this.report();
+					}
+					disconnect(): void {}
+				}
+			);
+		}
+
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			window.innerWidth = 1024;
+		});
+
+		it('shows the Markdown in full beside the board, with no fold', async () => {
+			layOut(400, 60);
+			await openTicket('Login page');
+			expect(details().getByText('Users sign in with their email and password.')).toBeTruthy();
+			expect(details().getByText('Needs the session store and a reset email.')).toBeTruthy();
+			expect(details().queryByRole('button', { name: 'Show all' })).toBeNull();
+			expect(details().getByRole('button', { name: 'Edit the description' })).toBeTruthy();
+		});
+
+		it('folds a tall description on a phone, and unfolds it', async () => {
+			window.innerWidth = 699;
+			layOut(400, 60);
+			await openTicket('Login page');
+			await fireEvent.click(details().getByRole('button', { name: 'Show all' }));
+			await fireEvent.click(details().getByRole('button', { name: 'Show less' }));
+			expect(details().getByRole('button', { name: 'Show all' })).toBeTruthy();
+		});
+
+		it.each([
+			[61, false],
+			[62, true]
+		])('on a phone, folds text %ipx tall in a 60px fold: %s', async (full, folds) => {
+			window.innerWidth = 699;
+			layOut(full, 60);
+			await openTicket('Login page');
+			expect(details().queryByRole('button', { name: 'Show all' }) !== null).toBe(folds);
+		});
+
+		it('unfolds when a link in the folded text takes focus', async () => {
+			window.innerWidth = 699;
+			layOut(400, 60);
+			await openTicket('Login page');
+			await fireEvent.click(details().getByRole('button', { name: 'Edit the description' }));
+			const box = screen.getByLabelText('Description');
+			await fireEvent.input(box, {
+				target: { value: 'One.\n\nTwo.\n\nThree.\n\nSee [the notes](https://example.com).' }
+			});
+			await fireEvent.blur(box);
+			const link = await details().findByRole('link', { name: 'the notes' });
+			expect(details().getByRole('button', { name: 'Show all' })).toBeTruthy();
+			link.focus();
+			expect(await details().findByRole('button', { name: 'Show less' })).toBeTruthy();
+		});
+
+		it('does not fold at 700px wide', async () => {
+			window.innerWidth = 700;
+			layOut(400, 60);
+			await openTicket('Login page');
+			expect(details().queryByRole('button', { name: 'Show all' })).toBeNull();
+		});
+
+		it('leaves a description that fits unfolded on a phone', async () => {
+			window.innerWidth = 699;
+			layOut(60, 60);
+			await openTicket('Login page');
+			expect(details().queryByRole('button', { name: 'Show all' })).toBeNull();
+		});
+	});
+
+	it('shows the description as Markdown, edits it from its button, and saves on leaving', async () => {
 		await openTicket('Login page');
-		const shown = screen.getByRole('button', {
+		const edit = screen.getByRole('button', {
 			name: 'Edit the description',
 			description: /^Users sign in with their email/
 		});
-		expect(shown.textContent).toContain('password.\n\nNeeds');
-		await fireEvent.click(shown);
+		await fireEvent.click(edit);
 		const box = screen.getByLabelText('Description');
 		expect(document.activeElement).toBe(box);
 		await fireEvent.input(box, { target: { value: 'Sign in by email.\nWith a reset link.' } });
 		await fireEvent.blur(box);
 		expect(await screen.findByRole('button', { description: /^Sign in by email\./ })).toBeTruthy();
 		await reload();
-		expect(
-			screen.getByRole('button', { description: /^Sign in by email\./ }).textContent
-		).toContain('email.\nWith a reset');
+		expect(screen.getByText(/^Sign in by email\./)).toBeTruthy();
 	});
 
 	it('offers to add one when there is none, and Escape puts the saved text back', async () => {
