@@ -239,6 +239,19 @@ comptime {
     }
 }
 
+/// The tool named `name`, or null for none: a call to an unknown tool is
+/// answered `-32602`, as its params name no tool the server has.
+pub fn find(name: []const u8) ?*const Tool {
+    std.debug.assert(name.len <= api.limits.body_bytes_max);
+    for (&table) |*tool| {
+        if (std.mem.eql(u8, tool.name, name)) {
+            std.debug.assert(tool.name.len == name.len);
+            return tool;
+        }
+    }
+    return null;
+}
+
 /// Writes `tools/list`'s members inside the open result: every tool, then how
 /// long a client may keep the list.
 pub fn list_write(json: *api.answer.Json) api.answer.Json.Error!void {
@@ -318,4 +331,12 @@ test "each tool's input schema is a closed JSON object" {
         const removal = std.mem.startsWith(u8, tool.name, "remove_");
         try std.testing.expectEqual(removal, tool.effect == .removal);
     }
+}
+
+// Names are matched exactly: another case of letters is another name.
+test "a tool is found by its name, and an unknown name finds none" {
+    try std.testing.expectEqualStrings("move_ticket", find("move_ticket").?.name);
+    try std.testing.expectEqual(null, find("delete_board"));
+    try std.testing.expectEqual(null, find("Move_Ticket"));
+    try std.testing.expectEqual(null, find(""));
 }
