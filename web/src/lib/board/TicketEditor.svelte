@@ -225,14 +225,16 @@
 		flex: 0 1 8.5em;
 	}
 
-	/* On a phone a card is narrow: its dates row wraps, each date taking the
-	   room it needs, so neither is cut off. The open ticket's row has room. */
+	/* On a phone the dates row wraps, each date taking the room it needs, so
+	   neither is cut off: a card is narrow, and the open ticket's row shares
+	   its width with the Comments button. */
 	@media (max-width: 699px) {
-		.editor:not(.view) .dates {
+		.dates {
 			flex-wrap: wrap;
 		}
 
-		.editor:not(.view) .dates label {
+		.dates label,
+		.view .dates label {
 			flex: 1 0 8.5em;
 		}
 	}

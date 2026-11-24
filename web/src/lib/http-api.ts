@@ -15,10 +15,13 @@ export interface EventStream {
 	close(): void;
 }
 
-// The `readyState` of a stream the browser has given up for good, after an
-// answer other than the stream (such as a proxy's 502 while the server
-// restarts, or the server's 503 while it stops).
-const streamClosed = 2;
+// These are the states of a stream, as `EventSource` numbers its
+// `readyState`. The browser gives a stream up for good after an answer other
+// than the stream (such as a proxy's 502 while the server restarts, or the
+// server's 503 while it stops).
+export const streamConnecting = 0;
+export const streamOpen = 1;
+export const streamClosed = 2;
 
 // How long `watch` waits before it opens a new stream in place of one the
 // browser gave up.

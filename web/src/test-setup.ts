@@ -46,19 +46,23 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
 			const matches = () =>
 				query.includes('prefers-reduced-motion: reduce') ||
 				(widest !== undefined && window.innerWidth <= Number(widest));
-			const listeners = new Set<(event: Event) => void>();
-			window.addEventListener('resize', () => {
-				for (const listener of listeners) listener(new Event('change'));
-			});
+			// Each listener hears the window's resize events while it listens.
+			const onResize = new Map<(event: Event) => void, () => void>();
 			return {
 				media: query,
 				get matches() {
 					return matches();
 				},
-				addEventListener: (_type: string, listener: (event: Event) => void) =>
-					listeners.add(listener),
-				removeEventListener: (_type: string, listener: (event: Event) => void) =>
-					listeners.delete(listener)
+				addEventListener: (_type: string, listener: (event: Event) => void) => {
+					const forward = () => listener(new Event('change'));
+					onResize.set(listener, forward);
+					window.addEventListener('resize', forward);
+				},
+				removeEventListener: (_type: string, listener: (event: Event) => void) => {
+					const forward = onResize.get(listener);
+					if (forward !== undefined) window.removeEventListener('resize', forward);
+					onResize.delete(listener);
+				}
 			};
 		}
 	});

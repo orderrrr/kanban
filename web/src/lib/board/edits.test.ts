@@ -130,7 +130,7 @@ describe('send', () => {
 			parent: null
 		});
 		const addComment = await send(api, { kind: 'addComment', ticketId: 'TL-1', text: 'Said here' });
-		// A read that landed after the server made both, before this page applied them.
+		// This read landed after the server made both, before this page applied them.
 		const read = { tickets: await api.listTickets(), comments: await api.listComments() };
 		const after = addComment(addTicket(read));
 		expect(after).toEqual(read);

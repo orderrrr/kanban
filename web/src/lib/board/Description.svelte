@@ -26,16 +26,21 @@
 	let draft = $state<string | null>(null);
 	let saving = $state(false);
 	let box: HTMLTextAreaElement | null = null;
-	// The button that opens the editor again: "Edit", or "Add a description".
+	// This is the button that opens the editor again: "Edit", or "Add a description".
 	let reopen = $state<HTMLButtonElement | null>(null);
 
-	// Closing the editor puts focus on the button that opens it again, when
-	// focus is nowhere (Escape, or Cmd or Ctrl with Enter); a click elsewhere
-	// keeps its own focus.
+	// Whether the editor is closing from the keyboard (Escape, or Cmd or Ctrl
+	// with Enter), so focus goes back to the button that opens it again. A
+	// press elsewhere closes it too, and then focus stays where the press put
+	// it, so the page does not scroll back to the button.
+	let closingByKey = false;
+
 	async function close(): Promise<void> {
 		draft = null;
+		const byKey = closingByKey;
+		closingByKey = false;
 		await tick();
-		if (document.activeElement === document.body) reopen?.focus();
+		if (byKey && document.activeElement === document.body) reopen?.focus();
 	}
 
 	function open(): void {
@@ -71,10 +76,12 @@
 	function onBoxKey(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void {
 		if (event.key === 'Escape') {
 			event.preventDefault();
+			closingByKey = true;
 			void close();
 		}
 		if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
+			closingByKey = true;
 			event.currentTarget.blur();
 		}
 	}

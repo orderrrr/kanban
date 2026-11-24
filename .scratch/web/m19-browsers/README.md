@@ -27,6 +27,8 @@ The record for item 16 of [the M19 ticket](../../server/issues/08-m19-ui.md).
   `zen-phone-top.png`.
 - The comments sidebar on a phone, open after a scroll (from the gate): `chromium-phone-sidebar.png`,
   `zen-phone-sidebar.png`. It covers the whole screen.
+- The name editor on a phone (from the gate): `chromium-phone-name-editor.png`,
+  `zen-phone-name-editor.png`. The Comments button stays at its top, and both dates show in full.
 
 The two browsers draw the page the same way.
 

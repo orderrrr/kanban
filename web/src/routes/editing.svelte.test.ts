@@ -283,7 +283,7 @@ describe('on a narrow screen, with a selection made wide', () => {
 
 	it('moves only the selected cards shown in the chosen stage', async () => {
 		await openBoard();
-		// Selected while all four stages show: one in To do, one in In progress.
+		// These are selected while all four stages show: one in To do, one in In progress.
 		await fireEvent.keyDown(screen.getByRole('button', { name: 'Move TL-8' }), { key: ' ' });
 		await fireEvent.keyDown(screen.getByRole('button', { name: 'Move TL-1' }), { key: ' ' });
 		window.innerWidth = 699;

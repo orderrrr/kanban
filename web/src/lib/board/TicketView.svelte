@@ -42,8 +42,7 @@
 	const subTickets = $derived(childrenOf(tickets, ticket.id));
 	const subTicketCount = $derived(subTickets.length);
 
-	// The window's width, which bounds the details panel and decides whether
-	// it sits beside the board (and can be resized) or above it.
+	// This is the window's width, which bounds the details panel.
 	let windowWidth = $state(window.innerWidth);
 	const phone = new MediaQuery(phoneQuery);
 	const narrow = $derived(phone.current);
@@ -198,7 +197,7 @@
 			<!-- The name, or its editor while it is open, shares a row with the
 			     Comments button on a phone. The button is one element in both, so
 			     focus on it stays when the editor closes. -->
-			<div class="name-row">
+			<div class="name-row" class:editing>
 				{#if editing}
 					<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
 					<h1 class="visually-hidden">{ticket.name}</h1>
@@ -478,6 +477,11 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
+	}
+
+	/* The open editor is tall, so the Comments button stays at its top. */
+	.name-row.editing {
+		align-items: flex-start;
 	}
 
 	.editor-room {

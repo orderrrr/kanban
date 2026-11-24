@@ -154,11 +154,10 @@
 		return { column: ticket.column, index: column.findIndex((other) => other.id === ticket.id) };
 	}
 
-	// Grabbing a selected card carries every selected card, in the order they
-	// are seen: column by column, top to bottom. Any other card goes alone.
-	// The cards that move with `ticket`: every selected card when it is one of
-	// them, or itself. On a narrow screen only the cards shown move, so a card
-	// selected in another stage never moves out of sight.
+	// Grabbing a selected card carries every selected card the board shows, in
+	// the order they are seen: column by column, top to bottom. On a narrow
+	// screen this keeps a card selected in another stage from moving out of
+	// sight. Any other card goes alone.
 	function groupFor(ticket: Ticket): Ticket[] {
 		if (!selected.includes(ticket.id)) return [ticket];
 		const shown = (other: Ticket) => shownColumns.includes(other.column);

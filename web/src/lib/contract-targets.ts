@@ -12,15 +12,14 @@ import type { Api } from './api';
 import type { BoardStorage } from './fake-api';
 import { MalformedRequest, createFakeApi, storageKey } from './fake-api';
 import type { EventStream } from './http-api';
-import { createHttpApi, idNotText } from './http-api';
+import { createHttpApi, idNotText, streamClosed, streamConnecting, streamOpen } from './http-api';
 
 // A stand-in for the browser's `EventSource`, as Node has none, built on
 // `fetch`. Like a browser, it reports `open` each time it connects, gives an
 // event its name from its `event:` line, and after a lost connection tries
 // again by itself; an answer other than 200 ends it for good.
 class FetchEventStream implements EventStream {
-	// As `EventSource` counts: 0 connecting, 1 open, 2 closed for good.
-	readyState: number = connecting;
+	readyState: number = streamConnecting;
 	private readonly listeners = new Map<string, (() => void)[]>();
 	private readonly stopping = new AbortController();
 
@@ -36,7 +35,7 @@ class FetchEventStream implements EventStream {
 	}
 
 	close(): void {
-		this.readyState = closedForGood;
+		this.readyState = streamClosed;
 		this.stopping.abort();
 	}
 
@@ -51,18 +50,18 @@ class FetchEventStream implements EventStream {
 				const response = await fetch(this.url, { signal: this.stopping.signal });
 				if (closed()) return;
 				if (response.status !== 200 || response.body === null) {
-					this.readyState = closedForGood;
+					this.readyState = streamClosed;
 					this.emit('error');
 					return;
 				}
-				this.readyState = open;
+				this.readyState = streamOpen;
 				this.emit('open');
 				await this.read(response.body);
 			} catch {
 				// A lost connection or a close ends up here; the loop tries again unless the stream is closed.
 			}
 			if (closed()) return;
-			this.readyState = connecting;
+			this.readyState = streamConnecting;
 			this.emit('error');
 			await new Promise((resolve) => setTimeout(resolve, retryMilliseconds));
 		}
@@ -90,17 +89,12 @@ class FetchEventStream implements EventStream {
 	}
 }
 
-// The stand-in's states, as `EventSource` numbers them.
-const connecting = 0;
-const open = 1;
-const closedForGood = 2;
-
 // How long the stand-in waits before it connects again, as a browser does.
 const retryMilliseconds = 200;
 
 // An event stream that never opens, for an `Api` whose watching is not tested.
 export function noEvents(): EventStream {
-	return { readyState: connecting, addEventListener: () => {}, close: () => {} };
+	return { readyState: streamConnecting, addEventListener: () => {}, close: () => {} };
 }
 
 export interface StartedBoard {

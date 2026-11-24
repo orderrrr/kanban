@@ -474,6 +474,15 @@ describe('a ticket view', () => {
 		);
 	});
 
+	it('leaves focus alone when the description editor closes because a press went elsewhere', async () => {
+		await openTicket('Login page');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit the description' }));
+		// A press on something that takes no focus leaves focus on the page.
+		screen.getByLabelText('Description').blur();
+		await vi.waitFor(() => expect(screen.queryByLabelText('Description')).toBeNull());
+		expect(document.activeElement).toBe(document.body);
+	});
+
 	it('offers to add one when there is none, and Escape puts the saved text back', async () => {
 		await openTicket('Disk space alert');
 		await fireEvent.click(screen.getByRole('button', { name: 'Add a description' }));
