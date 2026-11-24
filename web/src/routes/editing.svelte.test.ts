@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { columns, columnTitles } from '../lib/types';
 import { renderBoard } from './render-board';
 
 afterEach(() => {
@@ -323,6 +324,15 @@ describe('carrying cards', () => {
 		if (element.matches('[data-column]')) return box(left, 0, 290, 2000);
 		// A column's list of cards fills the column, so every card is in view.
 		if (element.matches('[data-column] > ul')) return box(left, 0, 290, 2000);
+		// On a narrow screen the stage tabs sit in a row below the column, one
+		// 100px tab per stage, in board order.
+		const tab = element.closest('[role="tab"]');
+		if (tab !== null) {
+			const at = columns.findIndex((column) =>
+				tab.textContent?.trim().startsWith(columnTitles[column])
+			);
+			return box(at * 100, 2100, 100, 48);
+		}
 		const cardRow = element.closest('[data-ticket]');
 		if (cardRow === null) return box(0, 0, 0, 0);
 		const cardTop = 100 + positionIn(cardRow) * cardGap;
@@ -369,6 +379,72 @@ describe('carrying cards', () => {
 		await release();
 		await vi.waitFor(() => expect(columnIds('To do')).toContain('TL-18'));
 		expect(noTickets('Done')).toBe(true);
+	});
+
+	it('on a narrow screen, drops a card on a stage tab at the bottom of that stage, and follows it', async () => {
+		window.innerWidth = 699;
+		try {
+			await openBoard();
+			useLayout();
+			// In progress shows: TL-1, then TL-13.
+			await press(screen.getByRole('heading', { name: 'Login page' }), 400, 150);
+			await moveTo(400, 160);
+			const done = screen.getByRole('tab', { name: /^Done/ });
+			// The card is over the Done tab, which marks itself as where the card would go.
+			await moveTo(350, 2120);
+			expect(done.getAttribute('data-drop')).toBe('');
+			// Back over the column, the tab is no longer the target.
+			await moveTo(400, 160);
+			expect(done.hasAttribute('data-drop')).toBe(false);
+			await moveTo(350, 2120);
+			await release();
+			await vi.waitFor(() =>
+				expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Done')
+			);
+			expect(columnIds('Done')).toEqual(['TL-18', 'TL-1']);
+		} finally {
+			window.innerWidth = 1024;
+		}
+	});
+
+	it('on a narrow screen, drops a selected group on a stage tab, in order, still selected', async () => {
+		window.innerWidth = 699;
+		try {
+			await openBoard();
+			useLayout();
+			await fireEvent.keyDown(screen.getByRole('button', { name: 'Move TL-1' }), { key: ' ' });
+			await fireEvent.keyDown(screen.getByRole('button', { name: 'Move TL-13' }), { key: ' ' });
+			await press(screen.getByRole('heading', { name: 'Login page' }), 400, 150);
+			await moveTo(400, 160);
+			await moveTo(350, 2120);
+			await release();
+			await vi.waitFor(() => expect(columnIds('Done')).toEqual(['TL-18', 'TL-1', 'TL-13']));
+			expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Done');
+			expect(screen.getAllByRole('article', { name: /, selected$/ })).toHaveLength(2);
+		} finally {
+			window.innerWidth = 1024;
+		}
+	});
+
+	it('on a narrow screen, keeps the card and the tab when a drop on a stage tab is refused', async () => {
+		window.innerWidth = 699;
+		try {
+			await openBoard();
+			useLayout();
+			vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+				throw new Error('storage full');
+			});
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			await press(screen.getByRole('heading', { name: 'Login page' }), 400, 150);
+			await moveTo(400, 160);
+			await moveTo(350, 2120);
+			await release();
+			expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong');
+			expect(screen.getByRole('tab', { selected: true }).textContent).toContain('In progress');
+			expect(columnIds('In progress')).toEqual(['TL-1', 'TL-13']);
+		} finally {
+			window.innerWidth = 1024;
+		}
 	});
 
 	it('lifts a card out of its column and opens a gap where it would land', async () => {

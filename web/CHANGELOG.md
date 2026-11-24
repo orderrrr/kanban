@@ -68,7 +68,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   them sets its width (280px to half the window, by drag or arrow keys), kept in this browser.
 - Below the name, a line with the dates, Overdue and how many sub-tickets; the header shows the
   open ticket's progress bar with "d/t done".
-- Below 700px wide: the board shows one stage at a time, chosen by tabs; the trail is short;
+- Below 700px wide: the board shows one stage at a time, chosen by tabs, and a card dropped on
+  a tab goes to the bottom of that stage; the trail is short;
   the Comments button sits beside the name; a long description folds to 3 lines.
 - An empty column says "No tickets".
 

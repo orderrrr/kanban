@@ -10,10 +10,12 @@
 		// This gives the number of tickets in each stage.
 		counts: Record<Column, number>;
 		chosen: Column;
+		// This gives the stage a carried card would go to when it is over a tab, or null.
+		dropStage: Column | null;
 		onChoose: (stage: Column) => void;
 	}
 
-	let { counts, chosen, onChoose }: Props = $props();
+	let { counts, chosen, dropStage, onChoose }: Props = $props();
 
 	let list = $state<HTMLElement | null>(null);
 
@@ -60,6 +62,7 @@
 			aria-selected={stage === chosen}
 			aria-controls="stage-panel"
 			tabindex={stage === chosen ? 0 : -1}
+			data-drop={stage === dropStage ? '' : undefined}
 			onclick={() => onChoose(stage)}
 			onkeydown={moveOnKey}
 		>
@@ -98,6 +101,12 @@
 	[aria-selected='true'] {
 		border-bottom-color: #1f2328;
 		font-weight: 600;
+	}
+
+	/* The tab a carried card would go to shows it. */
+	[data-drop] {
+		background: #ddf4ff;
+		box-shadow: inset 0 0 0 2px #0969da;
 	}
 
 	.count {

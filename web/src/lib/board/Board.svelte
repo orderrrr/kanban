@@ -87,14 +87,15 @@
 	// moved sideways since its last move; `landing` is where it glides to once
 	// dropped, until it is placed.
 	// `group` is everything carried, in board order: the grabbed card alone, or
-	// every selected card when it was one of them.
+	// every selected card when it was one of them. `onTab` says the target is a
+	// stage tab, on a narrow screen: the bottom of that stage.
 	let carried = $state<{
 		ticket: Ticket;
 		group: Ticket[];
 		lifted: Lifted;
 		x: number;
 		y: number;
-		target: { column: ColumnName; index: number } | null;
+		target: { column: ColumnName; index: number; onTab: boolean } | null;
 		tilt: number;
 		landing: { left: number; top: number } | null;
 	} | null>(null);
@@ -131,19 +132,32 @@
 		return { index: carried.target.index, height: carried.lifted.height };
 	}
 
+	// The tabs and the board together; on a narrow screen its stage tabs take
+	// a carried card.
+	let stages = $state<HTMLElement | null>(null);
+
 	function targetAt(
 		x: number,
 		y: number,
 		group: Ticket[]
-	): { column: ColumnName; index: number } | null {
+	): { column: ColumnName; index: number; onTab: boolean } | null {
 		if (board === null) return null;
+		// A tab takes the card to the bottom of its stage, whichever is shown.
+		for (const tab of stages?.querySelectorAll('[role="tab"]') ?? []) {
+			const stage = columns.find((column) => tab.id === `stage-tab-${column}`);
+			if (stage === undefined || !contains(tab, x, y)) continue;
+			const index = siblings.filter(
+				(other) => other.column === stage && !group.some((member) => member.id === other.id)
+			).length;
+			return { column: stage, index, onTab: true };
+		}
 		// The carried cards may not have left the page yet, so they are never counted.
 		const others =
 			'[data-ticket]' + group.map((member) => `:not([data-ticket="${member.id}"])`).join('');
 		for (const column of columns) {
 			const area = board.querySelector(`[data-column="${column}"]`);
 			if (area === null || !contains(area, x, y)) continue;
-			return { column, index: landingIndex(y, middlesOf(area, others)) };
+			return { column, index: landingIndex(y, middlesOf(area, others)), onTab: false };
 		}
 		return null;
 	}
@@ -171,7 +185,7 @@
 				lifts++;
 				landed = [];
 				const group = groupFor(ticket);
-				const target = placeOf(ticket);
+				const target = { ...placeOf(ticket), onTab: false };
 				carried = { ticket, group, lifted, x, y, target, tilt: 0, landing: null };
 			},
 			onMove: (x, y) => {
@@ -218,6 +232,10 @@
 			await new Promise((resolve) => setTimeout(resolve, durationLong));
 		}
 		landed = await moveAll(group, target.column, before);
+		// Dropped on a tab, the tabs follow the card to its stage and keep the
+		// selection, as they do for Alt and an arrow key; a refused move leaves
+		// them.
+		if (target.onTab && landed.includes(released.ticket.id)) chosen = target.column;
 		// Another card may have been picked up while this one glided or saved.
 		if (lifts === lift) carried = null;
 	}
@@ -364,9 +382,14 @@
 <svelte:window onkeydown={clearOnEscape} />
 
 <!-- The tabs sit above the board, both filling the space the board is given. -->
-<div class="stages">
+<div class="stages" bind:this={stages}>
 	{#if narrow}
-		<StageTabs {counts} {chosen} onChoose={choose} />
+		<StageTabs
+			{counts}
+			{chosen}
+			dropStage={carried?.target?.onTab ? carried.target.column : null}
+			onChoose={choose}
+		/>
 	{/if}
 	<!-- Box selection is for a mouse or pen; the keyboard way is Space on a card's ID.
      On a narrow screen the board is the chosen tab's panel. -->
