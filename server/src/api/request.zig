@@ -107,6 +107,13 @@ fn handle_route(
         .board_tickets => try routes.board_tickets(reader, request, query),
         .board_comments => try routes.board_comments(reader, request, query),
         .web => |path| try web.serve(site, worker, request, path),
+        .mcp => {
+            // `Route.parse` gives `/mcp` for `POST` only.
+            std.debug.assert(request.head.method == .POST);
+            // As on every API route, a query is malformed: no client sends one.
+            try query.expect_empty();
+            return error.McpNotServed;
+        },
     }
 }
 
@@ -217,11 +224,15 @@ fn handle_fail(request: *std.http.Server.Request, cause: Error) void {
         break :code_json printed catch unreachable; // The buffer holds the longest code.
     } else "";
     std.debug.assert((code_json.len == 0) == (failure.code == null));
-    // A length, as the whole answer is in hand.
+    // A length, as the whole answer is in hand. A `405` names the method
+    // allowed: `POST`, as `/mcp` is the only path that refuses a method.
+    if (failure.status == .method_not_allowed) std.debug.assert(cause == error.MethodNotAllowed);
     const headers: []const std.http.Header = if (failure.code != null)
         &respond.headers_json
-    else
-        &respond.headers_empty;
+    else switch (failure.status) {
+        .method_not_allowed => &respond.headers_not_allowed,
+        else => &respond.headers_empty,
+    };
     const head = respond.options(failure.status, .length, headers);
     request.respond(code_json, head) catch |respond_error| switch (respond_error) {
         error.WriteFailed => return, // The client left.
@@ -278,6 +289,24 @@ test "each refused request gets its status and no body" {
         .{ .status = 400, .request = "PATCH /api/tickets/TL-1 HTTP/1.1\r\n" ++ host ++ "\r\n" },
     };
     for (cases) |case| try test_http.expect_status(case.status, case.request);
+}
+
+// Any method but `POST` on `/mcp` is not allowed, and the answer says which
+// method is (RFC 9110). Without an MCP server, `POST /mcp` is not found; with
+// a query, it is malformed, as on every API route.
+test "/mcp allows POST only, and is not found on a server with no MCP" {
+    const host = test_http.host;
+    inline for (.{ "GET", "DELETE", "PUT" }) |method| {
+        var answer_buffer: [4096]u8 = undefined;
+        const request_text = method ++ " /mcp HTTP/1.1\r\n" ++ host ++ "\r\n";
+        const answer = try test_http.serve(request_text, &answer_buffer);
+        try std.testing.expectEqual(405, answer.status);
+        try std.testing.expect(answer.has_header("allow: POST"));
+        try std.testing.expectEqualStrings("", answer.body);
+    }
+    const body = test_http.json ++ "Content-Length: 2\r\n\r\n{}";
+    try test_http.expect_status(404, "POST /mcp HTTP/1.1\r\n" ++ host ++ body);
+    try test_http.expect_status(400, "POST /mcp?x=1 HTTP/1.1\r\n" ++ host ++ body);
 }
 
 // The checks on a change's body, in order: the Content-Type, the size, then

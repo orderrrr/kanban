@@ -38,6 +38,8 @@ pub const Route = union(enum) {
     board_comments,
     /// `GET` of any path outside `/api`: a file of the web build.
     web: []const u8,
+    /// `POST /mcp`: one JSON-RPC message for the MCP server.
+    mcp,
 
     /// A level: its parent's ID, or null for the top level.
     pub const Level = struct { parent: ?[]const u8 };
@@ -48,8 +50,12 @@ pub const Route = union(enum) {
 
     /// The route of `method` on the request target `target` (origin form,
     /// such as `/api/board?x`), and its query. An unknown method or path under
-    /// `/api` is `Malformed`, as is anything but a `GET` outside it.
-    pub fn parse(method: std.http.Method, target: []const u8) error{Malformed}!Parsed {
+    /// `/api` is `Malformed`, as is anything but a `GET` outside it. `/mcp`
+    /// takes `POST` only: another method there is `MethodNotAllowed`.
+    pub fn parse(
+        method: std.http.Method,
+        target: []const u8,
+    ) error{ Malformed, MethodNotAllowed }!Parsed {
         const query_mark_index = std.mem.indexOfScalar(u8, target, '?');
         const path = target[0 .. query_mark_index orelse target.len];
         const query: Query = .{
@@ -59,6 +65,10 @@ pub const Route = union(enum) {
         std.debug.assert(std.mem.indexOfScalar(u8, path, '?') == null);
         if (query.text) |text| std.debug.assert(path.len + 1 + text.len == target.len);
 
+        if (std.mem.eql(u8, path, "/mcp")) {
+            if (method != .POST) return error.MethodNotAllowed;
+            return .{ .route = .mcp, .query = query };
+        }
         const api_prefix = "/api/";
         if (std.mem.eql(u8, path, "/api")) return error.Malformed;
         if (std.mem.startsWith(u8, path, api_prefix)) {
@@ -283,4 +293,17 @@ test "an unknown route is malformed" {
             return failure;
         };
     }
+}
+
+// `/mcp` is the MCP endpoint: `POST` only, and any other method is refused
+// as not allowed there (`405`), not as malformed. A longer path is not the
+// endpoint: a web file for `GET`, malformed for another method.
+test "/mcp is the MCP route for POST, and not allowed for another method" {
+    try expect_route(.POST, "/mcp", .mcp);
+    for ([_]std.http.Method{ .GET, .DELETE, .PUT, .HEAD }) |method| {
+        try std.testing.expectError(error.MethodNotAllowed, Route.parse(method, "/mcp"));
+    }
+    try expect_route(.GET, "/mcp/x", .{ .web = "/mcp/x" });
+    try std.testing.expectError(error.Malformed, Route.parse(.POST, "/mcp/x"));
+    try std.testing.expectError(error.Malformed, Route.parse(.POST, "/mcp/"));
 }

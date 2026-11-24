@@ -18,9 +18,13 @@ pub const no_frame_policy: std.http.Header = .{
     .value = "frame-ancestors 'none'",
 };
 
-/// The headers of an answer with no body, and of a JSON answer.
+/// The one method `/mcp` allows, which a `405` must name (RFC 9110).
+pub const allow_post: std.http.Header = .{ .name = "allow", .value = "POST" };
+
+/// The headers of an answer with no body, of a JSON answer, and of a `405`.
 pub const headers_empty = [_]std.http.Header{no_sniff};
 pub const headers_json = [_]std.http.Header{ json_type, no_sniff };
+pub const headers_not_allowed = [_]std.http.Header{ allow_post, no_sniff };
 
 /// The head of an answer with no body that has no request to answer through:
 /// the status line, then the lines every such answer has.
