@@ -692,7 +692,7 @@ const change_refusal_cases = [_]RefusalCase{
         .arguments = "{\"id\":\"tl-1\"}",
         .code = null,
     },
-    // `std.json` alone would read `[65]` as the text "A".
+    // `std.json` alone would read `[65]` as the text "A" and `[50]` as "2".
     .{
         .tool = "rename_ticket",
         .arguments = "{\"id\":\"TL-1\",\"name\":[65]}",

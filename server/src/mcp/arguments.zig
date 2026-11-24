@@ -74,8 +74,8 @@ const DatesGiven = union(enum) {
             return .one;
         };
         const due_text = due orelse return .one;
-        const both: api.body.Dates = .{ .start = start_text, .due = due_text };
-        return .{ .both = both.store_dates() };
+        const dates: api.body.Dates = .{ .start = start_text, .due = due_text };
+        return .{ .both = dates.store_dates() };
     }
 };
 
