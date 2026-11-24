@@ -110,6 +110,8 @@ test {
     _ = @import("test_transport.zig");
     // Each tool against its route.
     _ = @import("test_contract.zig");
+    // A running server, over a real socket.
+    _ = @import("test_tcp.zig");
 }
 
 // The methods a client discovers the server and its tools with.

@@ -90,6 +90,7 @@ fn build_modules(
             .{ .name = "sqlite", .module = sqlite },
             .{ .name = "store", .module = store },
             .{ .name = "api", .module = api },
+            .{ .name = "mcp", .module = mcp },
             .{ .name = "log", .module = log },
         },
     });

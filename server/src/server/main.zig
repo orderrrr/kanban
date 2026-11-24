@@ -7,6 +7,7 @@ const sqlite = @import("sqlite");
 const store = @import("store");
 const log = @import("log");
 const api = @import("api");
+const mcp = @import("mcp");
 const Arguments = @import("Arguments.zig");
 
 /// The argument buffer holds one more than `parse` reads, so that too many
@@ -124,7 +125,7 @@ fn run_serve(
         .store = board,
         .port = serve.port,
         .web = web,
-        .mcp = null,
+        .mcp = mcp.handle,
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
@@ -142,6 +143,7 @@ fn run_serve(
         server.port(),
         if (web == null) " (no web build: --web)" else "",
     }, @src());
+    log.Logger.info("MCP at http://127.0.0.1:{d}/mcp", .{server.port()}, @src());
     // The request threads serve; this one waits until the process is killed.
     // Nothing cancels it today; if something did, the server would stop.
     while (true) io.sleep(.fromSeconds(3600), .awake) catch break;
