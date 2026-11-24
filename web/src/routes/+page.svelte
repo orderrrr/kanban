@@ -43,16 +43,60 @@
 		load.status === 'loaded' ? load.board.tickets.find((ticket) => ticket.id === openId) : undefined
 	);
 
-	$effect(() => {
-		Promise.all([api.listTickets(), api.listComments()]).then(
-			([tickets, comments]) => {
-				load = { status: 'loaded', board: { tickets, comments } };
-			},
-			(error: unknown) => {
+	// What a later read that fails says. It goes once a read works again.
+	const refreshFailed = 'Could not refresh the board; it may be out of date.';
+
+	// How many changes this page has applied. A read that sees the count move
+	// while it was under way may hold the board as it was before the change,
+	// so its answer is dropped and the board is read again.
+	let changesApplied = 0;
+
+	// Reads everything the page shows and replaces its data. Nothing is
+	// remounted, so open editors, the open sidebar and scroll positions stay.
+	// A first read that fails leaves nothing to show; a later one keeps what
+	// is shown and says the board may be out of date. Gives whether the read
+	// must be done again.
+	async function readBoard(): Promise<boolean> {
+		const changesBefore = changesApplied;
+		try {
+			const [tickets, comments] = await Promise.all([api.listTickets(), api.listComments()]);
+			if (changesApplied !== changesBefore) return true;
+			load = { status: 'loaded', board: { tickets, comments } };
+			if (message === refreshFailed) message = null;
+		} catch (error) {
+			if (load.status !== 'loaded') {
 				console.error(error);
 				load = { status: 'failed' };
+				return false;
 			}
-		);
+			if (isPageFault(error)) console.error(error);
+			message = refreshFailed;
+		}
+		return false;
+	}
+
+	// At most one read is under way. A request meanwhile asks for one more
+	// read after it, so a burst of changes costs two reads, and the last one
+	// starts after the last change.
+	let reading: 'idle' | 'under way' | 'under way, then again' = 'idle';
+
+	async function requestRead(): Promise<void> {
+		if (reading !== 'idle') {
+			reading = 'under way, then again';
+			return;
+		}
+		do {
+			reading = 'under way';
+			if (await readBoard()) reading = 'under way, then again';
+		} while (reading === 'under way, then again');
+		reading = 'idle';
+	}
+
+	// The page reads the board once, then again whenever the `Api` reports
+	// that it may have changed elsewhere.
+	$effect(() => {
+		void requestRead();
+		return api.watch(() => void requestRead());
 	});
 
 	// The one place board changes are made: send the edit, then apply what the
@@ -63,6 +107,7 @@
 			if (load.status === 'loaded') {
 				load = { status: 'loaded', board: apply(load.board) };
 			}
+			changesApplied++;
 			message = null;
 			return true;
 		} catch (error) {

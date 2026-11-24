@@ -18,3 +18,17 @@ if (typeof window !== 'undefined' && !('ResizeObserver' in window)) {
 		}
 	});
 }
+
+// jsdom has no `EventSource`, which the root layout opens to watch the board:
+// a stream that never opens. Tests that watch drive an `Api` of their own.
+if (typeof window !== 'undefined' && !('EventSource' in window)) {
+	Object.defineProperty(window, 'EventSource', {
+		configurable: true,
+		writable: true,
+		value: class {
+			readonly readyState = 0;
+			addEventListener(): void {}
+			close(): void {}
+		}
+	});
+}
