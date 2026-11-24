@@ -706,13 +706,47 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
 	});
 
-	it('shows a failed read of comments only while the sidebar is open', async () => {
+	it('takes away a failed read of comments when the sidebar closes', async () => {
+		const { changed, watched } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const reads = vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new Error('server down'));
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('loading the comments');
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+		// Open again, with its read held: the old failure is gone, not hidden.
+		reads.mockImplementationOnce(() => new Promise(() => {}));
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await screen.findByRole('region', { name: /^Comments/ });
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('takes away a failed read of comments when the operator goes back to all tickets', async () => {
 		const { changed, watched } = await openSidebar();
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new Error('server down'));
 		changed();
 		expect((await screen.findByRole('alert')).textContent).toContain('loading the comments');
-		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		location.hash = '';
+		await screen.findByRole('button', { name: 'Talked about' });
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('takes away one message for each Dismiss, the failed level read last', async () => {
+		const { api, changed, reads } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		reads.mockRejectedValueOnce(new Error('server down'));
+		changed();
+		await screen.findByRole('alert');
+		await api.removeComment('C-120');
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		await fireEvent.click(sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!);
+		await vi.waitFor(() =>
+			expect(screen.getByRole('alert').textContent).toContain('no longer on the board')
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
+		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 

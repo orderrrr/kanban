@@ -31,8 +31,10 @@
 	// later read of the same kind takes away, or anything else, which stays.
 	type MessageSource = 'comments read' | 'column read' | 'other';
 	// It holds the last refusal, failure or notice. A change that works takes
-	// away an edit's refusal or a notice; a read that works takes away a failed
-	// read of its kind (see `clearReadFailure`); Dismiss takes away any.
+	// away an edit's refusal or a notice. A read that works takes away a failed
+	// read of its kind (see `clearReadFailure`), and a failed read of comments
+	// also goes when the sidebar closes or its ticket changes. Dismiss takes
+	// away whatever shows.
 	let message = $state<{ text: string; from: MessageSource } | null>(null);
 	// It holds what a failed read of the level said, apart from the message, so
 	// no other message can take it away: only a level read that works, or
@@ -40,7 +42,8 @@
 	let levelFailure = $state<string | null>(null);
 	const shownMessage = $derived(message?.text ?? levelFailure);
 
-	// Dismiss takes away the message shown.
+	// Dismiss takes away the message shown; a failed level read under it then
+	// shows, and a second Dismiss takes that away.
 	function dismiss(): void {
 		if (message !== null) message = null;
 		else levelFailure = null;
@@ -80,18 +83,19 @@
 
 	// Gives what a failed read says: a refusal in its own words (Web 4.2), or
 	// `otherwise`.
-	function readFailure(error: unknown, otherwise: string): string {
+	function failureText(error: unknown, otherwise: string): string {
 		return error instanceof ApiError ? failureMessage(error) : otherwise;
 	}
 
 	// Shows what a failed read of kind `from` says; a page fault is logged too.
 	function showReadFailure(error: unknown, otherwise: string, from: MessageSource): void {
 		if (isPageFault(error)) console.error(error);
-		message = { text: readFailure(error, otherwise), from };
+		message = { text: failureText(error, otherwise), from };
 	}
 
-	// A read that works takes away what a failed read of its kind said, and
-	// nothing else.
+	// It takes away what a failed read of kind `from` said: when a read of that
+	// kind works, or, for comments, when the sidebar closes or its ticket
+	// changes.
 	function clearReadFailure(from: MessageSource): void {
 		if (message?.from === from) message = null;
 	}
@@ -165,12 +169,12 @@
 				console.error(error);
 				load = {
 					status: 'failed',
-					why: readFailure(error, loadFailed)
+					why: failureText(error, loadFailed)
 				};
 				return false;
 			}
 			if (isPageFault(error)) console.error(error);
-			levelFailure = readFailure(error, refreshFailed);
+			levelFailure = failureText(error, refreshFailed);
 		}
 		return false;
 	}
@@ -296,7 +300,7 @@
 	// or another ticket opened, is dropped.
 	async function readComments(ticketId: string, loaded: CommentPages | null): Promise<void> {
 		const read = ++commentReads;
-		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
+		const stale = () => read !== commentReads || sidebarTicket !== ticketId || openId !== ticketId;
 		// It keeps the pages shown as this read starts, to tell a page loaded
 		// meanwhile.
 		const shownAtStart = sidebarPages;
@@ -346,17 +350,19 @@
 		const key = `${ticketId} ${next}`;
 		if (olderUnderWay === key) return;
 		olderUnderWay = key;
+		// An answer for a sidebar that closed, moved on or was read again
+		// meanwhile is not wanted, nor is its failure.
+		const readsBefore = commentReads;
+		const stale = () =>
+			commentReads !== readsBefore || sidebarTicket !== ticketId || openId !== ticketId;
 		try {
 			const page = await api.listComments(ticketId, next);
 			const pages = sidebarPages;
-			if (load.status !== 'loaded' || pages === null) return;
-			if (pages.ticketId !== ticketId || pages.next !== next) return;
+			if (load.status !== 'loaded' || pages === null || stale()) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure('comments read');
 		} catch (error) {
-			// A failure for a sidebar that closed, moved on or was read again
-			// meanwhile says nothing.
-			if (sidebarPages?.ticketId !== ticketId || sidebarPages.next !== next) return;
+			if (stale()) return;
 			showReadFailure(error, commentsFailed, 'comments read');
 		} finally {
 			if (olderUnderWay === key) olderUnderWay = null;
@@ -386,19 +392,18 @@
 		const key = `${readsBefore} ${column} ${after}`;
 		if (pagesUnderWay.has(key)) return;
 		pagesUnderWay.add(key);
+		// A level read again meanwhile, or another one opened, holds what it read,
+		// which a page read before it may not match; nor is its failure wanted.
+		const stale = () => load.status !== 'loaded' || levelReads !== readsBefore;
 		try {
 			const page = await api.listColumn(parent, column, after);
-			if (load.status !== 'loaded') return;
-			// The level read again meanwhile holds what it read, which a page read
-			// before it may not match.
+			if (load.status !== 'loaded' || stale()) return;
 			const levelNow = load.data.level;
-			if (levelReads !== readsBefore || levelNow.columns[column].next !== after) return;
+			if (levelNow.columns[column].next !== after) return;
 			load = { status: 'loaded', data: { ...load.data, level: withPage(levelNow, column, page) } };
 			clearReadFailure('column read');
 		} catch (error) {
-			// A failure for a level no longer open, or read again meanwhile, says
-			// nothing.
-			if (load.status !== 'loaded' || levelReads !== readsBefore) return;
+			if (stale()) return;
 			// A read saves nothing, so only a refusal has words of its own.
 			showReadFailure(error, moreFailed, 'column read');
 		} finally {
@@ -415,7 +420,7 @@
 				load = { status: 'loaded', data: apply(load.data) };
 			}
 			changesApplied++;
-			// A failed read stays until a read of its kind works.
+			// A failed read stays: a change does not read it again.
 			if (message?.from === 'other') message = null;
 			// Comments, and their counts on the level, are read again rather than
 			// changed here (Web 4.1); the sidebar's pages before this resolves, so

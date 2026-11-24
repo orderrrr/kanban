@@ -283,7 +283,11 @@ Decided here (the operator can change them):
 **Round 4** (mr-review and WEB_STYLE.md reviews of `cebb233..c97b381`):
 - WEB_STYLE.md: no findings against a written rule; the two test catches say why they are harmless (4.4, borderline), and a comment is rewrapped.
 - mr-review: the edit-refusal test now waits for its read to land (it passed without its fix); a page failure from before a newer read says nothing (a column page after the level was read again, an older comment page after the sidebar was read again); a failed comment read is taken away when the sidebar closes or its ticket changes, at those actions (no effect writes state), instead of being hidden; `readFailure` is one helper again; two wide comments rewrapped. Tests for each.
-- Decided (mr-review's design question, no change for the operator to see): a failed level read is held apart from the message (`levelFailure`) and shows whenever no other message does. Only a level read that works, or Dismiss, takes it away, so a later failure, refusal or notice can no longer lose "Could not refresh", as round 2 decided.
+- Decided (mr-review's design question): a failed level read is held apart from the message (`levelFailure`) and shows whenever no other message does. Only a level read that works, or Dismiss, takes it away, so a later failure, refusal or notice can no longer lose "Could not refresh", as round 2 decided. The one change the operator can see: when a message covers "Could not refresh", the first Dismiss takes away that message and the warning shows again; a second Dismiss takes it away.
+
+**Round 5** (mr-review and WEB_STYLE.md reviews of `c97b381..dbdc25a`):
+- WEB_STYLE.md: no findings.
+- mr-review: no wrong code for the decided rules. Tests now prove that a failed comment read goes when the operator goes back to all tickets, that it is taken away (not hidden) when the sidebar closes, and that each Dismiss takes away one message, the failed level read last. A comment read for a ticket is stale once the address names another ticket. An older comment page now counts sidebar reads, as a column page counts level reads, so "read again meanwhile" holds even when the cursor did not move. Each page reader has one `stale()` check; `failureText` for `readFailure`; the comments say every way a message goes.
 
 ## Comments
 
