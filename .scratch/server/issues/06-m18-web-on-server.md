@@ -54,7 +54,7 @@ Contract suite:
 - [x] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
 - [x] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
 - [x] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
-- [ ] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
+- [x] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
 
 The page:
 - [x] 15. **Component tests use the fake through `PageWithApi`.** (Done 24/11/2026: the two layout storage-alert tests stay until item 16, as the layout keeps that behaviour until then.) The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
@@ -166,6 +166,16 @@ Risks:
   - WEB_STYLE.md: no findings; one label reworded ("A comment text that is not a string").
   - mr-review: the ticket-calls test ends by reading the board, so it fails if a malformed request stops the server; a comment says why an ID that is not text never reaches the server (a path has no types, and the server would answer `invalid_id`), and the HTTP `Api` fails it first; a label says a non-object schedule goes with no dates.
   - Not applied: an explicit `typeof id` check in `http-api.ts`. The HTTP `Api` already fails such an ID before sending, and these tests catch a change to that.
+- **M18.14** (mr-review, WEB_STYLE.md): 36 cases removed from `fake-api.test.ts`, with the helpers `expectMalformed` and `columnIds`. Where each went, in `api-contract.test.ts` (both targets):
+  - `createTicket`: the trimmed top-level ticket, the sub-ticket, the ASCII-only trim, the name limit, the three bad parents, blank and bad schedule, depth, and the malformed cases: the cases of the same names, and "malformed requests".
+  - "schedules passed in" (copy, proxy, two dates): the `renameTicket and setSchedule` section, through `setSchedule`.
+  - `renameTicket and setSchedule`, `moveTicket`, `removeTicket`, `setDescription`: the sections of the same names (the move's malformed index and column are in "malformed requests").
+  - "malformed requests": "malformed requests".
+  - comments: the limit, the order of refusals, removal and numbers, removal with a ticket: the `comments` section.
+  - Kept, fake-only: loading and saved-board shapes, failed saves, copies handed out, the seed count and the saved next number, the limits (tickets, sub-tickets, comments, the last number), the injected clock, the boards saved before descriptions and comments.
+  - mr-review: two cases would have been lost. The seed's comments (oldest first) are checked again on the first visit; the contract's sibling case now shows that sub-tickets do not count toward a top-level move's index.
+  - mr-review (nit): a comment says why the fake keeps its error-order case (the sub-ticket limit).
+  - WEB_STYLE.md: no findings.
 
 ## Comments
 

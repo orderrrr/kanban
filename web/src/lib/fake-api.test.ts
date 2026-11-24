@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Api } from './api';
 import type { BoardStorage } from './fake-api';
-import { MalformedRequest, UnreadableBoard, createFakeApi, storageKey } from './fake-api';
-import { seedTickets } from './seed';
+import { UnreadableBoard, createFakeApi, storageKey } from './fake-api';
+import { seedComments, seedTickets } from './seed';
 import { childrenOf } from './tickets';
 import type { ApiErrorCode, Column, Schedule, Ticket } from './types';
 import {
@@ -72,25 +72,18 @@ async function expectRefused(request: Promise<unknown>, code: ApiErrorCode): Pro
 	if (error instanceof ApiError) expect(error.code).toBe(code);
 }
 
-async function expectMalformed(request: Promise<unknown>): Promise<void> {
-	await expect(request).rejects.toBeInstanceOf(MalformedRequest);
-}
-
 async function findTicket(api: Api, id: string): Promise<Ticket | undefined> {
 	return (await api.listTickets()).find((candidate) => candidate.id === id);
-}
-
-// The IDs under `parent` in `column`, in board order.
-async function columnIds(api: Api, parent: string | null, column: Column): Promise<string[]> {
-	return childrenOf(await api.listTickets(), parent)
-		.filter((candidate) => candidate.column === column)
-		.map((candidate) => candidate.id);
 }
 
 describe('loading', () => {
 	it('seeds and saves the board on the first visit', async () => {
 		const { api, storage } = freshApi();
 		expect(await api.listTickets()).toEqual(seedTickets(today));
+		const comments = await api.listComments();
+		expect(comments).toEqual(seedComments(today));
+		const times = comments.map((comment) => comment.at);
+		expect(times).toEqual(times.toSorted());
 		expect(storage.items.has(storageKey)).toBe(true);
 	});
 
@@ -194,37 +187,6 @@ describe('loading', () => {
 });
 
 describe('createTicket', () => {
-	it('adds a trimmed top-level ticket at the end of Backlog, with the next ID and no sub-tickets', async () => {
-		const { api } = freshApi();
-		const created = await api.createTicket(' \tNew work\n', null, null);
-		expect(created).toEqual({
-			id: generatedNext,
-			name: 'New work',
-			column: 'backlog',
-			schedule: null,
-			parent: null,
-			description: ''
-		});
-		expect(await columnIds(api, null, 'backlog')).toEqual(['TL-21', generatedNext]);
-		expect(childrenOf(await api.listTickets(), generatedNext)).toEqual([]);
-	});
-
-	it('adds a sub-ticket at the end of Backlog under its parent', async () => {
-		const { api } = freshApi();
-		const schedule = { start: '2026-11-03', due: '2026-11-04' };
-		const created = await api.createTicket('Draft email', schedule, 'TL-21');
-		expect(created).toEqual({
-			id: generatedNext,
-			name: 'Draft email',
-			column: 'backlog',
-			schedule,
-			parent: 'TL-21',
-			description: ''
-		});
-		expect(await columnIds(api, 'TL-21', 'backlog')).toEqual(['TL-23', generatedNext]);
-		expect(await columnIds(api, null, 'backlog')).toEqual(['TL-21']);
-	});
-
 	it('continues the seed count, and never reuses a number, even after removal and a reload', async () => {
 		const { api, storage } = freshApi();
 		expect((await api.createTicket('First', null, null)).id).toBe('TL-120');
@@ -246,39 +208,8 @@ describe('createTicket', () => {
 		await expectRefused(api.createTicket('None left', null, null), 'ticket_limit');
 	});
 
-	it('trims only ASCII whitespace, keeping other Unicode spaces', async () => {
-		const { api } = freshApi();
-		expect((await api.createTicket('\u00a0x\u00a0', null, null)).name).toBe('\u00a0x\u00a0');
-	});
-
-	it('takes exactly textCharsMax characters of name and refuses one more', async () => {
-		const { api } = freshApi();
-		await api.createTicket('é'.repeat(textCharsMax), null, null);
-		await expectRefused(api.createTicket('é'.repeat(textCharsMax) + 'x', null, null), 'too_long');
-	});
-
-	it.each([
-		['a malformed parent ID', 'TL-0', 'invalid_id'],
-		['a typed parent ID', 'DEV-1234', 'invalid_id'],
-		['a parent not on the board', 'TL-5555', 'not_found']
-	] satisfies [string, string, ApiErrorCode][])(
-		'refuses %s',
-		async (_description, parent, code) => {
-			const { api } = freshApi();
-			await expectRefused(api.createTicket('Name', null, parent), code);
-		}
-	);
-
-	it('refuses a blank name and a bad schedule', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.createTicket(' \t\r\n ', null, null), 'blank');
-		await expectRefused(api.createTicket('Name', backwards, null), 'bad_schedule');
-		await expectRefused(
-			api.createTicket('Name', { start: '2026-02-30', due: '2026-03-01' }, null),
-			'bad_schedule'
-		);
-	});
-
+	// The contract suite covers this order but for the sub-ticket limit, which
+	// only the fake has; this case keeps where that limit falls.
 	it('refuses each rule in the order the Api gives', async () => {
 		const { api } = freshApi();
 		const long = 'é'.repeat(textCharsMax + 1);
@@ -312,263 +243,6 @@ describe('createTicket', () => {
 		expect(childrenOf(await api.listTickets(), 'TL-24')).toHaveLength(subTicketsMax);
 		await expectRefused(api.createTicket('One too many', null, 'TL-24'), 'sub_ticket_limit');
 		expect((await api.createTicket('Under a part', null, 'TL-26')).parent).toBe('TL-26');
-	});
-
-	it('nests a sub-ticket at depthMax, and refuses one deeper', async () => {
-		const { api } = freshApi();
-		// TL-117 is at depth 31 and TL-118 at depth 32.
-		expect((await api.createTicket('At the limit', null, 'TL-117')).parent).toBe('TL-117');
-		await expectRefused(api.createTicket('Too deep', null, 'TL-118'), 'depth_limit');
-	});
-
-	it('fails a request no typed page could send as malformed, before any refusal', async () => {
-		const { api } = freshApi();
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.createTicket(42, null, null));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.createTicket('Name', { start: '2026-11-03' }, null));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.createTicket('Name', null, 42));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.createTicket(undefined, backwards, 'TL-5555'));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.createTicket('', backwards, undefined));
-	});
-});
-
-describe('schedules passed in', () => {
-	it("stores a copy, so changing the caller's object later changes nothing", async () => {
-		const { api } = freshApi();
-		const schedule = { start: '2026-11-03', due: '2026-11-04' };
-		await api.setSchedule('TL-17', schedule);
-		schedule.due = '2000-01-01';
-		expect((await findTicket(api, 'TL-17'))?.schedule).toEqual({
-			start: '2026-11-03',
-			due: '2026-11-04'
-		});
-	});
-
-	it('accepts a proxy, as Svelte state passes one', async () => {
-		const { api } = freshApi();
-		const schedule = new Proxy({ start: '2026-11-03', due: '2026-11-04' }, {});
-		expect((await api.createTicket('From state', schedule, null)).schedule).toEqual({
-			start: '2026-11-03',
-			due: '2026-11-04'
-		});
-	});
-
-	it('keeps only the two dates', async () => {
-		const { api } = freshApi();
-		const schedule = { start: '2026-11-03', due: '2026-11-04', note: 'extra' };
-		expect((await api.setSchedule('TL-17', schedule)).schedule).toEqual({
-			start: '2026-11-03',
-			due: '2026-11-04'
-		});
-	});
-});
-
-describe('renameTicket and setSchedule', () => {
-	it('rename and reschedule a ticket at any level', async () => {
-		const { api } = freshApi();
-		expect((await api.renameTicket('TL-1', '  Renamed ')).name).toBe('Renamed');
-		expect(await api.renameTicket('TL-118', 'Deepest')).toEqual({
-			...(await findTicket(api, 'TL-118')),
-			name: 'Deepest'
-		});
-		const schedule = { start: '2026-12-01', due: '2026-12-01' };
-		expect((await api.setSchedule('TL-6', schedule)).schedule).toEqual(schedule);
-		expect((await api.setSchedule('TL-6', null)).schedule).toBeNull();
-	});
-
-	it('takes exactly textCharsMax characters and refuses one more', async () => {
-		const { api } = freshApi();
-		expect((await api.renameTicket('TL-6', 'é'.repeat(textCharsMax))).name).toBe(
-			'é'.repeat(textCharsMax)
-		);
-		await expectRefused(api.renameTicket('TL-6', 'é'.repeat(textCharsMax + 1)), 'too_long');
-	});
-
-	it('refuses a malformed ID before an unknown one, and an unknown one before bad text', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.renameTicket('TL-01', ''), 'invalid_id');
-		await expectRefused(api.renameTicket('TL-0', ''), 'invalid_id');
-		await expectRefused(api.renameTicket('TL-5555', ''), 'not_found');
-		await expectRefused(api.renameTicket('TL-5555', ''), 'not_found');
-		await expectRefused(api.renameTicket('TL-1', ' '), 'blank');
-		await expectRefused(api.setSchedule('TL-01', backwards), 'invalid_id');
-		await expectRefused(api.setSchedule('TL-5555', backwards), 'not_found');
-		await expectRefused(
-			api.setSchedule('TL-1', { start: '2026-02-30', due: '2026-03-01' }),
-			'bad_schedule'
-		);
-	});
-});
-
-describe('moveTicket', () => {
-	it('moves a ticket to the top of another column, keeping its parent', async () => {
-		const { api } = freshApi();
-		const moved = await api.moveTicket('TL-8', 'done', 0);
-		expect(moved.column).toBe('done');
-		expect(moved.parent).toBeNull();
-		expect(await columnIds(api, null, 'done')).toEqual(['TL-8', 'TL-18']);
-	});
-
-	it('moves a ticket to the bottom with an index equal to the column without it', async () => {
-		const { api } = freshApi();
-		await api.moveTicket('TL-8', 'in_progress', 2);
-		expect(await columnIds(api, null, 'in_progress')).toEqual(['TL-1', 'TL-13', 'TL-8']);
-	});
-
-	it('reorders within a column, counting as if the ticket were already taken out', async () => {
-		const { api } = freshApi();
-		await api.moveTicket('TL-8', 'todo', 3);
-		expect(await columnIds(api, null, 'todo')).toEqual(['TL-11', 'TL-17', 'TL-24', 'TL-8']);
-		await api.moveTicket('TL-8', 'todo', 0);
-		expect(await columnIds(api, null, 'todo')).toEqual(['TL-8', 'TL-11', 'TL-17', 'TL-24']);
-	});
-
-	it('moves a sub-ticket among its siblings only, under the same parent', async () => {
-		const { api } = freshApi();
-		// Under TL-1, Done holds TL-2 and TL-3; other parents' Done tickets don't count.
-		await api.moveTicket('TL-7', 'done', 2);
-		expect(await columnIds(api, 'TL-1', 'done')).toEqual(['TL-2', 'TL-3', 'TL-7']);
-		const moved = await api.moveTicket('TL-7', 'done', 0);
-		expect(moved).toMatchObject({ id: 'TL-7', column: 'done', parent: 'TL-1' });
-		expect(await columnIds(api, 'TL-1', 'done')).toEqual(['TL-7', 'TL-2', 'TL-3']);
-		await expectRefused(api.moveTicket('TL-7', 'done', 3), 'bad_position');
-	});
-
-	it('repeats a move without changing anything', async () => {
-		const { api } = freshApi();
-		await api.moveTicket('TL-8', 'done', 1);
-		const once = await api.listTickets();
-		await api.moveTicket('TL-8', 'done', 1);
-		expect(await api.listTickets()).toEqual(once);
-	});
-
-	it('refuses a whole-number index outside the siblings in the column', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.moveTicket('TL-8', 'done', -1), 'bad_position');
-		// Done holds many sub-tickets, but only TL-18 at the top level.
-		await expectRefused(api.moveTicket('TL-8', 'done', 2), 'bad_position');
-		await expectRefused(api.moveTicket('TL-8', 'todo', 4), 'bad_position');
-		await expectRefused(api.moveTicket('TL-8', 'backlog', 2), 'bad_position');
-		expect((await api.moveTicket('TL-8', 'backlog', 1)).column).toBe('backlog');
-	});
-
-	it('refuses a malformed ID before an unknown one, and both before a bad position', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.moveTicket('TL-01', 'done', 99), 'invalid_id');
-		await expectRefused(api.moveTicket('TL-5555', 'done', 99), 'not_found');
-	});
-
-	it('fails an index that is not a safe whole number, or an unknown column, as malformed', async () => {
-		const { api } = freshApi();
-		await expectMalformed(api.moveTicket('TL-8', 'done', 1e300));
-		await expectMalformed(api.moveTicket('TL-8', 'done', 1.5));
-		await expectMalformed(api.moveTicket('TL-8', 'done', Number.NaN));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.moveTicket('TL-8', 'blocked', 0));
-	});
-
-	it('keeps the new order after a reload', async () => {
-		const { api, storage } = freshApi();
-		await api.moveTicket('TL-18', 'todo', 0);
-		expect(await columnIds(createFakeApi(storage, today, clock), null, 'todo')).toEqual([
-			'TL-18',
-			'TL-8',
-			'TL-11',
-			'TL-17',
-			'TL-24'
-		]);
-	});
-});
-
-describe('removeTicket', () => {
-	it('removes a ticket with no sub-tickets, and the removal is kept after a reload', async () => {
-		const { api, storage } = freshApi();
-		await api.removeTicket('TL-17');
-		await api.removeTicket('TL-118');
-		const again = createFakeApi(storage, today, clock);
-		const ids = (await again.listTickets()).map((each) => each.id);
-		expect(ids).not.toContain('TL-17');
-		expect(ids).not.toContain('TL-118');
-		expect(ids).toHaveLength(seedTickets(today).length - 2);
-	});
-
-	it('refuses a ticket that has sub-tickets, until they are gone', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.removeTicket('TL-21'), 'has_sub_tickets');
-		await expectRefused(api.removeTicket('TL-4'), 'has_sub_tickets');
-		await api.removeTicket('TL-22');
-		await expectRefused(api.removeTicket('TL-21'), 'has_sub_tickets');
-		await api.removeTicket('TL-23');
-		await api.removeTicket('TL-21');
-		expect(await findTicket(api, 'TL-21')).toBeUndefined();
-	});
-
-	it('refuses a malformed ID before an unknown one, and an unknown one', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.removeTicket('TL-0'), 'invalid_id');
-		await expectRefused(api.removeTicket('TL-5555'), 'not_found');
-		await api.removeTicket('TL-17');
-		await expectRefused(api.removeTicket('TL-17'), 'not_found');
-	});
-});
-
-describe('malformed requests', () => {
-	// Each uses an ID that is also invalid, to prove malformed is decided first.
-	it('are refused as malformed before any API error, in every function', async () => {
-		const { api } = freshApi();
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.createTicket('nope', 7, null, null));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.renameTicket('nope', 42));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.renameTicket(42, ''));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.setSchedule('nope', { start: 1 }));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.setSchedule(1, null));
-		await expectMalformed(api.moveTicket('nope', 'done', 1.5));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.moveTicket(1, 'done', 0));
-		// @ts-expect-error A typed page can't send this; the API must still refuse it.
-		await expectMalformed(api.removeTicket(1));
-	});
-});
-
-describe('setDescription', () => {
-	it('keeps line breaks, trims the ends, and is kept after a reload', async () => {
-		const storage = new MemoryStorage();
-		const api = createFakeApi(storage, today, clock);
-		const changed = await api.setDescription('TL-17', '  First line\nSecond line \n');
-		expect(changed.description).toBe('First line\nSecond line');
-		const again = createFakeApi(storage, today, clock);
-		const reloaded = (await again.listTickets()).find((ticket) => ticket.id === 'TL-17');
-		expect(reloaded?.description).toBe('First line\nSecond line');
-	});
-
-	it('clears it when only spaces are left', async () => {
-		const api = createFakeApi(new MemoryStorage(), today, clock);
-		expect((await api.setDescription('TL-1', ' \n ')).description).toBe('');
-	});
-
-	it(`takes exactly ${descriptionCharsMax} characters and refuses one more`, async () => {
-		const api = createFakeApi(new MemoryStorage(), today, clock);
-		// One code point but two UTF-16 units, so a unit count would refuse it at half the limit.
-		const longest = '𝄞'.repeat(descriptionCharsMax);
-		expect((await api.setDescription('TL-17', longest)).description).toBe(longest);
-		await expect(api.setDescription('TL-17', longest + 'x')).rejects.toEqual(
-			new ApiError('too_long')
-		);
-	});
-
-	it('refuses a ticket that is not there, and a description that is not text', async () => {
-		const api = createFakeApi(new MemoryStorage(), today, clock);
-		await expect(api.setDescription('TL-5555', 'x')).rejects.toEqual(new ApiError('not_found'));
-		// @ts-expect-error A typed page can't send a number.
-		await expect(api.setDescription('TL-17', 7)).rejects.toBeInstanceOf(MalformedRequest);
 	});
 });
 
@@ -607,15 +281,6 @@ describe('loading a board saved before descriptions', () => {
 });
 
 describe('comments', () => {
-	it('lists the seed comments oldest first', async () => {
-		const { api } = freshApi();
-		const comments = await api.listComments();
-		expect(comments.map((comment) => comment.id)).toEqual(['C-1', 'C-2', 'C-3', 'C-4']);
-		expect(comments.map((comment) => comment.at)).toEqual(
-			comments.map((comment) => comment.at).toSorted()
-		);
-	});
-
 	it("adds one with the next ID, trimmed, stamped with the API's clock, kept after a reload", async () => {
 		const { api, storage } = freshApi();
 		const added = await api.addComment('TL-17', '  Looks good\nShip it \n');
@@ -627,48 +292,6 @@ describe('comments', () => {
 		});
 		const again = createFakeApi(storage, today, clock);
 		expect((await again.listComments()).at(-1)).toEqual(added);
-	});
-
-	it(`takes exactly ${commentCharsMax} characters and refuses one more`, async () => {
-		const { api } = freshApi();
-		const longest = '𝄞'.repeat(commentCharsMax);
-		expect((await api.addComment('TL-17', longest)).text).toBe(longest);
-		await expectRefused(api.addComment('TL-17', longest + 'x'), 'too_long');
-	});
-
-	it('refuses a blank comment, a missing ticket and a malformed ID, in the contract order', async () => {
-		const { api } = freshApi();
-		await expectRefused(api.addComment('TL-17', ' \n '), 'blank');
-		await expectRefused(api.addComment('TL-5555', 'x'), 'not_found');
-		await expectRefused(api.addComment('dev-1', ' '), 'invalid_id');
-		await expectRefused(api.addComment('TL-5555', ' '), 'not_found');
-		await expectRefused(
-			api.addComment('TL-17', ' '.repeat(3) + '𝄞'.repeat(commentCharsMax + 1)),
-			'too_long'
-		);
-		// @ts-expect-error A typed page can't send a number.
-		await expectMalformed(api.addComment('TL-17', 7));
-	});
-
-	it('removes one, refusing a malformed or missing ID, and never reuses its number', async () => {
-		const { api, storage } = freshApi();
-		await api.removeComment('C-4');
-		await expectRefused(api.removeComment('C-4'), 'not_found');
-		await expectRefused(api.removeComment('c-4'), 'invalid_id');
-		expect((await api.addComment('TL-17', 'Next')).id).toBe('C-5');
-		const again = createFakeApi(storage, today, clock);
-		expect((await again.listComments()).map((comment) => comment.id)).toEqual([
-			'C-1',
-			'C-2',
-			'C-3',
-			'C-5'
-		]);
-	});
-
-	it('removes a ticket with its comments', async () => {
-		const { api } = freshApi();
-		await api.removeTicket('TL-6');
-		expect((await api.listComments()).map((comment) => comment.ticketId)).not.toContain('TL-6');
 	});
 
 	it('loads a board saved before comments with none, numbering from C-1', async () => {

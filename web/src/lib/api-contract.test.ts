@@ -278,6 +278,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(await columnIds(api, 'TL-1', 'done')).toEqual(['TL-3', 'TL-2']);
 			expect(await columnIds(api, null, 'done')).toEqual(['TL-4']);
 			await expectRefused(api.moveTicket('TL-3', 'done', 2), 'bad_position');
+			// Done holds two sub-tickets, but only TL-4 at the top level.
+			await expectRefused(api.moveTicket('TL-1', 'done', 2), 'bad_position');
 		});
 
 		it('repeats a move without changing anything', async () => {
