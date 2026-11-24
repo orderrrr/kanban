@@ -417,35 +417,50 @@ In M19, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are a
 
 ## 7. The MCP tools
 
-**Transport:**
-- MCP Streamable HTTP at `POST /mcp`. The server answers each request with one JSON response and never streams, because no tool needs to.
-- The server keeps no MCP session.
-- It handles these methods: `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`.
-- `GET /mcp` gets `405`, which the spec allows.
-- M17 pins one protocol revision and records it.
+Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the M17 ticket.
 
-**Tools:** one per operation. Inputs are JSON Schema, and outputs are both text and `structuredContent`.
+**Transport (MCP 2026-07-28, pinned):**
+- MCP Streamable HTTP at `POST /mcp`. The server answers each request with one JSON response and never streams, because no tool needs to. It keeps no MCP session.
+- A request passes the API's checks first (section 8): Host and Origin (`403`), `Content-Type: application/json` (`400`), a body up to 64 KiB (`413`). A query on `/mcp` is `400`, as on every API route.
+- The body is one JSON-RPC request or notification. A notification (no `id`) gets `202` and no body.
+- Methods: `server/discover`, `tools/list` and `tools/call`. Any other method is `-32601` (`404`). The revision has no `initialize`, `notifications/initialized` or `ping`, so they get `-32601` too. A client that speaks only an older revision cannot connect.
+- Any method but `POST` on `/mcp` gets `405` with `Allow: POST`.
+- **Headers:** `MCP-Protocol-Version` must be `2026-07-28` and equal `params._meta["io.modelcontextprotocol/protocolVersion"]`; `Mcp-Method` must equal `method`; for `tools/call`, `Mcp-Name` must equal `params.name`. A missing or unequal header is `-32020`. Another version, in the header and the body alike, is `-32022` with `data: { supported, requested }`. Header names ignore case; values are compared exactly. An `Mcp-Name` in the spec's encoded form is not decoded: every tool's name is plain ASCII, so it gets `-32020`. A repeated MCP header, or one over 128 bytes, is `400`.
+- **`params._meta`** must hold the version and `clientCapabilities` (an object), or the request is `-32602`. Other keys are skipped.
+- **Results** have `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]: { name: "kanban", version }`, with the version from `build.zig.zon`. `server/discover` and `tools/list` also give `ttlMs: 0` and `cacheScope: "public"`.
+- **Errors**, with the `id` given back when it was read, else `null`:
+  - `400`: `-32700` (bad JSON); `-32600` (not one request: a batch, a missing or mistyped `jsonrpc`, `id` or `method`, a repeated member); `-32602` (a missing or bad `_meta` key, an unknown tool or none); `-32020` and `-32022`;
+  - `404`: `-32601`;
+  - `500`: `-32603`, a store fault, which is logged.
 
-| Tool | Input | Returns |
+**Tools:** one per operation, in this order in `tools/list`. Each calls the same operation as its route (`api.operations`), in the route's error order. Each input schema is JSON Schema 2020-12, an object that takes no other member. IDs (`TL-n`, `C-n`), dates and the index are plain JSON types. So what the route refuses, the tool refuses the same way. No tool has an `outputSchema`.
+
+| Tool | Input | `structuredContent` (the route's JSON) |
 |---|---|---|
-| `get_level` | `parent?` (`TL-n`; leave it out for the top level) | A board summary: the trail; then each column with its count, its first 50 tickets (ID, name, dates, overdue mark, progress such as "2 done, 1 in progress", comment count) and a cursor. |
-| `list_column` | `parent?`, `column`, `after` | The next 100 tickets of one column, and a cursor. |
-| `get_ticket` | `id` | The ticket, with its stage, dates, description and trail, the first page of its sub-tickets per column, and its 20 newest comments (rolled up). |
-| `create_ticket` | `name`, `parent?`, `start?`, `due?` | The new ticket. |
+| `get_level` | `parent?` (leave it out for the top level) | The level: the trail, the parent, and each column's count, first 50 cards and `next` cursor. |
+| `list_column` | `parent?`, `column`, `after` (a `next` cursor) | The next 100 cards and the next cursor. |
+| `get_ticket` | `id` | The ticket with its trail. |
+| `create_ticket` | `name`, `parent?`, `start?`, `due?` (both or neither) | The new ticket, at the bottom of Backlog. |
 | `rename_ticket` | `id`, `name` | The ticket. |
-| `set_schedule` | `id`, `start` and `due` (both or neither; both null clears them) | The ticket. |
+| `set_schedule` | `id`, `start`, `due` (both dates, or both null to clear them) | The ticket. |
 | `set_description` | `id`, `description` | The ticket. |
-| `move_ticket` | `id`, `column` (`backlog`, `todo`, `in_progress` or `done`), `index?` (defaults to the end) | The ticket and its new place. |
-| `remove_ticket` | `id` | "Removed TL-n." |
-| `list_comments` | `ticket_id`, `before?` | 50 comments, newest first, rolled up, and a cursor. |
+| `move_ticket` | `id`, `column` (`backlog`, `todo`, `in_progress` or `done`), `index?` (the bottom when left out) | The ticket. |
+| `remove_ticket` | `id` | None; the text is "Removed TL-n." |
+| `list_comments` | `ticket_id`, `before?` (a `next`) | 50 comments, newest first, rolled up, and the next cursor. |
 | `add_comment` | `ticket_id`, `text` | The comment. |
-| `remove_comment` | `id` | "Removed C-n." |
+| `remove_comment` | `id` | None; the text is "Removed C-n." |
 
-- The reads return summaries and pages, never the whole board, so a large board does not fill the agent's context.
-- **Refusals:** a refused call returns `isError: true`, with the `ApiErrorCode` in `structuredContent` and one plain sentence in the text, for example: "TL-7 has sub-tickets, so it can't be removed."
-- **Same operations:** each tool calls the same operation as its route. A contract test runs one case per tool through `/mcp` and compares the answer with the route's answer.
+- **Text:** a result's text block is its `structuredContent` as JSON, written a second time through an escaping writer, so no buffer holds a whole answer. The agent works out "overdue" and progress from the dates and counts itself.
+- **Hints:** every tool sets all four. Only the reads are read-only; only the two removals are destructive; the reads, renames, `set_schedule`, `set_description`, moves and removals are idempotent; `create_ticket` and `add_comment` are not; `openWorldHint` is false for all.
+- **Refusals:** a refused call returns `isError: true`, with `{ code }` (the `ApiErrorCode`) in `structuredContent` and one plain sentence that names the ID, for example: "TL-7 has sub-tickets, so it can't be removed."
+- **Bad arguments** (what the route finds malformed: a missing, unknown or mistyped member, a bad cursor or `before`, one date without the other) return `isError: true` with a sentence that names the tool's arguments, so the agent can correct itself.
+- **Same operations:** contract tests run one success and one refusal per tool through `/mcp` and compare them with the route's answer on a board made the same way.
 - **Live updates:** from M21, a change made through MCP sends the same SSE event as a change from the page.
 - **The tool contract:** agents read the tool names and descriptions, so these are part of the contract. New tools can be added at any time. A rename or a removal is a breaking change and goes to the operator.
+
+**Connecting Claude Code** (the server on its default port):
+- `claude mcp add --transport http kanban http://127.0.0.1:4180/mcp`;
+- or a project `.mcp.json`: `{ "mcpServers": { "kanban": { "type": "http", "url": "http://127.0.0.1:4180/mcp" } } }`.
 
 ## 8. Access (decided: local only now)
 
@@ -471,7 +486,7 @@ A new feature takes the same five steps each time. No step changes code that alr
 1. **A migration:** `server/src/store/migrations/000N_<feature>.sql`.
 2. **An operation:** the rule goes in `board`, as one function. Its SQL goes in `store`, in one transaction. The operation is written once.
 3. **A route:** one row in the `api` route table. It reads the input, calls the operation, and writes the output.
-4. **An MCP tool:** one row in the `mcp` tool table: the name, the description, the input schema, and a call to the same operation.
+4. **An MCP tool:** one row in `mcp.tools` (the name, title, description, input schema, `effect`, `idempotent` and a call to the same operation); its arguments' struct in `mcp.arguments`; its call in `mcp.calls`; and a success case and a refusal case in the contract tests, which fail when a tool in the table has none.
 5. **The `Api`:** one method each in `api.ts`, `http-api.ts` and `fake-api.ts`, and one contract test that runs against both `Api`s and through MCP.
 
 Example, search:
@@ -493,7 +508,7 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M14 | **Tickets in the store.** `board.rank.key_between` and re-keying; create, rename, set dates, set description, move and remove, each in one transaction with the rules, the error order and the new limits; the counts kept; the level reads `getLevel`, `listColumn` and `getTicket` with the trail. | Zig tests pass. They cover every ticket case in `fake-api.test.ts`, each limit at its edge and one past it, the order after moves (including re-keying), paging through a column while tickets move, and the counts after each change. The query-plan test finds no full scans. Gate passed. |
 | M15 | **Comments in the store.** Add and remove comments; `comment_rollup` rows; removal with the ticket (taking the ticket's comments from `totals.comments`, with `comment_rollup` rows deleted without a full scan, through an index on `comment_rollup (comment)` in migration 3); the comment limits; the counts check covering `totals.comments`, each ticket's `comment_count` and the roll-up rows; paged, rolled-up `listComments`; the temporary whole-board reads. | Zig tests pass. They cover every comment case in `fake-api.test.ts`, the roll-up at depth 1 and 32, and paging. The query-plan test passes. Gate passed. |
 | M16 | **HTTP API.** All the routes in section 6 except `/api/events` and `/mcp`; the error shape; the 64 KiB body limit; the Host, Origin and JSON checks; the `--port` flag; serving `web/build`; the cursor check (`board.rank.is_key` on its key) before `list_column`; `before=C-0` refused before `list_comments`; a page of 50 comments (about 400 KB) kept off small thread stacks; the whole-board routes start their `200` on the first row (or after none), close the connection on a failure after rows are sent, and have a write timeout, as a slow client holds a reader. | API tests start the server on a temporary file. They cover each route, each error code, each refused request, and cursors across pages. Gate passed. |
-| M17 | **MCP.** `/mcp` with the transport subset and the tools in section 7; the pinned protocol revision. | Every tool passes a contract test through `/mcp` that matches its route. Claude Code connects with `claude mcp add --transport http`, and an agent reads a level, pages a column and makes each change. Gate passed. |
+| M17 | **MCP.** `/mcp` with the transport and the tools in section 7, at the pinned revision 2026-07-28 (`server/discover`, `tools/list`, `tools/call`); the `mcp` module, reached through a hook in `api.Site`; each tool through its route's operation (`api.operations`). | Every tool passes a contract test through `/mcp` that matches its route, for a success and a refusal. The transport tests cover each JSON-RPC error, each header check, notifications, `GET /mcp` and the Host and Origin checks. Claude Code connects with `claude mcp add --transport http` (or a `.mcp.json`), and an agent reads a level, pages a column and makes each change. Gate passed. |
 | M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |
 | M19 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
 | M20 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |

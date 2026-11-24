@@ -21,25 +21,30 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
   - `list_comments`: a ticket's rolled-up comments, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
   - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M19). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
-- The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6 but `/api/events` and `/mcp`:
+- The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6 but `/api/events`:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
   - answers are JSON, written straight to the socket (a page, a ticket, a level; the two temporary whole-board arrays row by row from inside the read);
   - `--web <dir>` serves the web build at `/`;
   - one accept thread and a queue of 64 (`503` when full); one request thread for each reader, one request each, then the connection closes; changes take turns at the writer under one lock; every socket read and write times out after 10 s.
-- `--check` only opens and migrates the file, then exits. MCP (M17) and live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
+- It serves MCP at `POST /mcp` (M17, `mcp`), revision 2026-07-28 (the design's section 7):
+  - after the API's checks, `api` gives the request to the hook `mcp.handle`, so `api` never imports `mcp`;
+  - `server/discover`, `tools/list` and `tools/call`; a notification gets `202`; one JSON answer per request, no session, no streaming;
+  - twelve tools, one per operation, each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
+  - the MCP headers are checked against the body (`-32020`, `-32022`).
+- `--check` only opens and migrates the file, then exits. Live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
 
 ## How it is built
 
-- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-api`, `test-server`).
+- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-api`, `test-mcp`, `test-server`).
 - **Modules:**
   - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket and comment IDs, the cleaning of names, descriptions and comments, schedules, and the position keys (`board.rank`);
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
   - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket and comment changes, the level reads and the whole-board reads;
-  - `api`: the HTTP layer: the request checks, the routes, the JSON bodies and answers, the web files, and the server's threads (`Server`, `Client`, `Connections`);
-  - `server`: the executable: its arguments, then the store and the server.
-  - Later: `mcp`.
+  - `api`: the HTTP layer: the request checks, the routes, the board's operations (`operations`, which the routes and the tools share), the JSON bodies and answers, the web files, the MCP hook (`McpCall`), and the server's threads (`Server`, `Client`, `Connections`);
+  - `mcp`: the MCP server: the JSON-RPC message (`Envelope`), the header checks, the answers, the tool table (`tools`), each tool's arguments and call, and `handle`, the hook;
+  - `server`: the executable: its arguments, then the store and the server with the MCP hook.
 - **Dependencies** are vendored in `../vendor/` and nothing is fetched: SQLite 3.54.1 (the amalgamation); the operator's `log`, which carries `ztracy` (MIT; off unless `-Denable_ztracy`); and the operator's `snapshot` (tests only). Sources and commits are in `../vendor/README.md`.
-- **Tests:** `zig build test` runs every module's tests and the built binary (with `--check`) on a new file. The API's tests send raw HTTP through `api.request.handle` in memory, and a few start a real server on a free port (`api/test_tcp.zig`): requests at once, a full queue, the timeouts, a client that leaves. Every change test ends with a counts check (tickets, comments and roll-up rows), except the few that set the counts by SQL, and a query-plan test fails if any statement reads a whole table that grows. `zig build test -Dsnapshot=true` rewrites the schema snapshot in `snapshots/`.
+- **Tests:** `zig build test` runs every module's tests and the built binary (with `--check`) on a new file. The API's tests send raw HTTP through `api.request.handle` in memory, and a few start a real server on a free port (`api/test_tcp.zig`): requests at once, a full queue, the timeouts, a client that leaves. Every change test ends with a counts check (tickets, comments and roll-up rows), except the few that set the counts by SQL, and a query-plan test fails if any statement reads a whole table that grows. Each MCP part has its own unit tests; the end-to-end MCP tests send raw HTTP through `api.request.handle` with the hook, on a real store: each tool, the transport, and a contract test of each tool against its route; one reads `server/discover` from a running server. `zig build test -Dsnapshot=true` rewrites the snapshots in `snapshots/` (the schema, and the `tools/list` result).
 - **Style:** [`docs/STYLE.md`](../docs/STYLE.md) and [`docs/TIGER_STYLE.md`](../docs/TIGER_STYLE.md); functions and variables are `snake_case`, and a file that is a type is `PascalCase` (`STYLE.md` 1.1).
 
 ## Running it
@@ -51,7 +56,15 @@ zig build
 ./zig-out/bin/server --db board.db --check
 ```
 
-It logs `listening on http://127.0.0.1:4180` and serves until it is killed; without `--web`, the log says there is no web build, and every page path is `404`. `--check` exits 0 when the file is ready. Wrong arguments (with the usage text), or a file, web build or port that is not usable (another server on the port included), exit 1 with a logged reason.
+It logs `listening on http://127.0.0.1:4180` and `MCP at http://127.0.0.1:4180/mcp`, and serves until it is killed; without `--web`, the log says there is no web build, and every page path is `404`. `--check` exits 0 when the file is ready. Wrong arguments (with the usage text), or a file, web build or port that is not usable (another server on the port included), exit 1 with a logged reason.
+
+To connect Claude Code to a running server:
+
+```
+claude mcp add --transport http kanban http://127.0.0.1:4180/mcp
+```
+
+or, in a project's `.mcp.json`: `{ "mcpServers": { "kanban": { "type": "http", "url": "http://127.0.0.1:4180/mcp" } } }`.
 
 ## Rules
 
