@@ -81,6 +81,26 @@ Docs, live check and gate:
 - [ ] 19. **The board in two browsers.** *Changed for M19:* at 1440×900 and 390×844 in both browsers, as M19 checks; the browser checks in `.scratch/web/checks` run again (`scenario.mjs` reads the server's state through `GET /api/board`, which goes, so it reads levels instead); `tab-drop.mjs` drops on a tab of a stage with more cards than are loaded and checks the card is at the true bottom; a change from a second client shows on the open level within about a second, with a column scrolled to its third page kept. The built server on a new file, filled through the API: a top level with 5,000 tickets in Backlog, a ticket with 120 comments over it and its sub-tickets. In Chromium (CDP 9333) and a separate headless Zen (own profile, `-no-remote`, BiDi 9334): the level opens with 50 cards and the count 5,000; scrolling loads pages to the end; a card dragged between two loaded cards lands there and stays after a reload; the sidebar loads all 120 comments when scrolled; one change in each of create, edit, move, comment and remove still works. `GET /api/board` gets `404`. Recorded on this ticket.
 - [ ] 20. **The gate.** As in `CLAUDE.md`, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
 
+## Server items 16a and 16b, in small items (work-server, 24/11/2026)
+
+Each item gets `mr-review`, `STYLE.md` and `TIGER_STYLE.md` in separate subagents, its findings applied, and its own commit (`M20.16a.1: ...`). Results go under "Item reviews" below and on TL-71 (16a) and TL-72 (16b). The JSON names are the ones agreed with work-3256 (cb73d07).
+
+Test seams: the store tests on a temporary file (exact rows and counts, `testing.expect_counts` after each change); the query-plan test (every statement, no scan); `api.answer` (exact JSON text); the route tests through `api.request.handle`; the MCP contract suite (each tool against its route, on two boards made the same way); the migration tests (a file at version 3 with comments, migrated).
+
+16a, comment pages carry the ticket's name:
+- [ ] 16a.1. **The store's page names each comment's ticket.** `levels.CommentPage` holds, per comment, the `Comment` and its ticket's name (one type, `PageComment`, so the two cannot get out of step). `comment_page_first` and `comment_page_after` join `ticket` on its primary key. Tests: a page over a ticket and two sub-tickets names each comment's own ticket; the query-plan test finds no scan.
+- [ ] 16a.2. **The page's JSON.** `answer.comment_page` writes each comment as `{ id, ticketId, ticketName, text, at }`; a single comment (`POST`'s answer) stays `{ id, ticketId, text, at }`. MCP's `list_comments` uses the same writer. Tests: the exact JSON of a page.
+- [ ] 16a.3. **Route and contract.** A route test: `GET /api/tickets/TL-1/comments` on a ticket with a sub-ticket's comment gives that sub-ticket's name. The MCP contract case for `list_comments` uses a page with a sub-ticket's comment, so route and tool agree on `ticketName`.
+
+16b, the rolled-up comment count:
+- [ ] 16b.1. **Migration 4.** `ticket.comment_total`: the comments on the ticket and on every ticket below it, filled for an existing board from `comment_rollup` (one row per comment and ticket on its trail). Tests: a new file; a file at version 3 with comments at depth 1 and 3 migrates to the right totals; the schema snapshot.
+- [ ] 16b.2. **The counts check.** A check that each ticket's `comment_total` is its count of `comment_rollup` rows; a damage case that only it finds.
+- [ ] 16b.3. **Adding a comment.** Each roll-up row `add` writes also adds 1 to that ticket's total, in the same transaction. Tests: add at depth 1 and 32, then the counts check.
+- [ ] 16b.4. **Removing a comment.** The totals of the tickets on the comment's roll-up rows go down by 1 before the cascade takes the rows. Tests: remove at depth 1 and 32, then the counts check.
+- [ ] 16b.5. **Removing a ticket with comments.** Each ticket above it loses the removed ticket's own comment count (it has no sub-tickets, so that is all its comments). Tests: remove a ticket with comments at depth 1 and 32, then the counts check.
+- [ ] 16b.6. **The level gives it.** `levels.Level.parent_comment_count`, read in the level's snapshot (null at the top); `answer.level` writes `parentCommentCount` after `parent`. MCP's `get_level` uses the same writer. Tests: the store level at the top and under a ticket with comments below it; the exact JSON; the MCP contract case for `get_level`.
+- [ ] 16c. **Docs.** Design sections 3 (schema: migration 4) and 6 (the shapes: `Level.parentCommentCount`, a comment page's `ticketName`); `server/BRIEF.md`.
+
 ## Out of M20
 
 - The event kinds and applying events by `rank`: M22 (scope decided after M21's bench). Until then the page re-reads on M19's `changed` (item 12a) and does not keep `rank` (a card it makes itself after a change has none to keep).
@@ -173,3 +193,7 @@ Decided here (the operator can change them):
 - 24/11/2026: M20 is on hold. The operator wants a UI improvement plan first, as both change the board, the columns and the sidebar. No M20 code until then.
 - 24/11/2026: renumbered from M19 to M20 (and the later milestones by one) when the operator put the UI pass first as M19. The comments above are renumbered too. TL-3 and its items are renamed on the board.
 - 24/11/2026: M19 signed off. The plan was updated for M19 (items 11 to 15, 18, 19; new item 12a) and the operator approved it again; M20 is no longer on hold. Restart decisions answered by the communication agent: A (a), the server adds `ticketName` to each comment in a page (item 16a); B (a), the server keeps a rolled-up comment count, given as `Level.parentCommentCount` (item 16b). Split: web items by work-3256, server items by work-server.
+
+## Item reviews
+
+### Server items (16a, 16b)
