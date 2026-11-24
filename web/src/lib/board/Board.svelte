@@ -393,6 +393,7 @@
 				onPress={press}
 				onMoveKey={moveByKey}
 				{onOpen}
+				headingHidden={narrow}
 			/>
 		{/each}
 	</div>

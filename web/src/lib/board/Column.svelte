@@ -34,6 +34,9 @@
 		onPress: (event: PointerEvent, ticket: Ticket) => void;
 		onMoveKey: (event: KeyboardEvent, ticket: Ticket) => void;
 		onOpen: (id: string) => void;
+		// On a narrow screen the stage tab names the column, so its own heading
+		// is kept for a screen reader only.
+		headingHidden: boolean;
 	}
 
 	let {
@@ -51,7 +54,8 @@
 		onEdit,
 		onPress,
 		onMoveKey,
-		onOpen
+		onOpen,
+		headingHidden
 	}: Props = $props();
 
 	// The gap where the carried card would land, as a row of the list. Its key
@@ -78,7 +82,7 @@
 </script>
 
 <section class="column" aria-label={title} data-column={column}>
-	<div class="header">
+	<div class="header" class:visually-hidden={headingHidden}>
 		<h2><StatusBox status={column} />{title}</h2>
 		<!-- Seen as a bare number; read out with its noun. -->
 		<p class="count">

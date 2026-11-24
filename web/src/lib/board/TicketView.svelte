@@ -343,10 +343,13 @@
 			height: 100dvh;
 		}
 
+		/* On a phone the details are the top of the page, on white, as the
+		   header is. */
 		.details {
 			width: auto;
 			border-bottom: 1px solid #d8dee4;
 			overflow-y: visible;
+			background: #fff;
 		}
 
 		.board-area {
@@ -432,6 +435,12 @@
 		padding: 2px 8px;
 		font-size: 1.2rem;
 		overflow-wrap: anywhere;
+	}
+
+	/* The name takes focus when the view opens with focus nowhere, so a
+	   screen reader starts there; it is not a control, so it shows no ring. */
+	h1:focus {
+		outline: none;
 	}
 
 	.meta {

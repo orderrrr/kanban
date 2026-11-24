@@ -1,13 +1,13 @@
 // Opens a headless Chromium or Zen and drives one page with a real pointer,
 // for the browser checks in this folder.
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// What a check calls: evaluate, navigate, pointerTo, quickPointerTo, clickAt,
-// pressMoveRelease, and close. A failure seen during a press is put in
+// What a check calls: evaluate, navigate, setViewport, screenshot, pointerTo,
+// quickPointerTo, clickAt, pressMoveRelease, and close. A failure seen during a press is put in
 // `page.failures`.
 export const page = { failures: [] };
 
@@ -57,6 +57,13 @@ async function openChromium(scratch) {
 		const a = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
 		if (a.result.exceptionDetails) throw new Error(a.result.exceptionDetails.exception?.description);
 		return a.result.result.value;
+	};
+	page.setViewport = async (width, height) => {
+		await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+	};
+	page.screenshot = async (file) => {
+		const shot = await send('Page.captureScreenshot', { format: 'png' });
+		writeFileSync(file, Buffer.from(shot.result.data, 'base64'));
 	};
 	page.navigate = async (url) => {
 		await send('Page.navigate', { url });
@@ -113,6 +120,13 @@ async function openZen(scratch) {
 		if (a.result?.type === 'exception' || a.error) throw new Error(a.result?.exceptionDetails?.text ?? a.message);
 		const value = a.result.result.value;
 		return value === undefined ? undefined : JSON.parse(value);
+	};
+	page.setViewport = async (width, height) => {
+		await send('browsingContext.setViewport', { context, viewport: { width, height } });
+	};
+	page.screenshot = async (file) => {
+		const shot = await send('browsingContext.captureScreenshot', { context });
+		writeFileSync(file, Buffer.from(shot.result.data, 'base64'));
 	};
 	page.navigate = async (url) => {
 		await send('browsingContext.navigate', { context, url, wait: 'complete' });

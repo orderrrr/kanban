@@ -8,8 +8,10 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openBrowser, page, pause } from './browser.mjs';
+import { refuseOperatorBoard } from './guard.mjs';
 
 const [browserName, origin, parent] = process.argv.slice(2);
+refuseOperatorBoard(origin);
 const scratch = process.env.CHECK_SCRATCH ?? join(tmpdir(), 'kanban-card-controls');
 
 async function api(method, path, body) {
