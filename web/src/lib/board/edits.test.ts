@@ -5,7 +5,8 @@ import { childrenOf } from '../tickets';
 import type { ApiErrorCode, Column, Ticket } from '../types';
 import { ApiError, depthMax, textCharsMax, ticketCommentsMax, ticketsMax } from '../types';
 import { readSchedule } from './dates';
-import type { Edit } from './edits';
+import type { Edit, PageData } from './edits';
+import { levelFrom } from './level';
 import { failureMessage, isPageFault, send } from './edits';
 
 const today = '2026-11-03';
@@ -23,18 +24,25 @@ function freshApi(): Api {
 }
 
 describe('send', () => {
-	// The board after `send` applies its change locally must match the Api's own
-	// board, so the page never drifts from the server.
-	async function expectMatchesApi(edit: Edit): Promise<Ticket[]> {
+	// What the page holds of the level under `parent`, and of the board, as the
+	// Api gives them now.
+	async function pageData(api: Api, parent: string | null): Promise<PageData> {
+		return {
+			level: levelFrom(await api.getLevel(parent)),
+			board: { tickets: await api.listTickets(), comments: await api.listAllComments() }
+		};
+	}
+
+	// The level and the board after `send` applies its change locally must
+	// match the Api's own, so the page never drifts from the server. The level
+	// open is the one under `parent`.
+	async function expectMatchesApi(edit: Edit, parent: string | null = null): Promise<Ticket[]> {
 		const api = freshApi();
-		const before = { tickets: await api.listTickets(), comments: await api.listAllComments() };
+		const before = await pageData(api, parent);
 		const apply = await send(api, edit);
 		const after = apply(before);
-		expect(after).toEqual({
-			tickets: await api.listTickets(),
-			comments: await api.listAllComments()
-		});
-		return after.tickets;
+		expect(after).toEqual(await pageData(api, parent));
+		return after.board.tickets;
 	}
 
 	function columnIds(board: Ticket[], parent: string | null, column: Column): string[] {
@@ -51,12 +59,10 @@ describe('send', () => {
 			parent: null
 		});
 		expect(top.at(-1)).toMatchObject({ id: 'TL-120', parent: null });
-		const under = await expectMatchesApi({
-			kind: 'createTicket',
-			name: 'New',
-			schedule: null,
-			parent: 'TL-21'
-		});
+		const under = await expectMatchesApi(
+			{ kind: 'createTicket', name: 'New', schedule: null, parent: 'TL-21' },
+			'TL-21'
+		);
 		expect(under.at(-1)).toMatchObject({ id: 'TL-120', parent: 'TL-21' });
 	});
 
@@ -100,13 +106,22 @@ describe('send', () => {
 	});
 
 	it('places a moved sub-ticket among its siblings only', async () => {
-		const board = await expectMatchesApi({
-			kind: 'moveTicket',
-			ticketId: 'TL-7',
-			column: 'done',
-			index: 1
-		});
+		const board = await expectMatchesApi(
+			{ kind: 'moveTicket', ticketId: 'TL-7', column: 'done', index: 1 },
+			'TL-1'
+		);
 		expect(columnIds(board, 'TL-1', 'done')).toEqual(['TL-2', 'TL-7', 'TL-3']);
+	});
+
+	it('leaves the level alone for a ticket created under another level', async () => {
+		await expectMatchesApi(
+			{ kind: 'createTicket', name: 'New', schedule: null, parent: 'TL-21' },
+			'TL-1'
+		);
+	});
+
+	it('renames the open ticket, and its step in the trail', async () => {
+		await expectMatchesApi({ kind: 'renameTicket', ticketId: 'TL-1', name: 'Renamed' }, 'TL-1');
 	});
 
 	it('filters out a removed ticket', async () => {
@@ -115,13 +130,14 @@ describe('send', () => {
 	});
 
 	it("adds and removes comments, and takes a removed ticket's comments with it", async () => {
-		await expectMatchesApi({ kind: 'addComment', ticketId: 'TL-17', text: 'Noted' });
-		await expectMatchesApi({ kind: 'removeComment', commentId: 'C-2' });
+		// On TL-2, under TL-1, so no card on the top level counts them.
+		await expectMatchesApi({ kind: 'addComment', ticketId: 'TL-2', text: 'Noted' });
+		await expectMatchesApi({ kind: 'removeComment', commentId: 'C-1' });
 		const api = freshApi();
-		const before = { tickets: await api.listTickets(), comments: await api.listAllComments() };
+		const before = await pageData(api, null);
 		const after = (await send(api, { kind: 'removeTicket', ticketId: 'TL-6' }))(before);
-		expect(after.comments.map((comment) => comment.ticketId)).not.toContain('TL-6');
-		expect(after.comments).toEqual(await api.listAllComments());
+		expect(after.board.comments.map((comment) => comment.ticketId)).not.toContain('TL-6');
+		expect(after.board.comments).toEqual(await api.listAllComments());
 	});
 
 	it('adds a new ticket or comment once, though a read of the board already holds it', async () => {
@@ -134,7 +150,7 @@ describe('send', () => {
 		});
 		const addComment = await send(api, { kind: 'addComment', ticketId: 'TL-1', text: 'Said here' });
 		// This read landed after the server made both, before this page applied them.
-		const read = { tickets: await api.listTickets(), comments: await api.listAllComments() };
+		const read = await pageData(api, null);
 		const after = addComment(addTicket(read));
 		expect(after).toEqual(read);
 	});

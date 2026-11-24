@@ -52,12 +52,12 @@ export function levelFrom(level: Level): LevelState {
 }
 
 // A new ticket goes to the end of Backlog. Its card shows only when Backlog
-// is loaded to its end; otherwise a later page brings it. A page that loaded
-// meanwhile may hold it already, so it is never added twice.
+// is loaded to its end; otherwise a later page brings it. A read that landed
+// first may show it already, with it counted, so then nothing changes.
 export function withCreated(state: LevelState, ticket: Ticket): LevelState {
 	const backlog = state.columns.backlog;
-	const adds = backlog.next === null && !backlog.cards.some((card) => card.id === ticket.id);
-	const cards = adds ? [...backlog.cards, newCard(ticket)] : backlog.cards;
+	if (backlog.cards.some((card) => card.id === ticket.id)) return state;
+	const cards = backlog.next === null ? [...backlog.cards, newCard(ticket)] : backlog.cards;
 	return withColumn(state, 'backlog', { ...backlog, count: backlog.count + 1, cards });
 }
 
@@ -103,6 +103,13 @@ export function withRemoved(state: LevelState, ticket: Pick<Ticket, 'id' | 'colu
 	const column = state.columns[ticket.column];
 	const cards = column.cards.filter((card) => card.id !== ticket.id);
 	return withColumn(state, ticket.column, { ...column, count: column.count - 1, cards });
+}
+
+// A removed ticket that the page shows: its card goes, and its column counts
+// one less. A ticket it does not show changes nothing.
+export function withoutCard(state: LevelState, id: string): LevelState {
+	const found = shownCard(state, id);
+	return found === null ? state : withRemoved(state, { id, column: found.column });
 }
 
 // A further page of `column`, added at its end. A card already shown is

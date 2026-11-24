@@ -7,6 +7,7 @@ import {
 	withMoved,
 	withPage,
 	withRemoved,
+	withoutCard,
 	type LevelState
 } from './level';
 
@@ -84,7 +85,7 @@ describe('withCreated', () => {
 		});
 	});
 
-	it('never adds it twice, when a page that loaded first holds it', () => {
+	it('changes nothing when a page that loaded first shows it, counted', () => {
 		const created = ticket('TL-9', 'backlog');
 		const loaded = withPage(levelFrom(level), 'backlog', {
 			cards: [
@@ -92,7 +93,7 @@ describe('withCreated', () => {
 			],
 			next: null
 		});
-		expect(ids(withCreated(loaded, created), 'backlog')).toEqual(['TL-4', 'TL-9']);
+		expect(withCreated(loaded, created)).toBe(loaded);
 	});
 
 	it('only counts it when Backlog has more to load, as its page will bring it', () => {
@@ -189,6 +190,19 @@ describe('withRemoved', () => {
 		const state = withRemoved(levelFrom(level), ticket('TL-8'));
 		expect(ids(state, 'todo')).toEqual(['TL-2', 'TL-3']);
 		expect(state.columns.todo.count).toBe(4);
+	});
+});
+
+describe('withoutCard', () => {
+	it('takes a shown card out of its column and its count', () => {
+		const state = withoutCard(levelFrom(level), 'TL-3');
+		expect(ids(state, 'todo')).toEqual(['TL-2']);
+		expect(state.columns.todo.count).toBe(4);
+	});
+
+	it('changes nothing for a ticket not shown', () => {
+		const state = levelFrom(level);
+		expect(withoutCard(state, 'TL-8')).toBe(state);
 	});
 });
 

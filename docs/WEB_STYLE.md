@@ -78,7 +78,7 @@ Components take `today` as a prop; only the root calls the today helper (Web 4.3
 
 ### 4.1 The server's answer wins
 
-After a change, replace the ticket with the one the API returned. After `moveTicket`, place the returned ticket at the index the page asked for, which is the same rule the API applies; that is the only local change allowed. Don't patch a local copy and hope it matches.
+After a change, replace the ticket with the one the API returned. After `moveTicket`, place the returned ticket at the index the page asked for, which is the same rule the API applies. The page reads one level at a time, so it also keeps each column's count in step: one more after a create, one moved from column to column after a move, one less after a removal. Those are the only local changes allowed. Don't patch a local copy and hope it matches. (Amended for level reads; the operator approved it on 24/11/2026.)
 
 ### 4.2 Classify each failure
 

@@ -2,10 +2,11 @@
 	import { tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
-	import { familyOf, levelOf, trailTo } from '../tickets';
+	import { familyOf } from '../tickets';
 	import type { IsoDate, Ticket, TicketComment } from '../types';
 	import { isOverdue } from '../types';
-	import { columnCounts, levelFrom } from './level';
+	import type { LevelState } from './level';
+	import { columnCounts } from './level';
 	import { stageTotal } from './stages';
 	import Board from './Board.svelte';
 	import Comments from './Comments.svelte';
@@ -23,9 +24,10 @@
 
 	interface Props {
 		ticket: Ticket;
-		// The whole board, at every level.
+		// The level under the ticket: its trail and its sub-tickets.
+		level: LevelState;
+		// Every ticket and every comment, which the comments sidebar reads.
 		tickets: Ticket[];
-		// Every comment on the board.
 		comments: TicketComment[];
 		today: IsoDate;
 		onEdit: OnEdit;
@@ -37,11 +39,9 @@
 		onComments: (open: boolean) => void;
 	}
 
-	let { ticket, tickets, comments, today, onEdit, onOpen, commentsOpen, onComments }: Props =
+	let { ticket, level, tickets, comments, today, onEdit, onOpen, commentsOpen, onComments }: Props =
 		$props();
 
-	// This is the level under this ticket: its sub-tickets, which its board shows.
-	const level = $derived(levelFrom(levelOf(tickets, comments, ticket)));
 	// These count the sub-tickets in each stage, and in all: only the tickets
 	// directly under this one, not those further down.
 	const progress = $derived(columnCounts(level));
@@ -59,7 +59,7 @@
 	const hasMeta = $derived(ticket.schedule !== null || subTicketCount > 0);
 
 	// The tickets above this one, from the top level down.
-	const above = $derived(trailTo(tickets, ticket.id).slice(0, -1));
+	const above = $derived(level.trail.slice(0, -1));
 
 	let editing = $state(false);
 	let toggle = $state<HTMLButtonElement | null>(null);

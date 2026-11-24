@@ -1,19 +1,21 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { fly, slide } from 'svelte/transition';
 	import Board from '../lib/board/Board.svelte';
 	import { levelFrom } from '../lib/board/level';
-	import { levelOf } from '../lib/tickets';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
-	import type { BoardData, Edit } from '../lib/board/edits';
+	import type { BoardData, Edit, PageData } from '../lib/board/edits';
 	import { failureMessage, isPageFault, send } from '../lib/board/edits';
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
+	import type { Level } from '../lib/types';
+	import { ApiError, isTicketId } from '../lib/types';
 
 	const api = getApi();
 	const today = getToday();
 
-	type Load = { status: 'loading' } | { status: 'loaded'; board: BoardData } | { status: 'failed' };
+	type Load = { status: 'loading' } | { status: 'loaded'; data: PageData } | { status: 'failed' };
 
 	let load = $state<Load>({ status: 'loading' });
 	// It holds the last refusal, failure or notice, until a change works or it is
@@ -42,8 +44,9 @@
 		location.hash = id ?? '';
 	}
 
+	// The ticket whose level is shown, or undefined at the top level.
 	const openTicket = $derived(
-		load.status === 'loaded' ? load.board.tickets.find((ticket) => ticket.id === openId) : undefined
+		load.status === 'loaded' ? (load.data.level.parent ?? undefined) : undefined
 	);
 
 	// This is what a later read that fails says. It goes once a read works again.
@@ -54,28 +57,65 @@
 	// so its answer is dropped and the board is read again.
 	let changesApplied = 0;
 
-	// Reads everything the page shows and replaces its data. Nothing is
-	// remounted, so open editors, the open sidebar and scroll positions stay.
-	// A first read that fails leaves nothing to show; a later one keeps what
-	// is shown and says the board may be out of date. Gives whether the read
-	// must be done again.
-	async function readBoard(): Promise<boolean> {
-		const changesBefore = changesApplied;
+	// Reads the level the address names, or the top level for an address that
+	// names no ticket on the board: one that is not a ticket ID, or a ticket
+	// no longer there.
+	async function readLevel(id: string): Promise<Level> {
+		if (!isTicketId(id)) return api.getLevel(null);
 		try {
-			const [tickets, comments] = await Promise.all([api.listTickets(), api.listAllComments()]);
-			if (changesApplied !== changesBefore) return true;
+			return await api.getLevel(id);
+		} catch (error) {
+			// Any other refusal is a page fault, which the read reports and logs.
+			if (!(error instanceof ApiError && error.code === 'not_found')) throw error;
+			return api.getLevel(null);
+		}
+	}
+
+	// Whether the board the comments sidebar reads must be read again: at the
+	// first read, and after the `Api` reports a change elsewhere. Opening
+	// another ticket reads only its level.
+	let boardStale = true;
+
+	// Reads what the page shows and replaces its data: the open level, and the
+	// sidebar's board when it is stale. Nothing is remounted, so open editors,
+	// the open sidebar and scroll positions stay. A first read that fails, or
+	// the read of a ticket being opened, leaves nothing to show; a later one
+	// keeps what is shown and says the board may be out of date. Gives whether
+	// the read must be done again.
+	async function readPage(): Promise<boolean> {
+		const changesBefore = changesApplied;
+		const id = openId;
+		const withBoard = boardStale || load.status !== 'loaded';
+		boardStale = false;
+		try {
+			const [level, board] = await Promise.all([
+				readLevel(id),
+				withBoard ? readBoard() : Promise.resolve(null)
+			]);
+			// A change made, or another ticket opened, meanwhile makes this read stale.
+			if (changesApplied !== changesBefore || openId !== id) {
+				boardStale ||= withBoard;
+				return true;
+			}
+			const kept = load.status === 'loaded' ? load.data.board : null;
+			const shownBoard = board ?? kept;
+			if (shownBoard === null) return true;
 			const wasOpen = openTicket;
-			load = { status: 'loaded', board: { tickets, comments } };
+			load = { status: 'loaded', data: { level: levelFrom(level), board: shownBoard } };
 			if (message === refreshFailed) message = null;
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
 			// Its address leaves the history, so the back button never returns to it.
-			if (wasOpen !== undefined && !tickets.some((ticket) => ticket.id === wasOpen.id)) {
+			if (wasOpen !== undefined && wasOpen.id === id && level.parent === null) {
 				message = `${wasOpen.id} was removed elsewhere.`;
 				location.replace('#');
 			}
 		} catch (error) {
-			if (load.status !== 'loaded') {
+			boardStale ||= withBoard;
+			const shownId = openTicket?.id ?? '';
+			// Nothing shown, or not the level the address now names: there is no
+			// view to keep.
+			if (load.status !== 'loaded' || (isTicketId(id) && id !== shownId)) {
 				console.error(error);
 				load = { status: 'failed' };
 				return false;
@@ -84,6 +124,12 @@
 			message = refreshFailed;
 		}
 		return false;
+	}
+
+	// Reads every ticket and every comment, which the comments sidebar reads.
+	async function readBoard(): Promise<BoardData> {
+		const [tickets, comments] = await Promise.all([api.listTickets(), api.listAllComments()]);
+		return { tickets, comments };
 	}
 
 	// At most one read is under way. A request meanwhile asks for one more
@@ -98,17 +144,24 @@
 		}
 		do {
 			reading = 'under way';
-			if (await readBoard()) reading = 'under way, then again';
+			if (await readPage()) reading = 'under way, then again';
 		} while (reading === 'under way, then again');
 		reading = 'idle';
 	}
 
-	// The page reads the board once, then again whenever the `Api` reports
-	// that it may have changed elsewhere.
+	// The page reads the open level each time one opens, and again whenever
+	// the `Api` reports that the board may have changed elsewhere.
 	$effect(() => {
-		void requestRead();
-		return api.watch(() => void requestRead());
+		void openId;
+		// The read itself looks at what is shown, which must not start another.
+		untrack(() => void requestRead());
 	});
+	$effect(() =>
+		api.watch(() => {
+			boardStale = true;
+			void requestRead();
+		})
+	);
 
 	// The one place board changes are made: send the edit, then apply what the
 	// `Api` returned. Resolves to whether the change was saved.
@@ -116,7 +169,7 @@
 		try {
 			const apply = await send(api, change);
 			if (load.status === 'loaded') {
-				load = { status: 'loaded', board: apply(load.board) };
+				load = { status: 'loaded', data: apply(load.data) };
 			}
 			changesApplied++;
 			message = null;
@@ -154,12 +207,7 @@
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 				<PageHeader steps={[]} current={null} actions={null} />
 				<div class="board-area">
-					<Board
-						level={levelFrom(levelOf(load.board.tickets, load.board.comments, null))}
-						{today}
-						onEdit={edit}
-						onOpen={open}
-					/>
+					<Board level={load.data.level} {today} onEdit={edit} onOpen={open} />
 				</div>
 			</div>
 		{:else}
@@ -169,8 +217,9 @@
 				<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 					<TicketView
 						ticket={openTicket}
-						tickets={load.board.tickets}
-						comments={load.board.comments}
+						level={load.data.level}
+						tickets={load.data.board.tickets}
+						comments={load.data.board.comments}
 						{today}
 						onEdit={edit}
 						onOpen={open}
