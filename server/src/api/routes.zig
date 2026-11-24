@@ -11,6 +11,7 @@ const Query = @import("Query.zig");
 const Route = @import("route.zig").Route;
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const Streams = @import("Streams.zig");
 const operations = @import("operations.zig");
 const body = @import("body.zig");
 const status = @import("status.zig");
@@ -391,6 +392,7 @@ const test_routes = struct {
     const Board = struct {
         directory: std.testing.TmpDir,
         store: store.Store,
+        streams: Streams,
         changes: Changes,
         answer_buffer: [256 * 1024]u8,
 
@@ -402,7 +404,9 @@ const test_routes = struct {
             errdefer board_test.directory.cleanup();
 
             try store.testing.store_open(&board_test.store, &board_test.directory);
-            test_http.changes_init(&board_test.changes, &board_test.store);
+            // It only counts changes: its thread never runs.
+            board_test.streams = .{ .io = std.testing.io };
+            test_http.changes_init(&board_test.changes, &board_test.store, &board_test.streams);
             return board_test;
         }
 

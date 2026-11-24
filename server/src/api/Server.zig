@@ -14,6 +14,7 @@ const request = @import("request.zig");
 const Changes = @import("Changes.zig");
 const Client = @import("Client.zig");
 const Connections = @import("Connections.zig");
+const Streams = @import("Streams.zig");
 const Site = @import("Site.zig");
 const McpCall = @import("McpCall.zig");
 const Worker = @import("Worker.zig");
@@ -22,6 +23,8 @@ const respond = @import("respond.zig");
 site: Site,
 /// The shared writer, and the store whose readers the request threads use.
 changes: Changes,
+/// The event streams, which each committed change wakes.
+streams: Streams,
 connections: Connections,
 listener: std.Io.net.Server,
 /// One for each request thread, made by the caller at start-up.
@@ -50,6 +53,12 @@ pub const Options = struct {
     /// Each connection's read and write timeout: `limits.socket_timeout_ms`,
     /// or a short one in tests.
     socket_timeout_ms: u32,
+    /// How often the event streams get a heartbeat:
+    /// `limits.stream_heartbeat_ms`, or a short one in tests.
+    stream_heartbeat_ms: u32,
+    /// Each event stream's write timeout: `limits.stream_write_timeout_ms`,
+    /// or a short one in tests.
+    stream_write_timeout_ms: u32,
 };
 
 pub const ListenError = error{
@@ -76,6 +85,9 @@ const stop_wake_count_max: u32 = 3;
 pub fn start(server: *Server, options: *const Options) StartError!void {
     const reader_count = options.store.reader_count;
     std.debug.assert(options.socket_timeout_ms >= 1);
+    // A stuck stream write ends before the next heartbeat is due.
+    std.debug.assert(options.stream_write_timeout_ms >= 1);
+    std.debug.assert(options.stream_heartbeat_ms > options.stream_write_timeout_ms);
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
@@ -88,7 +100,17 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .io = options.io,
         .mcp = options.mcp,
     };
-    server.changes = .{ .store = options.store, .io = options.io, .clock = options.clock };
+    server.streams = .{
+        .io = options.io,
+        .heartbeat_ms = options.stream_heartbeat_ms,
+        .write_timeout_ms = options.stream_write_timeout_ms,
+    };
+    server.changes = .{
+        .store = options.store,
+        .streams = &server.streams,
+        .io = options.io,
+        .clock = options.clock,
+    };
     server.connections.init();
     server.workers = options.workers;
     server.stopping = .init(false);

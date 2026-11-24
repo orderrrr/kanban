@@ -32,10 +32,10 @@ run_thread_id: ?std.Thread.Id = null,
 io: std.Io,
 /// How often the stream thread writes the heartbeat and checks for clients
 /// that left: `limits.stream_heartbeat_ms`, or a short one in tests.
-heartbeat_ms: u32,
+heartbeat_ms: u32 = limits.stream_heartbeat_ms,
 /// Each stream's write timeout, set when it joins:
 /// `limits.stream_write_timeout_ms`, or a short one in tests.
-write_timeout_ms: u32,
+write_timeout_ms: u32 = limits.stream_write_timeout_ms,
 
 /// One open stream, whose socket the pool owns and closes.
 const Slot = struct {

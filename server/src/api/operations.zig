@@ -1,7 +1,9 @@
 //! The board's operations, each one call to the store: what an HTTP route and
 //! an MCP tool both do once their input is parsed, so the two cannot disagree.
 //! A read runs on the request thread's own reader; a change takes its turn at
-//! the store's one writer. A result goes in the worker's result slot, and the
+//! the store's one writer. A change ends with `end_committed` only after its
+//! store call succeeds, and with `end_refused` (an `errdefer`) otherwise, so
+//! only a change that commits is counted for the event streams. A result goes in the worker's result slot, and the
 //! operation gives a pointer to it, valid until the next operation on that
 //! slot. An operation takes the slot only, not the whole worker, so it cannot
 //! touch the request's buffers.
@@ -76,9 +78,10 @@ pub fn create_ticket(
     const result = &result_slot.ticket;
     {
         const now = changes.begin();
-        defer changes.end();
+        errdefer changes.end_refused();
 
         try store.tickets.create(changes.store, new, &now, result);
+        changes.end_committed();
     }
     std.debug.assert(result.number >= 1);
     std.debug.assert(result.parent == new.parent);
@@ -98,9 +101,10 @@ pub fn rename_ticket(
     const result = &result_slot.ticket;
     {
         const now = changes.begin();
-        defer changes.end();
+        errdefer changes.end_refused();
 
         try store.tickets.rename(changes.store, number, name, &now, result);
+        changes.end_committed();
     }
     std.debug.assert(result.number == number);
     std.debug.assert(result.name().len >= 1);
@@ -119,9 +123,10 @@ pub fn set_schedule(
     const result = &result_slot.ticket;
     {
         const now = changes.begin();
-        defer changes.end();
+        errdefer changes.end_refused();
 
         try store.tickets.set_schedule(changes.store, number, dates, &now, result);
+        changes.end_committed();
     }
     std.debug.assert(result.number == number);
     std.debug.assert((dates == null) == (result.schedule == .none));
@@ -140,9 +145,10 @@ pub fn set_description(
     const result = &result_slot.ticket;
     {
         const now = changes.begin();
-        defer changes.end();
+        errdefer changes.end_refused();
 
         try store.tickets.set_description(changes.store, number, description, &now, result);
+        changes.end_committed();
     }
     std.debug.assert(result.number == number);
     // The store keeps the description trimmed.
@@ -162,9 +168,10 @@ pub fn move_ticket(
     const result = &result_slot.ticket;
     {
         const now = changes.begin();
-        defer changes.end();
+        errdefer changes.end_refused();
 
         try store.tickets.move(changes.store, number, position, &now, result);
+        changes.end_committed();
     }
     std.debug.assert(result.number == number);
     std.debug.assert(result.stage == position.stage);
@@ -176,9 +183,10 @@ pub fn remove_ticket(changes: *Changes, number: u32) store.tickets.RemoveError!v
     std.debug.assert(number >= 1);
     // A removal stamps no time; it only takes its turn at the writer.
     _ = changes.begin();
-    defer changes.end();
+    errdefer changes.end_refused();
 
     try store.tickets.remove(changes.store, number);
+    changes.end_committed();
 }
 
 /// The page of comments `cursor` names, newest first.
@@ -219,9 +227,10 @@ pub fn add_comment(
     const result = &result_slot.comment;
     {
         const now = changes.begin();
-        defer changes.end();
+        errdefer changes.end_refused();
 
         try store.comments.add(changes.store, number, text, &now, result);
+        changes.end_committed();
     }
     std.debug.assert(result.number >= 1);
     std.debug.assert(result.ticket == number);
@@ -236,7 +245,99 @@ pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError
     std.debug.assert(number >= 1);
     // A removal stamps no time; it only takes its turn at the writer.
     _ = changes.begin();
-    defer changes.end();
+    errdefer changes.end_refused();
 
     try store.comments.remove(changes.store, number);
+    changes.end_committed();
+}
+
+const test_operations = struct {
+    const test_http = @import("test_http.zig");
+    const Streams = @import("Streams.zig");
+
+    /// A store on a new file, its changes, and a pool that counts them (its
+    /// thread never runs).
+    const Board = struct {
+        directory: std.testing.TmpDir,
+        store: store.Store,
+        streams: Streams,
+        changes: Changes,
+        result: Worker.Result,
+
+        fn create() !*Board {
+            const board_test = try std.testing.allocator.create(Board);
+            errdefer std.testing.allocator.destroy(board_test);
+
+            board_test.directory = store.testing.temporary_directory();
+            errdefer board_test.directory.cleanup();
+
+            try store.testing.store_open(&board_test.store, &board_test.directory);
+            board_test.streams = .{ .io = std.testing.io };
+            test_http.changes_init(&board_test.changes, &board_test.store, &board_test.streams);
+            return board_test;
+        }
+
+        fn destroy(board_test: *Board) void {
+            // `streams` and `changes` hold nothing of their own.
+            board_test.store.close();
+            board_test.directory.cleanup();
+            std.testing.allocator.destroy(board_test);
+        }
+
+        /// Checks that the changes so far number `expected`.
+        fn expect_count(board_test: *const Board, expected: u64) !void {
+            try std.testing.expectEqual(expected, board_test.streams.change_id);
+        }
+    };
+};
+
+// Each change that commits counts once, so each one reaches the open streams:
+// the eight changes, one after another.
+test "each committed change counts once" {
+    const board_test = try test_operations.Board.create();
+    defer board_test.destroy();
+    const changes = &board_test.changes;
+    const result = &board_test.result;
+
+    const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };
+    const ticket = try create_ticket(changes, result, &new);
+    const number = ticket.number;
+    try board_test.expect_count(1);
+    _ = try rename_ticket(changes, result, number, "Another card");
+    try board_test.expect_count(2);
+    _ = try set_schedule(changes, result, number, null);
+    try board_test.expect_count(3);
+    _ = try set_description(changes, result, number, "What it is for.");
+    try board_test.expect_count(4);
+    _ = try move_ticket(changes, result, number, .{ .stage = .done, .index = .bottom });
+    try board_test.expect_count(5);
+    const comment = try add_comment(changes, result, number, "A comment.");
+    try board_test.expect_count(6);
+    try remove_comment(changes, comment.number);
+    try board_test.expect_count(7);
+    try remove_ticket(changes, number);
+    try board_test.expect_count(8);
+}
+
+// A refused change commits nothing, so it counts nothing: no stream reloads
+// for it.
+test "a refused change counts nothing" {
+    const board_test = try test_operations.Board.create();
+    defer board_test.destroy();
+    const changes = &board_test.changes;
+    const result = &board_test.result;
+
+    const orphan: store.tickets.New = .{ .parent = 99, .name = "A card", .dates = null };
+    try std.testing.expectError(error.NotFound, create_ticket(changes, result, &orphan));
+    try std.testing.expectError(error.NotFound, rename_ticket(changes, result, 99, "A name"));
+    try std.testing.expectError(error.NotFound, remove_ticket(changes, 99));
+    try board_test.expect_count(0);
+
+    const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };
+    const parent = (try create_ticket(changes, result, &new)).number;
+    const child: store.tickets.New = .{ .parent = parent, .name = "A sub-ticket", .dates = null };
+    _ = try create_ticket(changes, result, &child);
+    try board_test.expect_count(2);
+    try std.testing.expectError(error.HasSubTickets, remove_ticket(changes, parent));
+    try board_test.expect_count(2);
 }

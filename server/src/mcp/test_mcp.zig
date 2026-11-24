@@ -118,6 +118,7 @@ pub const Answer = struct {
 pub const Board = struct {
     directory: std.testing.TmpDir,
     store: store.Store,
+    streams: api.Streams,
     changes: api.Changes,
     worker: api.Worker,
     answer_buffer: [answer_bytes_max]u8,
@@ -134,8 +135,11 @@ pub const Board = struct {
         errdefer board_test.directory.cleanup();
 
         try store.testing.store_open(&board_test.store, &board_test.directory);
+        // It only counts changes: its thread never runs.
+        board_test.streams = .{ .io = std.testing.io };
         board_test.changes = .{
             .store = &board_test.store,
+            .streams = &board_test.streams,
             .io = std.testing.io,
             .clock = clock_fixed,
         };

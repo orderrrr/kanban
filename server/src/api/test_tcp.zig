@@ -48,6 +48,8 @@ const TestServer = struct {
             .clock = store.time.clock_real,
             .workers = test_server.workers,
             .socket_timeout_ms = socket_timeout_ms,
+            .stream_heartbeat_ms = limits.stream_heartbeat_ms,
+            .stream_write_timeout_ms = limits.stream_write_timeout_ms,
         });
         return test_server;
     }

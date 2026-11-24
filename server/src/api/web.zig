@@ -8,6 +8,7 @@ const store = @import("store");
 const Site = @import("Site.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const Streams = @import("Streams.zig");
 const respond = @import("respond.zig");
 const test_http = @import("test_http.zig");
 
@@ -157,6 +158,7 @@ const test_web = struct {
         directory: std.testing.TmpDir,
         store_directory: std.testing.TmpDir,
         store: store.Store,
+        streams: Streams,
         changes: Changes,
         answer_buffer: [128 * 1024]u8,
 
@@ -171,7 +173,9 @@ const test_web = struct {
             errdefer build.store_directory.cleanup();
 
             try store.testing.store_open(&build.store, &build.store_directory);
-            test_http.changes_init(&build.changes, &build.store);
+            // It only counts changes: its thread never runs.
+            build.streams = .{ .io = std.testing.io };
+            test_http.changes_init(&build.changes, &build.store, &build.streams);
             return build;
         }
 

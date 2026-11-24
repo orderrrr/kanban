@@ -15,6 +15,7 @@ const routes = @import("routes.zig");
 const respond = @import("respond.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const Streams = @import("Streams.zig");
 const Site = @import("Site.zig");
 const McpCall = @import("McpCall.zig");
 const web = @import("web.zig");
@@ -364,8 +365,10 @@ fn test_hook_serve(request_text: []const u8) !test_http.Answer {
     try store.testing.store_open(&board_store, &directory);
     defer board_store.close();
 
+    // It only counts changes: its thread never runs.
+    var streams: Streams = .{ .io = std.testing.io };
     var changes: Changes = undefined;
-    test_http.changes_init(&changes, &board_store);
+    test_http.changes_init(&changes, &board_store, &streams);
     var site = test_http.site_none;
     site.mcp = test_hook.handle;
     const answer = try test_http.serve_on(

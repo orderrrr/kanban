@@ -6,6 +6,7 @@ const store = @import("store");
 const request = @import("request.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const Streams = @import("Streams.zig");
 const Site = @import("Site.zig");
 const limits = @import("limits.zig");
 
@@ -52,10 +53,15 @@ pub fn clock_fixed(io: std.Io) store.time.Time {
     return store.testing.now;
 }
 
-/// Sets up `changes` on `board_store`, by the fixed clock, in place, as its
-/// lock must not move.
-pub fn changes_init(changes: *Changes, board_store: *store.Store) void {
-    changes.* = .{ .store = board_store, .io = std.testing.io, .clock = clock_fixed };
+/// Sets up `changes` on `board_store` and `streams`, by the fixed clock, in
+/// place, as its lock must not move.
+pub fn changes_init(changes: *Changes, board_store: *store.Store, streams: *Streams) void {
+    changes.* = .{
+        .store = board_store,
+        .streams = streams,
+        .io = std.testing.io,
+        .clock = clock_fixed,
+    };
 }
 
 /// Serves `request_text` for `site` with `changes` and `reader`, and reads
@@ -98,8 +104,10 @@ pub fn serve(request_text: []const u8, answer_buffer: []u8) !Answer {
     try store.testing.store_open(&board_store, &directory);
     defer board_store.close();
 
+    // It only counts changes: its thread never runs.
+    var streams: Streams = .{ .io = std.testing.io };
     var changes: Changes = undefined;
-    changes_init(&changes, &board_store);
+    changes_init(&changes, &board_store, &streams);
     return serve_on(&site_none, &changes, &board_store.readers[0], request_text, answer_buffer);
 }
 
