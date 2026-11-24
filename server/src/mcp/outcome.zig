@@ -1,7 +1,8 @@
 //! What a tool's call gives, and how it is written as the call's result: the
 //! value as `structuredContent` and, as the spec asks, the same JSON as the
-//! text; a removal as a sentence; a refusal or bad arguments as an error
-//! result (`isError: true`) with a plain sentence, so the agent can correct
+//! text; a removal as a sentence; a refusal as an error result
+//! (`isError: true`) with a plain sentence and its code's JSON, and bad
+//! arguments as one with a plain sentence alone, so the agent can correct
 //! itself.
 
 const std = @import("std");
@@ -204,7 +205,7 @@ pub const Outcome = union(enum) {
         try json.beginArray();
         switch (outcome.*) {
             .value => |*value| {
-                try text_begin(json);
+                try write_block_begin(json);
                 try value.write_text(json);
                 try json.endObject();
             },
@@ -213,15 +214,15 @@ pub const Outcome = union(enum) {
                 var sentence: std.Io.Writer = .fixed(&buffer);
                 // The longest ID fits the buffer with room to spare.
                 sentence.print("Removed {f}.", .{removed}) catch unreachable;
-                try text_write(json, sentence.buffered());
+                try write_block(json, sentence.buffered());
             },
             .refused => |*refused| {
                 var buffer: [sentence_bytes_max]u8 = undefined;
-                try text_write(json, refused.sentence(&buffer));
+                try write_block(json, refused.sentence(&buffer));
                 var code_buffer: [Refused.code_json_bytes_max]u8 = undefined;
-                try text_write(json, refused.code_json(&code_buffer));
+                try write_block(json, refused.code_json(&code_buffer));
             },
-            .bad_arguments => |sentence| try text_write(json, sentence),
+            .bad_arguments => |sentence| try write_block(json, sentence),
         }
         try json.endArray();
         switch (outcome.*) {
@@ -248,7 +249,7 @@ pub const Outcome = union(enum) {
     }
 
     /// Opens a text block, up to its `text` member's value.
-    fn text_begin(json: *Json) Json.Error!void {
+    fn write_block_begin(json: *Json) Json.Error!void {
         const indent_level = json.indent_level;
         try json.beginObject();
         try json.objectField("type");
@@ -258,9 +259,9 @@ pub const Outcome = union(enum) {
     }
 
     /// Writes a text block with `text`.
-    fn text_write(json: *Json, text: []const u8) Json.Error!void {
+    fn write_block(json: *Json, text: []const u8) Json.Error!void {
         std.debug.assert(text.len >= 1);
-        try text_begin(json);
+        try write_block_begin(json);
         try json.write(text);
         try json.endObject();
     }

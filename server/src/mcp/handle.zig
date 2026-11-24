@@ -79,8 +79,6 @@ fn handle_error(
     request: *std.http.Server.Request,
     failure: *const reply.Failure,
 ) error{WriteFailed}!void {
-    // A failure is answered with a client's or the server's error status.
-    std.debug.assert(@backingInt(failure.problem.code().status()) >= 400);
     var answer: reply.Answer = undefined;
     try answer.start_error(request, failure);
     try failure.write(&answer.json);

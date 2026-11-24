@@ -82,7 +82,7 @@ fn expect_contract(case: *const Case, expected: Expected) !void {
         .success => {
             try std.testing.expect(route.status < 300);
             if (route.status == 204) {
-                try std.testing.expect(std.mem.startsWith(u8, try tool.text(), "Removed "));
+                try std.testing.expect(std.mem.startsWith(u8, try tool.first_text(), "Removed "));
                 return;
             }
             const structured = try std.json.Stringify.valueAlloc(

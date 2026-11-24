@@ -32,7 +32,11 @@ pub const CreateTicket = struct {
 
     /// The arguments `raw` gives, or null when only one date is given.
     fn from_raw(raw: *const Raw) ?CreateTicket {
-        const dates = dates_of(raw.start, raw.due) catch return null;
+        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
+            .both => |both| both,
+            .neither => null,
+            .one => return null,
+        };
         return .{ .name = raw.name, .parent = raw.parent, .dates = dates };
     }
 };
@@ -48,23 +52,33 @@ pub const SetSchedule = struct {
 
     /// The arguments `raw` gives, or null when only one date is null.
     fn from_raw(raw: *const Raw) ?SetSchedule {
-        const dates = dates_of(raw.start, raw.due) catch return null;
+        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
+            .both => |both| both,
+            .neither => null,
+            .one => return null,
+        };
         return .{ .id = raw.id, .dates = dates };
     }
 };
 
-/// The dates a client gave: both (the dates to set), neither (null), or one
-/// alone (`OneDate`), which the route's `schedule` (both or null) cannot be.
-fn dates_of(start: ?Text, due: ?Text) error{OneDate}!?store.tickets.Dates {
-    const start_text = start orelse {
-        if (due == null) return null;
-        return error.OneDate;
-    };
-    const due_text = due orelse return error.OneDate;
-    std.debug.assert(start_text.value.len <= api.limits.body_bytes_max);
-    std.debug.assert(due_text.value.len <= api.limits.body_bytes_max);
-    return .{ .start = start_text.value, .due = due_text.value };
-}
+/// What a client gave of a schedule's two dates: both, neither, or one,
+/// which the route's `schedule` (both or null) cannot be.
+const Dates = union(enum) {
+    both: store.tickets.Dates,
+    neither,
+    one,
+
+    fn of(start: ?Text, due: ?Text) Dates {
+        const start_text = start orelse {
+            if (due == null) return .neither;
+            return .one;
+        };
+        const due_text = due orelse return .one;
+        std.debug.assert(start_text.value.len <= api.limits.body_bytes_max);
+        std.debug.assert(due_text.value.len <= api.limits.body_bytes_max);
+        return .{ .both = .{ .start = start_text.value, .due = due_text.value } };
+    }
+};
 /// `set_description`.
 pub const SetDescription = struct { id: Text, description: Text };
 /// `move_ticket`: to `index`, or to the bottom when it is left out.

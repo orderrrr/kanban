@@ -196,9 +196,7 @@ const Params = union(enum) {
             .object => |*object| object,
             .absent, .wrong => return null,
         };
-        const name = object.name.text() orelse return null;
-        std.debug.assert(name.len <= api.limits.body_bytes_max);
-        return name;
+        return object.name.text();
     }
 
     pub fn jsonParse(
@@ -211,11 +209,7 @@ const Params = union(enum) {
             try source.skipValue();
             return .wrong;
         }
-        const object = try std.json.innerParse(Object, allocator, source, options);
-        // A parser runs only for a member that is there.
-        const parsed: @This() = .{ .object = object };
-        std.debug.assert(parsed != .absent);
-        return parsed;
+        return .{ .object = try std.json.innerParse(Object, allocator, source, options) };
     }
 };
 
@@ -241,11 +235,7 @@ const Meta = union(enum) {
             try source.skipValue();
             return .wrong;
         }
-        const object = try std.json.innerParse(Object, allocator, source, options);
-        // A parser runs only for a member that is there.
-        const parsed: @This() = .{ .object = object };
-        std.debug.assert(parsed != .absent);
-        return parsed;
+        return .{ .object = try std.json.innerParse(Object, allocator, source, options) };
     }
 };
 

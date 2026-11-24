@@ -82,8 +82,9 @@ pub const Answer = struct {
         return call.get("structuredContent") orelse error.TestNoStructuredContent;
     }
 
-    /// The call's text block, which must be there.
-    pub fn text(answer: *const Answer) ![]const u8 {
+    /// The call's first text block, which must be there: a refusal has a
+    /// second, its code's JSON.
+    pub fn first_text(answer: *const Answer) ![]const u8 {
         const call = try answer.result();
         return call.get("content").?.array.items[0].object.get("text").?.string;
     }

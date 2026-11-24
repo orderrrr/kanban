@@ -335,8 +335,8 @@ fn refused_or_fault(cause: anytype, id: ?Outcome.Id) Fault!Outcome {
     const names = @typeInfo(@TypeOf(cause)).error_set.error_names.?;
     comptime {
         for (names) |name| {
-            const refusal = refused_or_fault_in_set(board.refusal.Refusal, name);
-            if (!refusal) std.debug.assert(refused_or_fault_in_set(Fault, name));
+            const in_refusal = refused_or_fault_in_set(board.refusal.Refusal, name);
+            if (!in_refusal) std.debug.assert(refused_or_fault_in_set(Fault, name));
         }
     }
     inline for (names) |name| {
@@ -423,6 +423,7 @@ test "list_column pages a column to its end" {
     var bad = try board_test.call("list_column", "{\"column\":\"backlog\",\"after\":\"x\"}");
     defer bad.deinit();
     try std.testing.expect(try bad.is_bad_arguments());
+    try std.testing.expectEqualStrings(bad_cursor_after.bad_arguments, try bad.first_text());
 }
 
 /// `next` copied out of an answer that is about to be freed, or null.
@@ -498,6 +499,7 @@ test "list_comments pages a ticket's comments to their end" {
     var bad = try board_test.call("list_comments", "{\"ticket_id\":\"TL-1\",\"before\":\"C-0\"}");
     defer bad.deinit();
     try std.testing.expect(try bad.is_bad_arguments());
+    try std.testing.expectEqualStrings(bad_cursor_before.bad_arguments, try bad.first_text());
     var missing = try board_test.call("list_comments", "{\"ticket_id\":\"TL-2\"}");
     defer missing.deinit();
     try std.testing.expectEqualStrings("not_found", try missing.refusal_code());
@@ -608,7 +610,7 @@ test "the ticket change tools make each change" {
 
     var removed = try board_test.call("remove_ticket", "{\"id\":\"TL-2\"}");
     defer removed.deinit();
-    try std.testing.expectEqualStrings("Removed TL-2.", try removed.text());
+    try std.testing.expectEqualStrings("Removed TL-2.", try removed.first_text());
     var gone = try board_test.call("get_ticket", "{\"id\":\"TL-2\"}");
     defer gone.deinit();
     try std.testing.expectEqualStrings("not_found", try gone.refusal_code());
@@ -798,7 +800,7 @@ test "the comment tools add and remove a comment" {
 
     var removed = try board_test.call("remove_comment", "{\"id\":\"C-1\"}");
     defer removed.deinit();
-    try std.testing.expectEqualStrings("Removed C-1.", try removed.text());
+    try std.testing.expectEqualStrings("Removed C-1.", try removed.first_text());
     // A comment of the longest text is taken.
     const text_longest = "{\"ticket_id\":\"TL-1\",\"text\":\"" ++
         store.testing.repeated("t", board.limits.comment_chars_max).* ++ "\"}";
@@ -811,7 +813,7 @@ test "the comment tools add and remove a comment" {
     // A refusal names the comment.
     var missing = try board_test.call("remove_comment", "{\"id\":\"C-9\"}");
     defer missing.deinit();
-    try std.testing.expectEqualStrings("C-9 is not on the board.", try missing.text());
+    try std.testing.expectEqualStrings("C-9 is not on the board.", try missing.first_text());
 
     var listed = try board_test.call("list_comments", "{\"ticket_id\":\"TL-1\"}");
     defer listed.deinit();
