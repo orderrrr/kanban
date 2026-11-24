@@ -3,6 +3,8 @@
 //! message (a notification gets `202` and no body). It never streams and
 //! keeps no session.
 
+pub const protocol = @import("protocol.zig");
+
 // Pulls the tests of every declaration in this module into its test step.
 test {
     @import("std").testing.refAllDecls(@This());

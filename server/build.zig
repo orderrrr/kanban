@@ -79,6 +79,7 @@ fn build_modules(
         .{ .name = "store", .module = store },
         .{ .name = "api", .module = api },
         .{ .name = "log", .module = log },
+        .{ .name = "build_options", .module = build_modules_options(b) },
     });
     const server = b.createModule(.{
         .root_source_file = b.path("src/server/root.zig"),
@@ -99,6 +100,14 @@ fn build_modules(
         .mcp = mcp,
         .server = server,
     };
+}
+
+/// The build's own facts the code reads: the version in `build.zig.zon`,
+/// which MCP gives as its server's version.
+fn build_modules_options(b: *std.Build) *std.Build.Module {
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", @import("build.zig.zon").version);
+    return options.createModule();
 }
 
 /// What every module is built for.
