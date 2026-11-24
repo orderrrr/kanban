@@ -46,7 +46,7 @@ Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
 - [x] 5. **The comment methods.** `listComments` (`GET /api/comments`), `addComment` and `removeComment`. Tests: each method's request and its result.
 
 Contract suite:
-- [ ] 6. **The two targets.** A test helper with `start(): Promise<{ api, reload }>` for each target. The server target spawns `server/zig-out/bin/server --db <temp file> --port <free port>`, waits for its start-up line, and kills it after the test. A Vitest `globalSetup` runs `zig build` in `server/` once. Test: on each target, a new board lists no tickets and no comments.
+- [x] 6. **The two targets.** A test helper with `start(): Promise<{ api, reload }>` for each target. The server target spawns `server/zig-out/bin/server --db <temp file> --port <free port>`, waits for its start-up line, and kills it after the test. A Vitest `globalSetup` runs `zig build` in `server/` once. Test: on each target, a new board lists no tickets and no comments.
 - [ ] 7. **Contract: `createTicket`.** The rules from `fake-api.test.ts` that are not limits: trimmed name, next ID, end of Backlog, sub-tickets, numbers never reused after removal and reload, ASCII-only trim, `textCharsMax` and one past it, blank, bad schedule, the error order.
 - [ ] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order, and a schedule's extra fields dropped. (Changed 24/11/2026 at the M18.4 review: both `Api`s keep only the two dates, so extra fields are not malformed; item 13 no longer lists them.)
 - [ ] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
@@ -92,7 +92,8 @@ Decided here (the operator can change them):
 
 Risks:
 - (Checked 24/11/2026: did not happen. The server answers `GET /api/tickets/TL-1%2Fx` and `x%20y` with `422` and `invalid_id`, as the fake does.) A malformed ID in a path (for example `TL-1/x`) is encoded with `%`. If the server answers it with `400` and not `invalid_id`, the contract suite fails on it. Item 9 or 10 then brings a fix to the operator.
-- The free port is found by binding port 0 in Node and closing it before the server starts, so another program can take it first. The helper then retries once.
+- The free port is found by binding port 0 in Node and closing it before the server starts, so another program can take it first. (Decided at M18.6: no retry. The test then fails with the server's log, which says the port is taken; this is rare, and a retry is code nobody needs yet.)
+- `npm test` builds `server/` first, so while `server/` does not compile (another agent mid-change), the web tests fail too.
 
 ## Item reviews
 
@@ -125,6 +126,12 @@ Risks:
   - Both: the reason for the path encoding moved to `pathPart`, which holds the code (Web 6.2).
   - Decided: the ticket-only answer checks became `answerOf` and `listOf`, each taking the guard, so tickets and comments share them.
   - Not applied (nit): the fault text says "not the shape asked for" without naming the type; the request in the text names it.
+- **M18.6** (mr-review, WEB_STYLE.md):
+  - Needed a new dev package, `@types/node` 26.6.6 (exact pin, lockfile committed), for `node:child_process`, `node:net`, `node:fs/promises` and `node:os` in the test helper. Decided by the communication agent on 24/11/2026: types only, nothing reaches the page, past `min-release-age`, and it keeps the helper checked under Web 2.3.
+  - mr-review: cleanup is registered before the server starts, and the child is kept as soon as it is spawned, so a server that never logs its ready line is still stopped and its folder removed (reproduced by the reviewer before the fix: the process outlived `vitest run`); the wait has a 3 s limit that fails with the server's log; paths use `fileURLToPath`.
+  - WEB_STYLE.md: `init` renamed `options` (Web 6.1); `serverBinary` not exported (Web 1.4); `reload` was unused (Web 1.4), so a test now uses it: a created ticket is still there after a reload, on both targets.
+  - Decided: `--readers 1`, as one test needs one reader, and each process stays small.
+  - Checked by the reviewer: 15 reload cycles on one port passed (`SO_REUSEADDR`).
 
 ## Comments
 

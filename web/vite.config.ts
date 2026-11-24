@@ -25,6 +25,8 @@ export default defineConfig({
 		execArgv: ['--no-experimental-webstorage'],
 		include: ['src/**/*.test.ts'],
 		// Fills the one gap in jsdom that Svelte's list animations reach.
-		setupFiles: ['src/test-setup.ts']
+		setupFiles: ['src/test-setup.ts'],
+		// The contract suite runs against the server binary, built first.
+		globalSetup: ['src/test-server-build.ts']
 	}
 });
