@@ -98,7 +98,14 @@
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 				<PageHeader steps={[]} current={null} />
 				<div class="board-area">
-					<Board tickets={load.board.tickets} parent={null} {today} onEdit={edit} onOpen={open} />
+					<Board
+						tickets={load.board.tickets}
+						comments={load.board.comments}
+						parent={null}
+						{today}
+						onEdit={edit}
+						onOpen={open}
+					/>
 				</div>
 			</div>
 		{:else}

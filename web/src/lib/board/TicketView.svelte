@@ -202,7 +202,7 @@
 			/>
 		{/if}
 		<div class="board-area">
-			<Board {tickets} parent={ticket.id} {today} {onEdit} {onOpen} />
+			<Board {tickets} {comments} parent={ticket.id} {today} {onEdit} {onOpen} />
 		</div>
 	</div>
 </section>

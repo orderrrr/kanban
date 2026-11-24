@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Column as ColumnName, IsoDate, Ticket } from '../types';
+	import type { Column as ColumnName, IsoDate, Ticket, TicketComment } from '../types';
 	import { columnTitles } from '../types';
 	import { columns } from '../types';
 	import { durationLong, motionAllowed } from '../motion';
@@ -15,6 +15,8 @@
 	interface Props {
 		// The whole board, at every level.
 		tickets: Ticket[];
+		// Every comment on the board, to count each card's own.
+		comments: TicketComment[];
 		// Shows the tickets directly under this one, or the top level when null.
 		parent: string | null;
 		today: IsoDate;
@@ -22,7 +24,16 @@
 		onOpen: (id: string) => void;
 	}
 
-	let { tickets, parent, today, onEdit, onOpen }: Props = $props();
+	let { tickets, comments, parent, today, onEdit, onOpen }: Props = $props();
+
+	// How many comments each ticket has of its own, by ticket ID.
+	const commentCounts = $derived.by(() => {
+		const counts = new Map<string, number>();
+		for (const comment of comments) {
+			counts.set(comment.ticketId, (counts.get(comment.ticketId) ?? 0) + 1);
+		}
+		return counts;
+	});
 
 	const siblings = $derived(childrenOf(tickets, parent));
 
@@ -328,6 +339,7 @@
 			tickets={shownIn(column)}
 			{parent}
 			board={tickets}
+			{commentCounts}
 			gap={gapIn(column)}
 			{landed}
 			{selected}
@@ -354,6 +366,7 @@
 		<TicketCard
 			ticket={carried.ticket}
 			board={tickets}
+			commentCount={commentCounts.get(carried.ticket.id) ?? 0}
 			selected={false}
 			{today}
 			onEdit={async () => false}

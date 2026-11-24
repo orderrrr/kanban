@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import { seedTickets } from '../seed';
+import { seedComments, seedTickets } from '../seed';
 import Board from './Board.svelte';
 
 const today = '2026-11-03';
@@ -9,11 +9,22 @@ const today = '2026-11-03';
 function renderBoard() {
 	render(Board, {
 		tickets: seedTickets(today),
+		comments: seedComments(today),
 		parent: null,
 		today,
 		onEdit: async () => true,
 		onOpen: () => {}
 	});
+}
+
+// Matches the innermost element whose whole text is `text`, read as a screen
+// reader reads it, though its words sit in more than one element.
+function wholeText(text: string) {
+	const read = (element: Element) => element.textContent?.replace(/\s+/g, ' ').trim();
+	return (_content: string, element: Element | null) =>
+		element !== null &&
+		read(element) === text &&
+		!Array.from(element.children).some((child) => read(child) === text);
 }
 
 function card(name: RegExp) {
@@ -59,6 +70,7 @@ describe('Board', () => {
 	it("shows a ticket's sub-tickets when the board is under it", () => {
 		render(Board, {
 			tickets: seedTickets(today),
+			comments: [],
 			parent: 'TL-4',
 			today,
 			onEdit: async () => true,
@@ -109,6 +121,52 @@ describe('Board', () => {
 		expect(progress.getAttribute('aria-valuemax')).toBe('5');
 		const reminders = card(/^TL-21 /).getByRole('progressbar', { name: '1 to do, 1 in backlog' });
 		expect(reminders.getAttribute('aria-valuenow')).toBe('0');
+	});
+
+	it('says beside the bar how many sub-tickets are done out of all', () => {
+		renderBoard();
+		// The bar's name gives the counts, so a screen reader skips this text.
+		expect(
+			card(/^TL-1 /)
+				.getByText('2/5 done')
+				.closest('[aria-hidden="true"]')
+		).not.toBeNull();
+		expect(card(/^TL-18 /).getByText('2/2 done')).toBeTruthy();
+		expect(card(/^TL-21 /).getByText('0/2 done')).toBeTruthy();
+		expect(card(/^TL-17 /).queryByText(/done$/)).toBeNull();
+	});
+
+	it("counts a ticket's own comments, and shows nothing when it has none", () => {
+		renderBoard();
+		// TL-1 has one comment of its own; those on its sub-tickets are not its own.
+		const count = card(/^TL-1 /).getByText(wholeText('1 comment'));
+		expect(count.getAttribute('title')).toBe('1 comment');
+		expect(card(/^TL-17 /).queryByText(/comment/)).toBeNull();
+	});
+
+	it("keeps the card's ID, its keyboard grip, while its name and dates are edited", async () => {
+		renderBoard();
+		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Edit TL-17' }));
+		expect(card(/^TL-17 /).getByRole('form', { name: 'Edit TL-17' })).toBeTruthy();
+		expect(card(/^TL-17 /).getByRole('button', { name: 'Move TL-17' })).toBeTruthy();
+	});
+
+	it('counts more than one comment in the plural', () => {
+		const comment = (id: string) => ({
+			id,
+			ticketId: 'TL-17',
+			text: 'Noted.',
+			at: `${today}T09:00:00.000Z`
+		});
+		render(Board, {
+			tickets: seedTickets(today),
+			comments: [comment('C-1'), comment('C-2')],
+			parent: null,
+			today,
+			onEdit: async () => true,
+			onOpen: () => {}
+		});
+		expect(card(/^TL-17 /).getByText(wholeText('2 comments'))).toBeTruthy();
 	});
 
 	it('shows the ticket at every limit in full', () => {

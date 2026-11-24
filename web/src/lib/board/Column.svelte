@@ -18,6 +18,8 @@
 		parent: string | null;
 		// The whole board as it is now, for each card's sub-tickets.
 		board: Ticket[];
+		// How many comments each ticket has of its own, by ticket ID.
+		commentCounts: ReadonlyMap<string, number>;
 		// Where a gap opens for the carried ticket, and how tall, or null when
 		// nothing is carried here.
 		gap: { index: number; height: number } | null;
@@ -40,6 +42,7 @@
 		tickets,
 		parent,
 		board,
+		commentCounts,
 		gap,
 		landed,
 		selected,
@@ -124,6 +127,7 @@
 						{ticket}
 						selected={selected.includes(ticket.id)}
 						{board}
+						commentCount={commentCounts.get(ticket.id) ?? 0}
 						{today}
 						{onEdit}
 						onMoveKey={(event) => onMoveKey(event, ticket)}
