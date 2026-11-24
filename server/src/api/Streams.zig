@@ -510,7 +510,8 @@ fn test_streams(heartbeat_ms: u32) Streams {
 /// Starts the stream thread on `streams`; the test stops it, and frees its
 /// flag, with `test_stop`. A test starts it before it opens a pair: a pair
 /// opened after it leaves nothing open if a step fails, as the stop closes
-/// every pool end offered.
+/// every pool end offered. A test that must offer before the thread runs
+/// closes its pairs itself until then (`test_stuck_offer`, or an `errdefer`).
 fn test_start(streams: *Streams) !test_http.Watched {
     return test_http.Watched.start(run, .{streams});
 }
@@ -685,13 +686,13 @@ const TestPair = struct {
         return buffer[0..bytes_wanted];
     }
 
-    /// Fills the pool's end until the client's socket buffer takes no more,
-    /// so the pool's next write waits its whole timeout.
-    /// The size of each of `fill`'s sends, and the most it makes: past any
-    /// local socket buffer.
+    /// The size of each of `fill`'s sends.
     const fill_text_bytes: u32 = 4096;
+    /// The most sends `fill` makes: past any local socket buffer.
     const fill_send_count_max: u32 = 1024;
 
+    /// Fills the pool's end until the client's socket buffer takes no more,
+    /// so the pool's next write waits its whole timeout.
     fn fill(pair: *const TestPair) !void {
         const text: [fill_text_bytes]u8 = @splat(':');
         const flags = Client.send_flags | std.c.MSG.DONTWAIT;
