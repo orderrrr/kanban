@@ -596,6 +596,9 @@ const TestTcpPair = struct {
 /// and the caller closes the client ends. On a failure it closes all it
 /// opened, the pool's streams included.
 fn test_stuck_offer(streams: *Streams, stuck: []TestPair) !void {
+    // The pool holds them all.
+    std.debug.assert(stuck.len >= 1);
+    std.debug.assert(stuck.len <= limits.stream_count_max);
     var opened_count: u32 = 0;
     errdefer for (stuck[0..opened_count]) |pair| pair.client_close();
     // The test closes each pool end that the pool has not taken.
@@ -612,6 +615,7 @@ fn test_stuck_offer(streams: *Streams, stuck: []TestPair) !void {
         offered_count += 1;
         try test_offer(streams, pair.pool);
     }
+    std.debug.assert(offered_count == stuck.len);
 }
 
 /// Closes the streams of a pool whose thread never ran: no thread runs, so
