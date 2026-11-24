@@ -301,6 +301,11 @@ Decided here (the operator can change them):
 - WEB_STYLE.md: no findings; `readComments`' header made exact.
 - mr-review, the same fault in the two readers round 7 left (each reproduced): a comment read that failed while the address was away left an empty sidebar with no message and no new read; an older page that landed while the address was away was dropped and not asked for again. Now one rule for both readers: an answer that lands while only the address names another ticket is kept; a failure then says nothing and marks the sidebar to be read again with the level if the address comes back (`failedWhileAway`). This narrows round 5's "a read is stale once the address names another ticket" to failures. `sidebarMovedOn` is gone; comments made exact. A test for each, failing without its fix (checked).
 
+**Round 9** (mr-review and WEB_STYLE.md reviews of `7325c48..97420df`; mr-review checked the whole comment flow as a table of readers against changes):
+- WEB_STYLE.md: no findings; `goTo` now used by every test that changes the address.
+- mr-review: a comment failure already shown when the address moved away was taken away and never read again on return (empty sidebar, no message); the move away now marks the sidebar to be read again. A failure while away made a duplicate read when the address went on to another ticket; the level read now re-reads the sidebar only when it kept its ticket (the sidebar effect reads a new one). The mark is set inline in each catch, not inside a check-like function; comments made exact; a test for an older page that fails while away. Tests for each; the two key ones fail without their fixes (checked).
+
+
 
 
 

@@ -61,7 +61,10 @@
 			openId = location.hash.slice(1);
 			// Back on all tickets, the next ticket opens without its comments.
 			if (openId === '') commentsOpen = false;
-			// A failed read of comments is about the sidebar as it was.
+			// A failed read of comments is about the sidebar as it was. It goes,
+			// but the sidebar is marked, so it is read again if the address comes
+			// back to it.
+			if (message?.from === 'comments read') commentsStale = true;
 			clearReadFailure('comments read');
 		};
 		window.addEventListener('hashchange', follow);
@@ -150,9 +153,13 @@
 			clearReadFailure('column read');
 			// The sidebar's pages are read again after a change elsewhere, within
 			// this queue, so a burst costs two reads of them too.
+			// A sidebar that shows another ticket now is read by the sidebar
+			// effect, so only one that kept its ticket is read here.
 			if (commentsStale) {
 				commentsStale = false;
-				if (sidebarTicket !== null) await readComments(sidebarTicket, sidebarPages);
+				if (sidebarTicket !== null && sidebarTicket === wasOpen?.id) {
+					await readComments(sidebarTicket, sidebarPages);
+				}
 			}
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
@@ -255,7 +262,9 @@
 		// The read itself looks at what is shown, which must not start another.
 		untrack(() => void requestRead());
 	});
-	// Whether a change elsewhere left the sidebar's pages to read again.
+	// Whether the sidebar's pages must be read again with the next level read:
+	// after a change elsewhere, or after a read of them failed, or its failure
+	// was taken away, while the address named another ticket.
 	let commentsStale = false;
 
 	// A change elsewhere reads the open level again, with the pages it has
@@ -302,7 +311,8 @@
 		const read = ++commentReads;
 		// A later read, or a sidebar that closed or shows another ticket, makes
 		// this read stale. While only the address names another ticket, the
-		// pages are kept, in case it comes back (see `failedWhileAway`).
+		// pages are kept, in case it comes back; a failure then says nothing
+		// and marks the sidebar to be read again with the level.
 		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
 		// It keeps the pages shown as this read starts, to tell a page loaded
 		// meanwhile.
@@ -336,19 +346,13 @@
 			load = { status: 'loaded', data: { ...load.data, comments: pages } };
 			clearReadFailure('comments read');
 		} catch (error) {
-			if (stale() || failedWhileAway(ticketId)) return;
+			if (stale()) return;
+			if (openId !== ticketId) {
+				commentsStale = true;
+				return;
+			}
 			showReadFailure(error, commentsFailed, 'comments read');
 		}
-	}
-
-	// A comment read that fails while the address names another ticket, whose
-	// level has not landed, says nothing: the operator is on the way elsewhere.
-	// It is read again with the level if the address comes back. Gives whether
-	// the failure was taken so.
-	function failedWhileAway(ticketId: string): boolean {
-		if (openId === ticketId) return false;
-		commentsStale = true;
-		return true;
 	}
 
 	// It holds the key of the older page under way, by sidebar read, ticket and
@@ -368,8 +372,10 @@
 		const key = `${readsBefore} ${ticketId} ${next}`;
 		if (olderUnderWay === key) return;
 		olderUnderWay = key;
-		// An answer for a sidebar that closed, moved on or was read again
-		// meanwhile is not wanted, nor is its failure.
+		// An answer for a sidebar that closed, shows another ticket or was read
+		// again meanwhile is not wanted, nor is its failure. While only the
+		// address names another ticket, a failure says nothing and marks the
+		// sidebar to be read again with the level.
 		const stale = () => commentReads !== readsBefore || sidebarTicket !== ticketId;
 		try {
 			const page = await api.listComments(ticketId, next);
@@ -380,7 +386,11 @@
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure('comments read');
 		} catch (error) {
-			if (stale() || failedWhileAway(ticketId)) return;
+			if (stale()) return;
+			if (openId !== ticketId) {
+				commentsStale = true;
+				return;
+			}
 			showReadFailure(error, commentsFailed, 'comments read');
 		} finally {
 			if (olderUnderWay === key) olderUnderWay = null;

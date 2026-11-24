@@ -16,6 +16,15 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+// Changes the address to `to`, and waits until the page has heard it.
+async function goTo(to: string): Promise<void> {
+	const heard = new Promise((resolve) =>
+		window.addEventListener('hashchange', resolve, { once: true })
+	);
+	location.hash = to;
+	await heard;
+}
+
 // The page under an `Api` whose `watch` the test drives. Changes made
 // straight through `api` stand for changes made elsewhere: the page learns of
 // them only when the test reports a change.
@@ -846,11 +855,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		// The address names another ticket; its level is held, so the sidebar
 		// still names the old one.
 		vi.spyOn(watched, 'getLevel').mockImplementationOnce(() => new Promise(() => {}));
-		const moved = new Promise((resolve) =>
-			window.addEventListener('hashchange', resolve, { once: true })
-		);
-		location.hash = '#TL-5555';
-		await moved;
+		await goTo('#TL-5555');
 		fail();
 		// The page has handled the rejection; the test only waits for it.
 		await reads.mock.results[0]?.value.catch(() => {});
@@ -913,31 +918,14 @@ describe('the open sidebar, reading again what it has loaded', () => {
 			await new Promise<void>((resolve) => (level = resolve));
 			return working.getLevel(id);
 		});
-		const away = new Promise((resolve) =>
-			window.addEventListener('hashchange', resolve, { once: true })
-		);
-		location.hash = '#TL-5555';
-		await away;
+		await goTo('#TL-5555');
 		release();
 		await reads.mock.results[0]?.value;
 		await tick();
-		const back = new Promise((resolve) =>
-			window.addEventListener('hashchange', resolve, { once: true })
-		);
-		location.hash = '#TL-1';
-		await back;
+		await goTo('#TL-1');
 		level();
 		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
 	});
-
-	// Changes the address to `to`, and waits until the page has heard it.
-	async function goTo(to: string): Promise<void> {
-		const heard = new Promise((resolve) =>
-			window.addEventListener('hashchange', resolve, { once: true })
-		);
-		location.hash = to;
-		await heard;
-	}
 
 	it('keeps an older page that lands while the address is away', async () => {
 		const { observers, watched } = await openSidebar();
@@ -988,6 +976,95 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		level();
 		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
 		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('reads the comments again when the address comes back, after their failure was shown', async () => {
+		const { watched } = await openSidebar();
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const reads = vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new Error('server down'));
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await screen.findByRole('alert');
+		let level = () => {};
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(async (id) => {
+			await new Promise<void>((resolve) => (level = resolve));
+			return working.getLevel(id);
+		});
+		await goTo('#TL-5555');
+		await goTo('#TL-1');
+		level();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		await reads.mock.results[1]?.value;
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('reads a newly shown ticket once, though a read failed while the address was moving to it', async () => {
+		const { api, watched } = await openSidebar();
+		const other = await api.createTicket('Other', null, null);
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		let fail = () => {};
+		const reads = vi.spyOn(watched, 'listComments').mockImplementationOnce(async () => {
+			await new Promise<void>((resolve) => (fail = resolve));
+			throw new Error('server down');
+		});
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		let level = () => {};
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(async (id) => {
+			await new Promise<void>((resolve) => (level = resolve));
+			return working.getLevel(id);
+		});
+		await goTo(`#${other.id}`);
+		fail();
+		// The page has handled the rejection; the test only waits for it.
+		await reads.mock.results[0]?.value.catch(() => {});
+		await tick();
+		level();
+		await screen.findByRole('heading', { level: 1, name: 'Other' });
+		await vi.waitFor(() =>
+			expect(reads.mock.calls.filter(([id]) => id === other.id)).toHaveLength(1)
+		);
+		await reads.mock.results.at(-1)?.value;
+		await tick();
+		expect(reads.mock.calls.filter(([id]) => id === other.id)).toHaveLength(1);
+	});
+
+	it('asks again for an older page that failed while the address was away, once it is back', async () => {
+		const { observers, watched } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		let fail = () => {};
+		const reads = vi.spyOn(watched, 'listComments').mockImplementationOnce(async () => {
+			await new Promise<void>((resolve) => (fail = resolve));
+			throw new Error('server down');
+		});
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let level = () => {};
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(async (id) => {
+			await new Promise<void>((resolve) => (level = resolve));
+			return working.getLevel(id);
+		});
+		await goTo('#TL-5555');
+		fail();
+		// The page has handled the rejection; the test only waits for it.
+		await reads.mock.results[0]?.value.catch(() => {});
+		await tick();
+		await goTo('#TL-1');
+		level();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		await reads.mock.results[1]?.value;
+		await tick();
+		// The pages read again are new, so the browser reports what shows again.
+		const again = observers.watching()!;
+		again.observer.show(again.element);
+		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });
