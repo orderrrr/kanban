@@ -929,4 +929,65 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		level();
 		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
 	});
+
+	// Changes the address to `to`, and waits until the page has heard it.
+	async function goTo(to: string): Promise<void> {
+		const heard = new Promise((resolve) =>
+			window.addEventListener('hashchange', resolve, { once: true })
+		);
+		location.hash = to;
+		await heard;
+	}
+
+	it('keeps an older page that lands while the address is away', async () => {
+		const { observers, watched } = await openSidebar();
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let release = () => {};
+		const reads = vi
+			.spyOn(watched, 'listComments')
+			.mockImplementationOnce(async (ticketId, before) => {
+				await new Promise<void>((resolve) => (release = resolve));
+				return working.listComments(ticketId, before);
+			});
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		// The other ticket's level is slow, so the sidebar still shows TL-1.
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(() => new Promise(() => {}));
+		await goTo('#TL-5555');
+		release();
+		await reads.mock.results[0]?.value;
+		await tick();
+		await goTo('#TL-1');
+		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
+	});
+
+	it('reads the comments again once the address comes back, after a read failed while it was away', async () => {
+		const { watched } = await openSidebar();
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		let fail = () => {};
+		const reads = vi.spyOn(watched, 'listComments').mockImplementationOnce(async () => {
+			await new Promise<void>((resolve) => (fail = resolve));
+			throw new Error('server down');
+		});
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		let level = () => {};
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(async (id) => {
+			await new Promise<void>((resolve) => (level = resolve));
+			return working.getLevel(id);
+		});
+		await goTo('#TL-5555');
+		fail();
+		// The page has handled the rejection; the test only waits for it.
+		await reads.mock.results[0]?.value.catch(() => {});
+		await tick();
+		await goTo('#TL-1');
+		level();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 });

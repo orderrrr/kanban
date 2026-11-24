@@ -297,6 +297,11 @@ Decided here (the operator can change them):
 - WEB_STYLE.md 6.2: one comment made a sentence.
 - mr-review, two faults from round 5 found in the same flow, each reproduced: an older page asked for during a reopened sidebar's first read could land after that read with another cursor and leave a comment out (now dropped when the cursor moved, as a column page is); and a first page that landed while the address named another ticket was dropped and never read again once the address came back (now kept; only its failure says nothing while the address is away). A test for each, failing without its fix (checked).
 
+**Round 8** (mr-review and WEB_STYLE.md reviews of `d80b523..7325c48`):
+- WEB_STYLE.md: no findings; `readComments`' header made exact.
+- mr-review, the same fault in the two readers round 7 left (each reproduced): a comment read that failed while the address was away left an empty sidebar with no message and no new read; an older page that landed while the address was away was dropped and not asked for again. Now one rule for both readers: an answer that lands while only the address names another ticket is kept; a failure then says nothing and marks the sidebar to be read again with the level if the address comes back (`failedWhileAway`). This narrows round 5's "a read is stale once the address names another ticket" to failures. `sidebarMovedOn` is gone; comments made exact. A test for each, failing without its fix (checked).
+
+
 
 
 ## Comments
