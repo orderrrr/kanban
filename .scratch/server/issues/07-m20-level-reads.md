@@ -3,10 +3,10 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: on hold (plan approved; waiting for a UI plan first)
+Status: on hold (plan approved before M19; updated for M19 on 24/11/2026, waiting for approval)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
-Blocked by: 06 (M18, signed off)
+Blocked by: 06 (M18, signed off), 08 (M19, signed off 24/11/2026)
 
 ## Goal
 
@@ -57,10 +57,16 @@ The contract suite:
 The page:
 - [ ] 10. **The level state.** `lib/board/level.ts`: what the page holds of one level (trail, parent, and per column its count, loaded cards and cursor), and one pure function per change: a created ticket (added only when Backlog is loaded to its end; the count always), a changed ticket (its card keeps progress and comment count), a move (placed at the index the page asked for, the two counts moved by one), a removal, and a further page (added at the end, a card already shown is skipped). Tests for each.
 - [ ] 11. **Cards and columns on level data.** `Board`, `Column` and `TicketCard` take the level's cards: progress and the comment count come from the card, and each column's header shows its total count. A move to another column's bottom (Alt and an arrow) sends that column's total count as the index, so it lands at the true bottom. The component tests follow.
+  - *Changed for M19:* `ProgressBar` takes counts by stage (a card's `progress`, or the level's column counts), not a list of sub-tickets. A drop on a stage tab (M19.14b) goes to the true bottom too: the column's total count, as Alt and an arrow. The stage tabs (M19.13) show the columns' total counts, not the loaded ones. "No tickets" shows when a column's count is 0, not when nothing is loaded. On a phone only the chosen stage's column shows; a group move takes only the selected cards shown (gate round 1).
 - [ ] 12. **The page reads a level.** `+page.svelte` calls `getLevel` for the open level (the top, or the ticket in the address) each time it opens, and applies each change through `level.ts`. `TicketView` takes its ticket and trail from the level. A failed read shows "Something went wrong loading the board." Tests: the top, a ticket's level, a reopened level reads again, a failed read.
+  - *Changed for M19:* the header's trail (`PageHeader`, names with IDs) comes from `trail`; the open ticket's name, dates and description from `parent`; the header progress bar (M19.14a) and the meta line's "N sub-tickets" from the columns' counts; the tab title from `parent`'s name. An address naming a ticket that `getLevel` answers `not_found` for shows all tickets with no word, as M19 does for an unknown address.
 - [ ] 13. **Columns load on scroll.** A column watches its tenth card from the end (`IntersectionObserver`, an `$effect` that reaches outside Svelte, Web 3.3); when it shows and there is a cursor, the page calls `listColumn` once and adds the page. Tests with a stubbed observer: near the end loads once; no cursor, no request; a failed page shows the page's message and can be tried again.
+  - *Changed for M19:* the observer's root is the column's own list, which scrolls inside a window-high board (M19.6), not the window; on a phone only the shown stage's column pages, and a stage chosen by its tab loads its first page from the level as the others do.
 - [ ] 14. **The sidebar pages its comments.** The sidebar reads the first 50 comments when it opens, and loads the next 50 when its oldest loaded comment comes into view (decision 2). Adding a comment puts it in place, removing one takes it out. Tests with a stubbed observer.
+  - *Changed for M19:* a sub-ticket's comment says "on <name> <ID>", and the Comments button says "Comments N" with the count of the ticket's comments and those below it; with level reads the page has neither the names of tickets it has not loaded nor that count. Both wait on the operator (restart decisions A and B below). The sidebar keeps M19's other behaviour: below the header, Markdown text, a press outside closes it, the unsent comment is kept.
+- [ ] 12a. **Live reload reads the level** (new for M19's R1 to R5). On each `watch` call the page reads the open level again with the pages it has loaded: `getLevel`, then `listColumn` for each column as far as it was loaded, and the sidebar's loaded comment pages when it is open. Cards are keyed by ID, so nothing remounts: open editors, the fold, the selection, the open sidebar and each column's scroll stay. R3's rules carry over: at most one re-read under way and one queued, and a re-read under way when the page applies a change is dropped and done again. When `getLevel` answers `not_found` for the open ticket, the page says "TL-n was removed elsewhere." and goes to all tickets (as M19 does). Tests with a stub `watch`, as M19's `live-reload.svelte.test.ts`: a card added elsewhere shows in a loaded column; a column loaded to its third page keeps all three; an open editor keeps its text; a burst makes two re-reads; the open ticket removed elsewhere.
 - [ ] 15. **The whole-board reads go from the web.** `listTickets` and the whole-board `listComments` are removed from `Api`, the fake and `http-api.ts`, with anything only they used.
+  - *Changed for M19:* M19's re-read (R3) used them; item 12a moves it to level reads first. `watch` and its tests stay as they are.
 
 The server (server reviews):
 - [ ] 16. **The whole-board routes go.** `GET /api/board` and `GET /api/comments` are removed from `api.route` and `api.routes` (with `BoardStream`); both answer `404`. Route tests follow.
@@ -68,12 +74,13 @@ The server (server reviews):
 
 Docs, live check and gate:
 - [ ] 18. **Docs.** Design section 6 (the routes table, the temporary routes, the swap notes) and section 4's note on M20; `web/BRIEF.md`, `README.md`, `MILESTONES.md` and `CHANGELOG.md`; `server/BRIEF.md` and `MILESTONES.md`. No style guide changes without the operator.
-- [ ] 19. **The board in two browsers.** The built server on a new file, filled through the API: a top level with 5,000 tickets in Backlog, a ticket with 120 comments over it and its sub-tickets. In Chromium (CDP 9333) and a separate headless Zen (own profile, `-no-remote`, BiDi 9334): the level opens with 50 cards and the count 5,000; scrolling loads pages to the end; a card dragged between two loaded cards lands there and stays after a reload; the sidebar loads all 120 comments when scrolled; one change in each of create, edit, move, comment and remove still works. `GET /api/board` gets `404`. Recorded on this ticket.
+  - *Changed for M19:* also the live reload notes (design section 5 and `web/BRIEF.md`: a change re-reads the open level and its loaded pages, not the whole board), and the Web 4.1 amendment the operator approved (decision 1), written in `WEB_STYLE.md` with its date.
+- [ ] 19. **The board in two browsers.** *Changed for M19:* at 1440×900 and 390×844 in both browsers, as M19 checks; the browser checks in `.scratch/web/checks` run again (`scenario.mjs` reads the server's state through `GET /api/board`, which goes, so it reads levels instead); `tab-drop.mjs` drops on a tab of a stage with more cards than are loaded and checks the card is at the true bottom; a change from a second client shows on the open level within about a second, with a column scrolled to its third page kept. The built server on a new file, filled through the API: a top level with 5,000 tickets in Backlog, a ticket with 120 comments over it and its sub-tickets. In Chromium (CDP 9333) and a separate headless Zen (own profile, `-no-remote`, BiDi 9334): the level opens with 50 cards and the count 5,000; scrolling loads pages to the end; a card dragged between two loaded cards lands there and stays after a reload; the sidebar loads all 120 comments when scrolled; one change in each of create, edit, move, comment and remove still works. `GET /api/board` gets `404`. Recorded on this ticket.
 - [ ] 20. **The gate.** As in `CLAUDE.md`, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
 
 ## Out of M20
 
-- Live updates and `rank` on the page: M22. Until then the page does not keep `rank` (a card it makes itself after a change has none to keep).
+- The event kinds and applying events by `rank`: M22 (scope decided after M21's bench). Until then the page re-reads on M19's `changed` (item 12a) and does not keep `rank` (a card it makes itself after a change has none to keep).
 - Proof of scale: M21.
 
 ## Decisions for the operator
@@ -120,6 +127,33 @@ On 24/11/2026 the operator put a UI pass first. It became M19, and this mileston
 - **Item 13 (columns load on scroll):** the observer's root is the column's own scroll box (M19), not the window; on a phone, only the shown column pages.
 - **Item 14 (the sidebar pages its comments):** M19's sidebar marks a sub-ticket's comment with that ticket's name. A comment page gives only `ticketId`, and with level reads the page no longer has every ticket's name. A decision for the restart: the server adds the ticket's name to each comment in a page, or the page shows the ID alone for tickets it has not loaded.
 - **Item 19 (live check):** at both sizes, as M19 checks them.
+
+## Changes for M19, applied (24/11/2026)
+
+M19 was signed off on 24/11/2026. The plan above now marks each item M19 changes with *Changed for M19*:
+- **Item 11:** `ProgressBar` from stage counts; the tab drop and Alt with an arrow go to the true bottom (the column's total count); the stage tabs and "No tickets" use the total counts.
+- **Item 12:** the header trail, the open ticket's details, the header progress bar, the "N sub-tickets" line and the tab title come from the level.
+- **Item 13:** the observer's root is the column's own list; on a phone only the shown column pages.
+- **Item 14:** the "on <name>" label and the "Comments N" count wait on restart decisions A and B.
+- **New item 12a:** live reload reads the open level and its loaded pages, keeping pages and scroll; the open ticket removed elsewhere is read as `not_found`.
+- **Item 15:** after 12a moves the re-read off the whole-board reads.
+- **Items 18 and 19:** live reload docs; both sizes in both browsers, the existing browser checks moved off `GET /api/board`, the tab drop at the true bottom, a live change with a deep-loaded column.
+- Unchanged by M19: items 1 to 10, 16, 17 and 20. Server items 16 and 17 still go through work-kanban before they start, as `server/` is shared.
+
+## Restart decisions for the operator (24/11/2026)
+
+A. **The "on <name>" label on a sub-ticket's comment.** A comment page gives each comment's `ticketId` only, and with level reads the page no longer has every ticket's name.
+   - **(a) Recommended:** the server adds the ticket's name to each comment in a page (`ticketName`). It is one primary-key lookup per comment, 50 per page, so it costs little at any board size. The label stays as the operator approved it in M19, and MCP's `list_comments` gets the names too. It adds a server item (16a) and a contract case.
+   - (b) The page shows the ID alone ("on TL-6") for any ticket it has not loaded, and the name for those it has. No server change, but the label changes with what happens to be loaded, which reads as inconsistent.
+B. **The count on the Comments button** ("Comments 26": the open ticket's comments and those of every ticket below it). The server keeps each ticket's own comment count, not this rolled-up one, and counting it on each read would scan the subtree.
+   - **(a) Recommended:** the server keeps a rolled-up count per ticket, updated in the same transaction as the `comment_rollup` rows (at most 32 rows per change, which it already writes), and `getLevel` gives it with `parent`. The button keeps M19's look. It adds a server item (16b), a migration and the counts check.
+   - (b) The button shows the open ticket's own comment count, from the data the page has: cheap, but the number no longer matches the sidebar, which shows the comments below it too.
+   - (c) The button shows no number. Simplest, but it loses information M19 gave.
+
+Decided here (the operator can change them):
+- Live reload re-reads every page already loaded (item 12a), not only the first, so a change never shortens a column the operator scrolled; the cost is one request per loaded page per change, with R3's queue keeping a burst to two re-reads. M22 can replace this with events.
+- The tab drop and Alt with an arrow send the column's total count, so both reach the true bottom with pages not loaded.
+- Board items for 16a and 16b are added only once decisions A and B choose (a).
 
 ## Comments
 
