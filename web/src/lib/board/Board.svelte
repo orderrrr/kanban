@@ -87,15 +87,20 @@
 	// moved sideways since its last move; `landing` is where it glides to once
 	// dropped, until it is placed.
 	// `group` is everything carried, in board order: the grabbed card alone, or
-	// every selected card when it was one of them. `onTab` says the target is a
-	// stage tab, on a narrow screen: the bottom of that stage.
+	// every selected card when it was one of them.
+	// Where a carried card would land: a place in a column, or a stage tab on a
+	// narrow screen, which means the end of that stage whatever it holds by the
+	// time of the drop, so it has no index.
+	type Target =
+		{ onTab: false; column: ColumnName; index: number } | { onTab: true; column: ColumnName };
+
 	let carried = $state<{
 		ticket: Ticket;
 		group: Ticket[];
 		lifted: Lifted;
 		x: number;
 		y: number;
-		target: { column: ColumnName; index: number; onTab: boolean } | null;
+		target: Target | null;
 		tilt: number;
 		landing: { left: number; top: number } | null;
 	} | null>(null);
@@ -129,8 +134,7 @@
 
 	function gapIn(column: ColumnName): { index: number; height: number } | null {
 		if (carried === null || carried.target?.column !== column) return null;
-		// Over a tab the gap opens last, where the drop goes, even when the stage
-		// has gained a card since the count was taken.
+		// Over a tab the gap opens last, where the drop goes.
 		const index = carried.target.onTab ? shownIn(column).length : carried.target.index;
 		return { index, height: carried.lifted.height };
 	}
@@ -139,20 +143,13 @@
 	// a carried card.
 	let stages = $state<HTMLElement | null>(null);
 
-	function targetAt(
-		x: number,
-		y: number,
-		group: Ticket[]
-	): { column: ColumnName; index: number; onTab: boolean } | null {
+	function targetAt(x: number, y: number, group: Ticket[]): Target | null {
 		if (board === null) return null;
 		// A tab takes the card to the bottom of its stage, whichever is shown.
 		for (const tab of stages?.querySelectorAll('[role="tab"]') ?? []) {
 			const stage = columns.find((column) => tab.id === `stage-tab-${column}`);
 			if (stage === undefined || !contains(tab, x, y)) continue;
-			const index = siblings.filter(
-				(other) => other.column === stage && !group.some((member) => member.id === other.id)
-			).length;
-			return { column: stage, index, onTab: true };
+			return { onTab: true, column: stage };
 		}
 		// The carried cards may not have left the page yet, so they are never counted.
 		const others =
@@ -160,7 +157,7 @@
 		for (const column of columns) {
 			const area = board.querySelector(`[data-column="${column}"]`);
 			if (area === null || !contains(area, x, y)) continue;
-			return { column, index: landingIndex(y, middlesOf(area, others)), onTab: false };
+			return { onTab: false, column, index: landingIndex(y, middlesOf(area, others)) };
 		}
 		return null;
 	}
@@ -188,7 +185,7 @@
 				lifts++;
 				landed = [];
 				const group = groupFor(ticket);
-				const target = { ...placeOf(ticket), onTab: false };
+				const target: Target = { onTab: false, ...placeOf(ticket) };
 				carried = { ticket, group, lifted, x, y, target, tilt: 0, landing: null };
 			},
 			onMove: (x, y) => {
@@ -226,8 +223,7 @@
 		// up while they glide. They land just before the card now shown after the
 		// gap, or last.
 		const { group, target } = released;
-		// A tab drop goes last, as Alt and an arrow key do: the stage may have
-		// gained a card since the count was taken.
+		// A tab drop goes last, as Alt and an arrow key do.
 		const before = target.onTab ? null : (shownIn(target.column)[target.index] ?? null);
 		// A gap leaving the page may still be inert for a moment; it lands in the live one.
 		const gap = board?.querySelector('[data-gap]:not([inert])');
