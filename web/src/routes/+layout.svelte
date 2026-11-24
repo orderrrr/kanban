@@ -2,7 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { localToday } from '../lib/board/dates';
 	import { setApi, setToday } from '../lib/context';
-	import { UnreadableBoard, createFakeApi } from '../lib/fake-api';
+	import { createHttpApi } from '../lib/http-api';
 	import { durationLong, durationShort, easingCss } from '../lib/motion';
 
 	interface Props {
@@ -12,24 +12,12 @@
 	let { children }: Props = $props();
 
 	// The root is the one place that reads the clock (Web 3.6) and creates the
-	// `Api` (Web 1.3), so everything below gets them through context.
-	const today = localToday(new Date());
-	setToday(today);
-
-	// Null when the `Api` started; otherwise which kind of failure to report.
-	const failure = startApi();
-
-	// Creating the `Api` reads browser storage, the one step here that can fail;
-	// the layout reports it, since no page can (Web 4.4).
-	function startApi(): 'unreadable' | 'other' | null {
-		try {
-			setApi(createFakeApi(localStorage, today, () => new Date()));
-			return null;
-		} catch (error) {
-			console.error(error);
-			return error instanceof UnreadableBoard ? 'unreadable' : 'other';
-		}
-	}
+	// `Api` (Web 1.3), so everything below gets them through context. The `Api`
+	// talks to the server that serves this page; the page reports it when the
+	// server cannot be reached.
+	setToday(localToday(new Date()));
+	// Called through a function, so `fetch` is never called apart from `window`.
+	setApi(createHttpApi((path, options) => fetch(path, options)));
 </script>
 
 <!-- Gives every component's CSS transitions the same timing as `motion.ts`. -->
@@ -39,13 +27,7 @@
 	style:--duration-long="{durationLong}ms"
 	style:--easing={easingCss}
 >
-	{#if failure === 'unreadable'}
-		<p role="alert">The saved board can't be read, so nothing has been changed or replaced.</p>
-	{:else if failure === 'other'}
-		<p role="alert">Something went wrong opening the board in this browser.</p>
-	{:else}
-		{@render children()}
-	{/if}
+	{@render children()}
 </div>
 
 <style>

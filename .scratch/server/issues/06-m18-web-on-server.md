@@ -58,9 +58,9 @@ Contract suite:
 
 The page:
 - [x] 15. **Component tests use the fake through `PageWithApi`.** (Done 24/11/2026: the two layout storage-alert tests stay until item 16, as the layout keeps that behaviour until then.) The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
-- [ ] 16. **The layout uses `createHttpApi`.** `+layout.svelte` calls `setApi(createHttpApi(fetch))`. The storage failure alerts go, as nothing in the layout can fail now; a failed first load shows the page's "Something went wrong loading the board." Test: the layout with the page and a stubbed global `fetch` asks `/api/board` and `/api/comments` and shows the tickets they return.
+- [x] 16. **The layout uses `createHttpApi`.** `+layout.svelte` calls `setApi(createHttpApi(fetch))`. The storage failure alerts go, as nothing in the layout can fail now; a failed first load shows the page's "Something went wrong loading the board." Test: the layout with the page and a stubbed global `fetch` asks `/api/board` and `/api/comments` and shows the tickets they return.
 - [ ] 17. **The Vite proxy.** In `vite.config.ts`, `server.proxy` and `preview.proxy` send `/api` and `/mcp` to `http://127.0.0.1:4180`, with `changeOrigin: true`, and the `proxyReq` hook rewrites `Origin` to `http://127.0.0.1:4180`. Checked by hand: a `POST /api/tickets` through `vite preview` gets `201`.
-- [ ] 18. **Docs.** `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
+- [ ] 18. **Docs.** `docs/WEB_STYLE.md` 4.4 (added at M18.16: only the page logs now), `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
 
 Live check and gate:
 - [ ] 19. **The board in two browsers.** Build `web/` and `server/`. Start `server --db <temp file> --web web/build` on port 4180. In Chromium (CDP on 9333) and in a separate headless Zen (its own profile, `-no-remote`, BiDi on 9334), from an empty board: create a ticket and a sub-ticket; rename it; set its dates and description; move it to another column and within a column; add and remove a comment; remove a ticket. Reload the page, restart the server, reload again: every change is still there. Also open the page through `vite preview` (4173) and make one change through the proxy. Record the steps and results on this ticket.
@@ -176,6 +176,13 @@ Risks:
   - mr-review: two cases would have been lost. The seed's comments (oldest first) are checked again on the first visit; the contract's sibling case now shows that sub-tickets do not count toward a top-level move's index.
   - mr-review (nit): a comment says why the fake keeps its error-order case (the sub-ticket limit).
   - WEB_STYLE.md: no findings.
+- **M18.16** (mr-review, WEB_STYLE.md):
+  - The layout makes the `Api` with `(path, options) => fetch(path, options)`, not bare `fetch`, so `fetch` is never called apart from `window`; a comment says so.
+  - The fake test for a save that fails while seeding (asked at M18.15) went in before the layout's storage tests went out.
+  - WEB_STYLE.md: no findings.
+  - mr-review: the layout test also keeps an old board in `localStorage` and checks it is not shown and not changed; the server-down test checks one log, as the others do; the helper comments no longer speak of the layout; two page tests named for the fake `Api`.
+  - mr-review and WEB_STYLE.md: Web 4.4 says the layout logs because making the `Api` can fail; that is no longer true. Item 18 changes the wording to match (a wording fix, not a new rule).
+  - Seen by the operator: the page now ignores a board kept in this browser's `localStorage`; it reads the server's board, which starts empty (design decision 4). Item 18 says so in the docs.
 
 ## Comments
 

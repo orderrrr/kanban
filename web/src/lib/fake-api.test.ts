@@ -164,6 +164,13 @@ describe('loading', () => {
 		expect(storage.items.get(storageKey)).toBe(board);
 	});
 
+	it('fails to start when the first visit cannot save the seed board', () => {
+		const storage = new MemoryStorage();
+		storage.failSaves = true;
+		expect(() => createFakeApi(storage, today, clock)).toThrow('storage full');
+		expect(storage.items.has(storageKey)).toBe(false);
+	});
+
 	it('keeps the board unchanged when saving fails', async () => {
 		const { api, storage } = freshApi();
 		storage.failSaves = true;

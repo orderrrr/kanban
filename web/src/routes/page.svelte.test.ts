@@ -11,16 +11,17 @@ import { testToday } from './test-today';
 afterEach(() => {
 	localStorage.clear();
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 describe('the board page', () => {
-	it('loads the seed tickets through the Api on the first visit, and saves them', async () => {
+	it('loads the seed tickets through the fake Api on the first visit, and saves them', async () => {
 		renderBoard();
 		expect(await screen.findByRole('article', { name: /^TL-1 / })).toBeTruthy();
 		expect(localStorage.getItem(storageKey)).not.toBeNull();
 	});
 
-	it('shows the saved board on a later visit', async () => {
+	it('shows the board the fake Api saved on a later visit', async () => {
 		const board = {
 			tickets: [
 				{ id: 'TL-7', name: 'Saved earlier', column: 'done', schedule: null, parent: null }
@@ -46,23 +47,43 @@ describe('the board page', () => {
 		expect(localStorage.getItem('ticket-board')).toBe(boardBefore);
 	});
 
-	it('says the saved board is unreadable, logs why and keeps it', () => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		localStorage.setItem(storageKey, 'not json');
-		render(LayoutWithPage);
-		expect(screen.getByRole('alert').textContent).toContain("can't be read");
-		expect(logged).toHaveBeenCalledOnce();
-		expect(localStorage.getItem(storageKey)).toBe('not json');
-	});
-
-	it('says something went wrong, and logs why, when browser storage fails', () => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-			throw new Error('storage full');
+	it('reads the board from the server through the root layout, not from this browser', async () => {
+		const asked: string[] = [];
+		const ticket = {
+			id: 'TL-7',
+			name: 'From the server',
+			column: 'done',
+			schedule: null,
+			parent: null,
+			description: ''
+		};
+		// A board this browser kept before the page moved to the server.
+		const kept = JSON.stringify({
+			tickets: [{ ...ticket, id: 'TL-1', name: 'Saved earlier' }],
+			generatedNumberNext: 2
+		});
+		localStorage.setItem(storageKey, kept);
+		vi.stubGlobal('fetch', async (path: string) => {
+			asked.push(path);
+			const body = path === '/api/board' ? [ticket] : [];
+			return new Response(JSON.stringify(body), { status: 200 });
 		});
 		render(LayoutWithPage);
-		expect(screen.getByRole('alert').textContent).toContain(
-			'Something went wrong opening the board'
+		expect(await screen.findByRole('article', { name: 'TL-7 From the server' })).toBeTruthy();
+		expect(asked.toSorted()).toEqual(['/api/board', '/api/comments']);
+		expect(screen.queryByRole('article', { name: 'TL-1 Saved earlier' })).toBeNull();
+		expect(localStorage.length).toBe(1);
+		expect(localStorage.getItem(storageKey)).toBe(kept);
+	});
+
+	it('says something went wrong, and logs why, when the server cannot be reached', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.stubGlobal('fetch', async () => {
+			throw new TypeError('Failed to fetch');
+		});
+		render(LayoutWithPage);
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'Something went wrong loading the board'
 		);
 		expect(logged).toHaveBeenCalledOnce();
 	});
