@@ -64,22 +64,26 @@ export const descriptionCharsMax = 4000;
 export const commentCharsMax = 2000;
 export const commentsMax = 10_000; // on the whole board
 
-export type ApiErrorCode =
-	| 'invalid_id'
-	| 'blank'
-	| 'too_long'
-	| 'bad_schedule'
-	| 'bad_position'
-	| 'has_sub_tickets'
-	| 'ticket_limit'
-	| 'sub_ticket_limit'
-	| 'depth_limit'
-	| 'comment_limit'
-	| 'not_found';
+// A refusal carries one of these codes; the list lets a client check an
+// answer's code.
+export const apiErrorCodes = [
+	'invalid_id',
+	'blank',
+	'too_long',
+	'bad_schedule',
+	'bad_position',
+	'has_sub_tickets',
+	'ticket_limit',
+	'sub_ticket_limit',
+	'depth_limit',
+	'comment_limit',
+	'not_found'
+] as const;
+export type ApiErrorCode = (typeof apiErrorCodes)[number];
 
 // What the server sends for a refused request: 404 for `not_found`, 409 for
-// `has_sub_tickets`, 422 for every other code. `api.ts` turns it into an
-// `ApiError`.
+// `has_sub_tickets`, 422 for every other code. `http-api.ts` turns it
+// into an `ApiError`.
 //
 // A malformed request is a fault in the client, not the user's input: an
 // unknown column, a missing field, a wrong type, or an index that isn't a safe

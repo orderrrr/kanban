@@ -41,7 +41,7 @@ Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
 
 `http-api.ts`:
 - [x] 3a. **One check for tickets and comments.** (Added 24/11/2026: `http-api.ts` must check the server's JSON answers without `any` or `as`, Web 2.3, with the same checks as the fake, Web 2.1.) Move `isTicket` and `isComment`, with `trimText` and their helpers, from `fake-api.ts` to `types.ts`. No change in behaviour; the fake's tests cover them.
-- [ ] 3. **`createHttpApi` and its answer reader.** `createHttpApi(fetch): Api`, with one private `send` that reads an answer: `2xx` gives the parsed body; `204` gives nothing; `404`, `409` or `422` with a known `ApiErrorCode` throws `ApiError(code)`; anything else throws a plain `Error` with the method, path and status. Tests with a stub `fetch`: each case above, an unknown code, a body that is not JSON, and a rejected `fetch`.
+- [x] 3. **`createHttpApi` and its answer reader.** `createHttpApi(fetch): Api`, with one private `send` that reads an answer: `2xx` gives the parsed body; `204` gives nothing; `404`, `409` or `422` with a known `ApiErrorCode` throws `ApiError(code)`; anything else throws a plain `Error` with the method, path and status. Tests with a stub `fetch`: each case above, an unknown code, a body that is not JSON, and a rejected `fetch`.
 - [ ] 4. **The ticket methods.** `listTickets` (`GET /api/board`), `createTicket`, `renameTicket`, `setSchedule`, `setDescription`, `moveTicket` and `removeTicket`, each one `fetch` with the route, `Content-Type: application/json` and the body in section 6. IDs go into the path through `encodeURIComponent`. A schedule is sent as only its two dates. Tests: each method's request and its result.
 - [ ] 5. **The comment methods.** `listComments` (`GET /api/comments`), `addComment` and `removeComment`. Tests: each method's request and its result.
 
@@ -91,7 +91,7 @@ Decided here (the operator can change them):
 - The layout's "saved board can't be read" and "storage failed" alerts go with `localStorage`; the fake's tests keep those cases.
 
 Risks:
-- A malformed ID in a path (for example `TL-1/x`) is encoded with `%`. If the server answers it with `400` and not `invalid_id`, the contract suite fails on it. Item 9 or 10 then brings a fix to the operator.
+- (Checked 24/11/2026: did not happen. The server answers `GET /api/tickets/TL-1%2Fx` and `x%20y` with `422` and `invalid_id`, as the fake does.) A malformed ID in a path (for example `TL-1/x`) is encoded with `%`. If the server answers it with `400` and not `invalid_id`, the contract suite fails on it. Item 9 or 10 then brings a fix to the operator.
 - The free port is found by binding port 0 in Node and closing it before the server starts, so another program can take it first. The helper then retries once.
 
 ## Item reviews
@@ -111,6 +111,12 @@ Risks:
   - WEB_STYLE.md: no findings.
   - mr-review: pass. Applied: the import list back in order; item 3a written on this ticket; `isCleanText` renamed `isCleanName` (it checks names only); a comment on `isWellFormedSchedule`; `isComment` checks `ticketId` with `isTicketId`, since `http-api.ts` has no `hasComments` to check it.
   - Deferred (there before): `seed.test.ts` has its own `isCleanText` with `String.trim()`, stricter than the API, so the worst case is a false failure.
+- **M18.3** (mr-review, WEB_STYLE.md):
+  - WEB_STYLE.md: `init` renamed `options` (Web 6.1); the new comments are full sentences (Web 6.2).
+  - mr-review: a 2xx answer that is not JSON fails naming the request and status (a cut-short whole-board read, or `index.html` from a server with no proxy); the shape errors name the method too; the fault tests check the message through one `expectFault`; `tickets` renamed `ticketsFrom`; the `types.ts` comment names `http-api.ts`.
+  - Decided: `ApiErrorCode` comes from a runtime list, `apiErrorCodes`, so an answer's code is checked without `as` (Web 2.1, 2.3).
+  - `listTickets` is real in this item, since the tests reach `send` through it; the other methods are stubs until items 4 and 5.
+  - Deferred (there before): `ApiErrorBody` in `types.ts` is declared but nothing reads a body through it.
 
 ## Comments
 
