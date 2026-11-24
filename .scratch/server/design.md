@@ -340,7 +340,7 @@ Why 50 and 100:
   - A stream gets only the changes after it joined: its slot keeps the change count it joined at. A burst of changes made while the thread writes comes out as one more event, with the newest ID.
   - At each heartbeat, the stream thread peeks at each socket without waiting, and frees the slot of a client that left (a closed tab), so a slot is free again within one heartbeat (about 15 s) when no stream is stuck. A client that sent bytes before it closed is found by a later write instead.
   - A change adds 1 to the pool's change count and wakes the stream thread. It never waits on a socket.
-  - When every slot is full, the request thread answers `503` itself before the hand-off (`StreamsFull`). A query on the route is `400`. `request.handle` gives `answered` or `handed_off`, and the request thread finishes and closes only an answered socket.
+  - When the pool refuses the socket (every slot full, or the pool stopping), the request thread answers `503` itself (`StreamsFull`). A query on the route is `400`. `request.handle` gives `answered` or `handed_off`, and the request thread finishes and closes only an answered socket.
   - On stop, the pool refuses new streams and the stream thread closes every open stream as it ends. The pool stops before the request threads, so a request still running that hands over a stream gets `503`. A pass under way still ends first: about 64 s (64 × the 1 s write timeout) if every stream is stuck, and up to about 192 s if each is a slow reader.
   - A streamed answer from `/mcp` (M17), if one is ever needed, uses the same hand-off and pool. Its own requests stay on the request threads.
   - So the request threads (M16: one for each reader, `Connection: close`) only ever hold a request for its one read and one answer.
@@ -470,7 +470,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 - **Refusals:** a refused call returns `isError: true`, with `{ code }` (the `ApiErrorCode`) in `structuredContent`, and two text blocks: one plain sentence that names the ID, for example "TL-7 has sub-tickets, so it can't be removed.", then the code's JSON, `{"code":"has_sub_tickets"}`. A client may show the agent the text alone (Claude Code does), so the code is in the text too.
 - **Bad arguments** (what the route finds malformed: a missing, unknown or mistyped member, a bad cursor or `before`, one date without the other) return `isError: true` with a sentence that names the tool's arguments, so the agent can correct itself.
 - **Same operations:** contract tests run one success and one refusal per tool through `/mcp` and compare them with the route's answer on a board made the same way.
-- **Live updates:** from M22, a change made through MCP sends the same SSE event as a change from the page.
+- **Live updates:** from M19, a change made through MCP sends the same `changed` event as a change from the page (section 5). M22 adds the event kinds.
 - **The tool contract:** agents read the tool names and descriptions, so these are part of the contract. New tools can be added at any time. A rename or a removal is a breaking change and goes to the operator.
 
 **Connecting Claude Code** (the server on its default port):
