@@ -223,14 +223,13 @@ export interface TrailStep {
 // One level: the top level (no trail, no parent) or the sub-tickets of one
 // ticket. The trail runs from the top down to the parent. A ticket's level
 // also gives how many comments are on the parent and every ticket below it.
-export type Level =
-	| { trail: []; parent: null; parentCommentCount: null; columns: Record<Column, LevelColumn> }
-	| {
-			trail: TrailStep[];
-			parent: Ticket;
-			parentCommentCount: number;
-			columns: Record<Column, LevelColumn>;
-	  };
+export type Level = LevelHead & { columns: Record<Column, LevelColumn> };
+
+// A level's head: the top level has no trail, no parent and no comment count;
+// a ticket's level has all three.
+export type LevelHead =
+	| { trail: []; parent: null; parentCommentCount: null }
+	| { trail: TrailStep[]; parent: Ticket; parentCommentCount: number };
 
 // A page of one column's cards, and the cursor for the next page, or null at
 // the column's end.

@@ -56,7 +56,7 @@ The contract suite:
 - [x] 9. **Contract: comment pages.** On both targets: 120 comments over a ticket and its sub-tickets, paged newest first to the end; the refusals in order.
 
 The page:
-- [ ] 10. **The level state.** `lib/board/level.ts`: what the page holds of one level (trail, parent, and per column its count, loaded cards and cursor), and one pure function per change: a created ticket (added only when Backlog is loaded to its end; the count always), a changed ticket (its card keeps progress and comment count), a move (placed at the index the page asked for, the two counts moved by one), a removal, and a further page (added at the end, a card already shown is skipped). Tests for each.
+- [x] 10. **The level state.** `lib/board/level.ts`: what the page holds of one level (trail, parent, and per column its count, loaded cards and cursor), and one pure function per change: a created ticket (added only when Backlog is loaded to its end; the count always), a changed ticket (its card keeps progress and comment count), a move (placed at the index the page asked for, the two counts moved by one), a removal, and a further page (added at the end, a card already shown is skipped). Tests for each.
 - [ ] 11. **Cards and columns on level data.** `Board`, `Column` and `TicketCard` take the level's cards: progress and the comment count come from the card, and each column's header shows its total count. A move to another column's bottom (Alt and an arrow) sends that column's total count as the index, so it lands at the true bottom. The component tests follow.
   - *Changed for M19:* `ProgressBar` takes counts by stage (a card's `progress`, or the level's column counts), not a list of sub-tickets. A drop on a stage tab (M19.14b) goes to the true bottom too: the column's total count, as Alt and an arrow. The stage tabs (M19.13) show the columns' total counts, not the loaded ones. "No tickets" shows when a column's count is 0, not when nothing is loaded. On a phone only the chosen stage's column shows; a group move takes only the selected cards shown (gate round 1).
 - [ ] 12. **The page reads a level.** `+page.svelte` calls `getLevel` for the open level (the top, or the ticket in the address) each time it opens, and applies each change through `level.ts`. `TicketView` takes its ticket and trail from the level. A failed read shows "Something went wrong loading the board." Tests: the top, a ticket's level, a reopened level reads again, a failed read.
@@ -210,6 +210,12 @@ Decided here (the operator can change them):
 - **M20.9** (mr-review, WEB_STYLE.md): on both targets, 120 comments over a ticket, its sub-ticket and theirs, paged newest first to the end with each `ticketName`; a sub-ticket's page leaves out its parent's; exactly 50 gives a full page and no cursor; an empty page for a ticket with no comments and before the oldest; a malformed cursor before `invalid_id` before `not_found`.
   - WEB_STYLE.md: no findings.
   - mr-review: the exact-50 case checks the whole page; the empty-page case uses a ticket with no comments; the paging loop is bounded.
+- **M20.10** (mr-review, WEB_STYLE.md):
+  - `lib/board/level.ts`: `LevelState` (a `LevelHead`, now shared with `Level` in `types.ts`, and per column a count, the loaded cards without `rank`, and the cursor) and `levelFrom`, `withCreated`, `withChanged`, `withMoved`, `withRemoved` and `withPage`.
+  - Decided: a move to just after the last loaded card shows the card where it was dropped (the page that brings it again skips it); further down it is only counted. A move of a card no longer shown changes nothing, as a re-read that finished first already shows it. A removal leaves `parentCommentCount` to the re-read after every change (item 12a). A created ticket is never added twice.
+  - WEB_STYLE.md: the head union kept (2.2: `LevelHead`); `ShownColumn` derived from `LevelColumn` (2.1); the boundary move (7.1).
+  - mr-review: a renamed parent renames the trail's last step; no duplicate created card; tests for the boundary, a move down its own column, a change to an unloaded card and the top level; one `shownCard` lookup; `shown` used for one meaning.
+  - Deferred to item 13: the fake's cursor is an offset, so after a loaded card leaves its column the fake's next page skips one card until a re-read; the server's cursor does not.
 
 ## Comments
 
