@@ -53,7 +53,7 @@ Contract suite:
 - [x] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
 - [x] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
 - [x] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
-- [ ] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
+- [x] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
 - [ ] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
 
 The page:
@@ -161,6 +161,11 @@ Risks:
   - No difference between the fake and the server. The time is checked to fall within the call, as UTC in `toISOString` form; `commentsMax` stays fake-only (decision 1).
   - WEB_STYLE.md: no findings.
   - mr-review: the lower time bound is the call's start, not rounded down to its second (the server keeps milliseconds); a case shows the limit counts the trimmed text. Three runs in a row passed.
+- **M18.13** (mr-review, WEB_STYLE.md):
+  - No difference between the fake and the server. The reviewer also sent each malformed body to a running server with curl: all 15 got `400`.
+  - WEB_STYLE.md: no findings; one label reworded ("A comment text that is not a string").
+  - mr-review: the ticket-calls test ends by reading the board, so it fails if a malformed request stops the server; a comment says why an ID that is not text never reaches the server (a path has no types, and the server would answer `invalid_id`), and the HTTP `Api` fails it first; a label says a non-object schedule goes with no dates.
+  - Not applied: an explicit `typeof id` check in `http-api.ts`. The HTTP `Api` already fails such an ID before sending, and these tests catch a change to that.
 
 ## Comments
 
