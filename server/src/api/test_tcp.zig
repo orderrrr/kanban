@@ -23,6 +23,13 @@ const test_stream_write_timeout_ms: u32 = 50;
 /// A short heartbeat, so a stream whose client left is found soon.
 const test_stream_heartbeat_ms: u32 = 100;
 
+comptime {
+    // A stuck stream write ends before the next heartbeat, as `Streams.run`
+    // asserts; and the 65th stream's test is named for this limit.
+    std.debug.assert(test_stream_write_timeout_ms < test_stream_heartbeat_ms);
+    std.debug.assert(limits.stream_count_max == 64);
+}
+
 /// A server running for one test, with its store, directory and workers.
 const TestServer = struct {
     directory: std.testing.TmpDir,
@@ -31,11 +38,17 @@ const TestServer = struct {
     server: Server,
 
     fn start(reader_count: u8, socket_timeout_ms: u32) !*TestServer {
-        return start_streams(reader_count, socket_timeout_ms, limits.stream_heartbeat_ms);
+        return start_heartbeat(reader_count, socket_timeout_ms, limits.stream_heartbeat_ms);
+    }
+
+    /// As `start`, with a short heartbeat (`test_stream_heartbeat_ms`) and
+    /// the real socket timeout.
+    fn start_heartbeat_short(reader_count: u8) !*TestServer {
+        return start_heartbeat(reader_count, limits.socket_timeout_ms, test_stream_heartbeat_ms);
     }
 
     /// As `start`, with the event streams' heartbeat every `heartbeat_ms`.
-    fn start_streams(reader_count: u8, socket_timeout_ms: u32, heartbeat_ms: u32) !*TestServer {
+    fn start_heartbeat(reader_count: u8, socket_timeout_ms: u32, heartbeat_ms: u32) !*TestServer {
         std.debug.assert(heartbeat_ms > test_stream_write_timeout_ms);
         const allocator = std.testing.allocator;
         const test_server = try allocator.create(TestServer);
@@ -177,7 +190,7 @@ fn read_until(stream: Stream, buffer: []u8, marker: []const u8) ![]const u8 {
     // An empty marker would end before any read.
     std.debug.assert(marker.len >= 1);
     std.debug.assert(buffer.len >= marker.len);
-    var read_bytes: usize = 0;
+    var read_bytes: u32 = 0;
     // Each pass reads a byte, or ends.
     for (0..buffer.len + 1) |_| {
         if (std.mem.endsWith(u8, buffer[0..read_bytes], marker)) return buffer[0..read_bytes];
@@ -191,7 +204,8 @@ fn read_until(stream: Stream, buffer: []u8, marker: []const u8) ![]const u8 {
             }
         };
         if (count == 0) return error.EndOfStream;
-        read_bytes += count;
+        std.debug.assert(count == 1);
+        read_bytes += 1;
     }
     unreachable; // Each pass read a byte, and the buffer is full by now.
 }
@@ -564,11 +578,7 @@ test "an open stream leaves its request thread free" {
 // stream, the next heartbeat frees its slot (its peek or its write finds the
 // client gone), and a new stream is taken.
 test "the 65th stream gets 503 until a slot is free" {
-    const test_server = try TestServer.start_streams(
-        1,
-        limits.socket_timeout_ms,
-        test_stream_heartbeat_ms,
-    );
+    const test_server = try TestServer.start_heartbeat_short(1);
     defer test_server.stop();
 
     var streams: [limits.stream_count_max]Stream = undefined;
@@ -587,10 +597,14 @@ test "the 65th stream gets 503 until a slot is free" {
     const reset_index = open_count - 1;
     open_count -= 1;
     try reset(streams[reset_index]);
-    // The slot is free from the next heartbeat on: 40 tries, 50 ms apart,
-    // are about 20 heartbeats of 100 ms.
-    const taken = taken: for (0..40) |_| {
-        try io.sleep(.fromMilliseconds(50), .awake);
+    // The slot is free from the next heartbeat on: the tries span about 20
+    // heartbeats.
+    const retry_count_max = 40;
+    const retry_interval_ms = 50;
+    comptime std.debug.assert(retry_count_max * retry_interval_ms >
+        10 * (test_stream_heartbeat_ms + test_stream_write_timeout_ms));
+    const taken = taken: for (0..retry_count_max) |_| {
+        try io.sleep(.fromMilliseconds(retry_interval_ms), .awake);
         const stream = test_server.events_open() catch |cause| switch (cause) {
             // `503`: the slot is not free yet.
             error.TestStreamRefused => continue,
