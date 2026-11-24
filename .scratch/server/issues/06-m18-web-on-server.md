@@ -1,0 +1,98 @@
+# M18: the web page on the server
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: claimed
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Blocked by: 05 (M17)
+
+## Goal
+
+The page reads and changes the board through the kanban server, not through `localStorage`. A new `web/src/lib/http-api.ts` implements `Api` over the HTTP API in design section 6, with the same error codes as the fake `Api`. `+layout.svelte` uses it. The fake `Api` stays for the component tests. One contract suite runs against both `Api`s, so a difference between them fails a test. The page keeps its whole-board reads (`GET /api/board`, `GET /api/comments`); level reads are M19.
+
+Also in M18, a server fix: the route bodies take a JSON array of numbers as a string, so `{"name":[65]}` renames a ticket to "A". The server refuses it with `400`, as the MCP tools already do.
+
+Done when (design section 10):
+- `npm run check` and `npm test` pass in `web/`, with the contract suite green against both `Api`s.
+- `zig build test` passes in `server/`.
+- The built server with `--web web/build` serves a page that works in Chromium and in Zen, from an empty board: create, edit, move, comment, remove. The changes stay after a page reload and after a server restart. The run is recorded on this ticket.
+- The gate is passed: `mr-review` and `WEB_STYLE.md` for the web code; `mr-review`, `STYLE.md` and `TIGER_STYLE.md` for the server fix; each in a separate subagent. M18 is resolved only after the operator signs it off.
+
+## Test seams (to approve)
+
+- **`http-api.ts` with a stub `fetch`** (Node, no server). The stub records each request and gives a set answer. It covers each method's verb, path, headers and body, and how each answer is read: `2xx`, `204`, an error code with `404`, `409` or `422`, an unknown code, other statuses, a bad body, a rejected `fetch`. It is cheap and exact. It cannot catch a path or body the server reads differently.
+- **The contract suite** (`api-contract.test.ts`): one set of test bodies, run with `describe.each` against two targets.
+  - The fake target: `createFakeApi` on an empty saved board in memory, with the real clock.
+  - The server target: the built server binary on a new temporary file and a free port, one process per test, reached through `createHttpApi` with a `fetch` that adds the base URL. A "reload" restarts the process on the same file.
+  - Each test builds its board through `Api` calls, so both targets start from the same empty board and give the same IDs.
+  - It catches every difference in behaviour, codes and error order between the fake and the server. It cannot catch a bug that both share.
+- **Fake-only tests** stay in `fake-api.test.ts`: loading and saving, saved-board shapes, the seed, copies and proxies, and the limits (decision 1).
+- **Component tests** keep the fake `Api` through `PageWithApi`. The layout test stubs the global `fetch`.
+- **Server fix:** `api.body` unit tests and route tests through `api.request.handle`, the M16 seam.
+- **Vite proxy and browsers:** checked by hand in the last item (a `curl` through the proxy, and both browsers). Not in `npm test`.
+
+## Plan
+
+Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
+- [ ] 1. **`api.body.Text`.** Move `Text` (a string argument only as a JSON string) from `mcp.arguments` to `api.body`; `mcp.arguments` uses `api.body.Text`. Tests in `api.body`: a string, an escaped string, and an array of numbers refused.
+- [ ] 2. **Route bodies take `Text`.** `Create.name`, `Create.parent`, `Name.name`, `Description.description`, `Comment.text`, and the schedule's `start` and `due` (an `api.body.Dates` of `Text`, given to the store as `board.Schedule.DateTexts`). Tests through `api.request.handle`: `[65]` in each of these fields gets `400` and changes nothing.
+
+`http-api.ts`:
+- [ ] 3. **`createHttpApi` and its answer reader.** `createHttpApi(fetch): Api`, with one private `send` that reads an answer: `2xx` gives the parsed body; `204` gives nothing; `404`, `409` or `422` with a known `ApiErrorCode` throws `ApiError(code)`; anything else throws a plain `Error` with the method, path and status. Tests with a stub `fetch`: each case above, an unknown code, a body that is not JSON, and a rejected `fetch`.
+- [ ] 4. **The ticket methods.** `listTickets` (`GET /api/board`), `createTicket`, `renameTicket`, `setSchedule`, `setDescription`, `moveTicket` and `removeTicket`, each one `fetch` with the route, `Content-Type: application/json` and the body in section 6. IDs go into the path through `encodeURIComponent`. A schedule is sent as only its two dates. Tests: each method's request and its result.
+- [ ] 5. **The comment methods.** `listComments` (`GET /api/comments`), `addComment` and `removeComment`. Tests: each method's request and its result.
+
+Contract suite:
+- [ ] 6. **The two targets.** A test helper with `start(): Promise<{ api, reload }>` for each target. The server target spawns `server/zig-out/bin/server --db <temp file> --port <free port>`, waits for its start-up line, and kills it after the test. A Vitest `globalSetup` runs `zig build` in `server/` once. Test: on each target, a new board lists no tickets and no comments.
+- [ ] 7. **Contract: `createTicket`.** The rules from `fake-api.test.ts` that are not limits: trimmed name, next ID, end of Backlog, sub-tickets, numbers never reused after removal and reload, ASCII-only trim, `textCharsMax` and one past it, blank, bad schedule, the error order.
+- [ ] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order.
+- [ ] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
+- [ ] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
+- [ ] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
+- [ ] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
+- [ ] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number, extra schedule fields) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
+- [ ] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
+
+The page:
+- [ ] 15. **Component tests use the fake through `PageWithApi`.** The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
+- [ ] 16. **The layout uses `createHttpApi`.** `+layout.svelte` calls `setApi(createHttpApi(fetch))`. The storage failure alerts go, as nothing in the layout can fail now; a failed first load shows the page's "Something went wrong loading the board." Test: the layout with the page and a stubbed global `fetch` asks `/api/board` and `/api/comments` and shows the tickets they return.
+- [ ] 17. **The Vite proxy.** In `vite.config.ts`, `server.proxy` and `preview.proxy` send `/api` and `/mcp` to `http://127.0.0.1:4180`, with `changeOrigin: true`, and the `proxyReq` hook rewrites `Origin` to `http://127.0.0.1:4180`. Checked by hand: a `POST /api/tickets` through `vite preview` gets `201`.
+- [ ] 18. **Docs.** `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
+
+Live check and gate:
+- [ ] 19. **The board in two browsers.** Build `web/` and `server/`. Start `server --db <temp file> --web web/build` on port 4180. In Chromium (CDP on 9333) and in a separate headless Zen (its own profile, `-no-remote`, BiDi on 9334), from an empty board: create a ticket and a sub-ticket; rename it; set its dates and description; move it to another column and within a column; add and remove a comment; remove a ticket. Reload the page, restart the server, reload again: every change is still there. Also open the page through `vite preview` (4173) and make one change through the proxy. Record the steps and results on this ticket.
+- [ ] 20. **The gate.** As above, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
+
+## Out of M18
+
+- Level reads, paging and the `types.ts` limits from design section 4: M19.
+- Live updates: M21.
+- A dev origin setting in the server: the proxy rewrites `Origin` instead (design section 6).
+
+## Decisions for the operator
+
+1. **The limits in M18.** Recommended: the limit tests stay fake-only in M18, and `types.ts` keeps its limits until M19, as the design's M19 row says.
+   - The server's limits already follow section 4: 1,000,000 tickets, no sub-ticket limit, 10,000 comments on one ticket. The fake has 1,024 tickets, 64 sub-tickets under one ticket, and 10,000 comments on the board.
+   - So the limit cases cannot pass on both targets, and the contract suite leaves them out. The server's own Zig tests cover its limits.
+   - The cost: until M19, a limit message names the fake's number (for example "up to 1024 tickets"), while the server refuses at its own limit. A board in M18 does not come near any server limit.
+   - The other choice: change `types.ts`, the fake, the seed and the messages to the server's limits now. That moves M19 work into M18, and a fake limit test at 1,000,000 tickets is too slow for `npm test`.
+2. **How `npm test` gets the server.** Recommended: a Vitest `globalSetup` runs `zig build` in `server/` once, and the server target uses `server/zig-out/bin/server`.
+   - The design's done-when puts the suite inside `npm test`, and a stale binary would test old code.
+   - The cost: `npm test` needs Zig on the machine, and its first run builds the server.
+   - The other choice: a separate `npm run test:contract`. Then `npm test` stays Node-only, but the server half of the suite runs only when someone remembers it.
+
+Decided here (the operator can change them):
+- One server process for each contract test, on its own temporary file, so tests do not share a board and IDs start at `TL-1` and `C-1` on both targets.
+- The fake target in the contract suite starts from an empty board, not the seed, because the server starts empty (design decision 4).
+- `http-api.ts` sends a schedule as only `{ start, due }`, because the server refuses an unknown field and the fake keeps only the two dates.
+- The layout's "saved board can't be read" and "storage failed" alerts go with `localStorage`; the fake's tests keep those cases.
+
+Risks:
+- A malformed ID in a path (for example `TL-1/x`) is encoded with `%`. If the server answers it with `400` and not `invalid_id`, the contract suite fails on it. Item 9 or 10 then brings a fix to the operator.
+- The free port is found by binding port 0 in Node and closing it before the server starts, so another program can take it first. The helper then retries once.
+
+## Comments
+
+- 24/11/2026: M18 claimed. The plan is waiting for approval.
