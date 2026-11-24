@@ -311,6 +311,9 @@ Decided here (the operator can change them):
 
 **Round 11** (mr-review and WEB_STYLE.md reviews of `21f1b8b..4c8c725`): mr-review PASS, WEB_STYLE.md no findings. Two nits applied (comments only): the older-page reader lists its stale conditions once, and its narrowing check says why it is there. Decided: the repeated "hold a call" test setup stays as it is; a helper is a test-only tidy-up with no behaviour behind it.
 
+**Round 12** (mr-review and WEB_STYLE.md reviews of `4c8c725..99f4f39`): mr-review PASS, no findings; WEB_STYLE.md no findings. The WEB_STYLE pass noted that the narrowing comment overstated what `stale()` covers; mr-review judged it correct (`sidebarPages` is null whenever the board is not loaded). Decided: the comment now names only `pages === null`, which both agree is exact.
+
+
 
 
 

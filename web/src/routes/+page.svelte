@@ -381,7 +381,8 @@
 		try {
 			const page = await api.listComments(ticketId, next);
 			const pages = sidebarPages;
-			// `stale()` checks these too; they are here so TypeScript knows them.
+			// `stale()` also covers `pages === null`; that check is here so
+			// TypeScript knows it.
 			if (load.status !== 'loaded' || pages === null || stale()) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure('comments read');
