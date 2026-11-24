@@ -14,6 +14,84 @@ import { MalformedRequest, createFakeApi, storageKey } from './fake-api';
 import type { EventStream } from './http-api';
 import { createHttpApi, idNotText } from './http-api';
 
+// A stand-in for the browser's `EventSource`, as Node has none, built on
+// `fetch`. Like a browser, it reports `open` each time it connects, gives an
+// event its name from its `event:` line, and after a lost connection tries
+// again by itself; an answer other than 200 ends it for good.
+class FetchEventStream implements EventStream {
+	readyState = 0;
+	private readonly listeners = new Map<string, (() => void)[]>();
+	private readonly stopping = new AbortController();
+
+	private readonly url: string;
+
+	constructor(url: string) {
+		this.url = url;
+		void this.connect();
+	}
+
+	addEventListener(type: string, listener: () => void): void {
+		this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+	}
+
+	close(): void {
+		this.readyState = 2;
+		this.stopping.abort();
+	}
+
+	private emit(type: string): void {
+		for (const listener of this.listeners.get(type) ?? []) listener();
+	}
+
+	private async connect(): Promise<void> {
+		const closed = () => this.stopping.signal.aborted;
+		while (!closed()) {
+			try {
+				const response = await fetch(this.url, { signal: this.stopping.signal });
+				if (closed()) return;
+				if (response.status !== 200 || response.body === null) {
+					this.readyState = 2;
+					this.emit('error');
+					return;
+				}
+				this.readyState = 1;
+				this.emit('open');
+				await this.read(response.body);
+			} catch {
+				// A lost connection or a close ends up here; the loop tries again unless the stream is closed.
+			}
+			if (closed()) return;
+			this.readyState = 0;
+			this.emit('error');
+			await new Promise((resolve) => setTimeout(resolve, retryMilliseconds));
+		}
+	}
+
+	// Reads events until the stream ends: lines up to a blank line make one
+	// event, named by its `event:` line; a line starting with `:` is a comment.
+	private async read(body: ReadableStream<Uint8Array>): Promise<void> {
+		const decoder = new TextDecoder();
+		let text = '';
+		for await (const chunk of body) {
+			text += decoder.decode(chunk, { stream: true }).replaceAll('\r\n', '\n');
+			let end = text.indexOf('\n\n');
+			while (end !== -1) {
+				const lines = text.slice(0, end).split('\n');
+				text = text.slice(end + 2);
+				const name = lines
+					.find((line) => line.startsWith('event:'))
+					?.slice(6)
+					.trim();
+				if (lines.some((line) => line.startsWith('data:'))) this.emit(name ?? 'message');
+				end = text.indexOf('\n\n');
+			}
+		}
+	}
+}
+
+// How long the stand-in waits before it connects again, as a browser does.
+const retryMilliseconds = 200;
+
 // An event stream that never opens, for an `Api` whose watching is not tested.
 export function noEvents(): EventStream {
 	return { readyState: 0, addEventListener: () => {}, close: () => {} };
@@ -95,10 +173,11 @@ export const serverTarget: ContractTarget = {
 			await listening(started, address);
 		}
 		await launch();
-		// The contract does not watch the board here; the test of the server's
-		// event stream does, with a stream reader of its own.
 		const open = () =>
-			createHttpApi((path, options) => fetch(`${address}${path}`, options), noEvents);
+			createHttpApi(
+				(path, options) => fetch(`${address}${path}`, options),
+				(path) => new FetchEventStream(`${address}${path}`)
+			);
 		return {
 			api: open(),
 			async reload() {
