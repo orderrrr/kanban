@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: claimed
+Status: on hold (plan approved; waiting for a UI plan first)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 06 (M18, signed off)
@@ -115,3 +115,9 @@ The plan is also on the operator's board (server on 127.0.0.1:4180, `~/.local/sh
 ## Comments
 
 - 24/11/2026: M19 claimed after the operator signed off M18. The plan is waiting for approval.
+- 24/11/2026: the operator approved the plan and its test seams (through work-kanban). The decisions:
+  1. Counts kept in step: Web 4.1 is amended as proposed (the operator). The amendment to `WEB_STYLE.md` is made inside M19, not before.
+  2. The sidebar stays oldest at the top, loading older comments near the top (the operator).
+  3. The fake's cursor is a count (decided by the communication agent).
+  4. The fake's limits are functions of counts (decided by the communication agent).
+- 24/11/2026: M19 is on hold. The operator wants a UI improvement plan first, as both change the board, the columns and the sidebar. No M19 code until then.
