@@ -73,6 +73,36 @@ pub fn offer(streams: *Streams, handle: std.posix.fd_t) bool {
     return true;
 }
 
+/// Counts one committed change and wakes the stream thread, which sends
+/// every stream that joined before it one event with the newest count as its
+/// ID.
+/// It never waits on a socket: the thread writes outside the mutex.
+pub fn changed(streams: *Streams) void {
+    streams.mutex.lockUncancelable(streams.io);
+    defer streams.mutex.unlock(streams.io);
+
+    // A count that wrapped would send old IDs again. At a million changes
+    // a second, `u64` lasts over 500,000 years.
+    std.debug.assert(streams.change_id < std.math.maxInt(u64));
+    streams.change_id += 1;
+    streams.condition.signal(streams.io);
+}
+
+// Each change adds 1 to the count, which is the next event's ID, from 1. A
+// stream keeps the count it joined at, so it gets only the changes after it.
+test "each change adds one to the change count" {
+    var streams: Streams = .{ .io = std.testing.io };
+    try std.testing.expect(streams.offer(3));
+    for ([_]u64{ 1, 2, 3 }) |expected_id| {
+        streams.changed();
+        try std.testing.expectEqual(expected_id, streams.change_id);
+    }
+    // The change leaves the slots as they were.
+    try std.testing.expectEqual(@as(std.posix.fd_t, 3), streams.slots[0].?.handle);
+    try std.testing.expectEqual(Phase{ .joining = 0 }, streams.slots[0].?.phase);
+    for (streams.slots[1..]) |slot| try std.testing.expectEqual(null, slot);
+}
+
 // The pool holds `stream_count_max` streams and no more: one more is refused
 // at once, so the request thread can answer it `503`. Each stream taken waits
 // for its head, from the change count it joined at. Once a slot is free, the
