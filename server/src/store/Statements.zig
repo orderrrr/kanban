@@ -99,6 +99,13 @@ pub const Name = enum(u8) {
     /// Adds ?2 to the comment total of ticket ?1 (the comments on it and on
     /// every ticket below it): 1 for a comment added.
     ticket_comment_total_add,
+    /// Takes 1 off the comment total of each ticket comment ?1 is rolled up
+    /// under (its ticket and every ticket above it), and gives back each
+    /// ticket it changed. Runs before the comment's roll-up rows go. Always by
+    /// 1: a comment counts once in each total on its trail. A total already
+    /// at 0 is left out, so the caller finds fewer tickets than the trail
+    /// (a damaged file). One set update, not one per ticket.
+    ticket_comment_totals_take,
     /// Reads the first ?2 comments rolled up under ticket ?1, newest first.
     comment_page_first,
     /// Reads the next ?3 comments rolled up under ticket ?1, older than
@@ -174,6 +181,9 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
         "WHERE number = ?1",
     .ticket_comment_total_add = "UPDATE ticket SET comment_total = comment_total + ?2 " ++
         "WHERE number = ?1",
+    .ticket_comment_totals_take = "UPDATE ticket SET comment_total = comment_total - 1 " ++
+        "WHERE number IN (SELECT ancestor FROM comment_rollup WHERE comment = ?1) " ++
+        "AND comment_total >= 1 RETURNING number",
     .comment_page_first = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++
         "JOIN ticket ON ticket.number = comment.ticket " ++

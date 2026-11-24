@@ -245,5 +245,10 @@ Decided here (the operator can change them):
 - **M20.16b.3** (mr-review, STYLE.md, TIGER_STYLE.md):
   - Each roll-up row `add` writes also adds 1 to that ticket's `comment_total`, in the same loop and transaction. mr-review checked: a refused add returns before any write; a failure part way rolls the change back; at most 32 primary-key updates per add; no other path adds comments, and a move keeps the parent.
   - STYLE.md 3.1 (must-fix): the chain-making loop is one helper, `testing.chain_make`, used by the new test and the older depth-3 and depth-32 tests (other older copies stay).
-  - STYLE.md 5.2, mr-review and TIGER_STYLE.md: one statement, `ticket_comment_total_add`, takes the amount (`?2`), as `ticket_comment_count_add` does, for 16b.4 and 16b.5 too.
+  - STYLE.md 5.2, mr-review and TIGER_STYLE.md: one statement, `ticket_comment_total_add`, takes the amount (`?2`), as `ticket_comment_count_add` does. (16b.4 then chose a set update of its own; see there.)
   - TIGER_STYLE.md: the test helper checks the totals against an expected list (no buffer, no `unreachable`); `add_rollup`'s doc says why the total is its count of roll-up rows; `mismatch_count`'s doc is no longer the only SQL read.
+- **M20.16b.4** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - Before the delete's cascade takes the roll-up rows, `ticket_comment_totals_take` takes 1 off the total of every ticket on them, in one set update (the `comment_rollup_comment` index, then the ticket primary key; no scan). It is its own statement, not `ticket_comment_total_add` once per ticket: one indexed set update replaces a read of the rows and up to 32 single updates. mr-review checked the order, the `NotFound` path and the plan.
+  - TIGER_STYLE.md (must-fix): the take gives back each ticket it changed, and `remove` checks the count against the comment's ticket's depth (`Corrupt` otherwise); a comment not on the board must change none. A total already at 0 is left out of the take, so a damaged total is `Corrupt`, not a refused change (`Constraint`); a damage case tests it. The CHECK from migration 4 stays as the second guard.
+  - TIGER_STYLE.md and mr-review (nits): the statement is named for what it does (`take`); `remove`'s doc names the totals; the test names the top comment and checks that a remove of a comment not on the board changes no total.
+  - STYLE.md: no findings.

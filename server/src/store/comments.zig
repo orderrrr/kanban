@@ -93,9 +93,10 @@ fn add_locked(
 /// What `remove` can refuse, and its failures.
 pub const RemoveError = error{NotFound} || Connection.Error;
 
-/// Removes comment `comment_number` from the board, with its roll-up rows.
-/// Refused for a comment not on the board (`NotFound`). Its number is never
-/// given again.
+/// Removes comment `comment_number` from the board, with its roll-up rows,
+/// and takes it off the comment totals of its ticket and every ticket above
+/// it. Refused for a comment not on the board (`NotFound`). Its number is
+/// never given again.
 pub fn remove(store: *Store, comment_number: u32) RemoveError!void {
     std.debug.assert(comment_number >= 1);
     try store.writer.change(remove_locked, .{comment_number});
@@ -105,11 +106,19 @@ pub fn remove(store: *Store, comment_number: u32) RemoveError!void {
 fn remove_locked(writer: *Connection, comment_number: u32) RemoveError!void {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(comment_number >= 1);
+    // The comment leaves the totals up its trail, read from its roll-up rows
+    // before the delete's cascade takes them.
+    const trail_count = try remove_totals_take(writer, comment_number);
     // The delete is the lookup too: no row is `NotFound`, and a refusal after
-    // it rolls the delete back with everything else.
+    // it rolls the delete back with everything else. A comment not on the
+    // board has no roll-up rows; one on it took 1 off one total for each
+    // ticket on its trail, which is its ticket's depth.
     const ticket = try remove_comment_row(writer, comment_number) orelse {
+        if (trail_count != 0) return error.Corrupt;
         return error.NotFound;
     };
+    const depth = try lookup.depth_of(writer, ticket) orelse return error.Corrupt;
+    if (trail_count != depth) return error.Corrupt;
     std.debug.assert(ticket >= 1);
     // The comment counted on its ticket and on the board, so neither count is
     // 0 in a sound file, and no ticket counts more than the board.
@@ -122,6 +131,25 @@ fn remove_locked(writer: *Connection, comment_number: u32) RemoveError!void {
     if (ticket_comment_count > comment_count) return error.Corrupt;
     try writer.run(.ticket_comment_count_add, &.{ .{ .integer = ticket }, .{ .integer = -1 } });
     try writer.run(.totals_comments_add, &.{.{ .integer = -1 }});
+}
+
+/// Takes comment `comment_number` off the totals of the tickets it is rolled
+/// up under, and gives how many it changed: at most one for each level. More
+/// means a damaged file.
+fn remove_totals_take(writer: *Connection, comment_number: u32) Connection.Error!u32 {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(comment_number >= 1);
+    const statement = writer.statements.get(.ticket_comment_totals_take);
+    defer statement.reset();
+    try statement.bind_all(&.{.{ .integer = comment_number }});
+    var trail_count: u32 = 0;
+    // Each pass reads one changed ticket, or ends.
+    for (0..board.limits.depth_max + 1) |_| {
+        if (try statement.step() == .done) break;
+        trail_count += 1;
+    } else return error.Corrupt;
+    std.debug.assert(trail_count <= board.limits.depth_max);
+    return trail_count;
 }
 
 /// Deletes comment `comment_number`, its roll-up rows going by the cascade,
@@ -228,6 +256,37 @@ test "a comment added counts in the totals of its ticket and every ticket above 
 
     var expected: [depth]u32 = @splat(1);
     expected[0] = 2;
+    try test_expect_comment_totals(&store, &expected);
+    try testing.expect_counts(&store);
+}
+
+// A comment removed leaves the totals of its ticket and every ticket above
+// it: on a chain 32 deep with a comment at the top and one on the deepest,
+// removing the deepest leaves 1 on ticket 1 and 0 below it; removing the top
+// one then leaves 0 everywhere.
+test "a comment removed leaves the totals of its ticket and every ticket above it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    const depth = board.limits.depth_max;
+    try testing.chain_make(&store, depth);
+    var comment: Comment = undefined;
+    try add(&store, 1, "At the top", &testing.now, &comment);
+    const top_number = comment.number;
+    try add(&store, depth, "At the bottom", &testing.now, &comment);
+
+    try remove(&store, comment.number);
+    var expected: [depth]u32 = @splat(0);
+    expected[0] = 1;
+    try test_expect_comment_totals(&store, &expected);
+    // A comment not on the board changes no total.
+    try std.testing.expectError(error.NotFound, remove(&store, comment.number));
+    try test_expect_comment_totals(&store, &expected);
+    try remove(&store, top_number);
+    expected[0] = 0;
     try test_expect_comment_totals(&store, &expected);
     try testing.expect_counts(&store);
 }
@@ -485,14 +544,15 @@ test "a remove of a comment under damaged counts is Corrupt and deletes nothing"
         "UPDATE ticket SET comment_count = 0",
         "UPDATE totals SET comments = 0",
         "UPDATE ticket SET comment_count = 2",
+        // The ticket's total is already 0: the take changes no ticket.
+        "UPDATE ticket SET comment_total = 0",
     };
     for (damaged) |sql| {
         try store.writer.database.exec(sql);
         try std.testing.expectError(error.Corrupt, remove(&store, 1));
         try std.testing.expectError(error.Corrupt, remove(&store, 1));
-        try store.writer.database.exec(
-            "UPDATE ticket SET comment_count = 1; UPDATE totals SET comments = 1",
-        );
+        try store.writer.database.exec("UPDATE ticket SET comment_count = 1, comment_total = 1;" ++
+            " UPDATE totals SET comments = 1");
     }
     try remove(&store, 1);
     try testing.expect_counts(&store);
