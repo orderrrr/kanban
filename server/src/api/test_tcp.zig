@@ -37,8 +37,9 @@ const TestServer = struct {
     workers: []Worker,
     server: Server,
 
-    /// The timings a test server starts with, named so they cannot be
-    /// swapped: the limits, unless a test sets a short one.
+    /// The timings a test server starts with: the limits, unless a test sets
+    /// a short one, so a test names only what it changes; named, so the two
+    /// cannot be swapped.
     const StartOptions = struct {
         socket_timeout_ms: u32 = limits.socket_timeout_ms,
         heartbeat_ms: u32 = limits.stream_heartbeat_ms,
@@ -47,6 +48,9 @@ const TestServer = struct {
     /// Starts a server with `reader_count` request threads and the timings
     /// `options` gives; the event streams' write timeout is always short.
     fn start(reader_count: u8, options: StartOptions) !*TestServer {
+        std.debug.assert(reader_count >= 1);
+        // A timeout of 0 would mean none.
+        std.debug.assert(options.socket_timeout_ms >= 1);
         std.debug.assert(options.heartbeat_ms > test_stream_write_timeout_ms);
         const allocator = std.testing.allocator;
         const test_server = try allocator.create(TestServer);

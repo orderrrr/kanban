@@ -104,7 +104,6 @@ pub const Watched = struct {
         const done = try std.heap.page_allocator.create(std.Io.Event);
         errdefer std.heap.page_allocator.destroy(done);
         done.* = .unset;
-        std.debug.assert(!done.isSet());
         const config: std.Thread.SpawnConfig = .{
             .stack_size = 256 * 1024,
             .allocator = null,

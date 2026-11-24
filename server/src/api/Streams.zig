@@ -508,7 +508,9 @@ fn test_streams(heartbeat_ms: u32) Streams {
 }
 
 /// Starts the stream thread on `streams`; the test stops it, and frees its
-/// flag, with `test_stop`.
+/// flag, with `test_stop`. A test starts it before it opens a pair: a pair
+/// opened after it leaves nothing open if a step fails, as the stop closes
+/// every pool end offered.
 fn test_start(streams: *Streams) !test_http.Watched {
     return test_http.Watched.start(run, .{streams});
 }
@@ -538,6 +540,17 @@ fn test_wait_live(streams: *Streams, index: u32) !void {
         try std.testing.io.sleep(.fromMilliseconds(1), .awake);
     }
     return error.TestTimedOut;
+}
+
+/// Checks, under the mutex, that the stream in slot `index` is live now,
+/// without waiting for it.
+fn test_expect_live(streams: *Streams, index: u32) !void {
+    std.debug.assert(index < limits.stream_count_max);
+    streams.mutex.lockUncancelable(streams.io);
+    defer streams.mutex.unlock(streams.io);
+
+    const open = streams.slots[index] orelse return error.TestUnexpectedResult;
+    try std.testing.expect(open.phase == .live);
 }
 
 /// The event a change with `id` gives, as the client reads it: a copy of
@@ -576,6 +589,36 @@ const TestTcpPair = struct {
         return .{ .pool = pool, .client = client };
     }
 };
+
+/// Opens pairs whose clients never read, fills them, and offers them all to
+/// `streams` before its thread runs. The pool then holds every pool end,
+/// and the caller closes the client ends. On a failure it closes all it
+/// opened, the pool's streams included.
+fn test_stuck_offer(streams: *Streams, stuck: []TestPair) !void {
+    var opened_count: u32 = 0;
+    errdefer for (stuck[0..opened_count]) |pair| pair.client_close();
+    // The test closes each pool end that the pool has not taken.
+    // `test_offer` closes a refused one itself, so it counts as taken.
+    var offered_count: u32 = 0;
+    errdefer for (stuck[offered_count..opened_count]) |pair| pair.pool.close(std.testing.io);
+    errdefer test_close_unrun(streams);
+    for (stuck) |*pair| {
+        pair.* = try TestPair.open();
+        opened_count += 1;
+        try pair.fill();
+    }
+    for (stuck) |pair| {
+        offered_count += 1;
+        try test_offer(streams, pair.pool);
+    }
+}
+
+/// Closes the streams of a pool whose thread never ran: no thread runs, so
+/// the test may close them itself (`stop` first, as `close_all` asserts).
+fn test_close_unrun(streams: *Streams) void {
+    streams.stop();
+    streams.close_all();
+}
 
 /// Hands `pool` to `streams`; a refusal closes it and fails the test.
 fn test_offer(streams: *Streams, pool: Stream) !void {
@@ -644,11 +687,15 @@ const TestPair = struct {
 
     /// Fills the pool's end until the client's socket buffer takes no more,
     /// so the pool's next write waits its whole timeout.
+    /// The size of each of `fill`'s sends, and the most it makes: past any
+    /// local socket buffer.
+    const fill_text_bytes: u32 = 4096;
+    const fill_send_count_max: u32 = 1024;
+
     fn fill(pair: *const TestPair) !void {
-        const text: [4096]u8 = @splat(':');
+        const text: [fill_text_bytes]u8 = @splat(':');
         const flags = Client.send_flags | std.c.MSG.DONTWAIT;
-        // Past any local socket buffer.
-        for (0..1024) |_| {
+        for (0..fill_send_count_max) |_| {
             const result = std.c.send(pair.pool.socket.handle, &text, text.len, flags);
             if (result < 0) {
                 // Only a full buffer is the state the test needs.
@@ -679,9 +726,8 @@ const TestPair = struct {
     /// the pool wrote nothing after it.
     fn expect_end_fill(pair: *const TestPair) !void {
         var buffer: [64 * 1024]u8 = undefined;
-        // `fill` sends at most 1,024 sends of 4,096 bytes; each read gives a
-        // byte at least, or the end.
-        for (0..1024 * 4096 + 1) |_| {
+        // Each read gives a byte at least, or the end.
+        for (0..fill_send_count_max * fill_text_bytes + 1) |_| {
             const count = try std.posix.read(pair.client.socket.handle, &buffer);
             if (count == 0) return;
             for (buffer[0..count]) |byte| try std.testing.expectEqual(':', byte);
@@ -784,8 +830,6 @@ test "a slot whose client closed is gone, and only then" {
 test "a joining stream gets its head and the stream write timeout" {
     var streams = test_streams(test_heartbeat_off_ms);
     streams.timings.write_timeout_ms = 100;
-    // The thread first: a pair opened after it leaves nothing open if a step
-    // fails, as the stop closes every pool end offered.
     const thread = try test_start(&streams);
     defer test_stop(&streams, thread);
     const pair = try TestPair.open();
@@ -806,8 +850,6 @@ test "a joining stream gets its head and the stream write timeout" {
 // After the head, a change gives exactly one event, with ID 1.
 test "a change gives a live stream one event" {
     var streams = test_streams(test_heartbeat_off_ms);
-    // The thread first: a pair opened after it leaves nothing open if a step
-    // fails, as the stop closes every pool end offered.
     const thread = try test_start(&streams);
     defer test_stop(&streams, thread);
     const pair = try TestPair.open();
@@ -823,8 +865,6 @@ test "a change gives a live stream one event" {
 // count up, and the last one is 2.
 test "a burst of changes ends at the newest ID" {
     var streams = test_streams(test_heartbeat_off_ms);
-    // The thread first: a pair opened after it leaves nothing open if a step
-    // fails, as the stop closes every pool end offered.
     const thread = try test_start(&streams);
     defer test_stop(&streams, thread);
     const pair = try TestPair.open();
@@ -848,8 +888,6 @@ test "a burst of changes ends at the newest ID" {
 // With no change, the stream still gets the heartbeat's comment line.
 test "the heartbeat reaches a live stream" {
     var streams = test_streams(test_heartbeat_ms);
-    // The thread first: a pair opened after it leaves nothing open if a step
-    // fails, as the stop closes every pool end offered.
     const thread = try test_start(&streams);
     defer test_stop(&streams, thread);
     const pair = try TestPair.open();
@@ -864,8 +902,6 @@ test "the heartbeat reaches a live stream" {
 // the heartbeat, not that change's event.
 test "a stream that joined after a change does not get its event" {
     var streams = test_streams(test_heartbeat_ms);
-    // The thread first: a pair opened after it leaves nothing open if a step
-    // fails, as the stop closes every pool end offered.
     const thread = try test_start(&streams);
     defer test_stop(&streams, thread);
     const pair = try TestPair.open();
@@ -885,14 +921,11 @@ test "changed and offer never wait on a stuck stream" {
     streams.timings.write_timeout_ms = 1_000;
     const stuck = try TestPair.open();
     defer stuck.client_close();
-    {
+    const thread = thread: {
         // Until the pool takes it, the test closes the pool's end.
         errdefer stuck.pool.close(std.testing.io);
         try stuck.fill();
-    }
-    const thread = test_start(&streams) catch |cause| {
-        stuck.pool.close(std.testing.io);
-        return cause;
+        break :thread try test_start(&streams);
     };
     {
         errdefer test_stop(&streams, thread);
@@ -901,7 +934,8 @@ test "changed and offer never wait on a stuck stream" {
         // The stream is live once the pass that writes its head (and waits 1 s)
         // has begun.
         try test_wait_live(&streams, 0);
-        // The pool owns and closes its end.
+        // The pool owns and closes its end. Nothing fails between the open and
+        // the offer, which closes a refused end itself.
         const joining = try TestPair.open();
         defer joining.client_close();
         const start = std.Io.Timestamp.now(std.testing.io, .awake);
@@ -922,35 +956,18 @@ test "a stop ends a pass under way at its next stream" {
     var streams = test_streams(test_heartbeat_off_ms);
     streams.timings.write_timeout_ms = 1_000;
     var stuck: [2]TestPair = undefined;
-    var opened_count: u32 = 0;
-    defer for (stuck[0..opened_count]) |pair| pair.client_close();
-    // The pool ends the pool has not taken, which the test closes.
-    var offered_count: u32 = 0;
-    defer for (stuck[offered_count..opened_count]) |pair| pair.pool.close(std.testing.io);
-    for (&stuck) |*pair| {
-        pair.* = try TestPair.open();
-        opened_count += 1;
-        try pair.fill();
-    }
     // Both are offered before the thread runs, so its first pass holds both.
-    const thread = start: {
-        // Streams in the pool with no thread yet: the test closes them.
-        errdefer {
-            streams.stop();
-            streams.close_all();
-        }
-        for (stuck) |pair| {
-            // `test_offer` closes a refused end itself.
-            offered_count += 1;
-            try test_offer(&streams, pair.pool);
-        }
-        break :start try test_start(&streams);
+    try test_stuck_offer(&streams, &stuck);
+    defer for (stuck) |pair| pair.client_close();
+    const thread = test_start(&streams) catch |cause| {
+        test_close_unrun(&streams);
+        return cause;
     };
     {
         errdefer test_stop(&streams, thread);
         try test_wait_live(&streams, 0);
         // One pass holds both: the second was live before its turn came.
-        try std.testing.expect(streams.slots[1].?.phase == .live);
+        try test_expect_live(&streams, 1);
     }
     const start = std.Io.Timestamp.now(std.testing.io, .awake);
     test_stop(&streams, thread);
