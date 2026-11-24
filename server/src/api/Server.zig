@@ -15,6 +15,7 @@ const Changes = @import("Changes.zig");
 const Client = @import("Client.zig");
 const Connections = @import("Connections.zig");
 const Site = @import("Site.zig");
+const McpCall = @import("McpCall.zig");
 const Worker = @import("Worker.zig");
 const respond = @import("respond.zig");
 
@@ -40,6 +41,8 @@ pub const Options = struct {
     /// The web build's directory, or null to serve no files (every web path
     /// is then `404`).
     web: ?std.Io.Dir,
+    /// The MCP server's answer to a `POST /mcp`, or null to serve no MCP.
+    mcp: ?McpCall.Handle,
     io: std.Io,
     clock: *const fn (io: std.Io) store_module.time.Time,
     /// One for each of the store's readers.
@@ -83,6 +86,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .port = server.listener.socket.address.getPort(),
         .web = options.web,
         .io = options.io,
+        .mcp = options.mcp,
     };
     server.changes = .{ .store = options.store, .io = options.io, .clock = options.clock };
     server.connections.init();

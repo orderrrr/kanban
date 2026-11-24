@@ -9,6 +9,7 @@ pub const Client = @import("Client.zig");
 pub const column_cursor = @import("column_cursor.zig");
 pub const Connections = @import("Connections.zig");
 pub const limits = @import("limits.zig");
+pub const McpCall = @import("McpCall.zig");
 pub const operations = @import("operations.zig");
 pub const Query = @import("Query.zig");
 pub const request = @import("request.zig");

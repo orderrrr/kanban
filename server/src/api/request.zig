@@ -10,11 +10,13 @@ const checks = @import("checks.zig");
 const limits = @import("limits.zig");
 const status = @import("status.zig");
 const Route = @import("route.zig").Route;
+const Query = @import("Query.zig");
 const routes = @import("routes.zig");
 const respond = @import("respond.zig");
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
 const Site = @import("Site.zig");
+const McpCall = @import("McpCall.zig");
 const web = @import("web.zig");
 
 /// The longest refused answer's body, `{"code":"..."}` with the longest code.
@@ -72,6 +74,10 @@ fn handle_route(
     const target = try handle_route_target_copy(request.head.target, &worker.target_buffer);
     const parsed = try Route.parse(request.head.method, target);
     try checks.content_type(request.head.method, request.head.content_type);
+    // Copied now, as reading the body reuses the head's buffer; only `/mcp`
+    // reads them, so no other route is refused for them.
+    var mcp_headers: McpCall.Headers = .{};
+    if (parsed.route == .mcp) try mcp_headers.read(request);
     const body = try handle_route_body_read(worker, request);
     std.debug.assert(target.len <= limits.target_bytes_max);
     std.debug.assert(body.len <= limits.body_bytes_max);
@@ -107,14 +113,26 @@ fn handle_route(
         .board_tickets => try routes.board_tickets(reader, request, query),
         .board_comments => try routes.board_comments(reader, request, query),
         .web => |path| try web.serve(site, worker, request, path),
-        .mcp => {
-            // `Route.parse` gives `/mcp` for `POST` only.
-            std.debug.assert(request.head.method == .POST);
-            // As on every API route, a query is malformed: no client sends one.
-            try query.expect_empty();
-            return error.McpNotServed;
-        },
+        .mcp => try handle_route_mcp(site, query, &.{
+            .request = request,
+            .headers = &mcp_headers,
+            .body = body,
+            .changes = changes,
+            .reader = reader,
+            .worker = worker,
+        }),
     }
+}
+
+/// `POST /mcp`: the MCP hook's answer, or `404` on a site with none.
+fn handle_route_mcp(site: *const Site, query: *const Query, call: *const McpCall) Error!void {
+    // `Route.parse` gives `/mcp` for `POST` only.
+    std.debug.assert(call.request.head.method == .POST);
+    std.debug.assert(call.body.len <= limits.body_bytes_max);
+    // As on every API route, a query is malformed: no client sends one.
+    try query.expect_empty();
+    const mcp_handle = site.mcp orelse return error.McpNotServed;
+    try mcp_handle(call);
 }
 
 /// `target` copied into `buffer`, as reading the body reuses the head's
@@ -307,6 +325,123 @@ test "/mcp allows POST only, and is not found on a server with no MCP" {
     const body = test_http.json ++ "Content-Length: 2\r\n\r\n{}";
     try test_http.expect_status(404, "POST /mcp HTTP/1.1\r\n" ++ host ++ body);
     try test_http.expect_status(400, "POST /mcp?x=1 HTTP/1.1\r\n" ++ host ++ body);
+}
+
+/// What the test hook saw of the last `POST /mcp` it was given: its body and
+/// its MCP headers, copied, as the call's own text is gone after it.
+const test_hook = struct {
+    var call_count: u32 = 0;
+    var body_buffer: [64]u8 = undefined;
+    var body: []const u8 = "";
+    var method_buffer: [64]u8 = undefined;
+    var method: ?[]const u8 = null;
+
+    fn handle(call: *const McpCall) error{WriteFailed}!void {
+        call_count += 1;
+        @memcpy(body_buffer[0..call.body.len], call.body);
+        body = body_buffer[0..call.body.len];
+        method = null;
+        if (call.headers.method) |*value| {
+            @memcpy(method_buffer[0..value.text().len], value.text());
+            method = method_buffer[0..value.text().len];
+        }
+        const head = respond.options(.ok, .length, &respond.headers_empty);
+        call.request.respond("", head) catch |cause| switch (cause) {
+            error.WriteFailed => return error.WriteFailed,
+            // The expectation was met or refused before the hook ran.
+            error.HttpExpectationFailed => unreachable,
+        };
+    }
+};
+
+/// Serves `request_text` on a site whose MCP hook is the test hook.
+fn test_hook_serve(request_text: []const u8) !test_http.Answer {
+    var answer_buffer: [4096]u8 = undefined;
+    var directory = store.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var board_store: store.Store = undefined;
+    try store.testing.store_open(&board_store, &directory);
+    defer board_store.close();
+
+    var changes: Changes = undefined;
+    test_http.changes_init(&changes, &board_store);
+    var site = test_http.site_none;
+    site.mcp = test_hook.handle;
+    const answer = try test_http.serve_on(
+        &site,
+        &changes,
+        &board_store.readers[0],
+        request_text,
+        &answer_buffer,
+    );
+    // The answer's text is in this frame's buffer: only its status leaves.
+    return .{ .continued = answer.continued, .status = answer.status, .head = "", .body = "" };
+}
+
+// A `POST /mcp` that passes the API's checks reaches the hook with its body
+// and its MCP headers, copied out of the head before the body was read (in
+// any case of letters). A foreign Host or Origin, a missing Content-Type, a
+// repeated or overlong MCP header, are refused before the hook.
+test "a POST /mcp reaches the MCP hook only after the API's checks" {
+    const head = "POST /mcp HTTP/1.1\r\n";
+    const body = "Content-Length: 7\r\n\r\n{\"a\":1}";
+    const method = "mcp-method: tools/list\r\n";
+    test_hook.call_count = 0;
+
+    const passed = try test_hook_serve(head ++ test_http.host ++ test_http.json ++ method ++ body);
+    try std.testing.expectEqual(200, passed.status);
+    try std.testing.expectEqual(1, test_hook.call_count);
+    try std.testing.expectEqualStrings("{\"a\":1}", test_hook.body);
+    try std.testing.expectEqualStrings("tools/list", test_hook.method.?);
+
+    // A value at the limit reaches the hook; one past it does not.
+    const value_at_limit: [McpCall.value_bytes_max]u8 = @splat('a');
+    const at_limit = head ++ test_http.host ++ test_http.json ++ "Mcp-Name: " ++
+        value_at_limit ++ "\r\n" ++ body;
+    try std.testing.expectEqual(200, (try test_hook_serve(at_limit)).status);
+    try std.testing.expectEqual(2, test_hook.call_count);
+
+    const long_value: [McpCall.value_bytes_max + 1]u8 = @splat('a');
+    const Case = struct { status: u16, request: []const u8 };
+    const cases = [_]Case{
+        .{
+            .status = 403,
+            .request = head ++ "Host: evil.example:4180\r\n" ++ test_http.json ++ body,
+        },
+        .{
+            .status = 403,
+            .request = head ++ test_http.host ++ "Origin: http://evil.example\r\n" ++
+                test_http.json ++ body,
+        },
+        .{ .status = 400, .request = head ++ test_http.host ++ body },
+        .{
+            .status = 400,
+            .request = head ++ test_http.host ++ test_http.json ++ method ++ method ++ body,
+        },
+        .{
+            .status = 400,
+            .request = head ++ test_http.host ++ test_http.json ++ "Mcp-Name: " ++ long_value ++
+                "\r\n" ++ body,
+        },
+    };
+    for (cases) |case| {
+        const refused = try test_hook_serve(case.request);
+        try std.testing.expectEqual(case.status, refused.status);
+    }
+    try std.testing.expectEqual(2, test_hook.call_count);
+}
+
+// The MCP headers mean nothing on another route: a repeated or overlong one
+// there is not refused.
+test "the MCP headers are read on /mcp only" {
+    const long_value: [McpCall.value_bytes_max + 1]u8 = @splat('a');
+    const method = "Mcp-Method: tools/list\r\n";
+    const request_text = "DELETE /api/comments/C-1 HTTP/1.1\r\n" ++ test_http.host ++ method ++
+        method ++ "Mcp-Name: " ++ long_value ++ "\r\n\r\n";
+    // Past every check, the comment is not on the board.
+    const passed = try test_http.expect_passes(request_text);
+    try std.testing.expectEqual(404, passed.status);
 }
 
 // The checks on a change's body, in order: the Content-Type, the size, then

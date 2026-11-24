@@ -124,6 +124,7 @@ fn run_serve(
         .store = board,
         .port = serve.port,
         .web = web,
+        .mcp = null,
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,

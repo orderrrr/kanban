@@ -203,7 +203,12 @@ const test_web = struct {
 
         /// `GET target` with `web` as the web build's directory.
         fn get(build: *Build, target: []const u8, web: ?std.Io.Dir) !test_http.Answer {
-            const site: Site = .{ .port = test_http.port, .web = web, .io = std.testing.io };
+            const site: Site = .{
+                .port = test_http.port,
+                .web = web,
+                .io = std.testing.io,
+                .mcp = null,
+            };
             var request_buffer: [2048]u8 = undefined;
             const format = "GET {s} HTTP/1.1\r\n{s}\r\n";
             const request_text = try std.fmt.bufPrint(&request_buffer, format, .{

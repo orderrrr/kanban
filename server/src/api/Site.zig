@@ -9,3 +9,7 @@ port: u16,
 web: ?std.Io.Dir,
 /// The io the web files are read through.
 io: std.Io,
+/// The MCP server's answer to a `POST /mcp`, or null to serve no MCP (`404`).
+mcp: ?McpCall.Handle,
+
+const McpCall = @import("McpCall.zig");

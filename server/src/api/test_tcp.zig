@@ -43,6 +43,7 @@ const TestServer = struct {
             .store = &test_server.store,
             .port = 0,
             .web = null,
+            .mcp = null,
             .io = io,
             .clock = store.time.clock_real,
             .workers = test_server.workers,
