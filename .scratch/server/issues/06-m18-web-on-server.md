@@ -36,7 +36,7 @@ Done when (design section 10):
 ## Plan
 
 Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
-- [ ] 1. **`api.body.Text`.** Move `Text` (a string argument only as a JSON string) from `mcp.arguments` to `api.body`; `mcp.arguments` uses `api.body.Text`. Tests in `api.body`: a string, an escaped string, and an array of numbers refused.
+- [x] 1. **`api.body.Text`.** Move `Text` (a string argument only as a JSON string) from `mcp.arguments` to `api.body`; `mcp.arguments` uses `api.body.Text`. Tests in `api.body`: a string, an escaped string, and an array of numbers refused.
 - [ ] 2. **Route bodies take `Text`.** `Create.name`, `Create.parent`, `Name.name`, `Description.description`, `Comment.text`, and the schedule's `start` and `due` (an `api.body.Dates` of `Text`, given to the store as `board.Schedule.DateTexts`). Tests through `api.request.handle`: `[65]` in each of these fields gets `400` and changes nothing.
 
 `http-api.ts`:
@@ -93,6 +93,17 @@ Risks:
 - A malformed ID in a path (for example `TL-1/x`) is encoded with `%`. If the server answers it with `400` and not `invalid_id`, the contract suite fails on it. Item 9 or 10 then brings a fix to the operator.
 - The free port is found by binding port 0 in Node and closing it before the server starts, so another program can take it first. The helper then retries once.
 
+## Item reviews
+
+- **M18.1** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - mr-review: pass; nit applied (the test's field is `text`, so it reads `plain.text.value`).
+  - STYLE.md: no findings.
+  - TIGER_STYLE.md: two applied. `Text.jsonParse` asserts `max_value_len <= body_bytes_max` (the old `Envelope.assert_options` call could not move into `api`); the test also refuses `true` and `{}` and reads an empty string.
+
 ## Comments
 
 - 24/11/2026: M18 claimed. The plan is waiting for approval.
+- 24/11/2026: the operator approved the plan and its test seams (through work-kanban). The communication agent took both decisions as recommended:
+  1. The limit tests stay fake-only, and `types.ts` keeps its limits until M19.
+  2. A Vitest `globalSetup` runs `zig build` in `server/` once, so `npm test` uses a fresh server.
+  Run all 20 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.

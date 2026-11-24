@@ -93,32 +93,8 @@ pub const AddComment = struct { ticket_id: Text, text: Text };
 /// `remove_comment`.
 pub const RemoveComment = struct { id: Text };
 
-/// A string argument, only as a JSON string: `std.json` alone would also
-/// take an array of numbers as a string's bytes.
-pub const Text = struct {
-    value: []const u8,
-
-    pub fn jsonParse(
-        allocator: std.mem.Allocator,
-        source: anytype,
-        options: std.json.ParseOptions,
-    ) std.json.ParseError(@TypeOf(source.*))!Text {
-        // Both reads set both options.
-        Envelope.assert_options(&options);
-        const token = try source.nextAllocMax(
-            allocator,
-            options.allocate.?,
-            options.max_value_len.?,
-        );
-        switch (token) {
-            .string, .allocated_string => |string| {
-                std.debug.assert(string.len <= options.max_value_len.?);
-                return .{ .value = string };
-            },
-            else => return error.UnexpectedToken,
-        }
-    }
-};
+/// A string argument, only as a JSON string, as in the routes' bodies.
+pub const Text = api.body.Text;
 
 /// Reads `params.arguments` of the `tools/call` `body` as `Arguments`, or
 /// null when they are not of its shape. A missing or null `arguments` is an

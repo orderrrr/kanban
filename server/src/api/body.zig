@@ -30,6 +30,32 @@ pub const Comment = struct { text: []const u8 };
 /// `PUT /api/tickets/{id}/place`: `{ column, index }`.
 pub const Place = struct { column: Column, index: Index };
 
+/// A string, only as a JSON string: `std.json` alone would also take an
+/// array of numbers as a string's bytes.
+pub const Text = struct {
+    value: []const u8,
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        options: std.json.ParseOptions,
+    ) std.json.ParseError(@TypeOf(source.*))!Text {
+        // Every parse here and in `mcp` sets both options, so neither is null.
+        const allocate = options.allocate.?;
+        const value_len_max = options.max_value_len.?;
+        // Every parse reads a body, so no value is longer than one.
+        std.debug.assert(value_len_max <= limits.body_bytes_max);
+        const token = try source.nextAllocMax(allocator, allocate, value_len_max);
+        switch (token) {
+            .string, .allocated_string => |string| {
+                std.debug.assert(string.len <= value_len_max);
+                return .{ .value = string };
+            },
+            else => return error.UnexpectedToken,
+        }
+    }
+};
+
 /// A column by its name (`backlog`, `todo`, `in_progress` or `done`), only
 /// as a JSON string: `std.json` alone would also take an enum's number.
 pub const Column = struct {
@@ -132,6 +158,27 @@ pub fn parse(
             else => return error.Malformed,
         }
     };
+}
+
+// `std.json` alone reads an array of numbers as a string's bytes, so
+// `[65]` would be the text "A".
+test "a text is read only from a JSON string" {
+    const Body = struct { text: Text };
+    var buffer: [limits.parse_bytes_max]u8 = undefined;
+    const plain = try parse(Body, "{\"text\":\"Login\"}", &buffer);
+    try std.testing.expectEqualStrings("Login", plain.text.value);
+    const escaped = try parse(Body, "{\"text\":\"Form \\\"A\\\"\"}", &buffer);
+    try std.testing.expectEqualStrings("Form \"A\"", escaped.text.value);
+    const empty = try parse(Body, "{\"text\":\"\"}", &buffer);
+    try std.testing.expectEqualStrings("", empty.text.value);
+    try expect_malformed(Body, &.{
+        "{\"text\":[65]}",
+        "{\"text\":[]}",
+        "{\"text\":7}",
+        "{\"text\":null}",
+        "{\"text\":true}",
+        "{\"text\":{}}",
+    });
 }
 
 fn expect_malformed(comptime Body: type, cases: []const []const u8) !void {
