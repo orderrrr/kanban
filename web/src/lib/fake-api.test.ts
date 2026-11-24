@@ -312,7 +312,7 @@ describe('comments', () => {
 	it.each([
 		['with a malformed ID', { id: 'c-1' }],
 		['with an ID in a list', { id: ['C-1'] }],
-		['with text that is not text', { text: 5 }],
+		['with text that is a number', { text: 5 }],
 		['on a ticket that is not there', { ticketId: 'TL-404' }],
 		['with padded text', { text: ' padded' }],
 		['with blank text', { text: '' }],

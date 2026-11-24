@@ -230,6 +230,10 @@ Risks:
 - Web, WEB_STYLE.md 6.2: the two new helper comments made sentences ("Gives a whole board…").
 - Checked by the agent, rerunning the reviewer's 56 removals on a scratch copy: every rule has a failing case but these ten, which are expected. Each is a check that TypeScript needs to narrow the type, and the next check still refuses the value: `'generatedNumberNext' in value`, `typeof next !== 'number'` (both numbers; `Number.isSafeInteger` refuses what is not a number), `'commentNumberNext' in value`, and `'id'`, `'name'`, `'schedule'`, `'parent'` and `'description' in value` in `isTicket`, and `typeof value.at !== 'string'` in `isComment` (`new Date` of a non-text gives no matching `toISOString`).
 
+**Round 5** (web mr-review and WEB_STYLE.md of `c324fb4`):
+- WEB_STYLE.md: no findings. mr-review: pass. The reviewer reran the 56 removals on its own copy: the same ten expected survivors, and each new case fails only for its own rule.
+- mr-review nit, applied: the case "with text that is not text" renamed "with text that is a number".
+
 ## Comments
 
 - 24/11/2026: M18 claimed. The plan is waiting for approval.
