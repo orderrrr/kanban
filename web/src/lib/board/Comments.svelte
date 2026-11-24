@@ -1,18 +1,22 @@
 <script lang="ts">
-	import { tick } from 'svelte';
-	import type { Ticket, TicketComment } from '../types';
+	import { tick, untrack } from 'svelte';
+	import type { Ticket } from '../types';
 	import { commentCharsMax } from '../types';
+	import type { CommentPages } from './comment-pages';
+	import { oldestFirst } from './comment-pages';
 	import { displayTime } from './dates';
 	import type { OnEdit } from './edits';
 	import Markdown from './Markdown.svelte';
 
 	interface Props {
 		ticket: Ticket;
-		// The comments shown are this ticket's and those of every ticket below
-		// it, oldest first.
-		shown: TicketComment[];
-		// The whole board, to name the ticket each comment was written on.
-		tickets: Ticket[];
+		// The pages loaded of this ticket's comments and those of every ticket
+		// below it, or null while none are; each comment names its ticket.
+		pages: CommentPages | null;
+		// How many comments there are, loaded or not.
+		count: number;
+		// Asks for the next older page, when there is one.
+		onMore: () => void;
 		// What is typed in the box. The view keeps it, so it is still there
 		// when the sidebar opens again, and hears every change.
 		text: string;
@@ -22,11 +26,46 @@
 		onClose: () => void;
 	}
 
-	let { ticket, shown, tickets, text, onText, onEdit, onOpen, onClose }: Props = $props();
+	let { ticket, pages, count, onMore, text, onText, onEdit, onOpen, onClose }: Props = $props();
 
-	const names = $derived(new Map(tickets.map((each) => [each.id, each.name])));
+	// The loaded comments, oldest first, with the newest next to the box.
+	const shown = $derived(pages === null ? [] : oldestFirst(pages));
 	let box: HTMLTextAreaElement | null = null;
-	let list: HTMLOListElement | null = null;
+	let list = $state<HTMLOListElement | null>(null);
+
+	// The oldest comment shown at the last update, to tell when an older page
+	// goes in above the others.
+	let oldestShown: string | undefined;
+
+	// An older page goes in above what the operator is reading, so the list
+	// keeps its distance from the bottom, where they were, instead of jumping.
+	$effect.pre(() => {
+		const oldest = shown[0]?.id;
+		const before = oldestShown;
+		oldestShown = oldest;
+		if (list === null || before === undefined || oldest === before) return;
+		const fromBottom = list.scrollHeight - list.scrollTop;
+		void tick().then(() => {
+			if (list !== null) list.scrollTop = list.scrollHeight - fromBottom;
+		});
+	});
+
+	// When the oldest loaded comment scrolls into view within the list, the
+	// sidebar asks for the next older page.
+	$effect(() => {
+		const oldest = shown[0];
+		if (pages === null || pages.next === null || list === null || oldest === undefined) return;
+		const watched = list.querySelector(`[data-comment="${oldest.id}"]`);
+		if (watched === null) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) onMore();
+			},
+			{ root: list }
+		);
+		observer.observe(watched);
+		return () => observer.disconnect();
+	});
 	// It is true while a comment is being added, so a second press can't add it twice.
 	let sending = $state(false);
 
@@ -81,7 +120,7 @@
 <section class="comments" aria-labelledby="comments-{ticket.id}">
 	<div class="top">
 		<h2 id="comments-{ticket.id}">
-			Comments <span class="count">{shown.length}</span>
+			Comments <span class="count">{count}</span>
 		</h2>
 		<button
 			type="button"
@@ -96,8 +135,11 @@
 		<ol
 			class="list"
 			{@attach (opened) => {
-				list = opened;
-				toNewest();
+				// It sets the list it then reads, so it must not run again for that.
+				untrack(() => {
+					list = opened;
+					toNewest();
+				});
 				// The list goes when the last comment is deleted, so it lets go of it.
 				return () => {
 					list = null;
@@ -105,7 +147,7 @@
 			}}
 		>
 			{#each shown as comment (comment.id)}
-				<li class="comment">
+				<li class="comment" data-comment={comment.id}>
 					<p class="meta">
 						<time datetime={comment.at}>{displayTime(comment.at)}</time>
 						{#if comment.ticketId !== ticket.id}
@@ -114,8 +156,7 @@
 								>on <button
 									type="button"
 									class="sub-ticket"
-									onclick={() => onOpen(comment.ticketId)}
-									>{names.get(comment.ticketId) ?? comment.ticketId}</button
+									onclick={() => onOpen(comment.ticketId)}>{comment.ticketName}</button
 								>
 								<span class="id">{comment.ticketId}</span></span
 							>
@@ -123,9 +164,7 @@
 						<button
 							type="button"
 							class="remove"
-							aria-label="Delete the comment of {displayTime(comment.at)} on {names.get(
-								comment.ticketId
-							) ?? comment.ticketId}"
+							aria-label="Delete the comment of {displayTime(comment.at)} on {comment.ticketName}"
 							aria-describedby="comment-{comment.id}"
 							title="Delete"
 							onclick={() => onEdit({ kind: 'removeComment', commentId: comment.id })}

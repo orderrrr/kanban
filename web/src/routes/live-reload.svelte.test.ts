@@ -26,8 +26,8 @@ function renderWatched() {
 			return stop;
 		}
 	};
-	// Each read of the board lists the tickets once, so this counts reads.
-	const reads = vi.spyOn(watched, 'listTickets');
+	// Each read of the page reads the open level once, so this counts reads.
+	const reads = vi.spyOn(watched, 'getLevel');
 	const { unmount } = render(PageWithApi, { api: watched });
 	return { api, reads, stop, unmount, changed: () => report() };
 }
@@ -116,8 +116,8 @@ describe('the page, when the board changes elsewhere', () => {
 	it('drops a read that was under way when the page made a change, and reads again', async () => {
 		const { api, reads, changed } = renderWatched();
 		await screen.findByRole('button', { name: 'Disk space alert' });
-		// A read that answers with the board as it was before the change below.
-		const before = await api.listTickets();
+		// A read that answers with the level as it was before the change below.
+		const before = await api.getLevel(null);
 		let answer = (): void => {};
 		reads.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(before))));
 		changed();
@@ -155,8 +155,9 @@ describe('the page, when the board changes elsewhere', () => {
 		expect(screen.queryByRole('heading', { level: 1, name: 'Disk space alert' })).toBeNull();
 		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
 		// Unlike a failed refresh, the notice stays through a later working read.
+		const readsBefore = reads.mock.calls.length;
 		changed();
-		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(readsBefore + 1));
 		expect(screen.getByRole('alert').textContent).toContain('TL-17 was removed elsewhere.');
 	});
 
@@ -165,7 +166,8 @@ describe('the page, when the board changes elsewhere', () => {
 		const { reads, changed } = renderWatched();
 		await screen.findByRole('button', { name: 'Login page' });
 		changed();
-		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		// Each read asks for TL-999, then for the top level.
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(4));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

@@ -2,8 +2,8 @@
 	import { tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
-	import { familyOf } from '../tickets';
-	import type { Column, IsoDate, Ticket, TicketComment } from '../types';
+	import type { Column, IsoDate, Ticket } from '../types';
+	import type { CommentPages } from './comment-pages';
 	import { isOverdue } from '../types';
 	import type { LevelState } from './level';
 	import { columnCounts } from './level';
@@ -26,9 +26,8 @@
 		ticket: Ticket;
 		// The level under the ticket: its trail and its sub-tickets.
 		level: LevelState;
-		// Every ticket and every comment, which the comments sidebar reads.
-		tickets: Ticket[];
-		comments: TicketComment[];
+		// The comment pages the open sidebar has loaded, or null while none are.
+		comments: CommentPages | null;
 		today: IsoDate;
 		onEdit: OnEdit;
 		// Opens a ticket, or all tickets when null.
@@ -39,19 +38,21 @@
 		onComments: (open: boolean) => void;
 		// Asks for the next page of a column of the board.
 		onMore: (column: Column) => void;
+		// Asks for the sidebar's next older page of comments.
+		onMoreComments: () => void;
 	}
 
 	let {
 		ticket,
 		level,
-		tickets,
 		comments,
 		today,
 		onEdit,
 		onOpen,
 		commentsOpen,
 		onComments,
-		onMore
+		onMore,
+		onMoreComments
 	}: Props = $props();
 
 	// These count the sub-tickets in each stage, and in all: only the tickets
@@ -108,14 +109,9 @@
 		event.stopPropagation();
 	}
 
-	// This ticket's comments and those on every ticket below it, oldest first.
-	// The `Api` lists comments in the order they were written, so keeping its
-	// order is oldest first even for two written in the same moment, or a clock
-	// that was set back.
-	const shown = $derived.by(() => {
-		const family = familyOf(tickets, ticket.id);
-		return comments.filter((comment) => family.has(comment.ticketId));
-	});
+	// The comments on this ticket and on every ticket below it, as the level
+	// counts them.
+	const commentCount = $derived(level.parentCommentCount ?? 0);
 
 	// Closing puts focus on the toggle, so a keyboard user carries on from
 	// there instead of the top of the page; but focus in an editor outside the
@@ -179,7 +175,7 @@
 			type="button"
 			class="comments-toggle"
 			class:narrow
-			aria-label={narrow ? `Comments, ${shown.length}` : undefined}
+			aria-label={narrow ? `Comments, ${commentCount}` : undefined}
 			aria-expanded={commentsOpen}
 			aria-controls="comments-panel"
 			bind:this={toggle}
@@ -195,7 +191,7 @@
 				/>
 			</svg>
 			{#if !narrow}Comments{/if}
-			<span class="count">{shown.length}</span>
+			<span class="count">{commentCount}</span>
 		</button>
 	{/snippet}
 	<PageHeader steps={above} current={ticket}>
@@ -297,8 +293,9 @@
 			>
 				<Comments
 					{ticket}
-					{shown}
-					{tickets}
+					pages={comments}
+					count={commentCount}
+					onMore={onMoreComments}
 					text={commentDraft}
 					onText={(typed) => (commentDraft = typed)}
 					{onEdit}

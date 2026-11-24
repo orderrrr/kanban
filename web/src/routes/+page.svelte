@@ -2,11 +2,13 @@
 	import { untrack } from 'svelte';
 	import { fly, slide } from 'svelte/transition';
 	import Board from '../lib/board/Board.svelte';
+	import type { CommentPages } from '../lib/board/comment-pages';
+	import { commentPagesFrom, withOlderPage } from '../lib/board/comment-pages';
 	import { levelFrom, withPage } from '../lib/board/level';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
-	import type { BoardData, Edit, PageData } from '../lib/board/edits';
-	import { failureMessage, isPageFault, send } from '../lib/board/edits';
+	import type { Edit, PageData } from '../lib/board/edits';
+	import { failureMessage, isPageFault, readsComments, send } from '../lib/board/edits';
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
 	import type { Column, Level } from '../lib/types';
@@ -71,37 +73,21 @@
 		}
 	}
 
-	// Whether the board the comments sidebar reads must be read again: at the
-	// first read, and after the `Api` reports a change elsewhere. Opening
-	// another ticket reads only its level.
-	let boardStale = true;
-
-	// Reads what the page shows and replaces its data: the open level, and the
-	// sidebar's board when it is stale. Nothing is remounted, so open editors,
-	// the open sidebar and scroll positions stay. A first read that fails, or
-	// the read of a ticket being opened, leaves nothing to show; a later one
-	// keeps what is shown and says the board may be out of date. Gives whether
-	// the read must be done again.
+	// Reads the open level and replaces it. Nothing is remounted, so open
+	// editors, the open sidebar and scroll positions stay. A first read that
+	// fails, or the read of a ticket being opened, leaves nothing to show; a
+	// later one keeps what is shown and says the board may be out of date.
+	// Gives whether the read must be done again.
 	async function readPage(): Promise<boolean> {
 		const changesBefore = changesApplied;
 		const id = openId;
-		const withBoard = boardStale || load.status !== 'loaded';
-		boardStale = false;
 		try {
-			const [level, board] = await Promise.all([
-				readLevel(id),
-				withBoard ? readBoard() : Promise.resolve(null)
-			]);
+			const level = await readLevel(id);
 			// A change made, or another ticket opened, meanwhile makes this read stale.
-			if (changesApplied !== changesBefore || openId !== id) {
-				boardStale ||= withBoard;
-				return true;
-			}
-			const kept = load.status === 'loaded' ? load.data.board : null;
-			const shownBoard = board ?? kept;
-			if (shownBoard === null) return true;
+			if (changesApplied !== changesBefore || openId !== id) return true;
 			const wasOpen = openTicket;
-			load = { status: 'loaded', data: { level: levelFrom(level), board: shownBoard } };
+			const comments = load.status === 'loaded' ? load.data.comments : null;
+			load = { status: 'loaded', data: { level: levelFrom(level), comments } };
 			levelReads += 1;
 			if (message === refreshFailed) message = null;
 			// The open ticket was removed elsewhere: the page says so and goes to all
@@ -112,7 +98,6 @@
 				location.replace('#');
 			}
 		} catch (error) {
-			boardStale ||= withBoard;
 			const shownId = openTicket?.id ?? '';
 			// Nothing shown, or not the level the address now names: there is no
 			// view to keep.
@@ -125,12 +110,6 @@
 			message = refreshFailed;
 		}
 		return false;
-	}
-
-	// Reads every ticket and every comment, which the comments sidebar reads.
-	async function readBoard(): Promise<BoardData> {
-		const [tickets, comments] = await Promise.all([api.listTickets(), api.listAllComments()]);
-		return { tickets, comments };
 	}
 
 	// At most one read is under way. A request meanwhile asks for one more
@@ -157,12 +136,81 @@
 		// The read itself looks at what is shown, which must not start another.
 		untrack(() => void requestRead());
 	});
-	$effect(() =>
-		api.watch(() => {
-			boardStale = true;
-			void requestRead();
-		})
+	$effect(() => api.watch(() => void requestRead()));
+
+	// The ticket whose comments the open sidebar shows, or null when it is closed.
+	const sidebarTicket = $derived(commentsOpen && openTicket !== undefined ? openTicket.id : null);
+
+	// This is what a failed read of comments says. It goes once one works.
+	const commentsFailed = 'Something went wrong loading the comments.';
+
+	// The pages the open sidebar shows: those read for its ticket, or none yet.
+	const sidebarPages = $derived(
+		load.status === 'loaded' && load.data.comments?.ticketId === sidebarTicket
+			? load.data.comments
+			: null
 	);
+
+	// The sidebar reads its first page each time it opens.
+	$effect(() => {
+		const ticketId = sidebarTicket;
+		if (ticketId === null) return;
+		untrack(() => void readComments(ticketId, null));
+	});
+
+	// How many reads of the sidebar's comments have started. Only the latest
+	// one's answer is shown, so an earlier one landing late never undoes it.
+	let commentReads = 0;
+
+	// Reads `ticketId`'s comments for the sidebar: the first page, then older
+	// ones until as many are loaded as `loaded` held, so a read again keeps
+	// what was scrolled to. A read that lands after a later one started, or
+	// after the sidebar closed or another ticket opened, is dropped.
+	async function readComments(ticketId: string, loaded: CommentPages | null): Promise<void> {
+		const read = ++commentReads;
+		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
+		try {
+			let pages = commentPagesFrom(ticketId, await api.listComments(ticketId, null));
+			const wanted = loaded?.comments.length ?? 0;
+			while (pages.next !== null && pages.comments.length < wanted) {
+				pages = withOlderPage(pages, await api.listComments(ticketId, pages.next));
+			}
+			if (load.status !== 'loaded' || stale()) return;
+			load = { status: 'loaded', data: { ...load.data, comments: pages } };
+			if (message === commentsFailed) message = null;
+		} catch (error) {
+			if (stale()) return;
+			if (isPageFault(error)) console.error(error);
+			message = commentsFailed;
+		}
+	}
+
+	// The older page being read, by its ticket and cursor, so it is asked for once.
+	let olderUnderWay: string | null = null;
+
+	// Reads the sidebar's next older page and adds it, unless the sidebar
+	// closed, another ticket opened or the pages were read again meanwhile.
+	async function loadOlderComments(): Promise<void> {
+		if (sidebarPages === null) return;
+		const { ticketId, next } = sidebarPages;
+		if (next === null) return;
+		const key = `${ticketId} ${next}`;
+		if (olderUnderWay === key) return;
+		olderUnderWay = key;
+		try {
+			const page = await api.listComments(ticketId, next);
+			const pages = sidebarPages;
+			if (load.status !== 'loaded' || pages === null) return;
+			if (pages.ticketId !== ticketId || pages.next !== next) return;
+			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
+			if (message === commentsFailed) message = null;
+		} catch (error) {
+			if (isPageFault(error)) console.error(error);
+			message = commentsFailed;
+		} finally {
+			if (olderUnderWay === key) olderUnderWay = null;
+		}
+	}
 
 	// The pages being read, by level read, column and cursor, so each is asked
 	// for once; a level read again can ask for its columns' next pages anew.
@@ -213,6 +261,13 @@
 			}
 			changesApplied++;
 			message = null;
+			// Comments, and their counts on the level, are read again rather than
+			// changed here (Web 4.1); the sidebar's pages before this resolves, so
+			// a comment just added is in place.
+			if (readsComments(change)) {
+				void requestRead();
+				if (sidebarTicket !== null) await readComments(sidebarTicket, sidebarPages);
+			}
 			return true;
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
@@ -258,14 +313,14 @@
 					<TicketView
 						ticket={openTicket}
 						level={load.data.level}
-						tickets={load.data.board.tickets}
-						comments={load.data.board.comments}
+						comments={sidebarPages}
 						{today}
 						onEdit={edit}
 						onOpen={open}
 						{commentsOpen}
 						onComments={(next) => (commentsOpen = next)}
 						onMore={loadMore}
+						onMoreComments={loadOlderComments}
 					/>
 				</div>
 			{/key}

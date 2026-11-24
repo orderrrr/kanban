@@ -839,7 +839,9 @@ describe('a ticket view', () => {
 		await fireEvent.input(box, { target: { value: 'Second thoughts' } });
 		await fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
 		await vi.waitFor(() => expect(commentLines()).toEqual(['First thoughts', 'Second thoughts']));
-		expect(panel.getByLabelText('Write a comment')).toHaveProperty('value', '');
+		await vi.waitFor(() =>
+			expect(panel.getByLabelText('Write a comment')).toHaveProperty('value', '')
+		);
 		await reload();
 		await openComments();
 		expect(commentLines()).toEqual(['First thoughts', 'Second thoughts']);

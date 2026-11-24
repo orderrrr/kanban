@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
 import { createFakeApi, storageKey } from '../lib/fake-api';
 import { stubObservers } from '../lib/stub-observer';
-import { columnPageCards, levelPageCards } from '../lib/types';
+import { columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
 import LayoutWithPage from './LayoutWithPage.test.svelte';
 import PageWithApi from './PageWithApi.test.svelte';
 import { renderBoard } from './render-board';
@@ -82,12 +82,12 @@ describe('the board page', () => {
 		};
 		vi.stubGlobal('fetch', async (path: string) => {
 			asked.push(path);
-			const body = path === '/api/levels/top' ? top : path === '/api/board' ? [ticket] : [];
+			const body = path === '/api/levels/top' ? top : [];
 			return new Response(JSON.stringify(body), { status: 200 });
 		});
 		render(LayoutWithPage);
 		expect(await screen.findByRole('article', { name: 'TL-7 From the server' })).toBeTruthy();
-		expect(asked.toSorted()).toEqual(['/api/board', '/api/comments', '/api/levels/top']);
+		expect(asked).toEqual(['/api/levels/top']);
 		expect(screen.queryByRole('article', { name: 'TL-1 Saved earlier' })).toBeNull();
 		expect(localStorage.length).toBe(1);
 		expect(localStorage.getItem(storageKey)).toBe(kept);
@@ -99,34 +99,6 @@ describe('the board page', () => {
 			throw new TypeError('Failed to fetch');
 		});
 		render(LayoutWithPage);
-		expect((await screen.findByRole('alert')).textContent).toContain(
-			'Something went wrong loading the board'
-		);
-		expect(logged).toHaveBeenCalledOnce();
-	});
-
-	it('says something went wrong, and logs why, when loading the comments fails', async () => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const working = createFakeApi(localStorage, testToday, () => new Date());
-		const api: Api = {
-			...working,
-			listAllComments: () => Promise.reject(new Error('server down'))
-		};
-		render(PageWithApi, { api });
-		expect((await screen.findByRole('alert')).textContent).toContain(
-			'Something went wrong loading the board'
-		);
-		expect(logged).toHaveBeenCalledOnce();
-	});
-
-	it('says something went wrong, and logs why, when loading the tickets fails', async () => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const working = createFakeApi(localStorage, testToday, () => new Date());
-		const api: Api = {
-			...working,
-			listTickets: () => Promise.reject(new Error('server down'))
-		};
-		render(PageWithApi, { api });
 		expect((await screen.findByRole('alert')).textContent).toContain(
 			'Something went wrong loading the board'
 		);
@@ -201,23 +173,6 @@ describe('reading levels', () => {
 		location.hash = '#TL-1';
 		await screen.findByRole('heading', { level: 1, name: 'Login page' });
 		expect(read).toEqual([null, 'TL-1', null, 'TL-1']);
-	});
-
-	it('reads only the level when a ticket opens, not the whole board again', async () => {
-		const working = createFakeApi(localStorage, testToday, () => new Date());
-		let boardReads = 0;
-		const api: Api = {
-			...working,
-			listTickets: () => {
-				boardReads += 1;
-				return working.listTickets();
-			}
-		};
-		render(PageWithApi, { api });
-		await screen.findByRole('article', { name: /^TL-1 / });
-		location.hash = '#TL-1';
-		await screen.findByRole('heading', { level: 1, name: 'Login page' });
-		expect(boardReads).toBe(1);
 	});
 
 	it('says something went wrong when the level of a ticket being opened cannot be read', async () => {
@@ -416,5 +371,199 @@ describe('loading a column on scroll', () => {
 		} finally {
 			window.innerWidth = 1024;
 		}
+	});
+});
+
+describe('the comments sidebar, a page at a time', () => {
+	afterEach(() => {
+		location.hash = '';
+	});
+
+	// A saved board: TL-1 and its sub-ticket TL-2, with 120 comments taking
+	// turns on them, C-1 the oldest.
+	function saveCommentedBoard(): void {
+		const ticket = { column: 'todo', schedule: null, description: '' };
+		const tickets = [
+			{ ...ticket, id: 'TL-1', name: 'Talked about', parent: null },
+			{ ...ticket, id: 'TL-2', name: 'Part of it', parent: 'TL-1' }
+		];
+		const comments = Array.from({ length: 120 }, (_unused, index) => ({
+			id: `C-${index + 1}`,
+			ticketId: index % 2 === 0 ? 'TL-1' : 'TL-2',
+			text: `Note ${index + 1}`,
+			at: '2026-11-24T09:00:00.000Z'
+		}));
+		const board = { tickets, generatedNumberNext: 3, comments, commentNumberNext: 121 };
+		localStorage.setItem(storageKey, JSON.stringify(board));
+	}
+
+	function shownComments(): string[] {
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		return sidebar.getAllByRole('listitem').map((item) => item.textContent ?? '');
+	}
+
+	async function openSidebar(observers: ReturnType<typeof stubObservers>): Promise<void> {
+		saveCommentedBoard();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		render(PageWithApi, { api: createFakeApi(localStorage, testToday, () => new Date()) });
+		await screen.findByRole('heading', { level: 1, name: 'Talked about' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+	}
+
+	it('shows the newest page, oldest first, with the count of them all, each named', async () => {
+		await openSidebar(stubObservers());
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		const shown = shownComments();
+		expect(shown[0]).toContain('Note 71');
+		expect(shown.at(-1)).toContain('Note 120');
+		expect(shown.at(-1)).toContain('on Part of it TL-2');
+		expect(within(screen.getByRole('region', { name: /^Comments/ })).getByText('120')).toBeTruthy();
+	});
+
+	it('loads the next older page when the oldest loaded comment shows', async () => {
+		const observers = stubObservers();
+		await openSidebar(observers);
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		const oldest = observers.watching()!;
+		expect(oldest.element.textContent).toContain('Note 71');
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(2 * commentPageComments));
+		expect(shownComments()[0]).toContain('Note 21');
+	});
+
+	it('adds a comment as the newest, and counts it', async () => {
+		await openSidebar(stubObservers());
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		const box = screen.getByLabelText('Write a comment');
+		await fireEvent.input(box, { target: { value: 'The newest' } });
+		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+		await vi.waitFor(() => expect(shownComments().at(-1)).toContain('The newest'));
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(sidebar.getByText('121')).toBeTruthy());
+	});
+
+	it('keeps its place when an older page goes in above', async () => {
+		// jsdom lays nothing out: each comment is 20px tall, and the list keeps
+		// the last place it was scrolled to.
+		vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+			this: HTMLElement
+		) {
+			return this.querySelectorAll('li').length * 20;
+		});
+		const tops = new Map<HTMLElement, number>();
+		vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (
+			this: HTMLElement
+		) {
+			return tops.get(this) ?? 0;
+		});
+		vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (
+			this: HTMLElement,
+			top: number
+		) {
+			tops.set(this, top);
+		});
+		const observers = stubObservers();
+		await openSidebar(observers);
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		const list = within(screen.getByRole('region', { name: /^Comments/ })).getByRole('list');
+		// Scrolled up to 100px from the top, 900px from the bottom of 50 comments.
+		tops.set(list, 100);
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(2 * commentPageComments));
+		await vi.waitFor(() => expect(tops.get(list)).toBe(100 * 20 - 900));
+	});
+
+	it('says why its comments could not be read, and clears it once they are', async () => {
+		saveCommentedBoard();
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let fails = true;
+		const api: Api = {
+			...working,
+			listComments: (ticketId, before) =>
+				fails ? Promise.reject(new Error('server down')) : working.listComments(ticketId, before)
+		};
+		location.hash = '#TL-1';
+		render(PageWithApi, { api });
+		await screen.findByRole('heading', { level: 1, name: 'Talked about' });
+		const toggle = screen.getByRole('button', { name: /^Comments/ });
+		await fireEvent.click(toggle);
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'Something went wrong loading the comments.'
+		);
+		expect(logged).toHaveBeenCalledOnce();
+		fails = false;
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		await fireEvent.click(toggle);
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('asks for no more once the oldest comment is loaded', async () => {
+		const observers = stubObservers();
+		await openSidebar(observers);
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		for (const total of [100, 120]) {
+			const oldest = observers.watching()!;
+			oldest.observer.show(oldest.element);
+			await vi.waitFor(() => expect(shownComments()).toHaveLength(total));
+		}
+		expect(observers.watching()).toBeNull();
+	});
+
+	it('shows a comment added while its first page was being read', async () => {
+		saveCommentedBoard();
+		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let reads = 0;
+		const api: Api = {
+			...working,
+			listComments: async (ticketId, before) => {
+				reads += 1;
+				// The first read takes the page before the comment is added, and lands last.
+				if (reads === 1) {
+					const page = await working.listComments(ticketId, before);
+					await held;
+					return page;
+				}
+				return working.listComments(ticketId, before);
+			}
+		};
+		location.hash = '#TL-1';
+		render(PageWithApi, { api });
+		await screen.findByRole('heading', { level: 1, name: 'Talked about' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		const box = screen.getByLabelText('Write a comment');
+		await fireEvent.input(box, { target: { value: 'Added meanwhile' } });
+		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+		await vi.waitFor(() => expect(shownComments().at(-1)).toContain('Added meanwhile'));
+		release();
+		await held;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(shownComments().at(-1)).toContain('Added meanwhile');
+	});
+
+	it("shows none of a ticket's comments under another while that one's are read", async () => {
+		saveCommentedBoard();
+		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		const api: Api = {
+			...working,
+			listComments: (ticketId, before) =>
+				ticketId === 'TL-2' ? new Promise(() => {}) : working.listComments(ticketId, before)
+		};
+		location.hash = '#TL-1';
+		render(PageWithApi, { api });
+		await screen.findByRole('heading', { level: 1, name: 'Talked about' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Part of it' })[0]!);
+		await screen.findByRole('heading', { level: 1, name: 'Part of it' });
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		expect(sidebar.queryAllByRole('listitem')).toEqual([]);
 	});
 });
