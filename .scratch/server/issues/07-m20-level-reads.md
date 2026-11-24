@@ -1,4 +1,4 @@
-# M19: the page reads one level at a time
+# M20: the page reads one level at a time
 
 Type: task
 Labels: wayfinder:task
@@ -16,7 +16,7 @@ Done when (design section 10):
 - `npm run check`, `npm test` and `zig build test` pass, with the contract suite green against both `Api`s for the new reads.
 - In Chromium and Zen, against the built server: a level with 5,000 tickets in one column opens with 50 cards and the count 5,000, and scrolling loads further pages to the end; a drop among loaded cards lands where it was dropped, and stays there after a reload; the sidebar of a ticket with more than 50 comments loads the rest when scrolled. The run is recorded on this ticket.
 - `GET /api/board` and `GET /api/comments` answer `404`.
-- The gate is passed: server items get `mr-review`, `STYLE.md` and `TIGER_STYLE.md`; web items get `mr-review` and `WEB_STYLE.md`; each in a separate subagent. M19 is resolved only after the operator signs it off.
+- The gate is passed: server items get `mr-review`, `STYLE.md` and `TIGER_STYLE.md`; web items get `mr-review` and `WEB_STYLE.md`; each in a separate subagent. M20 is resolved only after the operator signs it off.
 
 ## The shapes (from design sections 4 and 6, built on the server in M16)
 
@@ -67,14 +67,14 @@ The server (server reviews):
 - [ ] 17. **The whole-board reads go from the store.** `store.levels.list_all_tickets` and `list_all_comments`, their statements, `BoardTooLarge`, `whole_board_count_max`, and the query-plan test's two allowed full scans. Tests follow; the query-plan test then allows no full scan of `tickets` or `comments`.
 
 Docs, live check and gate:
-- [ ] 18. **Docs.** Design section 6 (the routes table, the temporary routes, the swap notes) and section 4's note on M19; `web/BRIEF.md`, `README.md`, `MILESTONES.md` and `CHANGELOG.md`; `server/BRIEF.md` and `MILESTONES.md`. No style guide changes without the operator.
+- [ ] 18. **Docs.** Design section 6 (the routes table, the temporary routes, the swap notes) and section 4's note on M20; `web/BRIEF.md`, `README.md`, `MILESTONES.md` and `CHANGELOG.md`; `server/BRIEF.md` and `MILESTONES.md`. No style guide changes without the operator.
 - [ ] 19. **The board in two browsers.** The built server on a new file, filled through the API: a top level with 5,000 tickets in Backlog, a ticket with 120 comments over it and its sub-tickets. In Chromium (CDP 9333) and a separate headless Zen (own profile, `-no-remote`, BiDi 9334): the level opens with 50 cards and the count 5,000; scrolling loads pages to the end; a card dragged between two loaded cards lands there and stays after a reload; the sidebar loads all 120 comments when scrolled; one change in each of create, edit, move, comment and remove still works. `GET /api/board` gets `404`. Recorded on this ticket.
 - [ ] 20. **The gate.** As in `CLAUDE.md`, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
 
-## Out of M19
+## Out of M20
 
-- Live updates and `rank` on the page: M21. Until then the page does not keep `rank` (a card it makes itself after a change has none to keep).
-- Proof of scale: M20.
+- Live updates and `rank` on the page: M22. Until then the page does not keep `rank` (a card it makes itself after a change has none to keep).
+- Proof of scale: M21.
 
 ## Decisions for the operator
 
@@ -96,7 +96,7 @@ Docs, live check and gate:
 
 Decided here (the operator can change them):
 - `getTicket` is not added to the web `Api`: `getLevel` already gives the open ticket and its trail, and nothing in the page needs it (Web 1.4). The route stays for MCP.
-- `rankBytesMax` is not added to `types.ts`: the page does not use it until M21.
+- `rankBytesMax` is not added to `types.ts`: the page does not use it until M22.
 - A created ticket shows only when Backlog is loaded to its end; otherwise only the count changes, as the ticket sits past the loaded cards.
 - A further page skips cards already shown, as a card moved to the end of the loaded run can come back in the next page.
 
@@ -108,16 +108,26 @@ Risks:
 
 The plan is also on the operator's board (server on 127.0.0.1:4180, `~/.local/share/kanban/board.db`), asked by the operator on 24/11/2026: open it at http://localhost:4173/#TL-2.
 - TL-2 "Kanban" (Backlog): the project, with the repo and the design.
-- TL-3 "M19: level reads" (To do): the goal, done when, seams and decisions. It moves to In progress when coding starts, and to Done only after the operator's sign-off.
+- TL-3 "M20: level reads" (Backlog since 24/11/2026; it was To do): the goal, done when, seams and decisions. It moves to In progress when coding starts, and to Done only after the operator's sign-off.
 - One sub-ticket per plan item, in Backlog, each with the item's detail, seam and reviews: items 1 to 20 are TL-4 to TL-23 (item n is TL-(n+3)).
-- While M19 runs: an item's ticket moves to In progress when it starts and to Done when it is committed, with a comment giving the commit and the review results.
+- While M20 runs: an item's ticket moves to In progress when it starts and to Done when it is committed, with a comment giving the commit and the review results.
+
+## Changes for the UI pass (M19)
+
+On 24/11/2026 the operator put a UI pass first. It became M19, and this milestone became M20 (the later milestones moved up by one: proof of scale is M21, live updates M22). This plan was approved before the UI pass, so these items must change once M19 lands. The changes go to the operator with this plan's restart:
+- **Item 11 (cards and columns on level data):** M19's cards already show progress as text and a comment count, computed from the whole board; here they take `progress` and `commentCount` from the `TicketCard` instead. M19's columns scroll on their own inside a window-high board, and on a phone only the chosen stage's column shows.
+- **Item 12 (the page reads a level):** M19's header trail and the details panel's sub-ticket count come from the whole board; here they come from the level (`trail`, and the columns' counts).
+- **Item 13 (columns load on scroll):** the observer's root is the column's own scroll box (M19), not the window; on a phone, only the shown column pages.
+- **Item 14 (the sidebar pages its comments):** M19's sidebar marks a sub-ticket's comment with that ticket's name. A comment page gives only `ticketId`, and with level reads the page no longer has every ticket's name. A decision for the restart: the server adds the ticket's name to each comment in a page, or the page shows the ID alone for tickets it has not loaded.
+- **Item 19 (live check):** at both sizes, as M19 checks them.
 
 ## Comments
 
-- 24/11/2026: M19 claimed after the operator signed off M18. The plan is waiting for approval.
+- 24/11/2026: M20 claimed after the operator signed off M18. The plan is waiting for approval.
 - 24/11/2026: the operator approved the plan and its test seams (through work-kanban). The decisions:
-  1. Counts kept in step: Web 4.1 is amended as proposed (the operator). The amendment to `WEB_STYLE.md` is made inside M19, not before.
+  1. Counts kept in step: Web 4.1 is amended as proposed (the operator). The amendment to `WEB_STYLE.md` is made inside M20, not before.
   2. The sidebar stays oldest at the top, loading older comments near the top (the operator).
   3. The fake's cursor is a count (decided by the communication agent).
   4. The fake's limits are functions of counts (decided by the communication agent).
-- 24/11/2026: M19 is on hold. The operator wants a UI improvement plan first, as both change the board, the columns and the sidebar. No M19 code until then.
+- 24/11/2026: M20 is on hold. The operator wants a UI improvement plan first, as both change the board, the columns and the sidebar. No M20 code until then.
+- 24/11/2026: renumbered from M19 to M20 (and the later milestones by one) when the operator put the UI pass first as M19. The comments above are renumbered too. TL-3 and its items are renamed on the board.

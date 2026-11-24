@@ -20,7 +20,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `get_level`: a parent (or the top), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
   - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
   - `list_comments`: a ticket's rolled-up comments, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
-  - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M19). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
+  - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M20). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
 - The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6 but `/api/events`:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
   - answers are JSON, written straight to the socket (a page, a ticket, a level; the two temporary whole-board arrays row by row from inside the read);
@@ -31,7 +31,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `server/discover`, `tools/list` and `tools/call`; a notification gets `202`; one JSON answer per request, no session, no streaming;
   - twelve tools, one per operation, each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
   - the MCP headers are checked against the body (`-32020`, `-32022`).
-- `--check` only opens and migrates the file, then exits. Live updates (M21) come later; see [MILESTONES.md](MILESTONES.md).
+- `--check` only opens and migrates the file, then exits. Live updates (M22) come later; see [MILESTONES.md](MILESTONES.md).
 
 ## How it is built
 

@@ -167,7 +167,7 @@ Notes:
 - **Rolled-up comments:**
   - Adding a comment writes one `comment_rollup` row for each ticket from the commented one up to the top: at most 32 rows.
   - A ticket's sidebar then reads its newest 50 comments from one index range, whatever the size of its subtree.
-  - Cost: the table has about (comments × average depth) rows. The bench in M20 records the file size.
+  - Cost: the table has about (comments × average depth) rows. The bench in M21 records the file size.
 
 ### Position keys
 
@@ -229,7 +229,7 @@ These targets assume one machine (the operator's laptop or a small server) and o
 | Start-up on a full-size file | ≤ 1 s | n/a |
 | Memory of the server process | ≤ 256 MiB at full size | n/a |
 
-Changes to `types.ts` (in M19, when the page switches to level reads):
+Changes to `types.ts` (in M20, when the page switches to level reads):
 - `ticketsMax` changes from 1,024 to 1,000,000.
 - `subTicketsMax` is removed, and so is the error code `sub_ticket_limit`. A level holds up to the board total.
 - `commentsMax` changes from 10,000 to 10,000,000.
@@ -284,8 +284,8 @@ Why 50 and 100:
   - one full re-keying of that column.
   The targets apply to the level read, the next page, and the moves to 0, 1,000 and the end. The move to 500,000 and the re-keying are recorded only, because their time grows with the index or the column (section 3).
 - **Other measurements:** start-up time, the SSE delay with two listening clients, and the file size.
-- **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on any full table scan except of `sqlite_sequence` and `totals` (a row or two each), and on any automatic index. The two temporary whole-board reads (`all_tickets`, `all_comments`) are the only statements allowed a full scan: the test names them, and M19 removes them. A missing index then fails at once, not only in the bench.
-- The bench runs at every milestone gate from M20 onwards, and its report goes on the ticket.
+- **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on any full table scan except of `sqlite_sequence` and `totals` (a row or two each), and on any automatic index. The two temporary whole-board reads (`all_tickets`, `all_comments`) are the only statements allowed a full scan: the test names them, and M20 removes them. A missing index then fails at once, not only in the bench.
+- The bench runs at every milestone gate from M21 onwards, and its report goes on the ticket.
 
 ## 5. Live updates
 
@@ -349,17 +349,17 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
 | `GET /api/board`, `GET /api/comments` | `listTickets`, `listComments` (all) | | `Ticket[]`, `TicketComment[]` |
-| `GET /api/events` | (section 5, M21) | | SSE stream |
+| `GET /api/events` | (section 5, M22) | | SSE stream |
 | `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
 | `GET /*` | the web build | | files |
 
 - **The two whole-board routes (`GET /api/board`, `GET /api/comments`) are temporary.**
   - They let the page move to the server in M18 with its reads unchanged.
-  - M19 removes them, when the page switches to level reads.
+  - M20 removes them, when the page switches to level reads.
   - Until then they refuse a board over 10,000 tickets (the board route) or 10,000 comments (the comments route) with `503`, so they cannot stall the server.
 - **`PUT` routes send the wanted state, not a step**, so a repeated request changes nothing. This is the same rule as `moveTicket` today.
 
-**Answer shapes** (built in M16; M19 adds the level reads' shapes to `types.ts`):
+**Answer shapes** (built in M16; M20 adds the level reads' shapes to `types.ts`):
 - `Ticket` and `TicketComment` are as in `types.ts`.
 - `TicketCard`: `{ id, name, column, schedule, parent, progress: { backlog, todo, in_progress, done }, commentCount, rank }`.
 - `Level`: `{ trail: [{ id, name }], parent: Ticket | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top.
@@ -397,7 +397,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once. In the same way, a local program that reads a whole-board answer a few bytes at a time keeps that answer open (and its thread busy; a large web file is the same) for as long as it keeps reading; a browser reads the whole answer, and the server is local only.
 - After an answer, the thread shuts down its sending side and drops what the client still sends (briefly), so an answer given before the body was read is not lost to a reset.
 - The listening socket sets `SO_REUSEADDR` only, so a restart listens at once, but a second server on the same port fails to start.
-- From M21, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).
+- From M22, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).
 - The server runs until it is killed; SQLite's WAL keeps the file sound. `--check` opens and migrates the file, then exits.
 
 **Swapping the fake `Api` for an HTTP `Api` (M18):**
@@ -413,7 +413,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
    - The page keeps the browser's default referrer policy. With `no-referrer`, a browser sends `Origin: null` on the page's own changes, and the server refuses them.
 6. `localStorage` is then used only by the tests.
 
-In M19, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full `listComments` are removed.
+In M20, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full `listComments` are removed.
 
 ## 7. The MCP tools
 
@@ -455,7 +455,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 - **Refusals:** a refused call returns `isError: true`, with `{ code }` (the `ApiErrorCode`) in `structuredContent`, and two text blocks: one plain sentence that names the ID, for example "TL-7 has sub-tickets, so it can't be removed.", then the code's JSON, `{"code":"has_sub_tickets"}`. A client may show the agent the text alone (Claude Code does), so the code is in the text too.
 - **Bad arguments** (what the route finds malformed: a missing, unknown or mistyped member, a bad cursor or `before`, one date without the other) return `isError: true` with a sentence that names the tool's arguments, so the agent can correct itself.
 - **Same operations:** contract tests run one success and one refusal per tool through `/mcp` and compare them with the route's answer on a board made the same way.
-- **Live updates:** from M21, a change made through MCP sends the same SSE event as a change from the page.
+- **Live updates:** from M22, a change made through MCP sends the same SSE event as a change from the page.
 - **The tool contract:** agents read the tool names and descriptions, so these are part of the contract. New tools can be added at any time. A rename or a removal is a breaking change and goes to the operator.
 
 **Connecting Claude Code** (the server on its default port):
@@ -510,22 +510,23 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M16 | **HTTP API.** All the routes in section 6 except `/api/events` and `/mcp`; the error shape; the 64 KiB body limit; the Host, Origin and JSON checks; the `--port` flag; serving `web/build`; the cursor check (`board.rank.is_key` on its key) before `list_column`; `before=C-0` refused before `list_comments`; a page of 50 comments (about 400 KB) kept off small thread stacks; the whole-board routes start their `200` on the first row (or after none), close the connection on a failure after rows are sent, and have a write timeout, as a slow client holds a reader. | API tests start the server on a temporary file. They cover each route, each error code, each refused request, and cursors across pages. Gate passed. |
 | M17 | **MCP.** `/mcp` with the transport and the tools in section 7, at the pinned revision 2026-07-28 (`server/discover`, `tools/list`, `tools/call`); the `mcp` module, reached through a hook in `api.Site`; each tool through its route's operation (`api.operations`). | Every tool passes a contract test through `/mcp` that matches its route, for a success and a refusal. The transport tests cover each JSON-RPC error, each header check, notifications, `GET /mcp` and the Host and Origin checks. Claude Code connects with `claude mcp add --transport http` (or a `.mcp.json`), and an agent reads a level, pages a column and makes each change. Gate passed. |
 | M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |
-| M19 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
-| M20 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
-| M21 | **Live updates.** `/api/events`; the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
+| M19 | **UI pass.** The page as in the approved mockup (24/11/2026): a header with the trail by name; on a ticket, a details panel beside its board; the description folded, with Markdown shown; cards with the ID beside the name, progress as text and a comment count; "No tickets"; the comments sidebar over the board; on a phone, stage tabs with one column at a time. Plan: `.scratch/server/issues/08-m19-ui.md`. | `npm run check` and `npm test` pass; the page matches the mockup in Chromium and Zen at 1440×900 and 390×844, side by side; gate passed. |
+| M20 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
+| M21 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
+| M22 | **Live updates.** `/api/events`; the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
 
 Order:
 - **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.
-- **M18 and M19:** the page moves to the server, and then to level reads.
-- **M20:** proof of the targets on what the page and MCP both use.
-- **M21:** live updates last, because they depend on `rank` and on level reads in the page.
+- **M18 to M20:** the page moves to the server, gets the UI pass from the operator's audit (M19, added 24/11/2026, which moved level reads and the later milestones up by one), and then moves to level reads.
+- **M21:** proof of the targets on what the page and MCP both use.
+- **M22:** live updates last, because they depend on `rank` and on level reads in the page.
 
 ## 11. Decisions (answered by the operator, 23/11/2026)
 
 1. **Server language: Zig.** The module plan, the guides, the gate and `vendor/` fit it. The contract suite (M18) keeps the two copies of the rules the same.
 2. **Milestone order: MCP straight after the HTTP API.** The page moves to the server after MCP.
    - Level reads are built into the store from M14 and into the API from M16, so nothing is rewritten.
-   - Only the page's switch to level reads is a later milestone (M19).
+   - Only the page's switch to level reads is a later milestone (M20).
 3. **Access: local only now.** The server listens on `127.0.0.1`, with Host, Origin and JSON-only checks. A bearer token comes later.
 4. **First data: an empty board.** The seed stays for the tests and the fake `Api`.
 5. **Scale: the targets in section 4, with one change.** Sub-tickets work like any ticket.

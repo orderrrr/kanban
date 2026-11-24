@@ -49,7 +49,7 @@ Superseded: the limits now in force are in `web/MILESTONES.md`, and the server's
 ## Build order
 
 1. `web` first, complete, with no backend, to find quickly what needs to change.
-2. Then the server milestones M13 to M21 in `server/MILESTONES.md`: `sqlite`, `store`, `board`, `api`, `mcp` and `server`, with SQLite vendored (changed 23/11/2026; was `board` with `pg`).
+2. Then the server milestones M13 to M22 in `server/MILESTONES.md`: `sqlite`, `store`, `board`, `api`, `mcp` and `server`, with SQLite vendored (changed 23/11/2026; was `board` with `pg`).
 
 
 ## pg
