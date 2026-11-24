@@ -79,6 +79,7 @@ fn build_modules(
         .{ .name = "store", .module = store },
         .{ .name = "api", .module = api },
         .{ .name = "log", .module = log },
+        .{ .name = "snapshot", .module = packages.snapshot },
         .{ .name = "build_options", .module = build_modules_options(b) },
     });
     const server = b.createModule(.{

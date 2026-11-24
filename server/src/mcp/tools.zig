@@ -1,0 +1,321 @@
+//! The tools an MCP client can call, one row each, in the order `tools/list`
+//! gives them. Each does what its HTTP route does, through the same operation.
+
+const std = @import("std");
+const api = @import("api");
+const snapshot = @import("snapshot");
+const protocol = @import("protocol.zig");
+
+/// One tool, as `tools/list` gives it.
+pub const Tool = struct {
+    /// The name a client calls it by: `a-z` and `_` only.
+    name: []const u8,
+    /// A short title for people.
+    title: []const u8,
+    /// What it does and gives, for the model that picks a tool.
+    description: []const u8,
+    /// Its input's JSON Schema (draft 2020-12), as JSON text.
+    input_schema: []const u8,
+    /// What it does to the board.
+    effect: Effect,
+    /// A second call with the same arguments changes nothing more.
+    idempotent: bool,
+
+    /// What a tool does to the board, which sets its read-only and
+    /// destructive hints: only a read is read-only, only a removal destroys.
+    pub const Effect = enum { read, change, removal };
+
+    /// Writes the tool as `tools/list` gives it: its name, title,
+    /// description, input schema and all four hints, none left to the spec's
+    /// defaults.
+    fn write(tool: *const Tool, json: *api.answer.Json) api.answer.Json.Error!void {
+        std.debug.assert(tool.name.len >= 1);
+        std.debug.assert(tool.input_schema[0] == '{');
+        try json.beginObject();
+        try json.objectField("name");
+        try json.write(tool.name);
+        try json.objectField("title");
+        try json.write(tool.title);
+        try json.objectField("description");
+        try json.write(tool.description);
+        try json.objectField("inputSchema");
+        try json.beginWriteRaw();
+        try json.writer.writeAll(tool.input_schema);
+        json.endWriteRaw();
+        try json.objectField("annotations");
+        try json.beginObject();
+        try json.objectField("readOnlyHint");
+        try json.write(tool.effect == .read);
+        try json.objectField("destructiveHint");
+        try json.write(tool.effect == .removal);
+        try json.objectField("idempotentHint");
+        try json.write(tool.idempotent);
+        // The tools touch only this board, never the world outside it.
+        try json.objectField("openWorldHint");
+        try json.write(false);
+        try json.endObject();
+        try json.endObject();
+    }
+};
+
+/// A ticket's ID, in a schema.
+const ticket_id = "{\"type\":\"string\",\"description\":\"A ticket's ID, such as TL-4.\"}";
+/// A comment's ID, in a schema.
+const comment_id = "{\"type\":\"string\",\"description\":\"A comment's ID, such as C-9.\"}";
+/// A column of a level, in a schema.
+const column = "{\"type\":\"string\",\"enum\":[\"backlog\",\"todo\",\"in_progress\",\"done\"]}";
+/// A date, in a schema.
+const date = "{\"type\":\"string\",\"description\":\"A date, YYYY-MM-DD.\"}";
+/// A date or null, in a schema.
+const date_or_null = "{\"type\":[\"string\",\"null\"],\"description\":\"A date, YYYY-MM-DD.\"}";
+
+/// The schema of an object with `properties` (JSON members) and the names in
+/// `required` (a JSON list's items), which takes no other member.
+fn object(comptime properties: []const u8, comptime required: []const u8) []const u8 {
+    // Each part is the inside of its JSON object or list: members or names.
+    comptime std.debug.assert(properties[0] == '"');
+    if (required.len > 0) comptime std.debug.assert(required[0] == '"');
+    return "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"," ++
+        "\"type\":\"object\",\"properties\":{" ++ properties ++ "}," ++
+        "\"required\":[" ++ required ++ "],\"additionalProperties\":false}";
+}
+
+/// The text every change's description ends with.
+const gives_ticket = " Gives the ticket as it is after the change.";
+
+/// Every tool, in the order `tools/list` gives them.
+pub const table = [_]Tool{
+    .{
+        .name = "get_level",
+        .title = "Read a level",
+        .description = "Reads one level of the board: the top level, or the sub-tickets of " ++
+            "`parent`. Gives the parent with the tickets above it (its trail), and each " ++
+            "column's first page of cards, top first, with the `next` cursor that " ++
+            "`list_column` takes for more.",
+        .input_schema = object("\"parent\":" ++ ticket_id, ""),
+        .effect = .read,
+        .idempotent = true,
+    },
+    .{
+        .name = "list_column",
+        .title = "Read more of a column",
+        .description = "Reads the next page of one column of a level (the top level, or " ++
+            "the sub-tickets of `parent`), after the cursor `after`: the `next` that " ++
+            "`get_level` or the page before gave. Gives the cards and the next cursor, " ++
+            "or null at the column's end.",
+        .input_schema = object(
+            "\"parent\":" ++ ticket_id ++ ",\"column\":" ++ column ++
+                ",\"after\":{\"type\":\"string\",\"description\":\"A page's next cursor.\"}",
+            "\"column\",\"after\"",
+        ),
+        .effect = .read,
+        .idempotent = true,
+    },
+    .{
+        .name = "get_ticket",
+        .title = "Read a ticket",
+        .description = "Reads one ticket: its name, column, dates, description and " ++
+            "parent, with the tickets above it (its trail).",
+        .input_schema = object("\"id\":" ++ ticket_id, "\"id\""),
+        .effect = .read,
+        .idempotent = true,
+    },
+    .{
+        .name = "create_ticket",
+        .title = "Make a ticket",
+        .description = "Makes a ticket at the bottom of Backlog: at the top level, or as a " ++
+            "sub-ticket of `parent`. `start` and `due` are both given or both left out." ++
+            " Gives the new ticket.",
+        .input_schema = object(
+            "\"name\":{\"type\":\"string\"},\"parent\":" ++ ticket_id ++
+                ",\"start\":" ++ date ++ ",\"due\":" ++ date,
+            "\"name\"",
+        ),
+        .effect = .change,
+        .idempotent = false,
+    },
+    .{
+        .name = "rename_ticket",
+        .title = "Rename a ticket",
+        .description = "Gives a ticket a new name." ++ gives_ticket,
+        .input_schema = object(
+            "\"id\":" ++ ticket_id ++ ",\"name\":{\"type\":\"string\"}",
+            "\"id\",\"name\"",
+        ),
+        .effect = .change,
+        .idempotent = true,
+    },
+    .{
+        .name = "set_schedule",
+        .title = "Set a ticket's dates",
+        .description = "Sets a ticket's start and due dates, or clears both when both are " ++
+            "null." ++ gives_ticket,
+        .input_schema = object(
+            "\"id\":" ++ ticket_id ++ ",\"start\":" ++ date_or_null ++
+                ",\"due\":" ++ date_or_null,
+            "\"id\",\"start\",\"due\"",
+        ),
+        .effect = .change,
+        .idempotent = true,
+    },
+    .{
+        .name = "set_description",
+        .title = "Set a ticket's description",
+        .description = "Replaces a ticket's description; an empty or blank one clears it." ++
+            gives_ticket,
+        .input_schema = object(
+            "\"id\":" ++ ticket_id ++ ",\"description\":{\"type\":\"string\"}",
+            "\"id\",\"description\"",
+        ),
+        .effect = .change,
+        .idempotent = true,
+    },
+    .{
+        .name = "move_ticket",
+        .title = "Move a ticket",
+        .description = "Moves a ticket to `column`, among its siblings: to `index` (0 is " ++
+            "the top), or to the bottom when `index` is left out." ++ gives_ticket,
+        .input_schema = object(
+            "\"id\":" ++ ticket_id ++ ",\"column\":" ++ column ++
+                ",\"index\":{\"type\":\"integer\"}",
+            "\"id\",\"column\"",
+        ),
+        .effect = .change,
+        .idempotent = true,
+    },
+    .{
+        .name = "remove_ticket",
+        .title = "Remove a ticket",
+        .description = "Removes a ticket that has no sub-tickets, with its comments.",
+        .input_schema = object("\"id\":" ++ ticket_id, "\"id\""),
+        .effect = .removal,
+        .idempotent = true,
+    },
+    .{
+        .name = "list_comments",
+        .title = "Read comments",
+        .description = "Reads a page of the comments on a ticket and on every ticket under " ++
+            "it, newest first, before the comment `before` (the `next` of the last page " ++
+            "read), or from the newest.",
+        .input_schema = object(
+            "\"ticket_id\":" ++ ticket_id ++ ",\"before\":" ++ comment_id,
+            "\"ticket_id\"",
+        ),
+        .effect = .read,
+        .idempotent = true,
+    },
+    .{
+        .name = "add_comment",
+        .title = "Add a comment",
+        .description = "Adds a comment to a ticket. Gives the new comment.",
+        .input_schema = object(
+            "\"ticket_id\":" ++ ticket_id ++ ",\"text\":{\"type\":\"string\"}",
+            "\"ticket_id\",\"text\"",
+        ),
+        .effect = .change,
+        .idempotent = false,
+    },
+    .{
+        .name = "remove_comment",
+        .title = "Remove a comment",
+        .description = "Removes a comment.",
+        .input_schema = object("\"id\":" ++ comment_id, "\"id\""),
+        .effect = .removal,
+        .idempotent = true,
+    },
+};
+
+comptime {
+    // Twelve tools, as in the design; each name unique and of `a-z` and `_`
+    // only, as clients match them.
+    std.debug.assert(table.len == 12);
+    @setEvalBranchQuota(10_000);
+    for (table, 0..) |tool, index| {
+        std.debug.assert(tool.name.len >= 1);
+        for (tool.name) |character| {
+            if (character != '_') std.debug.assert(std.ascii.isLower(character));
+        }
+        for (table[index + 1 ..]) |other| std.debug.assert(!std.mem.eql(u8, tool.name, other.name));
+    }
+}
+
+/// Writes `tools/list`'s members inside the open result: every tool, then how
+/// long a client may keep the list.
+pub fn list_write(json: *api.answer.Json) api.answer.Json.Error!void {
+    // Inside the result, inside the message.
+    std.debug.assert(json.indent_level >= 2);
+    const indent_level = json.indent_level;
+    try json.objectField("tools");
+    try json.beginArray();
+    for (&table) |*tool| try tool.write(json);
+    try json.endArray();
+    try protocol.cache_write(json);
+    std.debug.assert(json.indent_level == indent_level);
+}
+
+/// `tools/list`'s members, inside a result inside a message, as written.
+fn test_list_json(json: *api.answer.Json) api.answer.Json.Error!void {
+    try json.beginObject();
+    try json.objectField("result");
+    try json.beginObject();
+    try list_write(json);
+    try json.endObject();
+    try json.endObject();
+}
+
+// The whole list as a client gets it, checked against a snapshot that a
+// person reads when it changes (`zig build test -Dsnapshot=true` rewrites it).
+test "the tool list gives every tool in the table's order" {
+    var buffer: [32 * 1024]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&buffer);
+    var json: api.answer.Json = .{ .writer = &writer, .options = api.answer.options };
+    try test_list_json(&json);
+
+    var list_snapshot = snapshot.Snapshot(std.testing.allocator, @src()).init(std.testing.io);
+    defer list_snapshot.deinit();
+
+    try list_snapshot.snap(writer.buffered());
+}
+
+// Twelve tools, as in the design; each name unique and of `a-z` and `_`
+// only, as clients match them.
+test "each tool has a unique plain name" {
+    try std.testing.expectEqual(12, table.len);
+    for (&table, 0..) |*tool, index| {
+        try std.testing.expect(tool.name.len >= 1);
+        for (tool.name) |character| {
+            try std.testing.expect(std.ascii.isLower(character) or character == '_');
+        }
+        for (table[index + 1 ..]) |*other| {
+            try std.testing.expect(!std.mem.eql(u8, tool.name, other.name));
+        }
+    }
+}
+
+// Each schema is JSON, an object that takes no other member, of the 2020-12
+// draft; each tool sets all four hints, and only a removal is destructive.
+test "each tool's input schema is a closed JSON object" {
+    for (&table) |*tool| {
+        const parsed = try std.json.parseFromSlice(
+            std.json.Value,
+            std.testing.allocator,
+            tool.input_schema,
+            .{
+                .duplicate_field_behavior = .@"error",
+                .ignore_unknown_fields = false,
+                .allocate = .alloc_always,
+            },
+        );
+        defer parsed.deinit();
+
+        const schema = parsed.value.object;
+        try std.testing.expectEqualStrings("object", schema.get("type").?.string);
+        try std.testing.expectEqual(false, schema.get("additionalProperties").?.bool);
+        try std.testing.expectEqualStrings(
+            "https://json-schema.org/draft/2020-12/schema",
+            schema.get("$schema").?.string,
+        );
+        const removal = std.mem.startsWith(u8, tool.name, "remove_");
+        try std.testing.expectEqual(removal, tool.effect == .removal);
+    }
+}
