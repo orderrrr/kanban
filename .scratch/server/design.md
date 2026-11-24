@@ -299,6 +299,9 @@ Why 50 and 100:
 - The ID counts up from 1 at each start-up. A burst of changes may come out as fewer events, each with the newest ID. `Last-Event-ID` is ignored: the page re-reads on each reconnect.
 - The stream answers `200` with `Content-Type: text/event-stream`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and no length. Host and Origin are checked as on every route; a query is `400`; another method is `400`, as on every `/api` route.
 - The limits, the heartbeat and the hand-off below apply from M19. The event kinds, `rank` and the gaps below stay for M22.
+- Known limits, accepted by the operator for M19 (24/11/2026):
+  - A browser opens about 6 connections to one host, shared by its tabs, and each open board tab holds one stream. With about 6 board tabs open in one browser, the page's requests can stall.
+  - Past 64 streams there is no fallback: the 65th page gets `503`, and `EventSource` does not try again after a `503`, so that page does not reload itself.
 
 **Why SSE:**
 - Updates only go one way, from the server to the page. Changes already go through the normal routes.
@@ -522,7 +525,7 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M19 | **UI pass.** The page as in the approved mockup (24/11/2026): a header with the trail by name; on a ticket, a details panel beside its board; the description folded, with Markdown shown; cards with the ID beside the name, progress as text and a comment count; "No tickets"; the comments sidebar over the board; on a phone, stage tabs with one column at a time. Plan: `.scratch/server/issues/08-m19-ui.md`. | `npm run check` and `npm test` pass; the page matches the mockup in Chromium and Zen at 1440×900 and 390×844, side by side; gate passed. |
 | M20 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
 | M21 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
-| M22 | **Live updates.** The event kinds on `/api/events` (M19 sends only `changed`); the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
+| M22 | **Live updates.** The event kinds on `/api/events` (M19 sends only `changed`); the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. M22's scope is decided after M21's bench (the operator, 24/11/2026): M19's `changed` and a re-read may be enough. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
 
 Order:
 - **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.
