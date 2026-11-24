@@ -37,7 +37,7 @@ Done when (design section 10):
 
 Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
 - [x] 1. **`api.body.Text`.** Move `Text` (a string argument only as a JSON string) from `mcp.arguments` to `api.body`; `mcp.arguments` uses `api.body.Text`. Tests in `api.body`: a string, an escaped string, and an array of numbers refused.
-- [ ] 2. **Route bodies take `Text`.** `Create.name`, `Create.parent`, `Name.name`, `Description.description`, `Comment.text`, and the schedule's `start` and `due` (an `api.body.Dates` of `Text`, given to the store as `board.Schedule.DateTexts`). Tests through `api.request.handle`: `[65]` in each of these fields gets `400` and changes nothing.
+- [x] 2. **Route bodies take `Text`.** `Create.name`, `Create.parent`, `Name.name`, `Description.description`, `Comment.text`, and the schedule's `start` and `due` (an `api.body.Dates` of `Text`, given to the store as `board.Schedule.DateTexts`). Tests through `api.request.handle`: `[65]` in each of these fields gets `400` and changes nothing.
 
 `http-api.ts`:
 - [ ] 3. **`createHttpApi` and its answer reader.** `createHttpApi(fetch): Api`, with one private `send` that reads an answer: `2xx` gives the parsed body; `204` gives nothing; `404`, `409` or `422` with a known `ApiErrorCode` throws `ApiError(code)`; anything else throws a plain `Error` with the method, path and status. Tests with a stub `fetch`: each case above, an unknown code, a body that is not JSON, and a rejected `fetch`.
@@ -99,6 +99,13 @@ Risks:
   - mr-review: pass; nit applied (the test's field is `text`, so it reads `plain.text.value`).
   - STYLE.md: no findings.
   - TIGER_STYLE.md: two applied. `Text.jsonParse` asserts `max_value_len <= body_bytes_max` (the old `Envelope.assert_options` call could not move into `api`); the test also refuses `true` and `{}` and reads an empty string.
+- **M18.2** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - All three found a test comment left above the new test; moved back to its own test.
+  - TIGER_STYLE.md (and mr-review): the alias `dates_given` removed, the pointer passed inline as `mcp.calls` does; `Dates.store_dates` asserts both lengths, as `mcp`'s `DatesGiven.of` does.
+  - STYLE.md: the new test uses the existing `expect_refusals` helper, which also checks `nosniff`.
+  - mr-review: the test asserts `200` on both reads of TL-1 and that the copy fits its buffer; `Dates.texts` renamed `store_dates`, as it gives the store's dates.
+  - Not applied: `ticket_number` taking `?body.Text` (STYLE.md pass and mr-review, as a judgement call). The path routes also call it with a path ID, which is not `Text`.
+  - mr-review checked every other `std.json` string field in `api` and `mcp`: none is left as `[]const u8`; queries do not go through `std.json`.
 
 ## Comments
 

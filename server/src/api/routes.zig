@@ -97,9 +97,9 @@ pub fn ticket_create(
     try query.expect_empty();
     const given = try body.parse(body.Create, body_text, &worker.parse_buffer);
     const new: store.tickets.New = .{
-        .parent = try ticket_number(given.parent),
-        .name = given.name,
-        .dates = given.schedule,
+        .parent = try ticket_number(if (given.parent) |parent| parent.value else null),
+        .name = given.name.value,
+        .dates = if (given.schedule) |*dates| dates.store_dates() else null,
     };
     const result = try operations.create_ticket(changes, &worker.result, &new);
     try respond_json(request, .created, result, answer.ticket);
@@ -116,7 +116,7 @@ pub fn ticket_name(
     try query.expect_empty();
     const given = try body.parse(body.Name, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
-    const result = try operations.rename_ticket(changes, &worker.result, number, given.name);
+    const result = try operations.rename_ticket(changes, &worker.result, number, given.name.value);
     try respond_json(request, .ok, result, answer.ticket);
 }
 
@@ -131,8 +131,13 @@ pub fn ticket_schedule(
     try query.expect_empty();
     const given = try body.parse(body.Schedule, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
-    const dates: ?*const body.Dates = if (given.schedule) |*schedule| schedule else null;
-    const result = try operations.set_schedule(changes, &worker.result, number, dates);
+    const dates = if (given.schedule) |*schedule| schedule.store_dates() else null;
+    const result = try operations.set_schedule(
+        changes,
+        &worker.result,
+        number,
+        if (dates) |*both| both else null,
+    );
     try respond_json(request, .ok, result, answer.ticket);
 }
 
@@ -151,7 +156,7 @@ pub fn ticket_description(
         changes,
         &worker.result,
         number,
-        given.description,
+        given.description.value,
     );
     try respond_json(request, .ok, result, answer.ticket);
 }
@@ -225,7 +230,7 @@ pub fn comment_add(
     try query.expect_empty();
     const given = try body.parse(body.Comment, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
-    const result = try operations.add_comment(changes, &worker.result, number, given.text);
+    const result = try operations.add_comment(changes, &worker.result, number, given.text.value);
     try respond_json(request, .created, result, answer.comment);
 }
 
@@ -855,6 +860,50 @@ test "a removal refuses in the error order" {
         .{ .DELETE, "/api/tickets/TL-9", null, 404, "not_found" },
         .{ .DELETE, "/api/tickets/TL-1", null, 409, "has_sub_tickets" },
     });
+}
+
+// `std.json` alone reads an array of numbers as a string's bytes, so
+// `{"name":[65]}` would rename a ticket to "A".
+test "a text field sent as an array of numbers is malformed and changes nothing" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    const created = try board_test.send(.POST, "/api/tickets",
+        \\{"name":"Login","schedule":null,"parent":null}
+    );
+    try std.testing.expectEqual(201, created.status);
+    const ticket_before = try board_test.get("/api/tickets/TL-1");
+    try std.testing.expectEqual(200, ticket_before.status);
+    var ticket_json: [256]u8 = undefined;
+    try std.testing.expect(ticket_before.body.len <= ticket_json.len);
+    const ticket_json_before = ticket_json[0..ticket_before.body.len];
+    @memcpy(ticket_json_before, ticket_before.body);
+
+    const top = "/api/tickets";
+    const dates = "{\"start\":[50],\"due\":\"2026-12-01\"}";
+    try expect_refusals(board_test, &.{
+        .{ .POST, top, "{\"name\":[65],\"schedule\":null,\"parent\":null}", 400, "" },
+        .{ .POST, top, "{\"name\":\"Form\",\"schedule\":null,\"parent\":[84,76,45,49]}", 400, "" },
+        .{ .POST, top, "{\"name\":\"A\",\"schedule\":" ++ dates ++ ",\"parent\":null}", 400, "" },
+        .{ .PUT, "/api/tickets/TL-1/name", "{\"name\":[65]}", 400, "" },
+        .{
+            .PUT,
+            "/api/tickets/TL-1/schedule",
+            "{\"schedule\":{\"start\":\"2026-11-23\",\"due\":[50]}}",
+            400,
+            "",
+        },
+        .{ .PUT, "/api/tickets/TL-1/description", "{\"description\":[65]}", 400, "" },
+        .{ .POST, "/api/tickets/TL-1/comments", "{\"text\":[65]}", 400, "" },
+    });
+
+    const ticket_after = try board_test.get("/api/tickets/TL-1");
+    try std.testing.expectEqual(200, ticket_after.status);
+    try std.testing.expectEqualStrings(ticket_json_before, ticket_after.body);
+    const tickets = try board_test.get("/api/board");
+    try std.testing.expectEqual(1, std.mem.count(u8, tickets.body, "\"id\""));
+    const comments = try board_test.get("/api/comments");
+    try std.testing.expectEqualStrings("[]", comments.body);
 }
 
 // A comment added, read back on its ticket and on the ticket above it, then

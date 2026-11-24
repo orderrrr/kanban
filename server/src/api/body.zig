@@ -12,21 +12,31 @@ const limits = @import("limits.zig");
 
 /// `POST /api/tickets`: `{ name, schedule, parent }`, every field present.
 pub const Create = struct {
-    name: []const u8,
+    name: Text,
     schedule: ?Dates,
     /// The parent's ID, null at the top level.
-    parent: ?[]const u8,
+    parent: ?Text,
 };
 /// `PUT /api/tickets/{id}/name`.
-pub const Name = struct { name: []const u8 };
+pub const Name = struct { name: Text };
 /// `PUT /api/tickets/{id}/schedule`: null clears the dates.
 pub const Schedule = struct { schedule: ?Dates };
 /// `PUT /api/tickets/{id}/description`.
-pub const Description = struct { description: []const u8 };
+pub const Description = struct { description: Text };
 /// A schedule's two dates as text; the store checks them (`bad_schedule`).
-pub const Dates = board.Schedule.DateTexts;
+pub const Dates = struct {
+    start: Text,
+    due: Text,
+
+    /// The two dates as the store takes them.
+    pub fn store_dates(dates: *const Dates) store.tickets.Dates {
+        std.debug.assert(dates.start.value.len <= limits.body_bytes_max);
+        std.debug.assert(dates.due.value.len <= limits.body_bytes_max);
+        return .{ .start = dates.start.value, .due = dates.due.value };
+    }
+};
 /// `POST /api/tickets/{id}/comments`: `{ text }`.
-pub const Comment = struct { text: []const u8 };
+pub const Comment = struct { text: Text };
 /// `PUT /api/tickets/{id}/place`: `{ column, index }`.
 pub const Place = struct { column: Column, index: Index };
 
@@ -195,7 +205,7 @@ test "a create body is read with or without a schedule and a parent" {
     var buffer: [limits.parse_bytes_max]u8 = undefined;
     const top_json = "{\"name\":\"Login\",\"schedule\":null,\"parent\":null}";
     const top = try parse(Create, top_json, &buffer);
-    try std.testing.expectEqualStrings("Login", top.name);
+    try std.testing.expectEqualStrings("Login", top.name.value);
     try std.testing.expectEqual(null, top.schedule);
     try std.testing.expectEqual(null, top.parent);
     const json =
@@ -203,24 +213,24 @@ test "a create body is read with or without a schedule and a parent" {
         \\  "schedule": { "start": "2026-11-23", "due": "2026-12-01" } }
     ;
     const sub = try parse(Create, json, &buffer);
-    try std.testing.expectEqualStrings("Form \"A\"\n", sub.name);
-    try std.testing.expectEqualStrings("2026-11-23", sub.schedule.?.start);
-    try std.testing.expectEqualStrings("2026-12-01", sub.schedule.?.due);
-    try std.testing.expectEqualStrings("TL-4", sub.parent.?);
+    try std.testing.expectEqualStrings("Form \"A\"\n", sub.name.value);
+    try std.testing.expectEqualStrings("2026-11-23", sub.schedule.?.start.value);
+    try std.testing.expectEqualStrings("2026-12-01", sub.schedule.?.due.value);
+    try std.testing.expectEqualStrings("TL-4", sub.parent.?.value);
 }
 
 // The text is kept as sent: trimming and the limits are the store's rules.
 test "each one-field body is read, its text as sent" {
     var buffer: [limits.parse_bytes_max]u8 = undefined;
     const name = try parse(Name, "{\"name\":\"  \"}", &buffer);
-    try std.testing.expectEqualStrings("  ", name.name);
+    try std.testing.expectEqualStrings("  ", name.name.value);
     const cleared = try parse(Schedule, "{\"schedule\":null}", &buffer);
     try std.testing.expectEqual(null, cleared.schedule);
     const dates = try parse(Schedule, "{\"schedule\":{\"start\":\"x\",\"due\":\"y\"}}", &buffer);
-    try std.testing.expectEqualStrings("x", dates.schedule.?.start);
+    try std.testing.expectEqualStrings("x", dates.schedule.?.start.value);
     const escaped = "{\"description\":\"\\u00e9\\ud83d\\ude00\"}";
     const description = try parse(Description, escaped, &buffer);
-    try std.testing.expectEqualStrings("é😀", description.description);
+    try std.testing.expectEqualStrings("é😀", description.description.value);
 }
 
 // The worst body for the parse's memory: one escape, so the whole string is
@@ -234,8 +244,8 @@ test "a body at the size limit parses within the buffer" {
     @memcpy(json[json.len - tail.len ..], tail);
     const description = try parse(Description, &json, &buffer);
     const text_bytes = limits.body_bytes_max - head.len - tail.len + "\n".len;
-    try std.testing.expectEqual(text_bytes, description.description.len);
-    try std.testing.expectEqual('\n', description.description[0]);
+    try std.testing.expectEqual(text_bytes, description.description.value.len);
+    try std.testing.expectEqual('\n', description.description.value[0]);
 }
 
 test "a place body is read with each column and a safe index" {
@@ -293,11 +303,11 @@ test "a place body with a bad index or column is malformed" {
 test "a comment body is read, its text as sent" {
     var buffer: [limits.parse_bytes_max]u8 = undefined;
     const comment = try parse(Comment, "{\"text\":\" Looks\\ngood \"}", &buffer);
-    try std.testing.expectEqualStrings(" Looks\ngood ", comment.text);
+    try std.testing.expectEqualStrings(" Looks\ngood ", comment.text.value);
     const empty = try parse(Comment, "{\"text\":\"\"}", &buffer);
-    try std.testing.expectEqualStrings("", empty.text);
+    try std.testing.expectEqualStrings("", empty.text.value);
     const blank = try parse(Comment, "{\"text\":\"  \"}", &buffer);
-    try std.testing.expectEqualStrings("  ", blank.text);
+    try std.testing.expectEqualStrings("  ", blank.text.value);
 }
 
 test "a comment body not exactly its shape is malformed" {
