@@ -412,7 +412,8 @@ test "migration 4 fills each ticket's comment total from the roll-up" {
     defer database.close();
 
     var diagnostics: Diagnostics = .{};
-    try migrate(&database, all[0..3], &diagnostics);
+    const version_before = 3;
+    try migrate(&database, all[0..version_before], &diagnostics);
     try database.exec(
         \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
         \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 0, 'V', 'Form', 't', 't'),
@@ -427,12 +428,22 @@ test "migration 4 fills each ticket's comment total from the roll-up" {
 
     var rows = try database.prepare("SELECT number, comment_total FROM ticket ORDER BY number");
     defer rows.finalize();
-    for ([_][2]i64{ .{ 1, 2 }, .{ 2, 1 }, .{ 3, 1 }, .{ 4, 0 } }) |expected| {
+    const Expected = struct { number: i64, comment_total: i64 };
+    const totals = [_]Expected{
+        .{ .number = 1, .comment_total = 2 },
+        .{ .number = 2, .comment_total = 1 },
+        .{ .number = 3, .comment_total = 1 },
+        .{ .number = 4, .comment_total = 0 },
+    };
+    for (totals) |expected| {
         try std.testing.expectEqual(.row, try rows.step());
-        try std.testing.expectEqual(expected[0], rows.column_integer(0));
-        try std.testing.expectEqual(expected[1], rows.column_integer(1));
+        try std.testing.expectEqual(expected.number, rows.column_integer(0));
+        try std.testing.expectEqual(expected.comment_total, rows.column_integer(1));
     }
     try std.testing.expectEqual(.done, try rows.step());
+    // A total below zero is refused.
+    const below_zero = "UPDATE ticket SET comment_total = -1 WHERE number = 4";
+    try std.testing.expectError(error.Constraint, database.exec(below_zero));
 }
 
 test "a migration that fails leaves the file at its old version" {

@@ -102,7 +102,7 @@ At open, the server sets:
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
-### Schema (migrations 1 to 3)
+### Schema (migrations 1 to 4)
 
 ```sql
 CREATE TABLE ticket (
@@ -118,6 +118,8 @@ CREATE TABLE ticket (
   comment_count INTEGER NOT NULL DEFAULT 0,         -- comments on this ticket itself
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
+  comment_total INTEGER NOT NULL DEFAULT 0          -- migration 4: comments on this ticket
+    CHECK (comment_total >= 0),                     -- and on every ticket below it
   CHECK ((start_date IS NULL) = (due_date IS NULL))
 );
 CREATE UNIQUE INDEX ticket_place ON ticket (coalesce(parent, 0), stage, rank);
@@ -163,7 +165,7 @@ INSERT INTO totals VALUES (1, 0, 0);
 Notes:
 - **IDs:** the database stores numbers, and the API shows `TL-n` and `C-n`. `AUTOINCREMENT` keeps the rule "numbers are never reused".
 - **Parent and depth never change**, because no operation moves a ticket to another parent. So the server stores `depth` when it creates a ticket, and the depth limit is a check on the parent row. The trail to a ticket is at most 32 lookups by primary key.
-- **Counts are kept, not counted.** Each change updates `stage_count`, `totals` and `comment_count` in the same transaction. Counting 1,000,000 rows on every read would be too slow.
+- **Counts are kept, not counted.** Each change updates `stage_count`, `totals`, `comment_count` and `comment_total` in the same transaction. Counting 1,000,000 rows on every read would be too slow.
 - **Rolled-up comments:**
   - Adding a comment writes one `comment_rollup` row for each ticket from the commented one up to the top: at most 32 rows.
   - A ticket's sidebar then reads its newest 50 comments from one index range, whatever the size of its subtree.
