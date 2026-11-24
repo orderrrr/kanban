@@ -599,6 +599,56 @@ describe('a ticket view', () => {
 		]);
 	});
 
+	describe("the open ticket's progress", () => {
+		afterEach(() => {
+			window.innerWidth = 1024;
+		});
+
+		it('shows in the header, counting its sub-tickets by stage and how many are done', async () => {
+			await openTicket('Login page');
+			const header = within(screen.getByRole('banner'));
+			const group = header.getByRole('group', { name: 'Progress of Login page' });
+			const bar = within(group).getByRole('progressbar', {
+				name: '2 done, 1 in progress, 1 to do, 1 in backlog'
+			});
+			// It comes before the Comments button.
+			const toggle = header.getByRole('button', { name: /^Comments/ });
+			expect(bar.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			expect(bar.getAttribute('title')).toBe('2 done, 1 in progress, 1 to do, 1 in backlog');
+			expect(header.getByText('2/5 done')).toBeTruthy();
+		});
+
+		it('shows for a ticket with a single sub-ticket', async () => {
+			await openTicket('Export to CSV');
+			expect(within(screen.getByRole('banner')).getByText('0/1 done')).toBeTruthy();
+		});
+
+		it('is left out on a ticket with no sub-tickets, and at the top level', async () => {
+			await openTicket('Disk space alert');
+			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
+			cleanup();
+			location.hash = '';
+			renderBoard();
+			await screen.findByRole('button', { name: 'Login page' });
+			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
+		});
+
+		it('sits under the name on a phone', async () => {
+			window.innerWidth = 699;
+			await openTicket('Login page');
+			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
+			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+			const bar = details.getByRole('progressbar', {
+				name: '2 done, 1 in progress, 1 to do, 1 in backlog'
+			});
+			// Under the name, before the line about the ticket.
+			const name = details.getByRole('heading', { level: 1 });
+			const meta = details.getByText('5 sub-tickets');
+			expect(name.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			expect(bar.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		});
+	});
+
 	describe('on a phone', () => {
 		afterEach(() => {
 			window.innerWidth = 1024;

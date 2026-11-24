@@ -11,6 +11,7 @@
 	import PageHeader from './PageHeader.svelte';
 	import { phoneWidth } from './layout';
 	import PanelResizer from './PanelResizer.svelte';
+	import ProgressBar from './ProgressBar.svelte';
 	import { panelWidthMax, panelWidthMin, panelWidthWithin } from './panel-width';
 	import { readPanelWidth, savePanelWidth } from './view-settings';
 	import Description from './Description.svelte';
@@ -37,7 +38,8 @@
 		$props();
 
 	// This counts only the tickets directly under this one, not those further down.
-	const subTicketCount = $derived(childrenOf(tickets, ticket.id).length);
+	const subTickets = $derived(childrenOf(tickets, ticket.id));
+	const subTicketCount = $derived(subTickets.length);
 
 	// The window's width, which bounds the details panel and decides whether
 	// it sits beside the board (and can be resized) or above it.
@@ -180,6 +182,12 @@
 	{/snippet}
 	<PageHeader steps={above} current={ticket}>
 		{#snippet actions()}
+			{#if !narrow && subTicketCount > 0}
+				<!-- Named for its ticket, as the cards' bars are named by their cards. -->
+				<div class="header-progress" role="group" aria-label="Progress of {ticket.name}">
+					<ProgressBar {subTickets} />
+				</div>
+			{/if}
 			{#if !narrow}{@render commentsToggle()}{/if}
 		{/snippet}
 	</PageHeader>
@@ -221,6 +229,10 @@
 					<!-- On a phone the Comments button follows the pencil, in reading order. -->
 					{#if narrow}{@render commentsToggle()}{/if}
 				</div>
+				<!-- On a phone the ticket's progress sits under its name, full width. -->
+				{#if narrow && subTicketCount > 0}
+					<div class="details-progress"><ProgressBar {subTickets} /></div>
+				{/if}
 				{#if hasMeta}
 					<!-- The heading points here with aria-describedby, so a screen reader reads this line with the name. -->
 					<p class="meta" id="meta-{ticket.id}">
@@ -356,6 +368,21 @@
 		font-size: 14px;
 		color: inherit;
 		cursor: pointer;
+	}
+
+	/* The ticket's progress sits between the trail and the Comments button. */
+	/* It gives way first when the header is short of room, so the trail keeps
+	   to one line. */
+	.header-progress {
+		flex: 0 1 240px;
+		min-width: 120px;
+		display: flex;
+	}
+
+	.details-progress {
+		display: flex;
+		margin: 0 0 8px;
+		padding: 0 8px;
 	}
 
 	/* On a phone it is a 44px icon button beside the name. */
