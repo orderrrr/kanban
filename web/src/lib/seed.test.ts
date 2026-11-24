@@ -9,18 +9,13 @@ import {
 	generatedNumber,
 	isOverdue,
 	isSchedule,
-	isTicketId,
-	subTicketsMax,
+	isTicket,
 	textCharsMax,
 	ticketsMax
 } from './types';
 
 // These days cross a month end, a leap day and a year end.
 const todays = ['2026-11-03', '2026-03-01', '2028-02-29', '2026-12-31'];
-
-function isCleanText(text: string): boolean {
-	return text.trim() === text && charCount(text) > 0 && charCount(text) <= textCharsMax;
-}
 
 function find(tickets: Ticket[], id: string): Ticket {
 	const ticket = tickets.find((candidate) => candidate.id === id);
@@ -34,10 +29,9 @@ describe('seedTickets', () => {
 		expect(tickets.length).toBeLessThanOrEqual(ticketsMax);
 		expect(new Set(tickets.map((ticket) => ticket.id)).size).toBe(tickets.length);
 		for (const ticket of tickets) {
-			expect(isTicketId(ticket.id), ticket.id).toBe(true);
-			expect(isSchedule(ticket.schedule), ticket.id).toBe(true);
-			expect(isCleanText(ticket.name), ticket.id).toBe(true);
-			expect(childrenOf(tickets, ticket.id).length, ticket.id).toBeLessThanOrEqual(subTicketsMax);
+			// isTicket is the check the API applies to a ticket: its ID, name, schedule
+			// and the rest.
+			expect(isTicket(ticket), ticket.id).toBe(true);
 			const trail = trailTo(tickets, ticket.id);
 			expect(trail.length, ticket.id).toBeLessThanOrEqual(depthMax);
 			expect(trail[0]?.parent, ticket.id).toBeNull();
@@ -113,16 +107,14 @@ describe('seedTickets', () => {
 		).toBe(true);
 	});
 
-	it('has one ticket at every limit, scheduled for one day', () => {
+	it('has one ticket at every limit, scheduled for one day, with many sub-tickets', () => {
 		const today = '2026-11-03';
 		const tickets = seedTickets(today);
-		const limit = tickets.find(
-			(ticket) => childrenOf(tickets, ticket.id).length === subTicketsMax
-		)!;
+		const limit = tickets.find((ticket) => charCount(ticket.name) === textCharsMax)!;
 		expect(charCount(limit.name)).toBe(textCharsMax);
 		expect(limit.schedule).toEqual({ start: today, due: today });
 		const under = childrenOf(tickets, limit.id);
-		expect(under).toHaveLength(subTicketsMax);
+		expect(under).toHaveLength(64);
 		expect(charCount(under[0]!.name)).toBe(textCharsMax);
 		const depthDeepest = Math.max(...tickets.map((ticket) => trailTo(tickets, ticket.id).length));
 		expect(depthDeepest).toBe(depthMax);

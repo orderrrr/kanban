@@ -11,7 +11,7 @@ import type { Column, Schedule, Ticket, TicketComment } from './types';
 // rules run. Otherwise, when a request breaks several rules, the first in this
 // order wins, here and in the Zig server alike: `invalid_id`, `not_found`,
 // `blank`, `too_long`, `bad_schedule`, `bad_position`, `has_sub_tickets`,
-// `ticket_limit`, `sub_ticket_limit`, `depth_limit`, `comment_limit`. IDs are
+// `ticket_limit`, `depth_limit`, `comment_limit`. IDs are
 // checked first (well formed, and existing where the call needs it); then the
 // text, the schedule and the position; then the limits.
 export interface Api {

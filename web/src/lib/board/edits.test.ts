@@ -3,7 +3,7 @@ import type { Api } from '../api';
 import { createFakeApi } from '../fake-api';
 import { childrenOf } from '../tickets';
 import type { ApiErrorCode, Column, Ticket } from '../types';
-import { ApiError, depthMax, subTicketsMax, textCharsMax, ticketsMax } from '../types';
+import { ApiError, depthMax, textCharsMax, ticketCommentsMax, ticketsMax } from '../types';
 import { readSchedule } from './dates';
 import type { Edit } from './edits';
 import { failureMessage, isPageFault, send } from './edits';
@@ -156,9 +156,8 @@ describe('failureMessage', () => {
 		bad_schedule: 'start on or before the due date',
 		bad_position: "move didn't work",
 		has_sub_tickets: 'still has sub-tickets',
-		comment_limit: 'comments',
+		comment_limit: `one ticket up to ${ticketCommentsMax}`,
 		ticket_limit: `${ticketsMax} tickets`,
-		sub_ticket_limit: `${subTicketsMax} sub-tickets`,
 		depth_limit: `${depthMax} levels`
 	};
 	const codes: ApiErrorCode[] = [
@@ -170,7 +169,6 @@ describe('failureMessage', () => {
 		'bad_position',
 		'has_sub_tickets',
 		'ticket_limit',
-		'sub_ticket_limit',
 		'depth_limit',
 		'comment_limit'
 	];

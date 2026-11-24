@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Api } from './api';
 import type { BoardStorage } from './fake-api';
-import { UnreadableBoard, createFakeApi, storageKey } from './fake-api';
+import {
+	UnreadableBoard,
+	boardCountsFit,
+	commentLimitReached,
+	createFakeApi,
+	storageKey,
+	ticketLimitReached
+} from './fake-api';
 import { seedComments, seedTickets } from './seed';
 import { childrenOf } from './tickets';
 import type { ApiErrorCode, Column, Schedule, Ticket } from './types';
@@ -12,8 +19,8 @@ import {
 	depthMax,
 	descriptionCharsMax,
 	generatedNumberMax,
-	subTicketsMax,
 	textCharsMax,
+	ticketCommentsMax,
 	ticketsMax
 } from './types';
 
@@ -134,32 +141,6 @@ describe('loading', () => {
 		['a parent loop', saved([ticket('TL-1', 'TL-2'), ticket('TL-2', 'TL-1')], 3)],
 		['a ticket that is its own parent', saved([ticket('TL-1', 'TL-1')], 2)],
 		['nesting deeper than depthMax', saved(chain(depthMax + 1), depthMax + 2)],
-		[
-			'more sub-tickets than subTicketsMax under a sub-ticket',
-			saved([
-				good,
-				ticket('TL-901', 'TL-900'),
-				...Array.from({ length: subTicketsMax + 1 }, (_unused, index) =>
-					ticket(`TL-${index + 1}`, 'TL-901')
-				)
-			])
-		],
-		[
-			'more sub-tickets than subTicketsMax under a top-level ticket',
-			saved([
-				good,
-				...Array.from({ length: subTicketsMax + 1 }, (_unused, index) =>
-					ticket(`TL-${index + 1}`, 'TL-900')
-				)
-			])
-		],
-		[
-			'more tickets than ticketsMax',
-			saved(
-				Array.from({ length: ticketsMax + 1 }, (_unused, index) => ticket(`TL-${index + 1}`, null)),
-				ticketsMax + 2
-			)
-		],
 		['a ticket missing its fields', saved([{}])],
 		[
 			'a ticket with no parent field',
@@ -236,8 +217,6 @@ describe('createTicket', () => {
 		await expectRefused(api.createTicket('None left', null, null), 'ticket_limit');
 	});
 
-	// The contract suite covers this order but for the sub-ticket limit, which
-	// only the fake has; this case keeps where that limit falls.
 	it('refuses each rule in the order the Api gives', async () => {
 		const { api } = freshApi();
 		const long = 'é'.repeat(textCharsMax + 1);
@@ -246,31 +225,7 @@ describe('createTicket', () => {
 		await expectRefused(api.createTicket('', backwards, 'TL-24'), 'blank');
 		await expectRefused(api.createTicket(long, backwards, 'TL-118'), 'too_long');
 		await expectRefused(api.createTicket('x', backwards, 'TL-118'), 'bad_schedule');
-		await expectRefused(api.createTicket('x', null, 'TL-24'), 'sub_ticket_limit');
 		await expectRefused(api.createTicket('x', null, 'TL-118'), 'depth_limit');
-	});
-
-	it('refuses the ticket after ticketsMax, at any level', async () => {
-		const { api } = freshApi();
-		const seeded = (await api.listTickets()).length;
-		for (let count = seeded; count < ticketsMax; count += 1) {
-			await api.createTicket('Filler', null, null);
-		}
-		expect(await api.listTickets()).toHaveLength(ticketsMax);
-		await expectRefused(api.createTicket('One too many', null, null), 'ticket_limit');
-		await expectRefused(api.createTicket('One too many', null, 'TL-17'), 'ticket_limit');
-		// ticket_limit comes before sub_ticket_limit and depth_limit.
-		await expectRefused(api.createTicket('Full', null, 'TL-24'), 'ticket_limit');
-		await expectRefused(api.createTicket('Deep', null, 'TL-118'), 'ticket_limit');
-		await api.removeTicket('TL-17');
-		expect((await api.createTicket('Fits again', null, null)).parent).toBeNull();
-	});
-
-	it('refuses a sub-ticket past subTicketsMax under one ticket, but not under its sub-tickets', async () => {
-		const { api } = freshApi();
-		expect(childrenOf(await api.listTickets(), 'TL-24')).toHaveLength(subTicketsMax);
-		await expectRefused(api.createTicket('One too many', null, 'TL-24'), 'sub_ticket_limit');
-		expect((await api.createTicket('Under a part', null, 'TL-26')).parent).toBe('TL-26');
 	});
 });
 
@@ -346,7 +301,8 @@ describe('comments', () => {
 		expect(() => createFakeApi(storage, today, clock)).toThrow(UnreadableBoard);
 	});
 
-	// A saved board with one ticket and `count` comments on it.
+	// A saved board with TL-7, `count` comments on it, and its sub-ticket TL-8
+	// with none.
 	function boardWithComments(count: number, commentNumberNext = count + 1) {
 		const storage = new MemoryStorage();
 		const owner = {
@@ -357,6 +313,8 @@ describe('comments', () => {
 			parent: null,
 			description: ''
 		};
+		// A sub-ticket of TL-7, with no comments of its own.
+		const part = { ...owner, id: 'TL-8', name: 'Part', parent: 'TL-7' };
 		const comments = Array.from({ length: count }, (_unused, index) => ({
 			id: `C-${index + 1}`,
 			ticketId: 'TL-7',
@@ -365,27 +323,30 @@ describe('comments', () => {
 		}));
 		storage.items.set(
 			storageKey,
-			JSON.stringify({ tickets: [owner], generatedNumberNext: 8, comments, commentNumberNext })
+			JSON.stringify({
+				tickets: [owner, part],
+				generatedNumberNext: 9,
+				comments,
+				commentNumberNext
+			})
 		);
 		return storage;
 	}
-
-	it(`takes the ${commentsMax}th comment and refuses one more, after the other checks`, async () => {
-		const api = createFakeApi(boardWithComments(commentsMax - 1), today, clock);
-		expect((await api.addComment('TL-7', 'Last')).id).toBe(`C-${commentsMax}`);
-		await expectRefused(api.addComment('TL-7', ' '), 'blank');
-		await expectRefused(api.addComment('TL-7', 'One more'), 'comment_limit');
-	});
 
 	it('refuses a comment once the numbers have run out', async () => {
 		const api = createFakeApi(boardWithComments(0, generatedNumberMax + 1), today, clock);
 		await expectRefused(api.addComment('TL-7', 'Too late'), 'comment_limit');
 	});
 
-	it(`refuses a saved board with more than ${commentsMax} comments`, () => {
-		expect(() => createFakeApi(boardWithComments(commentsMax + 1), today, clock)).toThrow(
-			UnreadableBoard
-		);
+	it(`refuses a comment on a ticket that has ${ticketCommentsMax} of its own, after the other checks`, async () => {
+		const api = createFakeApi(boardWithComments(ticketCommentsMax), today, clock);
+		await expectRefused(api.addComment('TL-7', ' '), 'blank');
+		await expectRefused(api.addComment('TL-7', 'One more'), 'comment_limit');
+	});
+
+	it("counts only a ticket's own comments toward its limit, not its parent's", async () => {
+		const api = createFakeApi(boardWithComments(ticketCommentsMax), today, clock);
+		expect((await api.addComment('TL-8', 'On the part')).ticketId).toBe('TL-8');
 	});
 
 	it.each([
@@ -449,6 +410,27 @@ describe('comments', () => {
 			})
 		);
 		expect(() => createFakeApi(storage, today, clock)).toThrow(UnreadableBoard);
+	});
+});
+
+// The board-wide limits are far too large to fill in a test, so the fake
+// checks them through these functions of counts, tested at each edge.
+describe('the limits, as counts', () => {
+	it('takes tickets up to ticketsMax, and refuses one more', () => {
+		expect(ticketLimitReached(ticketsMax - 1)).toBe(false);
+		expect(ticketLimitReached(ticketsMax)).toBe(true);
+	});
+
+	it('takes comments up to commentsMax on the board and ticketCommentsMax on one ticket', () => {
+		expect(commentLimitReached(commentsMax - 1, ticketCommentsMax - 1)).toBe(false);
+		expect(commentLimitReached(commentsMax, 0)).toBe(true);
+		expect(commentLimitReached(0, ticketCommentsMax)).toBe(true);
+	});
+
+	it('reads a saved board only within the limits', () => {
+		expect(boardCountsFit(ticketsMax, commentsMax)).toBe(true);
+		expect(boardCountsFit(ticketsMax + 1, 0)).toBe(false);
+		expect(boardCountsFit(0, commentsMax + 1)).toBe(false);
 	});
 });
 

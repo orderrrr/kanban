@@ -18,8 +18,8 @@ import {
 	isSchedule,
 	isTicket,
 	isTicketId,
-	subTicketsMax,
 	textCharsMax,
+	ticketCommentsMax,
 	ticketsMax,
 	trimText
 } from './types';
@@ -93,14 +93,11 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			const text = cleanText(name);
 			if (!isSchedule(copy)) throw new ApiError('bad_schedule');
 			const number = board.generatedNumberNext;
-			if (board.tickets.length >= ticketsMax || number > generatedNumberMax) {
+			if (ticketLimitReached(board.tickets.length) || number > generatedNumberMax) {
 				throw new ApiError('ticket_limit');
 			}
-			if (parent !== null) {
-				if (childrenOf(board.tickets, parent).length >= subTicketsMax) {
-					throw new ApiError('sub_ticket_limit');
-				}
-				if (trailTo(board.tickets, parent).length >= depthMax) throw new ApiError('depth_limit');
+			if (parent !== null && trailTo(board.tickets, parent).length >= depthMax) {
+				throw new ApiError('depth_limit');
 			}
 			const ticket: Ticket = {
 				id: `TL-${number}`,
@@ -180,7 +177,8 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			if (trimmed === '') throw new ApiError('blank');
 			if (charCount(trimmed) > commentCharsMax) throw new ApiError('too_long');
 			const number = board.commentNumberNext;
-			if (board.comments.length >= commentsMax || number > generatedNumberMax) {
+			const own = board.comments.filter((comment) => comment.ticketId === ticketId).length;
+			if (commentLimitReached(board.comments.length, own) || number > generatedNumberMax) {
 				throw new ApiError('comment_limit');
 			}
 			const comment: TicketComment = {
@@ -241,12 +239,14 @@ function isBoard(value: unknown): value is Board {
 	const next = value.generatedNumberNext;
 	if (typeof next !== 'number' || !Number.isSafeInteger(next)) return false;
 	const tickets: unknown[] = value.tickets;
-	if (tickets.length > ticketsMax || !tickets.every(isTicket)) return false;
+	const commentCount =
+		'comments' in value && Array.isArray(value.comments) ? value.comments.length : 0;
+	if (!boardCountsFit(tickets.length, commentCount)) return false;
+	if (!tickets.every(isTicket)) return false;
 	if (new Set(tickets.map((ticket) => ticket.id)).size !== tickets.length) return false;
 	if (next <= generatedNumberHighest(tickets)) return false;
 	if (!hasComments(value, tickets)) return false;
 	return tickets.every((ticket) => {
-		if (childrenOf(tickets, ticket.id).length > subTicketsMax) return false;
 		if (ticket.parent === null) return true;
 		// `trailTo` stops at the depth limit, so a trail that doesn't reach the
 		// top level means a missing parent, a loop, or nesting too deep.
@@ -262,7 +262,7 @@ function hasComments(value: object, tickets: Ticket[]): boolean {
 	const next = value.commentNumberNext;
 	if (typeof next !== 'number' || !Number.isSafeInteger(next)) return false;
 	const comments: unknown[] = value.comments;
-	if (comments.length > commentsMax || !comments.every(isComment)) return false;
+	if (!comments.every(isComment)) return false;
 	if (new Set(comments.map((comment) => comment.id)).size !== comments.length) return false;
 	if (next <= commentNumberHighest(comments)) return false;
 	return comments.every((comment) => tickets.some((ticket) => ticket.id === comment.ticketId));
@@ -312,4 +312,23 @@ function copySchedule(schedule: unknown): Schedule {
 		throw new MalformedRequest('schedule due is not a string');
 	}
 	return { start: schedule.start, due: schedule.due };
+}
+
+// The board-wide limits are far too large to fill a board in a test, so each
+// is checked through a function of counts, which tests try at its edges.
+
+// Gives whether a board holding `ticketCount` tickets takes no more.
+export function ticketLimitReached(ticketCount: number): boolean {
+	return ticketCount >= ticketsMax;
+}
+
+// Gives whether a board holding `boardCount` comments, `ticketCount` of them
+// on the ticket being commented on, takes no more there.
+export function commentLimitReached(boardCount: number, ticketCount: number): boolean {
+	return boardCount >= commentsMax || ticketCount >= ticketCommentsMax;
+}
+
+// Gives whether a saved board's counts are within the limits.
+export function boardCountsFit(ticketCount: number, commentCount: number): boolean {
+	return ticketCount <= ticketsMax && commentCount <= commentsMax;
 }

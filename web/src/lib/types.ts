@@ -47,8 +47,7 @@ export interface TicketComment {
 
 // Lengths are counted in characters (Unicode code points, so "é" is one), which
 // the Zig server counts the same way.
-export const ticketsMax = 1024; // on the whole board, at every level
-export const subTicketsMax = 64; // directly under one ticket
+export const ticketsMax = 1_000_000; // on the whole board, at every level, one level included
 // How deep tickets nest: a top-level ticket is at depth 1, its sub-tickets at 2.
 export const depthMax = 32;
 export const generatedNumberMax = 99_999_999; // the largest number in a `TL-` ID
@@ -62,7 +61,8 @@ export const textCharsMax = 32;
 export const descriptionCharsMax = 4000;
 // A comment is trimmed the same way and may not be blank.
 export const commentCharsMax = 2000;
-export const commentsMax = 10_000; // on the whole board
+export const commentsMax = 10_000_000; // on the whole board
+export const ticketCommentsMax = 10_000; // on one ticket itself, not counting its sub-tickets'
 
 // A refusal carries one of these codes; the list lets a client check an
 // answer's code.
@@ -74,7 +74,6 @@ export const apiErrorCodes = [
 	'bad_position',
 	'has_sub_tickets',
 	'ticket_limit',
-	'sub_ticket_limit',
 	'depth_limit',
 	'comment_limit',
 	'not_found'

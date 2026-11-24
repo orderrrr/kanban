@@ -7,8 +7,8 @@ import {
 	commentsMax,
 	depthMax,
 	descriptionCharsMax,
-	subTicketsMax,
 	textCharsMax,
+	ticketCommentsMax,
 	ticketsMax
 } from '../types';
 
@@ -105,9 +105,8 @@ const messages: Record<ApiErrorCode, string> = {
 	bad_position: "That move didn't work.",
 	has_sub_tickets: 'That ticket still has sub-tickets: remove or move them first.',
 	ticket_limit: `The board is full: it holds up to ${ticketsMax} tickets.`,
-	sub_ticket_limit: `A ticket holds up to ${subTicketsMax} sub-tickets.`,
 	depth_limit: `Tickets nest up to ${depthMax} levels deep.`,
-	comment_limit: `The board holds up to ${commentsMax} comments.`
+	comment_limit: `Comments are full: the board holds up to ${commentsMax}, and one ticket up to ${ticketCommentsMax}.`
 };
 
 // Says what to tell the user when an edit fails (Web 4.2).

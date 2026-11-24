@@ -1,5 +1,5 @@
 import type { Column, IsoDate, Schedule, Ticket, TicketComment } from './types';
-import { depthMax, subTicketsMax, textCharsMax } from './types';
+import { depthMax, textCharsMax } from './types';
 
 // Synthetic tickets for the fake API and the tests, one per case the board must
 // show. Dates are relative to `today`, so "overdue" and "due today" stay true
@@ -71,12 +71,14 @@ export function seedTickets(today: IsoDate): Ticket[] {
 	add('Agree email wording', 'backlog', null, reminders);
 
 	// At the limits: a name of 32 two-byte characters (so a byte count would
-	// wrongly refuse it), a one-day schedule, as many sub-tickets as one ticket
-	// holds (the first named at the limit too), and under the first of them a
-	// chain nesting as deep as the board allows.
+	// wrongly refuse it), a one-day schedule, many sub-tickets (the first
+	// named at the limit too), and under the first of them a chain nesting as
+	// deep as the board allows. A level has no limit of its own; the many
+	// sub-tickets give a column that scrolls.
+	const wideCount = 64;
 	const limit = add('é'.repeat(textCharsMax), 'todo', { start: day(0), due: day(0) }, null);
 	let deepest = add('é'.repeat(textCharsMax), 'todo', null, limit);
-	for (let number = 2; number <= subTicketsMax; number++) {
+	for (let number = 2; number <= wideCount; number++) {
 		add(`Part ${number}`, 'todo', null, limit);
 	}
 	for (let depth = 3; depth <= depthMax; depth++) {

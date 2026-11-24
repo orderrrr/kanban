@@ -39,8 +39,8 @@ Done when (design section 10):
 ## Plan
 
 Limits and the contract's shapes:
-- [ ] 1. **The new limits.** `types.ts`: `ticketsMax` 1,000,000; `subTicketsMax` and the code `sub_ticket_limit` removed; `commentsMax` 10,000,000; `ticketCommentsMax` 10,000 (comments on one ticket itself). The fake checks them through small functions of counts (`ticketLimitReached(count)` and the like), tested at each limit and one past it; its own limit tests that built full boards go. The page's limit messages (`edits.ts`) follow.
-- [ ] 2. **The seed and its test.** `seed.ts` drops its 64-sub-ticket case (that limit is gone). `seed.test.ts` checks seed names with the shared `isTicket` instead of its own `isCleanText`, which used `String.trim()` and so was stricter than the API (deferred at M18.3a).
+- [x] 1. **The new limits.** `types.ts`: `ticketsMax` 1,000,000; `subTicketsMax` and the code `sub_ticket_limit` removed; `commentsMax` 10,000,000; `ticketCommentsMax` 10,000 (comments on one ticket itself). The fake checks them through small functions of counts (`ticketLimitReached(count)` and the like), tested at each limit and one past it; its own limit tests that built full boards go. The page's limit messages (`edits.ts`) follow.
+- [x] 2. **The seed and its test.** `seed.ts` drops its 64-sub-ticket case (that limit is gone). `seed.test.ts` checks seed names with the shared `isTicket` instead of its own `isCleanText`, which used `String.trim()` and so was stricter than the API (deferred at M18.3a).
 - [ ] 3. **The level shapes.** `TicketCard`, `Level`, `ColumnPage` and `CommentPage` in `types.ts`, each with its answer check (`isTicketCard`, `isLevel`, `isColumnPage`, `isCommentPage`). Tests: a whole value passes; each field wrong or missing fails. *For M19's decisions:* `Level.parentCommentCount` and each paged comment's `ticketName` (see the shapes above).
 
 The fake:
@@ -181,6 +181,11 @@ Decided here (the operator can change them):
 - Live reload re-reads every page already loaded (item 12a), not only the first, so a change never shortens a column the operator scrolled; the cost is one request per loaded page per change, with R3's queue keeping a burst to two re-reads. M22 can replace this with events.
 - The tab drop and Alt with an arrow send the column's total count, so both reach the true bottom with pages not loaded.
 - Board items for 16a and 16b are added only once decisions A and B choose (a).
+- **M20.1 and M20.2** (one commit: item 1 cannot compile without item 2's seed change; mr-review, WEB_STYLE.md):
+  - `ticketsMax` 1,000,000; `subTicketsMax` and `sub_ticket_limit` gone; `commentsMax` 10,000,000; `ticketCommentsMax` 10,000, which gives `comment_limit` as the server does. The fake checks them through `ticketLimitReached`, `commentLimitReached` and `boardCountsFit`, tested at each edge; its full-board limit tests are gone. The `comment_limit` message names both limits.
+  - Decided: the seed keeps its ticket with 64 sub-tickets, as a plain count, not a limit: removing it would renumber every later seed ticket that many tests name (TL-118, TL-119, the next ID TL-120), and it still gives a column that scrolls. The seed test checks tickets with the shared `isTicket`.
+  - WEB_STYLE.md: a test that only a ticket's own comments count toward its limit (7.1); a comment made a sentence (6.2).
+  - mr-review: pass; nits applied (a helper's comment, the count check in `isBoard`, a test name, import order).
 
 ## Comments
 
