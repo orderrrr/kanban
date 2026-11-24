@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeApi } from '../lib/fake-api';
 import PageWithApi from './PageWithApi.test.svelte';
+import { viewSettingsKey } from '../lib/board/view-settings';
 import { renderBoard } from './render-board';
 import { testToday } from './test-today';
 
@@ -80,6 +81,104 @@ describe('a ticket view', () => {
 		trail().getByRole('link', { name: /TL-1$/ }).click();
 		const heading = await screen.findByRole('heading', { level: 1, name: 'Login page' });
 		expect(document.activeElement).toBe(heading);
+	});
+
+	describe('the width of the details panel', () => {
+		function handle() {
+			return screen.getByRole('separator', { name: 'Resize the details panel' });
+		}
+
+		afterEach(() => {
+			window.innerWidth = 1024;
+		});
+
+		it('starts at 400px, and moves 16px a key, to the limits with Home and End', async () => {
+			await openTicket('Login page');
+			expect(handle().getAttribute('aria-valuenow')).toBe('400');
+			expect(handle().getAttribute('aria-valuemin')).toBe('280');
+			// Half of jsdom's 1024px window.
+			expect(handle().getAttribute('aria-valuemax')).toBe('512');
+			await fireEvent.keyDown(handle(), { key: 'ArrowRight' });
+			expect(handle().getAttribute('aria-valuenow')).toBe('416');
+			await fireEvent.keyDown(handle(), { key: 'End' });
+			expect(handle().getAttribute('aria-valuenow')).toBe('512');
+			await fireEvent.keyDown(handle(), { key: 'ArrowRight' });
+			expect(handle().getAttribute('aria-valuenow')).toBe('512');
+			await fireEvent.keyDown(handle(), { key: 'Home' });
+			expect(handle().getAttribute('aria-valuenow')).toBe('280');
+			await fireEvent.keyDown(handle(), { key: 'ArrowLeft' });
+			expect(handle().getAttribute('aria-valuenow')).toBe('280');
+		});
+
+		// A press on the handle with pointer `pointerId` at `clientX`. jsdom has
+		// no pointer capture, so the test stands in for the browser and sends the
+		// captured pointer's events to the handle, as a browser would.
+		async function press(clientX: number, pointerId = 1): Promise<void> {
+			handle().setPointerCapture = vi.fn();
+			await fireEvent.pointerDown(handle(), { clientX, pointerId, button: 0, isPrimary: true });
+		}
+
+		it('follows a drag of the handle, within the limits, and keeps the width', async () => {
+			await openTicket('Login page');
+			await press(400);
+			await fireEvent.pointerMove(handle(), { clientX: 470, pointerId: 1 });
+			expect(handle().getAttribute('aria-valuenow')).toBe('470');
+			await fireEvent.pointerMove(handle(), { clientX: 2000, pointerId: 1 });
+			expect(handle().getAttribute('aria-valuenow')).toBe('512');
+			await fireEvent.pointerUp(handle(), { clientX: 2000, pointerId: 1 });
+			await fireEvent.pointerMove(handle(), { clientX: 300, pointerId: 1 });
+			expect(handle().getAttribute('aria-valuenow')).toBe('512');
+			cleanup();
+			location.hash = '';
+			await openTicket('Search index');
+			expect(handle().getAttribute('aria-valuenow')).toBe('512');
+		});
+
+		it('ignores another pointer while one drags', async () => {
+			await openTicket('Login page');
+			await press(400);
+			await fireEvent.pointerMove(handle(), { clientX: 470, pointerId: 2 });
+			expect(handle().getAttribute('aria-valuenow')).toBe('400');
+		});
+
+		it.each(['pointerCancel', 'lostPointerCapture'] as const)(
+			'ends the drag when the browser sends %s',
+			async (ending) => {
+				await openTicket('Login page');
+				await press(400);
+				await fireEvent[ending](handle(), { pointerId: 1 });
+				await fireEvent.pointerMove(handle(), { clientX: 470, pointerId: 1 });
+				expect(handle().getAttribute('aria-valuenow')).toBe('400');
+			}
+		);
+
+		it('keeps the width after a reload and on another ticket', async () => {
+			await openTicket('Login page');
+			await fireEvent.keyDown(handle(), { key: 'ArrowRight' });
+			cleanup();
+			// A reload at the top level, then another ticket.
+			location.hash = '';
+			await openTicket('Search index');
+			expect(handle().getAttribute('aria-valuenow')).toBe('416');
+		});
+
+		it('starts at 400px when the saved width is not one the page writes', async () => {
+			localStorage.setItem(viewSettingsKey, '{"panelWidth":"wide"}');
+			await openTicket('Login page');
+			expect(handle().getAttribute('aria-valuenow')).toBe('400');
+		});
+
+		it('has no handle below 700px, where the panel sits above the board', async () => {
+			window.innerWidth = 699;
+			await openTicket('Login page');
+			expect(screen.queryByRole('separator', { name: 'Resize the details panel' })).toBeNull();
+		});
+
+		it('has the handle from 700px', async () => {
+			window.innerWidth = 700;
+			await openTicket('Login page');
+			expect(handle()).toBeTruthy();
+		});
 	});
 
 	describe('the meta line under the name', () => {

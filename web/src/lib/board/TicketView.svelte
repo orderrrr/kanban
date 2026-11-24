@@ -9,6 +9,9 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import PageHeader from './PageHeader.svelte';
+	import PanelResizer from './PanelResizer.svelte';
+	import { panelWidthMax, panelWidthMin, panelWidthWithin } from './panel-width';
+	import { readPanelWidth, savePanelWidth } from './view-settings';
 	import Description from './Description.svelte';
 	import type { OnEdit } from './edits';
 	import TicketEditor from './TicketEditor.svelte';
@@ -34,6 +37,15 @@
 
 	// This counts only the tickets directly under this one, not those further down.
 	const subTicketCount = $derived(childrenOf(tickets, ticket.id).length);
+
+	// The window's width, which bounds the details panel and decides whether
+	// it sits beside the board (and can be resized) or above it.
+	let windowWidth = $state(window.innerWidth);
+	// The width the operator chose for the details panel, kept in this browser.
+	let widthChosen = $state(readPanelWidth());
+	const panelWidth = $derived(panelWidthWithin(widthChosen, windowWidth));
+	// Below this width the panel sits above the board (see the styles).
+	const phoneWidth = 700;
 
 	// Whether the line under the name has anything to say.
 	const hasMeta = $derived(ticket.schedule !== null || subTicketCount > 0);
@@ -94,7 +106,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={closeOnEscape} />
+<svelte:window onkeydown={closeOnEscape} bind:innerWidth={windowWidth} />
 
 <section class="ticket-view" aria-label={ticket.id}>
 	{#if commentsOpen}
@@ -135,7 +147,7 @@
 		{/snippet}
 	</PageHeader>
 	<div class="panes">
-		<section class="details" aria-label="Ticket details">
+		<section class="details" aria-label="Ticket details" style:--panel-width="{panelWidth}px">
 			{#if editing}
 				<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
 				<h1 class="visually-hidden">{ticket.name}</h1>
@@ -180,6 +192,15 @@
 			{/if}
 			<Description {ticket} {onEdit} />
 		</section>
+		{#if windowWidth >= phoneWidth}
+			<PanelResizer
+				width={panelWidth}
+				min={panelWidthMin}
+				max={panelWidthMax(windowWidth)}
+				onResize={(width) => (widthChosen = panelWidthWithin(width, windowWidth))}
+				onDone={() => savePanelWidth(panelWidth)}
+			/>
+		{/if}
 		<div class="board-area">
 			<Board {tickets} parent={ticket.id} {today} {onEdit} {onOpen} />
 		</div>
@@ -206,10 +227,10 @@
 
 	.details {
 		flex: none;
-		width: 400px;
+		width: var(--panel-width);
 		box-sizing: border-box;
 		padding: 20px 24px;
-		border-right: 1px solid #d8dee4;
+		/* The resizer beside it draws the line to the board. */
 		overflow-y: auto;
 	}
 
@@ -229,7 +250,6 @@
 
 		.details {
 			width: auto;
-			border-right: none;
 			border-bottom: 1px solid #d8dee4;
 			overflow-y: visible;
 		}

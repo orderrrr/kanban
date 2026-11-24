@@ -18,7 +18,7 @@ If you can't say what a component does in one sentence without "and", split it. 
 
 ### 1.3 One front door to data
 
-Only the root layout creates the `Api` and sets it in context; every other component gets it from context. No other component imports an implementation or calls `fetch`. Only the `Api` implementation touches `localStorage`.
+Only the root layout creates the `Api` and sets it in context; every other component gets it from context. No other component imports an implementation or calls `fetch`. Only the `Api` implementation touches `localStorage`, with one exception: the view settings module (`view-settings.ts`) keeps how the operator arranged the view, such as the details panel's width, under one key, read and written only there, with a fallback for a missing or bad value and for storage that throws. Board data never goes there; it stays on the server. (Amended for the view settings; the operator approved it on 24/11/2026.)
 
 ### 1.4 Build only what is needed now
 
