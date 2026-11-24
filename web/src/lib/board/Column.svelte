@@ -88,6 +88,10 @@
 			>
 		</p>
 	</div>
+	<!-- A column with no cards says so; a carried card's gap counts as one. -->
+	{#if rows.length === 0}
+		<p class="empty" in:fade={{ duration: motion(durationLong), easing }}>No tickets</p>
+	{/if}
 	<ul>
 		{#each rows as row (isGap(row) ? gapKey : row.id)}
 			{@const ticket = isGap(row) ? null : row}
@@ -143,6 +147,15 @@
 </section>
 
 <style>
+	/* Its fade-in matches the cards', so it never shows over a card still
+	   fading out. */
+	.empty {
+		margin: 0;
+		padding: 8px 2px 0;
+		font-size: 13px;
+		color: #59636e;
+	}
+
 	/* A column is as high as the board, and its cards scroll inside it, so the
 	   header and the new-ticket line stay in sight. */
 	.column {
@@ -179,12 +192,20 @@
 	/* The list takes only the room its cards need, so the new-ticket line
 	   follows the last card; when the cards need more than the column has,
 	   the list scrolls. */
+	/* The cards are spaced by the list's gap rather than their own margins:
+	   a card fading out is taken out of the flow, so nothing jumps when it
+	   goes. The list keeps 8px clear below it, so a card cut off as the list
+	   scrolls ends clearly above the new-ticket line rather than seeming to
+	   go under it. */
 	ul {
 		flex: 0 1 auto;
 		min-height: 0;
 		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
 		list-style: none;
-		margin: 0;
+		margin: 0 0 8px;
 		padding: 0;
 	}
 
@@ -192,7 +213,8 @@
 		/* A card may shrink below its content's width, so it never spills out
 		   of its column. */
 		min-width: 0;
-		margin-bottom: 10px;
+		/* Each row keeps its own height; only the list scrolls. */
+		flex: none;
 	}
 
 	.gap {

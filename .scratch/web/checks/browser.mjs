@@ -1,0 +1,158 @@
+// Opens a headless Chromium or Zen and drives one page with a real pointer,
+// for the browser checks in this folder.
+import { spawn } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// What a check calls: evaluate, navigate, pointerTo, quickPointerTo, clickAt,
+// pressMoveRelease, and close. A failure seen during a press is put in
+// `page.failures`.
+export const page = { failures: [] };
+
+async function connect(url) {
+	const socket = new WebSocket(url);
+	await new Promise((resolve, reject) => {
+		socket.onopen = resolve;
+		socket.onerror = reject;
+	});
+	let next = 1;
+	const waiting = new Map();
+	socket.onmessage = (message) => {
+		const data = JSON.parse(message.data);
+		if (data.id !== undefined && waiting.has(data.id)) {
+			waiting.get(data.id)(data);
+			waiting.delete(data.id);
+		}
+	};
+	return (method, params) =>
+		new Promise((resolve) => {
+			const id = next++;
+			waiting.set(id, resolve);
+			socket.send(JSON.stringify({ id, method, params }));
+		});
+}
+
+
+async function openChromium(scratch) {
+	const profile = join(scratch, 'chromium-profile');
+	rmSync(profile, { recursive: true, force: true });
+	mkdirSync(profile, { recursive: true });
+	const shell =
+		'/Users/nmcintosh/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+	page.browser = spawn(shell, ['--remote-debugging-port=9335', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+	let target = null;
+	for (let i = 0; i < 50 && target === null; i++) {
+		await pause(200);
+		target = await fetch('http://127.0.0.1:9335/json/list')
+			.then((a) => a.json())
+			.then((list) => list.find((t) => t.type === 'page') ?? null)
+			.catch(() => null);
+	}
+	const send = await connect(target.webSocketDebuggerUrl);
+	await send('Page.enable', {});
+	await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+	page.evaluate = async (expression) => {
+		const a = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+		if (a.result.exceptionDetails) throw new Error(a.result.exceptionDetails.exception?.description);
+		return a.result.result.value;
+	};
+	page.navigate = async (url) => {
+		await send('Page.navigate', { url });
+		await pause(1500);
+	};
+	page.pointerTo = async (x, y) => {
+		await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+		await pause(400);
+	};
+	page.pressMoveRelease = async (x, y, x2, y2) => {
+		await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+		await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x2, y: y2, button: 'left', buttons: 1 });
+		await pause(200);
+		const during = await page.evaluate(`[...document.querySelectorAll('.visually-hidden')].some((e) => e.textContent.trim() === 'Drop here')`);
+		await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', clickCount: 1 });
+		await pause(300);
+		if (during) page.failures.push('a carry started during the press on the controls');
+	};
+	page.quickPointerTo = async (x, y) => {
+		await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+		await pause(15);
+	};
+	page.clickAt = async (x, y) => {
+		await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+		await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+		await pause(800);
+	};
+}
+
+async function openZen(scratch) {
+	const profile = join(scratch, 'zen-profile');
+	rmSync(profile, { recursive: true, force: true });
+	mkdirSync(profile, { recursive: true });
+	page.browser = spawn(
+		'/Applications/Zen.app/Contents/MacOS/zen',
+		['--headless', '-no-remote', '-profile', profile, '--remote-debugging-port', '9336', '--width', '1440', '--height', '900'],
+		{ stdio: 'ignore' }
+	);
+	let send = null;
+	for (let i = 0; i < 60 && send === null; i++) {
+		await pause(500);
+		send = await connect('ws://127.0.0.1:9336/session').catch(() => null);
+	}
+	await send('session.new', { capabilities: {} });
+	const tree = await send('browsingContext.getTree', {});
+	const context = tree.result.contexts[0].context;
+	await send('browsingContext.setViewport', { context, viewport: { width: 1440, height: 900 } });
+	page.evaluate = async (expression) => {
+		const a = await send('script.evaluate', {
+			expression: `(async () => JSON.stringify(await (${expression})))()`,
+			target: { context },
+			awaitPromise: true
+		});
+		if (a.result?.type === 'exception' || a.error) throw new Error(a.result?.exceptionDetails?.text ?? a.message);
+		const value = a.result.result.value;
+		return value === undefined ? undefined : JSON.parse(value);
+	};
+	page.navigate = async (url) => {
+		await send('browsingContext.navigate', { context, url, wait: 'complete' });
+		await pause(1500);
+	};
+	const act = (actions) =>
+		send('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }] });
+	page.pointerTo = async (x, y) => {
+		await act([{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 0 }]);
+		await pause(400);
+	};
+	page.pressMoveRelease = async (x, y, x2, y2) => {
+		await act([
+			{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 0 },
+			{ type: 'pointerDown', button: 0 },
+			{ type: 'pointerMove', x: Math.round(x2), y: Math.round(y2), duration: 100 }
+		]);
+		await pause(200);
+		const during = await page.evaluate(`[...document.querySelectorAll('.visually-hidden')].some((e) => e.textContent.trim() === 'Drop here')`);
+		await act([{ type: 'pointerUp', button: 0 }]);
+		await pause(300);
+		if (during) page.failures.push('a carry started during the press on the controls');
+	};
+	page.quickPointerTo = async (x, y) => {
+		await act([{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 0 }]);
+		await pause(15);
+	};
+	page.clickAt = async (x, y) => {
+		await act([
+			{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 0 },
+			{ type: 'pointerDown', button: 0 },
+			{ type: 'pointerUp', button: 0 }
+		]);
+		await pause(800);
+	};
+}
+
+
+export async function openBrowser(name, scratch) {
+	if (name === 'zen') await openZen(scratch);
+	else await openChromium(scratch);
+	page.close = () => page.browser?.kill();
+}

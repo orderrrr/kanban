@@ -313,6 +313,22 @@ describe('carrying cards', () => {
 		await tick();
 	}
 
+	it('says "No tickets" in a column only while it has neither cards nor the gap', async () => {
+		await openBoard();
+		useLayout();
+		const noTickets = (name: string) => column(name).queryByText('No tickets') !== null;
+		// Done's only card, carried and held over Done: its gap is a row there.
+		await press(screen.getByRole('heading', { name: 'Monthly usage report' }), 1000, 150);
+		await moveTo(1000, 160);
+		expect(noTickets('Done')).toBe(false);
+		await moveTo(400, 160);
+		expect(noTickets('Done')).toBe(true);
+		expect(noTickets('To do')).toBe(false);
+		await release();
+		await vi.waitFor(() => expect(columnIds('To do')).toContain('TL-18'));
+		expect(noTickets('Done')).toBe(true);
+	});
+
 	it('lifts a card out of its column and opens a gap where it would land', async () => {
 		await openBoard();
 		useLayout();

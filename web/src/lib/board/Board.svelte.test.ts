@@ -187,6 +187,25 @@ describe('Board', () => {
 		expect(card(/^TL-17 /).getByText(wholeText('2 comments'))).toBeTruthy();
 	});
 
+	it('says "No tickets" in an empty column, and only there', () => {
+		// Under TL-4, one sub-ticket is to do and one done: Backlog and In
+		// progress are empty.
+		render(Board, {
+			tickets: seedTickets(today),
+			comments: [],
+			parent: 'TL-4',
+			today,
+			onEdit: async () => true,
+			onOpen: () => {}
+		});
+		const noTickets = (name: string) =>
+			within(screen.getByRole('region', { name })).queryByText('No tickets') !== null;
+		expect(noTickets('Backlog')).toBe(true);
+		expect(noTickets('To do')).toBe(false);
+		expect(noTickets('In progress')).toBe(true);
+		expect(noTickets('Done')).toBe(false);
+	});
+
 	it('shows the ticket at every limit in full', () => {
 		renderBoard();
 		const limit = card(/^TL-24 /);
