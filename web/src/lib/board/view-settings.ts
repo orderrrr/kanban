@@ -3,7 +3,7 @@
 // amended, allows this one key, read and written only here.
 import { panelWidthDefault, panelWidthMin } from './panel-width';
 
-// Where the settings are kept. Tests give a stand-in for `localStorage`.
+// This is where the settings are kept. Tests give a stand-in for `localStorage`.
 export type ViewSettingsStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 export const viewSettingsKey = 'kanban-view';

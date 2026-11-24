@@ -293,7 +293,7 @@ describe('watching the board', () => {
 			}
 		);
 		const calls: unknown[][] = [];
-		const stop = api.watch((...args: unknown[]) => calls.push(args));
+		const stop = api.watch((...received: unknown[]) => calls.push(received));
 		return { streams, stop, calls };
 	}
 

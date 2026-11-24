@@ -6,7 +6,8 @@
 	import { durationLong, motionAllowed } from '../motion';
 	import { childrenOf, inStageOrder } from '../tickets';
 	import Column from './Column.svelte';
-	import { phoneWidth } from './layout';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { phoneQuery } from './layout';
 	import type { OnEdit } from './edits';
 	import type { Lifted } from './lift';
 	import { contains, landingIndex, middlesOf, pressToLift } from './lift';
@@ -29,7 +30,7 @@
 
 	let { tickets, comments, parent, today, onEdit, onOpen }: Props = $props();
 
-	// How many comments each ticket has of its own, by ticket ID.
+	// This counts the comments each ticket has of its own, by ticket ID.
 	const commentCounts = $derived.by(() => {
 		const counts = new Map<string, number>();
 		for (const comment of comments) {
@@ -42,8 +43,8 @@
 
 	// On a narrow screen the board shows only the chosen stage, which the stage
 	// tabs choose; In progress first, the stage most worked on.
-	let windowWidth = $state(window.innerWidth);
-	const narrow = $derived(windowWidth < phoneWidth);
+	const phone = new MediaQuery(phoneQuery);
+	const narrow = $derived(phone.current);
 	let chosen = $state<ColumnName>('in_progress');
 	const shownColumns = $derived(narrow ? [chosen] : columns);
 	// Choosing another stage clears the selection, so no card the operator
@@ -53,7 +54,7 @@
 		chosen = stage;
 	}
 
-	// How many tickets each stage has, for the stage tabs.
+	// This counts the tickets in each stage, for the stage tabs.
 	const counts = $derived.by((): Record<ColumnName, number> => {
 		const count = (column: ColumnName) =>
 			siblings.filter((ticket) => ticket.column === column).length;
@@ -155,9 +156,13 @@
 
 	// Grabbing a selected card carries every selected card, in the order they
 	// are seen: column by column, top to bottom. Any other card goes alone.
+	// The cards that move with `ticket`: every selected card when it is one of
+	// them, or itself. On a narrow screen only the cards shown move, so a card
+	// selected in another stage never moves out of sight.
 	function groupFor(ticket: Ticket): Ticket[] {
 		if (!selected.includes(ticket.id)) return [ticket];
-		return inStageOrder(siblings.filter((other) => selected.includes(other.id)));
+		const shown = (other: Ticket) => shownColumns.includes(other.column);
+		return inStageOrder(siblings.filter((other) => selected.includes(other.id) && shown(other)));
 	}
 
 	function press(event: PointerEvent, ticket: Ticket): void {
@@ -357,7 +362,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={clearOnEscape} bind:innerWidth={windowWidth} />
+<svelte:window onkeydown={clearOnEscape} />
 
 <!-- The tabs sit above the board, both filling the space the board is given. -->
 <div class="stages">

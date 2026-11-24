@@ -25,6 +25,8 @@ The record for item 16 of [the M19 ticket](../../server/issues/08-m19-ui.md).
 - [`side-phone.png`](side-phone.png): ours in Chromium, ours in Zen, then the mockup.
 - All tickets: `chromium-desktop-top.png`, `zen-desktop-top.png`, `chromium-phone-top.png`,
   `zen-phone-top.png`.
+- The comments sidebar on a phone, open after a scroll (from the gate): `chromium-phone-sidebar.png`,
+  `zen-phone-sidebar.png`. It covers the whole screen.
 
 The two browsers draw the page the same way.
 

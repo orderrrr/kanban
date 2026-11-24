@@ -16,7 +16,7 @@
 	// One key press moves the line this far.
 	const step = 16;
 
-	// The drag under way: which pointer, and where it and the width started.
+	// This holds the drag under way: which pointer, and where it and the width started.
 	let drag: { pointerId: number; xStart: number; widthStart: number } | null = $state(null);
 
 	// While the line is dragged, the pointer keeps its shape over the whole page

@@ -69,7 +69,15 @@
 			</svg>
 		</button>
 	</div>
-	{#snippet idGrip()}
+	<!-- The name and the ID share a row; while the name and dates are edited
+	     the row keeps the ID alone. The ID is one element in both, so focus on
+	     it stays when the editor closes. -->
+	<div class="heading">
+		{#if !editing}
+			<h3>
+				<button type="button" class="name" onclick={() => onOpen(ticket.id)}>{ticket.name}</button>
+			</h3>
+		{/if}
 		<!-- The ID is the keyboard grip: focus it and press Alt with the arrow keys. The card drags from anywhere that isn't a control. -->
 		<button
 			type="button"
@@ -79,18 +87,10 @@
 			aria-label="Move {ticket.id}"
 			title="Drag to move, Alt and the arrow keys to move, Space to select">{ticket.id}</button
 		>
-	{/snippet}
+	</div>
 	{#if editing}
-		<!-- The grip stays while the name and dates are edited, as before. -->
-		<div class="heading">{@render idGrip()}</div>
 		<TicketEditor {ticket} {onEdit} size="card" onClose={() => (editing = false)} />
 	{:else}
-		<div class="heading">
-			<h3>
-				<button type="button" class="name" onclick={() => onOpen(ticket.id)}>{ticket.name}</button>
-			</h3>
-			{@render idGrip()}
-		</div>
 		<!-- A card shows only what it has: dates once scheduled, progress once it
 		     has sub-tickets. -->
 		{#if ticket.schedule !== null}

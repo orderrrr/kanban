@@ -6,6 +6,10 @@ import Board from './Board.svelte';
 
 const today = '2026-11-03';
 
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
 function renderBoard() {
 	render(Board, {
 		tickets: seedTickets(today),
@@ -163,6 +167,19 @@ describe('Board', () => {
 		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Edit TL-17' }));
 		expect(card(/^TL-17 /).getAllByRole('form', { name: 'Edit TL-17' })).toHaveLength(1);
 		expect(onEdit).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps focus on the card's ID when moving there closes its editor", async () => {
+		renderBoard();
+		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Edit TL-17' }));
+		const grip = card(/^TL-17 /).getByRole('button', { name: 'Move TL-17' });
+		// The editor saves on leaving only while the window has focus.
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		grip.focus();
+		await vi.waitFor(() => expect(card(/^TL-17 /).queryByRole('form')).toBeNull());
+		expect(document.activeElement).toBe(
+			card(/^TL-17 /).getByRole('button', { name: 'Move TL-17' })
+		);
 	});
 
 	it('counts more than one comment in the plural', () => {

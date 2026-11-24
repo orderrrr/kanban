@@ -22,7 +22,7 @@ const streamClosed = 2;
 
 // How long `watch` waits before it opens a new stream in place of one the
 // browser gave up.
-const reopenDelayMs = 3000;
+const reopenDelayMilliseconds = 3000;
 
 // `createHttpApi` opens the event stream at `path` through this function.
 export type OpenEvents = (path: string) => EventStream;
@@ -113,7 +113,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 					if (stopped || stream.readyState !== streamClosed) return;
 					reopening = setTimeout(() => {
 						current = open();
-					}, reopenDelayMs);
+					}, reopenDelayMilliseconds);
 				});
 				return stream;
 			};

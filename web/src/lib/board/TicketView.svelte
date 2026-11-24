@@ -9,7 +9,8 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import PageHeader from './PageHeader.svelte';
-	import { phoneWidth } from './layout';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { phoneQuery } from './layout';
 	import PanelResizer from './PanelResizer.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import { panelWidthMax, panelWidthMin, panelWidthWithin } from './panel-width';
@@ -44,8 +45,9 @@
 	// The window's width, which bounds the details panel and decides whether
 	// it sits beside the board (and can be resized) or above it.
 	let windowWidth = $state(window.innerWidth);
-	const narrow = $derived(windowWidth < phoneWidth);
-	// The width the operator chose for the details panel, kept in this browser.
+	const phone = new MediaQuery(phoneQuery);
+	const narrow = $derived(phone.current);
+	// This is the width the operator chose for the details panel, kept in this browser.
 	let widthChosen = $state(readPanelWidth());
 	const panelWidth = $derived(panelWidthWithin(widthChosen, windowWidth));
 
@@ -193,18 +195,17 @@
 	</PageHeader>
 	<div class="panes">
 		<section class="details" aria-label="Ticket details" style:--panel-width="{panelWidth}px">
-			{#if editing}
-				<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
-				<h1 class="visually-hidden">{ticket.name}</h1>
-				<!-- On a phone the Comments button stays beside the editor. -->
-				<div class="editor-row">
+			<!-- The name, or its editor while it is open, shares a row with the
+			     Comments button on a phone. The button is one element in both, so
+			     focus on it stays when the editor closes. -->
+			<div class="name-row">
+				{#if editing}
+					<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
+					<h1 class="visually-hidden">{ticket.name}</h1>
 					<div class="editor-room">
 						<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
 					</div>
-					{#if narrow}{@render commentsToggle()}{/if}
-				</div>
-			{:else}
-				<div class="heading">
+				{:else}
 					<h1
 						tabindex="-1"
 						aria-describedby={hasMeta ? `meta-${ticket.id}` : undefined}
@@ -226,9 +227,11 @@
 							/>
 						</svg>
 					</button>
-					<!-- On a phone the Comments button follows the pencil, in reading order. -->
-					{#if narrow}{@render commentsToggle()}{/if}
-				</div>
+				{/if}
+				<!-- On a phone the Comments button follows the pencil, in reading order. -->
+				{#if narrow}{@render commentsToggle()}{/if}
+			</div>
+			{#if !editing}
 				<!-- On a phone the ticket's progress sits under its name, full width. -->
 				{#if narrow && subTicketCount > 0}
 					<div class="details-progress"><ProgressBar {subTickets} /></div>
@@ -333,16 +336,6 @@
 			flex-direction: column;
 		}
 
-		/* There the page scrolls as a whole, so the sidebar takes the screen. */
-		.sidebar {
-			position: fixed;
-			top: 0;
-			bottom: auto;
-			width: 100vw;
-			/* The visible height, which on phones excludes the browser's toolbars. */
-			height: 100dvh;
-		}
-
 		/* On a phone the details are the top of the page, on white, as the
 		   header is. */
 		.details {
@@ -422,10 +415,17 @@
 		box-shadow: -8px 0 24px rgb(31 35 40 / 0.12);
 	}
 
-	.heading {
-		display: flex;
-		align-items: center;
-		gap: 6px;
+	/* On a phone the page scrolls as a whole, so the sidebar takes the screen.
+	   It comes after the rule above, which it overrides. */
+	@media (max-width: 699px) {
+		.sidebar {
+			position: fixed;
+			top: 0;
+			bottom: auto;
+			width: 100vw;
+			/* The visible height, which on phones excludes the browser's toolbars. */
+			height: 100dvh;
+		}
 	}
 
 	/* The name and the meta line sit inside the padding their fields have
@@ -472,11 +472,12 @@
 			background-color var(--duration-short) var(--easing);
 	}
 
-	/* The editor takes the row; the Comments button keeps its size. */
-	.editor-row {
+	/* The name or its editor takes the row; the Comments button keeps its
+	   size at the end. */
+	.name-row {
 		display: flex;
-		align-items: flex-start;
-		gap: 8px;
+		align-items: center;
+		gap: 6px;
 	}
 
 	.editor-room {

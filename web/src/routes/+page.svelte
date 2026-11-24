@@ -43,7 +43,7 @@
 		load.status === 'loaded' ? load.board.tickets.find((ticket) => ticket.id === openId) : undefined
 	);
 
-	// What a later read that fails says. It goes once a read works again.
+	// This is what a later read that fails says. It goes once a read works again.
 	const refreshFailed = 'Could not refresh the board; it may be out of date.';
 
 	// How many changes this page has applied. A read that sees the count move
@@ -141,7 +141,7 @@
 		{/if}
 		{#if openTicket === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
-				<PageHeader steps={[]} current={null} />
+				<PageHeader steps={[]} current={null} actions={null} />
 				<div class="board-area">
 					<Board
 						tickets={load.board.tickets}

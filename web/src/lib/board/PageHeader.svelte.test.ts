@@ -18,7 +18,7 @@ function trail() {
 
 describe('PageHeader', () => {
 	it('at the top, shows all tickets as where you are, with nothing to follow', () => {
-		render(PageHeader, { steps: [], current: null });
+		render(PageHeader, { steps: [], current: null, actions: null });
 		expect(trail().queryAllByRole('link')).toHaveLength(0);
 		expect(trail().getByText('All tickets').getAttribute('aria-current')).toBe('page');
 		expect(screen.getByRole('heading', { level: 1, name: 'All tickets' })).toBeTruthy();
@@ -30,7 +30,8 @@ describe('PageHeader', () => {
 				{ id: 'TL-2', name: 'Kanban' },
 				{ id: 'TL-3', name: 'Login page' }
 			],
-			current: { id: 'TL-6', name: 'Develop with tests' }
+			current: { id: 'TL-6', name: 'Develop with tests' },
+			actions: null
 		});
 		const links = trail().getAllByRole('link');
 		expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
@@ -45,7 +46,7 @@ describe('PageHeader', () => {
 	});
 
 	it('on a top-level ticket, links only all tickets, and ends at the ticket', () => {
-		render(PageHeader, { steps: [], current: { id: 'TL-2', name: 'Kanban' } });
+		render(PageHeader, { steps: [], current: { id: 'TL-2', name: 'Kanban' }, actions: null });
 		expect(
 			trail()
 				.getAllByRole('link')

@@ -121,6 +121,21 @@ describe('send', () => {
 		expect(after.comments).toEqual(await api.listComments());
 	});
 
+	it('adds a new ticket or comment once, though a read of the board already holds it', async () => {
+		const api = freshApi();
+		const addTicket = await send(api, {
+			kind: 'createTicket',
+			name: 'Made here',
+			schedule: null,
+			parent: null
+		});
+		const addComment = await send(api, { kind: 'addComment', ticketId: 'TL-1', text: 'Said here' });
+		// A read that landed after the server made both, before this page applied them.
+		const read = { tickets: await api.listTickets(), comments: await api.listComments() };
+		const after = addComment(addTicket(read));
+		expect(after).toEqual(read);
+	});
+
 	it('rejects with the refusal, changing nothing', async () => {
 		const api = freshApi();
 		const before = await api.listTickets();

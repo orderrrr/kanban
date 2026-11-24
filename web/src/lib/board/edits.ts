@@ -41,6 +41,12 @@ export interface BoardData {
 // The board after an edit, given the board before it.
 export type BoardChange = (board: BoardData) => BoardData;
 
+// Gives `items` with `item` last, unless an item with its ID is already there:
+// a read of the board that landed after the server made it already holds it.
+function withLast<Item extends { id: string }>(items: Item[], item: Item): Item[] {
+	return items.some((each) => each.id === item.id) ? items : [...items, item];
+}
+
 // Sends the edit and gives how the board changes, using what the `Api` returned
 // (Web 4.1): a new ticket or comment goes last, a moved ticket to the place the
 // edit asked for by the `Api`'s own rule, a removed one goes (a ticket with its
@@ -49,7 +55,7 @@ export async function send(api: Api, edit: Edit): Promise<BoardChange> {
 	switch (edit.kind) {
 		case 'createTicket': {
 			const ticket = await api.createTicket(edit.name, edit.schedule, edit.parent);
-			return (board) => ({ ...board, tickets: [...board.tickets, ticket] });
+			return (board) => ({ ...board, tickets: withLast(board.tickets, ticket) });
 		}
 		case 'renameTicket':
 			return replaceWith(await api.renameTicket(edit.ticketId, edit.name));
@@ -72,7 +78,7 @@ export async function send(api: Api, edit: Edit): Promise<BoardChange> {
 			});
 		case 'addComment': {
 			const comment = await api.addComment(edit.ticketId, edit.text);
-			return (board) => ({ ...board, comments: [...board.comments, comment] });
+			return (board) => ({ ...board, comments: withLast(board.comments, comment) });
 		}
 		case 'removeComment':
 			await api.removeComment(edit.commentId);

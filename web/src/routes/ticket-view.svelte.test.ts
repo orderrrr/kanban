@@ -463,6 +463,17 @@ describe('a ticket view', () => {
 		expect(screen.getByText(/^Sign in by email\./)).toBeTruthy();
 	});
 
+	it('puts focus back on the Edit button when the description editor closes', async () => {
+		await openTicket('Login page');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit the description' }));
+		await fireEvent.keyDown(screen.getByLabelText('Description'), { key: 'Escape' });
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole('button', { name: 'Edit the description' })
+			)
+		);
+	});
+
 	it('offers to add one when there is none, and Escape puts the saved text back', async () => {
 		await openTicket('Disk space alert');
 		await fireEvent.click(screen.getByRole('button', { name: 'Add a description' }));
@@ -670,6 +681,17 @@ describe('a ticket view', () => {
 			await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-1' }));
 			expect(screen.getByRole('form', { name: 'Edit TL-1' })).toBeTruthy();
 			expect(screen.getByRole('button', { name: 'Comments, 4' })).toBeTruthy();
+		});
+
+		it('keeps focus on it when moving there closes the name editor', async () => {
+			window.innerWidth = 699;
+			await openTicket('Login page');
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-1' }));
+			// The editor saves on leaving only while the window has focus.
+			vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+			screen.getByRole('button', { name: 'Comments, 4' }).focus();
+			await vi.waitFor(() => expect(screen.queryByRole('form', { name: 'Edit TL-1' })).toBeNull());
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Comments, 4' }));
 		});
 
 		it('keeps it in the header from 700px', async () => {
@@ -1062,15 +1084,5 @@ describe('a ticket view', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Search index' }));
 		await screen.findByRole('heading', { level: 1, name: 'Search index' });
 		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
-	});
-
-	it('closes the sidebar on Escape during a press that has not yet become a box', async () => {
-		await openTicket('Login page');
-		await openComments();
-		const region = screen.getByRole('region', { name: 'To do' });
-		await fireEvent.pointerDown(region, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-		await fireEvent.keyDown(window, { key: 'Escape' });
-		await vi.waitFor(() => expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull());
-		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 	});
 });

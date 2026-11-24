@@ -26,6 +26,17 @@
 	let draft = $state<string | null>(null);
 	let saving = $state(false);
 	let box: HTMLTextAreaElement | null = null;
+	// The button that opens the editor again: "Edit", or "Add a description".
+	let reopen = $state<HTMLButtonElement | null>(null);
+
+	// Closing the editor puts focus on the button that opens it again, when
+	// focus is nowhere (Escape, or Cmd or Ctrl with Enter); a click elsewhere
+	// keeps its own focus.
+	async function close(): Promise<void> {
+		draft = null;
+		await tick();
+		if (document.activeElement === document.body) reopen?.focus();
+	}
 
 	function open(): void {
 		draft = ticket.description;
@@ -36,7 +47,7 @@
 	async function save(): Promise<void> {
 		if (draft === null || saving) return;
 		if (draft === ticket.description) {
-			draft = null;
+			await close();
 			return;
 		}
 		saving = true;
@@ -47,7 +58,7 @@
 		});
 		saving = false;
 		if (saved) {
-			draft = null;
+			await close();
 			return;
 		}
 		// Focus left to save; bring it back so the typed text isn't left behind,
@@ -60,7 +71,7 @@
 	function onBoxKey(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void {
 		if (event.key === 'Escape') {
 			event.preventDefault();
-			draft = null;
+			void close();
 		}
 		if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
@@ -109,7 +120,7 @@
 </script>
 
 {#if draft === null && ticket.description === ''}
-	<button type="button" class="add" onclick={open}>Add a description</button>
+	<button type="button" class="add" bind:this={reopen} onclick={open}>Add a description</button>
 {:else if draft === null}
 	<!-- Not a button: the text can hold links, which may not sit in a button
 		(Web 5.1). The Edit button below is the keyboard way (Web 5.2). -->
@@ -139,6 +150,7 @@
 		<button
 			type="button"
 			aria-label="Edit the description"
+			bind:this={reopen}
 			aria-describedby="description-{ticket.id}"
 			onclick={open}
 		>
@@ -248,14 +260,13 @@
 		display: block;
 		max-width: 70ch;
 		margin: 0 0 16px;
-		/* The same size as the shown text, so 70ch is the same width and lines
-		   wrap in the same places. */
+		/* The raw text is edited a little smaller than the drawn Markdown, so
+		   more of it fits in the box. */
 		font-size: 0.9rem;
 	}
 
-	/* The box looks exactly like the text it replaces, with the same padding,
-	   so nothing moves when it opens; the solid outline shows it is being
-	   edited. */
+	/* The box starts where the text it replaces starts; the solid outline
+	   shows it is being edited. */
 	textarea {
 		display: block;
 		box-sizing: border-box;

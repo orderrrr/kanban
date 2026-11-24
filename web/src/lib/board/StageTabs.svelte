@@ -7,7 +7,7 @@
 	import { columns, columnTitles } from '../types';
 
 	interface Props {
-		// How many tickets each stage has.
+		// This gives the number of tickets in each stage.
 		counts: Record<Column, number>;
 		chosen: Column;
 		onChoose: (stage: Column) => void;

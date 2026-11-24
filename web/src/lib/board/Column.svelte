@@ -18,7 +18,7 @@
 		parent: string | null;
 		// The whole board as it is now, for each card's sub-tickets.
 		board: Ticket[];
-		// How many comments each ticket has of its own, by ticket ID.
+		// This gives the number of comments each ticket has of its own, by ticket ID.
 		commentCounts: ReadonlyMap<string, number>;
 		// Where a gap opens for the carried ticket, and how tall, or null when
 		// nothing is carried here.

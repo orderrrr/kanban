@@ -32,3 +32,34 @@ if (typeof window !== 'undefined' && !('EventSource' in window)) {
 		}
 	});
 }
+
+// jsdom has no `matchMedia`, which Svelte's `MediaQuery` asks. This one
+// answers `(max-width: Npx)` from `window.innerWidth`, which tests set, and
+// reports a change on each `resize` event. It answers that reduced motion is
+// asked for, so tests run with no motion (`motion.ts`) and wait on nothing.
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+	Object.defineProperty(window, 'matchMedia', {
+		configurable: true,
+		writable: true,
+		value: (query: string) => {
+			const widest = /max-width:\s*([\d.]+)px/.exec(query)?.[1];
+			const matches = () =>
+				query.includes('prefers-reduced-motion: reduce') ||
+				(widest !== undefined && window.innerWidth <= Number(widest));
+			const listeners = new Set<(event: Event) => void>();
+			window.addEventListener('resize', () => {
+				for (const listener of listeners) listener(new Event('change'));
+			});
+			return {
+				media: query,
+				get matches() {
+					return matches();
+				},
+				addEventListener: (_type: string, listener: (event: Event) => void) =>
+					listeners.add(listener),
+				removeEventListener: (_type: string, listener: (event: Event) => void) =>
+					listeners.delete(listener)
+			};
+		}
+	});
+}

@@ -75,6 +75,8 @@
 		white-space: nowrap;
 	}
 
+	/* The same rules as above, on a phone only: CSS cannot apply one class's
+	   rules under a media query, so they are written again. */
 	@media (max-width: 699px) {
 		:global(.visually-hidden-on-phone) {
 			position: absolute;

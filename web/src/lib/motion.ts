@@ -10,8 +10,7 @@ export const easing = cubicOut;
 export const easingCss = 'cubic-bezier(0.33, 1, 0.68, 1)';
 
 // Whether things may move: not when the system asks for reduced motion, nor
-// where that can't be asked (the tests' DOM has no `matchMedia`), so nothing
-// there waits on an animation.
+// where that can't be asked, so nothing there waits on an animation.
 export function motionAllowed(): boolean {
 	if (typeof matchMedia !== 'function') return false;
 	return !matchMedia('(prefers-reduced-motion: reduce)').matches;

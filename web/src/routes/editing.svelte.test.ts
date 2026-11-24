@@ -276,6 +276,29 @@ describe('on a narrow screen', () => {
 	});
 });
 
+describe('on a narrow screen, with a selection made wide', () => {
+	afterEach(() => {
+		window.innerWidth = 1024;
+	});
+
+	it('moves only the selected cards shown in the chosen stage', async () => {
+		await openBoard();
+		// Selected while all four stages show: one in To do, one in In progress.
+		await fireEvent.keyDown(screen.getByRole('button', { name: 'Move TL-8' }), { key: ' ' });
+		await fireEvent.keyDown(screen.getByRole('button', { name: 'Move TL-1' }), { key: ' ' });
+		window.innerWidth = 699;
+		await fireEvent(window, new Event('resize'));
+		const grip = screen.getByRole('button', { name: 'Move TL-1' });
+		grip.focus();
+		await fireEvent.keyDown(grip, { key: 'ArrowRight', altKey: true });
+		await vi.waitFor(() =>
+			expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Done')
+		);
+		await fireEvent.click(screen.getByRole('tab', { name: /^To do/ }));
+		expect(columnIds('To do')).toContain('TL-8');
+	});
+});
+
 describe('carrying cards', () => {
 	// jsdom has no layout, so each test gives the board one: four columns side
 	// by side, cards stacked down each column.

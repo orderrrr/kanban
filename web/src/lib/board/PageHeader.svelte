@@ -12,7 +12,8 @@
 		steps: Step[];
 		// The open ticket, or null at the top level.
 		current: Step | null;
-		actions?: Snippet;
+		// The view's own controls at the bar's end, or null when it has none.
+		actions: Snippet | null;
 	}
 
 	let { steps, current, actions }: Props = $props();
@@ -45,7 +46,7 @@
 			>
 		{/if}
 	</nav>
-	{#if actions}
+	{#if actions !== null}
 		{@render actions()}
 	{/if}
 </header>

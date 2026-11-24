@@ -103,8 +103,8 @@ function markupAt(text: string, at: number): { part: Inline; end: number } | nul
 // not start or end with a space, so `a * b * c` stays plain. A marker inside
 // a code span or a link's address does not close it. Each search looks ahead
 // once, so a text full of unclosed markers costs time in proportion to its
-// length squared; the text limits (4,000 and 2,000 characters) keep that to
-// a few milliseconds.
+// length squared; the text limits (`descriptionCharsMax` and
+// `commentCharsMax`) keep that to a few milliseconds.
 function closed(text: string, start: number, marker: string): { text: string; end: number } | null {
 	if (start >= text.length || /\s/.test(text.charAt(start))) return null;
 	let at = start;

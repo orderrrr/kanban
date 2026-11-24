@@ -19,7 +19,8 @@ import { createHttpApi, idNotText } from './http-api';
 // event its name from its `event:` line, and after a lost connection tries
 // again by itself; an answer other than 200 ends it for good.
 class FetchEventStream implements EventStream {
-	readyState = 0;
+	// As `EventSource` counts: 0 connecting, 1 open, 2 closed for good.
+	readyState: number = connecting;
 	private readonly listeners = new Map<string, (() => void)[]>();
 	private readonly stopping = new AbortController();
 
@@ -35,7 +36,7 @@ class FetchEventStream implements EventStream {
 	}
 
 	close(): void {
-		this.readyState = 2;
+		this.readyState = closedForGood;
 		this.stopping.abort();
 	}
 
@@ -50,18 +51,18 @@ class FetchEventStream implements EventStream {
 				const response = await fetch(this.url, { signal: this.stopping.signal });
 				if (closed()) return;
 				if (response.status !== 200 || response.body === null) {
-					this.readyState = 2;
+					this.readyState = closedForGood;
 					this.emit('error');
 					return;
 				}
-				this.readyState = 1;
+				this.readyState = open;
 				this.emit('open');
 				await this.read(response.body);
 			} catch {
 				// A lost connection or a close ends up here; the loop tries again unless the stream is closed.
 			}
 			if (closed()) return;
-			this.readyState = 0;
+			this.readyState = connecting;
 			this.emit('error');
 			await new Promise((resolve) => setTimeout(resolve, retryMilliseconds));
 		}
@@ -89,12 +90,17 @@ class FetchEventStream implements EventStream {
 	}
 }
 
+// The stand-in's states, as `EventSource` numbers them.
+const connecting = 0;
+const open = 1;
+const closedForGood = 2;
+
 // How long the stand-in waits before it connects again, as a browser does.
 const retryMilliseconds = 200;
 
 // An event stream that never opens, for an `Api` whose watching is not tested.
 export function noEvents(): EventStream {
-	return { readyState: 0, addEventListener: () => {}, close: () => {} };
+	return { readyState: connecting, addEventListener: () => {}, close: () => {} };
 }
 
 export interface StartedBoard {
