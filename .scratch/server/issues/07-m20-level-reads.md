@@ -24,7 +24,7 @@ Done when (design section 10):
 - `Level`: `{ trail: [{ id, name }], parent: Ticket | null, columns: { <column>: { count, cards, next } } }`. The trail runs from the top down to the parent and is empty at the top. A column gives its first 50 cards.
 - `ColumnPage`: `{ cards, next }`, the next 100 cards. `next` is an opaque cursor, or null at the end.
 - `CommentPage`: `{ comments, next }`: the ticket's comments and those of every ticket under it, newest first, 50 at a time. `next` is the last comment's ID for `before=`, or null. *Added for M19 (decision A):* each comment in a page also carries `ticketName`, the name of the ticket it was written on.
-- *Added for M19 (decision B):* `Level` also carries `commentCount`: the comments on the parent and on every ticket below it (at the top, every comment on the board), kept by the server, not counted on each read.
+- *Added for M19 (decision B):* `Level` also carries `parentCommentCount`: the comments on the parent and on every ticket below it, kept by the server, not counted on each read; null at the top level, which has no Comments button. Shape: `{ trail, parent, parentCommentCount, columns }`. Only comment pages carry `ticketName`; the comment that adding one answers with stays `{ id, ticketId, text, at }` (names agreed with work-server, 24/11/2026).
 
 ## Test seams (to approve)
 
@@ -41,7 +41,7 @@ Done when (design section 10):
 Limits and the contract's shapes:
 - [ ] 1. **The new limits.** `types.ts`: `ticketsMax` 1,000,000; `subTicketsMax` and the code `sub_ticket_limit` removed; `commentsMax` 10,000,000; `ticketCommentsMax` 10,000 (comments on one ticket itself). The fake checks them through small functions of counts (`ticketLimitReached(count)` and the like), tested at each limit and one past it; its own limit tests that built full boards go. The page's limit messages (`edits.ts`) follow.
 - [ ] 2. **The seed and its test.** `seed.ts` drops its 64-sub-ticket case (that limit is gone). `seed.test.ts` checks seed names with the shared `isTicket` instead of its own `isCleanText`, which used `String.trim()` and so was stricter than the API (deferred at M18.3a).
-- [ ] 3. **The level shapes.** `TicketCard`, `Level`, `ColumnPage` and `CommentPage` in `types.ts`, each with its answer check (`isTicketCard`, `isLevel`, `isColumnPage`, `isCommentPage`). Tests: a whole value passes; each field wrong or missing fails. *For M19's decisions:* `Level.commentCount` and each paged comment's `ticketName` (see the shapes above).
+- [ ] 3. **The level shapes.** `TicketCard`, `Level`, `ColumnPage` and `CommentPage` in `types.ts`, each with its answer check (`isTicketCard`, `isLevel`, `isColumnPage`, `isCommentPage`). Tests: a whole value passes; each field wrong or missing fails. *For M19's decisions:* `Level.parentCommentCount` and each paged comment's `ticketName` (see the shapes above).
 
 The fake:
 - [ ] 4. **`getLevel` in the `Api` and the fake.** `api.ts` gains `getLevel(parent)`. The fake builds it from its board: the trail, the parent, and for each column its count, first 50 cards (progress and comment count counted from the board, `rank` from the place in the column) and a cursor. Tests: the top level, a ticket's level, an empty column, a column of 51, `invalid_id` and `not_found`.
@@ -72,7 +72,7 @@ The page:
 The server (server reviews):
 - [ ] 16. **The whole-board routes go.** `GET /api/board` and `GET /api/comments` are removed from `api.route` and `api.routes` (with `BoardStream`); both answer `404`. Route tests follow.
 - [ ] 16a. **Comment pages carry the ticket's name** (decision A, added 24/11/2026). The store's paged comment read joins each comment to its ticket by primary key and gives `ticketName`; the HTTP route and MCP's `list_comments` give it. Tests: a page over a ticket and its sub-tickets names each comment's ticket; the query-plan test allows no scan.
-- [ ] 16b. **A rolled-up comment count** (decision B, added 24/11/2026). A count per ticket of the comments on it and every ticket below it, kept in the same transaction as the `comment_rollup` rows (at most 32 changes per comment added or removed, and taken off up the trail when a ticket is removed with its comments); a migration fills it for an existing board; the counts check covers it. `getLevel` gives it as `Level.commentCount`, and at the top the board's total. Tests: add, remove and remove-with-ticket at depth 1 and 32; the migration; the counts check.
+- [ ] 16b. **A rolled-up comment count** (decision B, added 24/11/2026). A count per ticket of the comments on it and every ticket below it, kept in the same transaction as the `comment_rollup` rows (at most 32 changes per comment added or removed, and taken off up the trail when a ticket is removed with its comments); a migration fills it for an existing board; the counts check covers it. `getLevel` gives it as `Level.parentCommentCount`, null at the top level. Tests: add, remove and remove-with-ticket at depth 1 and 32; the migration; the counts check.
 - [ ] 17. **The whole-board reads go from the store.** `store.levels.list_all_tickets` and `list_all_comments`, their statements, `BoardTooLarge`, `whole_board_count_max`, and the query-plan test's two allowed full scans. Tests follow; the query-plan test then allows no full scan of `tickets` or `comments`.
 
 Docs, live check and gate:
@@ -110,7 +110,7 @@ Decided here (the operator can change them):
 - A created ticket shows only when Backlog is loaded to its end; otherwise only the count changes, as the ticket sits past the loaded cards.
 - A further page skips cards already shown, as a card moved to the end of the loaded run can come back in the next page.
 
-Split (24/11/2026): work-3256 builds the web items (1 to 15, 12a, 18, 19) and runs the web half of the gate; work-server builds the server items (16, 16a, 16b, 17) and runs the server half. Order between them: 16a and 16b land before item 14 (the sidebar uses `ticketName`) and item 12 (the page uses `Level.commentCount`) rely on them against the server; items 16 and 17 remove the whole-board routes and reads only after item 15 stops the web using them.
+Split (24/11/2026): work-3256 builds the web items (1 to 15, 12a, 18, 19) and runs the web half of the gate; work-server builds the server items (16, 16a, 16b, 17) and runs the server half. Order between them: 16a and 16b land before item 14 (the sidebar uses `ticketName`) and item 12 (the page uses `Level.parentCommentCount`) rely on them against the server; items 16 and 17 remove the whole-board routes and reads only after item 15 stops the web using them.
 
 Risks:
 - Items 16, 16a, 16b and 17 change `server/`; work-server builds them, and each agent commits only its own paths.
@@ -172,4 +172,4 @@ Decided here (the operator can change them):
   4. The fake's limits are functions of counts (decided by the communication agent).
 - 24/11/2026: M20 is on hold. The operator wants a UI improvement plan first, as both change the board, the columns and the sidebar. No M20 code until then.
 - 24/11/2026: renumbered from M19 to M20 (and the later milestones by one) when the operator put the UI pass first as M19. The comments above are renumbered too. TL-3 and its items are renamed on the board.
-- 24/11/2026: M19 signed off. The plan was updated for M19 (items 11 to 15, 18, 19; new item 12a) and the operator approved it again; M20 is no longer on hold. Restart decisions answered by the communication agent: A (a), the server adds `ticketName` to each comment in a page (item 16a); B (a), the server keeps a rolled-up comment count, given as `Level.commentCount` (item 16b). Split: web items by work-3256, server items by work-server.
+- 24/11/2026: M19 signed off. The plan was updated for M19 (items 11 to 15, 18, 19; new item 12a) and the operator approved it again; M20 is no longer on hold. Restart decisions answered by the communication agent: A (a), the server adds `ticketName` to each comment in a page (item 16a); B (a), the server keeps a rolled-up comment count, given as `Level.parentCommentCount` (item 16b). Split: web items by work-3256, server items by work-server.
