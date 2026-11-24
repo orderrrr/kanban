@@ -123,9 +123,11 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .stack_size = limits.thread_stack_bytes,
         .allocator = null,
     };
-    // First, so that if a later spawn fails, the `errdefer`s end the request
-    // threads before the pool stops, as `stop` does. A stream handed over
-    // before the stream thread runs waits in its slot until it does.
+    // First, as it is easy to end if a later spawn fails (`stop`, `join`),
+    // while the accept thread needs a wake connection, so it stays last. A
+    // failed start has no accept thread, so no stream is handed over before
+    // the pool stops. A stream handed over before the stream thread runs
+    // waits in its slot until it does.
     server.stream_thread = try std.Thread.spawn(config, Streams.run, .{&server.streams});
     errdefer {
         server.streams.stop();
@@ -149,7 +151,8 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
 /// Stops taking connections, closes the event streams, lets the request
 /// threads finish the ones queued, and waits for every thread. Once only. A
 /// pass of the stream thread under way still ends first: about 64 write
-/// timeouts if every stream is stuck (see `Streams.stop`).
+/// timeouts if every stream is stuck, three times that at worst (see
+/// `Streams.stop`).
 pub fn stop(server: *Server) void {
     const io = server.site.io;
 
@@ -187,6 +190,7 @@ pub fn stop(server: *Server) void {
     // closes every stream as it ends.
     server.streams.stop();
     server.stream_thread.join();
+    std.debug.assert(server.streams.closed());
     server.connections.close(io);
     for (server.request_threads[0..reader_count]) |thread| thread.join();
     server.listener.deinit(io);

@@ -21,7 +21,8 @@ pub const answer_buffer_bytes: u32 = 16 * 1024;
 /// copied out of the head before the body is read, as reading the body
 /// reuses the head's buffer. A longer target is a malformed request.
 pub const target_bytes_max: u32 = 1024;
-/// The stack of one request thread. Its large memory is in its worker, not on
+/// The stack of one request thread, and of the accept thread and the stream
+/// thread. A request thread's large memory is in its worker, not on
 /// the stack. Measured by the TCP tests: a Debug build overflows at
 /// 512 KiB in SQLite's parser, on the first prepare of a statement, and
 /// passes at 576 KiB; Release builds pass at 128 KiB. 1 MiB gives Debug
@@ -64,7 +65,7 @@ pub const port_min: u16 = 1024;
 /// one store call's result), made at start-up. `Worker` checks it.
 pub const request_kib_max: u32 = 2 * 1024;
 /// The memory the server holds beyond the page caches and the request
-/// threads: the accept thread, SQLite's own memory (schemas, statements, the
+/// threads: the accept thread, the stream thread, SQLite's own memory (schemas, statements, the
 /// WAL index, in-memory sorts), the live event streams and the binary.
 /// The design's bench measures the real total.
 pub const other_kib_reserve: u32 = 24 * 1024;
@@ -83,9 +84,11 @@ comptime {
     // every stream.
     std.debug.assert(stream_write_timeout_ms >= 1);
     // One stuck write ends before the next heartbeat is due. If every stream
-    // is stuck at once, one pass of the stream thread takes up to
-    // `stream_count_max` × `stream_write_timeout_ms` (64 s), but each stuck
-    // stream is closed after its first timeout, so that happens once.
+    // is stuck at once, one pass of the stream thread takes about
+    // `stream_count_max` × `stream_write_timeout_ms` (64 s): each stuck
+    // stream is closed after its first timeout. A client that reads slowly
+    // can make each of its pass's writes (head, event, heartbeat) wait just
+    // under the timeout, so three times that at worst.
     std.debug.assert(stream_write_timeout_ms < stream_heartbeat_ms);
     // A stream waits on a stuck client less than a request does.
     std.debug.assert(stream_write_timeout_ms < socket_timeout_ms);

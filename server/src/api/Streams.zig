@@ -162,7 +162,8 @@ pub fn changed(streams: *Streams) void {
 /// calls it once, when it stops, before its request threads end: a request
 /// still running that hands a stream over then gets a refusal (`503`), not a
 /// slot that nobody writes. A pass under way still ends first: with every
-/// stream stuck, that is about `stream_count_max` write timeouts (64 s).
+/// stream stuck, that is about `stream_count_max` write timeouts (64 s), and
+/// three times that at worst (see `limits`).
 pub fn stop(streams: *Streams) void {
     streams.mutex.lockUncancelable(streams.io);
     defer streams.mutex.unlock(streams.io);
@@ -173,6 +174,19 @@ pub fn stop(streams: *Streams) void {
     }
     streams.stopping = true;
     streams.condition.signal(streams.io);
+}
+
+/// Whether the pool has stopped and closed every stream: true once the
+/// stream thread has ended after `stop`.
+pub fn closed(streams: *Streams) bool {
+    streams.mutex.lockUncancelable(streams.io);
+    defer streams.mutex.unlock(streams.io);
+
+    if (!streams.stopping) return false;
+    for (streams.slots) |slot| {
+        if (slot != null) return false;
+    }
+    return true;
 }
 
 /// The stream thread: until `stop`, waits for a stream to join, a change or
@@ -817,8 +831,9 @@ test "stop closes every stream and refuses more" {
 test "stop ends the stream thread of an empty pool" {
     var streams = test_streams(test_heartbeat_off_ms);
     const thread = try test_start(&streams);
+    try std.testing.expect(!streams.closed());
     test_stop(&streams, thread);
-    for (streams.slots) |slot| try std.testing.expectEqual(null, slot);
+    try std.testing.expect(streams.closed());
 }
 
 // A stream owes the changes after it joined, whatever the last pass sent:
