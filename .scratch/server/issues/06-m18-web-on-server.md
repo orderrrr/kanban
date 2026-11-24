@@ -50,7 +50,7 @@ Contract suite:
 - [x] 7. **Contract: `createTicket`.** The rules from `fake-api.test.ts` that are not limits: trimmed name, next ID, end of Backlog, sub-tickets, numbers never reused after removal and reload, ASCII-only trim, `textCharsMax` and one past it, blank, bad schedule, the error order.
 - [x] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order, and a schedule's extra fields dropped. (Changed 24/11/2026 at the M18.4 review: both `Api`s keep only the two dates, so extra fields are not malformed; item 13 no longer lists them.)
 - [x] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
-- [ ] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
+- [x] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
 - [ ] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
 - [ ] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
 - [ ] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
@@ -149,6 +149,10 @@ Risks:
   - No difference between the fake and the server, including `bad_position` at `±Number.MAX_SAFE_INTEGER`.
   - WEB_STYLE.md: the helper `tops` renamed `topLevelTickets` (Web 6.1).
   - mr-review: pass; applied the nit: the refused moves leave the board unchanged.
+- **M18.10** (mr-review, WEB_STYLE.md):
+  - No difference between the fake and the server.
+  - WEB_STYLE.md: a test name says what its last steps prove (Web 7.1).
+  - mr-review: `removeTicket('TL-01')` is refused while TL-1 is on the board, so a target that read it as TL-1 would fail before it lost data.
 
 ## Comments
 

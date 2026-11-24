@@ -305,4 +305,42 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(await columnIds(again, null, 'backlog')).toEqual(['TL-3', 'TL-1', 'TL-2']);
 		});
 	});
+
+	describe('removeTicket', () => {
+		it('removes a ticket with no sub-tickets, and the removal is kept after a reload', async () => {
+			const board = await target.start();
+			await topLevelTickets(board.api, 3);
+			await board.api.createTicket('Part', null, 'TL-3');
+			await board.api.removeTicket('TL-1');
+			await board.api.removeTicket('TL-4');
+			const again = await board.reload();
+			const ids = (await again.listTickets()).map((ticket) => ticket.id);
+			expect(ids).toEqual(['TL-2', 'TL-3']);
+		});
+
+		it('refuses a ticket that has sub-tickets, until they are gone', async () => {
+			const { api } = await target.start();
+			await chain(api, 3);
+			await api.createTicket('Second part', null, 'TL-1');
+			await expectRefused(api.removeTicket('TL-1'), 'has_sub_tickets');
+			await expectRefused(api.removeTicket('TL-2'), 'has_sub_tickets');
+			await api.removeTicket('TL-3');
+			await api.removeTicket('TL-2');
+			await expectRefused(api.removeTicket('TL-1'), 'has_sub_tickets');
+			await api.removeTicket('TL-4');
+			await api.removeTicket('TL-1');
+			expect(await api.listTickets()).toEqual([]);
+		});
+
+		it('refuses a malformed ID before an unknown one, and a removed ticket as unknown', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			await expectRefused(api.removeTicket('TL-0'), 'invalid_id');
+			// TL-1 is on the board, so reading this as TL-1 would remove it.
+			await expectRefused(api.removeTicket('TL-01'), 'invalid_id');
+			await expectRefused(api.removeTicket('TL-5555'), 'not_found');
+			await api.removeTicket('TL-1');
+			await expectRefused(api.removeTicket('TL-1'), 'not_found');
+		});
+	});
 });
