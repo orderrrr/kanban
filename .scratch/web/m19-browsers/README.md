@@ -29,6 +29,9 @@ The record for item 16 of [the M19 ticket](../../server/issues/08-m19-ui.md).
   `zen-phone-sidebar.png`. It covers the whole screen.
 - The name editor on a phone (from the gate): `chromium-phone-name-editor.png`,
   `zen-phone-name-editor.png`. The Comments button stays at its top, and both dates show in full.
+- The phone header (from the gate): `chromium-phone-header.png`, `zen-phone-header.png`, and
+  without a progress bar `chromium-phone-header-nobar.png`, `zen-phone-header-nobar.png`. The
+  Comments button is centred against the name and the bar.
 
 The two browsers draw the page the same way.
 
