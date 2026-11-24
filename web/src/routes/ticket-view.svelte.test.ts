@@ -386,16 +386,50 @@ describe('a ticket view', () => {
 			window.innerWidth = 699;
 			layOut(400, 60);
 			await openTicket('Login page');
-			await fireEvent.click(details().getByRole('button', { name: 'Edit the description' }));
-			const box = screen.getByLabelText('Description');
-			await fireEvent.input(box, {
-				target: { value: 'One.\n\nTwo.\n\nThree.\n\nSee [the notes](https://example.com).' }
-			});
-			await fireEvent.blur(box);
+			await saveDescription('One.\n\nTwo.\n\nThree.\n\nSee [the notes](https://example.com).');
 			const link = await details().findByRole('link', { name: 'the notes' });
 			expect(details().getByRole('button', { name: 'Show all' })).toBeTruthy();
 			link.focus();
 			expect(await details().findByRole('button', { name: 'Show less' })).toBeTruthy();
+		});
+
+		// Saves `text` as the open ticket's description through its Edit button.
+		async function saveDescription(text: string): Promise<void> {
+			await fireEvent.click(details().getByRole('button', { name: 'Edit the description' }));
+			const box = screen.getByLabelText('Description');
+			await fireEvent.input(box, { target: { value: text } });
+			await fireEvent.blur(box);
+			await details().findByRole('button', { name: 'Edit the description' });
+		}
+
+		it('opens the editor on a click on the text, with the hint below it', async () => {
+			await openTicket('Login page');
+			expect(
+				details().getByText('Click the text to edit · Cmd+Enter saves · Esc cancels')
+			).toBeTruthy();
+			await fireEvent.click(details().getByText('Needs the session store and a reset email.'));
+			expect(document.activeElement).toBe(screen.getByLabelText('Description'));
+			expect(details().queryByText(/Click the text to edit/)).toBeNull();
+		});
+
+		it('does not open the editor on a click on a link in the text', async () => {
+			await openTicket('Login page');
+			await saveDescription('See [the notes](https://example.com).');
+			await fireEvent.click(details().getByRole('link', { name: 'the notes' }));
+			expect(screen.queryByLabelText('Description')).toBeNull();
+		});
+
+		it('keeps a selection of the text instead of opening the editor', async () => {
+			await openTicket('Login page');
+			const text = details().getByText('Needs the session store and a reset email.');
+			getSelection()?.selectAllChildren(text);
+			try {
+				await fireEvent.click(text);
+				expect(screen.queryByLabelText('Description')).toBeNull();
+				expect(getSelection()?.isCollapsed).toBe(false);
+			} finally {
+				getSelection()?.removeAllRanges();
+			}
 		});
 
 		it('does not fold at 700px wide', async () => {

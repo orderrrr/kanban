@@ -68,10 +68,20 @@
 		}
 	}
 
-	// The box grows with the text instead of scrolling inside itself.
+	// The box grows with the text, up to its height limit (see the styles).
 	function fit(box: HTMLTextAreaElement): void {
 		box.style.height = 'auto';
 		box.style.height = `${box.scrollHeight}px`;
+	}
+
+	// A click on the text opens the editor, for a mouse; the Edit button is the
+	// way for a keyboard. A click on a link follows the link, and a click that
+	// ends a drag selection keeps the selection. A double-click opens the editor
+	// on its first click, so a word is selected by a drag, not a double-click.
+	function openFromText(event: MouseEvent): void {
+		if (event.target instanceof Element && event.target.closest('a') !== null) return;
+		if (getSelection()?.isCollapsed === false) return;
+		open();
 	}
 
 	// Measures the folded box whenever its size or its text's size changes. It
@@ -101,12 +111,16 @@
 {#if draft === null && ticket.description === ''}
 	<button type="button" class="add" onclick={open}>Add a description</button>
 {:else if draft === null}
+	<!-- Not a button: the text can hold links, which may not sit in a button
+		(Web 5.1). The Edit button below is the keyboard way (Web 5.2). -->
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		class="description"
 		class:folded
 		class:faded={folded && tooTall}
 		id="description-{ticket.id}"
 		onfocusin={() => (unfolded = folds)}
+		onclick={openFromText}
 		{@attach measureFold}
 	>
 		<div><Markdown text={ticket.description} topHeading={2} /></div>
@@ -115,7 +129,6 @@
 		{#if folds && tooTall}
 			<button
 				type="button"
-				class="link"
 				aria-controls="description-{ticket.id}"
 				onclick={() => (unfolded = !unfolded)}
 			>
@@ -125,7 +138,6 @@
 		<!-- Named for what it does; the text is read out after the name. -->
 		<button
 			type="button"
-			class="link"
 			aria-label="Edit the description"
 			aria-describedby="description-{ticket.id}"
 			onclick={open}
@@ -133,6 +145,7 @@
 			Edit
 		</button>
 	</div>
+	<p class="hint">Click the text to edit · Cmd+Enter saves · Esc cancels</p>
 {:else}
 	<label class="editing">
 		<span class="visually-hidden">Description</span>
@@ -154,6 +167,7 @@
 	   three of its lines. */
 	.description {
 		max-width: 70ch;
+		cursor: text;
 		padding: 0 8px;
 		font-size: 14px;
 		line-height: 1.55;
@@ -175,23 +189,32 @@
 
 	.actions {
 		display: flex;
-		gap: 12px;
-		margin: 4px 0 16px;
+		gap: 8px;
+		margin: 8px 0 6px;
 		padding: 0 8px;
 	}
 
-	.link {
-		padding: 0;
-		border: none;
-		background: none;
+	.actions button {
+		min-height: 32px;
+		padding: 6px 10px;
+		border: 1px solid #d0d7de;
+		border-radius: 6px;
+		background: #fff;
 		font: inherit;
-		font-size: 0.85rem;
-		color: #0969da;
+		font-size: 13px;
+		color: #1f2328;
 		cursor: pointer;
 	}
 
-	.link:hover {
-		text-decoration: underline;
+	.actions button:hover {
+		background: #f6f8fa;
+	}
+
+	.hint {
+		margin: 0 0 16px;
+		padding: 0 8px;
+		font-size: 12px;
+		color: #59636e;
 	}
 
 	/* Reads as a quiet line until it is clicked. */
@@ -244,7 +267,9 @@
 		font: inherit;
 		color: inherit;
 		resize: none;
-		overflow: hidden;
+		/* It grows with the text up to about 60% of the window, then scrolls. */
+		max-height: 60vh;
+		overflow-y: auto;
 		outline: 1px solid #59636e;
 		outline-offset: -1px;
 	}
