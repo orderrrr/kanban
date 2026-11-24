@@ -223,9 +223,8 @@ fn test_comment_count(store: *Store, wanted: TestCard) !u32 {
 
 /// Checks each ticket's comment total, read from the writer, against
 /// `expected`, by ticket number from 1, for a test: no store read gives every
-/// ticket's total. Each ticket's number is its
-/// place plus 1, so it suits a board whose tickets are numbered 1 up, with no
-/// gap.
+/// ticket's total. Each ticket's number is its place plus 1, so it suits a
+/// board whose tickets are numbered 1 up, with no gap.
 fn test_expect_comment_totals(store: *Store, expected: []const u32) !void {
     var rows = try store.writer.database.prepare(
         "SELECT number, comment_total FROM ticket ORDER BY number",
@@ -293,11 +292,10 @@ test "a comment removed leaves the totals of its ticket and every ticket above i
     try testing.expect_counts(&store);
 }
 
-// A ticket removed with its comments takes them off the total of every
-// ticket above it: on a chain 32 deep, the deepest has two comments and the
-// top one has one; removing the deepest leaves 1 on ticket 1 and 0 below. A
-// top-level ticket with a comment removed leaves the chain's totals as they
-// were.
+// A ticket removed with its comments takes them off the total of every ticket
+// above it: on a chain 32 deep, the deepest has two comments and the top one
+// has one; removing the deepest leaves 1 on ticket 1 and 0 below. A top-level
+// ticket with a comment removed leaves the chain's totals as they were.
 test "a ticket removed with its comments takes them off the totals above it" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();

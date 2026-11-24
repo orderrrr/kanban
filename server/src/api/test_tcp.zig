@@ -131,12 +131,11 @@ const TestServer = struct {
         return stream;
     }
 
-    /// A new connection whose receive buffer is set small before it
-    /// connects (set after, it changes nothing). The system still grows it,
-    /// but less: with the server's send buffer small too, macOS takes about
-    /// 330 KB of an answer the client does not read before the server's
-    /// write blocks, below a full comment page. Its reads fail after
-    /// `test_read_timeout_s`.
+    /// A new connection whose receive buffer is set small before it connects
+    /// (set after, it changes nothing). The system still grows it, but less:
+    /// with the server's send buffer small too, macOS takes about 330 KB of
+    /// an answer the client does not read before the server's write blocks,
+    /// below a full comment page. Its reads fail after `test_read_timeout_s`.
     fn connect_small_window(test_server: *const TestServer) !Stream {
         const handle = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
         if (handle < 0) return error.Socket;
@@ -473,9 +472,9 @@ test "a client that never reads a large answer is cut off by the write timeout" 
     try std.testing.expect(stalled_answer.len < whole.len);
 }
 
-// A client that closes partway through a large comment page: with both
-// ends' buffers small, the answer is still being written when it closes, so
-// the server's writes fail (no `SIGPIPE`), and it serves the next request.
+// A client that closes partway through a large comment page: with both ends'
+// buffers small, the answer is still being written when it closes, so the
+// server's writes fail (no `SIGPIPE`), and it serves the next request.
 test "a client that closes mid-answer does not stop the server" {
     const test_server = try TestServer.start(1, .{ .send_buffer_bytes = test_send_buffer_bytes });
     defer test_server.stop();

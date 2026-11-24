@@ -385,3 +385,9 @@ Scope: `git diff 530595f..HEAD -- server/` (items 16a, 16b, 16c, 16 and 17). Eac
 - TIGER_STYLE.md: no must-fix; two nits.
   - Fixed: the `get_level` tool description is wrapped to full lines (the text is the same; the tools/list snapshot did not change).
   - Not applied, as decided under M20.16: `Client.Settings.send_buffer_bytes` keeps its null default (STYLE.md 3.6 overrides Tiger's "no defaults").
+
+**Round 3** (all three reports in):
+- mr-review: no findings; PASS (round 2's rewrap gives the same text, byte for byte).
+- STYLE.md: no findings.
+- TIGER_STYLE.md: no must-fix; two nits, both ragged doc comments (one with a 100-column line among 60-column ones).
+- Fixed: those two, and, so a fourth round does not find them one at a time, every other comment block M20 added that broke early (a scan of the M20 lines for a comment line whose next word fits): `Server.Options.send_buffer_bytes`, `answer.comment_fields_head`, `connect_small_window`, the mid-answer test, the `list_comments` guard test, `ticket_comment_totals_take`, the ticket-remove totals test and the migration 4 test. Wrapped at the house width (about 78 columns, as the code around them is), not at 100; the words are unchanged.

@@ -693,11 +693,11 @@ test "a level gives each column's count, first page and cursor" {
     try std.testing.expectEqual(0, backlog.page.cards[1].progress.get(.backlog));
 }
 
-// A level under a ticket gives the parent's comment total: the comments on
-// it and on every ticket below it. Comments on 2 and on 3 give 2 under 1, 2
-// under 2 and 1 under 3. A comment added on 1 shows in the next read (3
-// under 1), and so does the one on 3 removed (2 under 1, 0 under 3). A total past the board's limit
-// is `Corrupt`, and the reader still serves the next read.
+// A level under a ticket gives the parent's comment total: the comments on it
+// and on every ticket below it. Comments on 2 and on 3 give 2 under 1, 2
+// under 2 and 1 under 3. A comment added on 1 shows in the next read (3 under
+// 1), and so does the one on 3 removed (2 under 1, 0 under 3). A total past
+// the board's limit is `Corrupt`, and the reader still serves the next read.
 test "a level under a ticket gives its parent's comment total" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();

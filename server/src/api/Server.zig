@@ -57,8 +57,8 @@ pub const Options = struct {
     /// Each connection's read and write timeout: `limits.socket_timeout_ms`,
     /// or a short one in tests.
     socket_timeout_ms: u32 = limits.socket_timeout_ms,
-    /// Each served connection's send buffer, or null for the system's own
-    /// (a refused connection always keeps the system's own). The system's own
+    /// Each served connection's send buffer, or null for the system's own (a
+    /// refused connection always keeps the system's own). The system's own
     /// grows to hold a whole comment page, so a test sets a small one: an
     /// answer the client does not read then blocks the write until its
     /// timeout.

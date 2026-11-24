@@ -58,8 +58,8 @@ pub fn comment(json: *Json, given: *const Comment) Json.Error!void {
 }
 
 /// The fields a comment writes before its ticket's name, if any: `id` and
-/// `ticketId`, inside its object. With `comment_fields_tail`, the one place
-/// a comment's own fields are written.
+/// `ticketId`, inside its object. With `comment_fields_tail`, the one place a
+/// comment's own fields are written.
 fn comment_fields_head(json: *Json, given: *const Comment) Json.Error!void {
     std.debug.assert(given.number >= 1);
     std.debug.assert(given.ticket >= 1);

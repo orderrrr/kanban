@@ -103,10 +103,10 @@ pub const Name = enum(u8) {
     ticket_comment_total_add,
     /// Takes 1 off the comment total of each ticket comment ?1 is rolled up
     /// under (its ticket and every ticket above it), and gives back each
-    /// ticket it changed. Runs before the comment's roll-up rows go. Always by
-    /// 1: a comment counts once in each total on its trail. A total already
-    /// at 0 is left out, so the caller finds fewer tickets than the trail
-    /// (a damaged file). One set update, not one per ticket.
+    /// ticket it changed. Runs before the comment's roll-up rows go. Always
+    /// by 1: a comment counts once in each total on its trail. A total
+    /// already at 0 is left out, so the caller finds fewer tickets than the
+    /// trail (a damaged file). One set update, not one per ticket.
     ticket_comment_totals_take,
     /// Reads the comment total of ticket ?1.
     ticket_comment_total,

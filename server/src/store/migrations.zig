@@ -397,10 +397,10 @@ test "a file at version 1 is migrated to version 2" {
     try database.exec("INSERT INTO second VALUES (7)");
 }
 
-// A board made before migration 4: TL-1, TL-2 under it, TL-3 under TL-2,
-// and TL-4 under TL-1, with a comment on TL-1 and one on TL-3, each rolled up
-// its trail. Migration 4 counts, for each ticket, the comments on it and
-// below it: 2, 1, 1, and 0 for TL-4, which has none (not null).
+// A board made before migration 4: TL-1, TL-2 under it, TL-3 under TL-2, and
+// TL-4 under TL-1, with a comment on TL-1 and one on TL-3, each rolled up its
+// trail. Migration 4 counts, for each ticket, the comments on it and below
+// it: 2, 1, 1, and 0 for TL-4, which has none (not null).
 test "migration 4 fills each ticket's comment total from the roll-up" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
