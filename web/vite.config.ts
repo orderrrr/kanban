@@ -2,9 +2,34 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { svelteTesting } from '@testing-library/svelte/vite';
+import type { ProxyOptions } from 'vite';
 import { defineConfig } from 'vitest/config';
 
+// The dev and preview servers pass `/api` and `/mcp` to the kanban server, so
+// the page can run against it.
+const serverOrigin = 'http://127.0.0.1:4180';
+
+// The server refuses a Host or Origin that is not its own, so the proxy sends
+// its own Host, and its own Origin in place of this page's. An Origin from any
+// other page goes through as it came, and the server refuses it. This check is
+// safe only because Vite refuses a Host it does not know before the proxy
+// runs, so a page that rebinds a name to this machine never gets here: never
+// set `allowedHosts`.
+const toServer: ProxyOptions = {
+	target: serverOrigin,
+	changeOrigin: true,
+	configure(proxy) {
+		proxy.on('proxyReq', (proxyRequest, request) => {
+			const page = `http://${request.headers.host}`;
+			if (request.headers.origin === page) proxyRequest.setHeader('origin', serverOrigin);
+		});
+	}
+};
+const proxy = { '/api': toServer, '/mcp': toServer };
+
 export default defineConfig({
+	server: { proxy },
+	preview: { proxy },
 	plugins: [
 		sveltekit({
 			// Writes the prerendered site to `build/`, which the Zig server serves.

@@ -59,7 +59,7 @@ Contract suite:
 The page:
 - [x] 15. **Component tests use the fake through `PageWithApi`.** (Done 24/11/2026: the two layout storage-alert tests stay until item 16, as the layout keeps that behaviour until then.) The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
 - [x] 16. **The layout uses `createHttpApi`.** `+layout.svelte` calls `setApi(createHttpApi(fetch))`. The storage failure alerts go, as nothing in the layout can fail now; a failed first load shows the page's "Something went wrong loading the board." Test: the layout with the page and a stubbed global `fetch` asks `/api/board` and `/api/comments` and shows the tickets they return.
-- [ ] 17. **The Vite proxy.** In `vite.config.ts`, `server.proxy` and `preview.proxy` send `/api` and `/mcp` to `http://127.0.0.1:4180`, with `changeOrigin: true`, and the `proxyReq` hook rewrites `Origin` to `http://127.0.0.1:4180`. Checked by hand: a `POST /api/tickets` through `vite preview` gets `201`.
+- [x] 17. **The Vite proxy.** (Changed 24/11/2026: the hook rewrites `Origin` only when it is the page's own; see the review below.) In `vite.config.ts`, `server.proxy` and `preview.proxy` send `/api` and `/mcp` to `http://127.0.0.1:4180`, with `changeOrigin: true`, and the `proxyReq` hook rewrites `Origin` to `http://127.0.0.1:4180`. Checked by hand: a `POST /api/tickets` through `vite preview` gets `201`.
 - [ ] 18. **Docs.** `docs/WEB_STYLE.md` 4.4 (added at M18.16: only the page logs now), `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
 
 Live check and gate:
@@ -183,6 +183,13 @@ Risks:
   - mr-review: the layout test also keeps an old board in `localStorage` and checks it is not shown and not changed; the server-down test checks one log, as the others do; the helper comments no longer speak of the layout; two page tests named for the fake `Api`.
   - mr-review and WEB_STYLE.md: Web 4.4 says the layout logs because making the `Api` can fail; that is no longer true. Item 18 changes the wording to match (a wording fix, not a new rule).
   - Seen by the operator: the page now ignores a board kept in this browser's `localStorage`; it reads the server's board, which starts empty (design decision 4). Item 18 says so in the docs.
+- **M18.17** (mr-review, WEB_STYLE.md):
+  - Decided: the `proxyReq` hook rewrites `Origin` only when it equals the page's own (`http://` and the Host); any other Origin goes through, and the server refuses it. Rewriting every Origin would let any site open in the browser reach the server through the dev or preview server.
+  - Checked by hand through `vite preview` (4173) with the server on 4180: `GET /` 200; `GET /api/board` 200; a `POST /api/tickets` with the page's Origin 201, with a foreign Origin 403, with `Origin: null` 403; `DELETE` 204; `GET /mcp` 405 from the server.
+  - mr-review: the check is safe only because Vite refuses an unknown Host before the proxy runs (the reviewer saw Vite's own 403 for a rebinding Host); the comment says so and that `allowedHosts` must never be set. Design section 6 now says the same; it described a rewrite of every Origin.
+  - mr-review checked: a page at `[::1]:4173` works (201); edge cases fail closed (no Host, or `https`).
+  - WEB_STYLE.md: a comment made a full sentence (Web 6.2).
+  - mr-review (deferred to item 18): `web/CHANGELOG.md` has no entry for the HTTP `Api` or the proxy.
 
 ## Comments
 
