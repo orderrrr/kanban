@@ -170,11 +170,12 @@ fn remove_comment_row(writer: *Connection, comment_number: u32) Connection.Error
 /// comment's number. Named, so the two numbers cannot be swapped.
 const Rollup = struct { ticket_number: u32, ticket_depth: u8, comment_number: u32 };
 
-/// Writes the roll-up rows of `rollup.comment_number`: one for its ticket and one for each
-/// ticket above it, walking up one parent at a time, and counts the comment in each of those
-/// tickets' comment totals. Each total changes with its roll-up row, in the one transaction,
-/// so a ticket's total is its count of roll-up rows. The walk takes exactly as many steps as
-/// the ticket's depth; any other chain means a damaged file.
+/// Writes the roll-up rows of `rollup.comment_number`: one for its ticket and
+/// one for each ticket above it, walking up one parent at a time, and counts
+/// the comment in each of those tickets' comment totals. Each total changes
+/// with its roll-up row, in the one transaction, so a ticket's total is its
+/// count of roll-up rows. The walk takes exactly as many steps as the
+/// ticket's depth; any other chain means a damaged file.
 fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(rollup.ticket_number >= 1);

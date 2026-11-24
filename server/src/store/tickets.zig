@@ -564,12 +564,12 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
 /// and its depth.
 const Above = struct { parent: ?u32, depth: u8, comment_count: u32 };
 
-/// Takes the removed ticket's comments, `above.comment_count`, off the comment
-/// total of every ticket above it, walking up from `above.parent` one parent
-/// at a time. The walk takes exactly `above.depth - 1` steps; any other chain,
-/// or a total below the count, means a damaged file. It walks the parents, as
-/// `add` does, and not one comment's roll-up rows: a ticket's comments have no
-/// one number to key a set update on.
+/// Takes the removed ticket's comments, `above.comment_count`, off the
+/// comment total of every ticket above it, walking up from `above.parent` one
+/// parent at a time. The walk takes exactly `above.depth - 1` steps; any
+/// other chain, or a total below the count, means a damaged file. It walks
+/// the parents, as `add` does, and not one comment's roll-up rows: a ticket's
+/// comments have no one number to key a set update on.
 fn remove_totals_above(writer: *Connection, above: Above) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(above.comment_count >= 1);
@@ -587,7 +587,7 @@ fn remove_totals_above(writer: *Connection, above: Above) Connection.Error!void 
         });
         if (taken != ancestor) return error.Corrupt;
         var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-        // The update just found it in this transaction, so it is on the board.
+        // The update just found it in this transaction: it is on the board.
         const location = try lookup.location_of(writer, ancestor, &rank_buffer) orelse {
             return error.Corrupt;
         };

@@ -42,8 +42,8 @@ fn columns_list(comptime prefix: []const u8) []const u8 {
 }
 
 comptime {
-    // The plain list goes into a `RETURNING` clause, where a column named with
-    // its table is not allowed: it must stay plain.
+    // The plain list goes into a `RETURNING` clause, where a column named
+    // with its table is not allowed: it must stay plain.
     std.debug.assert(std.mem.eql(u8, columns, "number, ticket, text, at"));
 }
 

@@ -320,8 +320,9 @@ test "the server answers a request over TCP and stops" {
     try std.testing.expect(std.mem.endsWith(u8, answer, "\"next\":null}}}"));
 }
 
-/// One test client thread: makes tickets and reads the top level, `round_count`
-/// times, counting every request that fails or gets the wrong status.
+/// One test client thread: makes tickets and reads the top level,
+/// `round_count` times, counting every request that fails or gets the wrong
+/// status.
 const ClientThread = struct {
     const round_count = 10;
 

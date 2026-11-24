@@ -47,9 +47,9 @@ pub const Route = union(enum) {
     pub const Parsed = struct { route: Route, query: Query };
 
     /// The route of `method` on the request target `target` (origin form,
-    /// such as `/api/levels/top?x`), and its query. An unknown method or path under
-    /// `/api` is `Malformed`, as is anything but a `GET` outside it. `/mcp`
-    /// takes `POST` only: another method there is `MethodNotAllowed`.
+    /// such as `/api/levels/top?x`), and its query. An unknown method or path
+    /// under `/api` is `Malformed`, as is anything but a `GET` outside it.
+    /// `/mcp` takes `POST` only: another method there is `MethodNotAllowed`.
     pub fn parse(
         method: std.http.Method,
         target: []const u8,

@@ -396,3 +396,9 @@ Scope: `git diff 530595f..HEAD -- server/` (items 16a, 16b, 16c, 16 and 17). Eac
 - STYLE.md: no findings.
 - TIGER_STYLE.md: no must-fix; two nits, both ragged doc comments (one with a 100-column line among 60-column ones).
 - Fixed: those two, and, so a fourth round does not find them one at a time, every other comment block M20 added that broke early (a scan of the M20 lines for a comment line whose next word fits): `Server.Options.send_buffer_bytes`, `answer.comment_fields_head`, `connect_small_window`, the mid-answer test, the `list_comments` guard test, `ticket_comment_totals_take`, the ticket-remove totals test and the migration 4 test. Wrapped at the house width (about 78 columns, as the code around them is), not at 100; the words are unchanged.
+
+**Round 4** (all three reports in):
+- mr-review: PASS on correctness, use, security and tests; round 3's rewrap is the same 458 words. Three nits: M20 comment blocks that run past the house width (round 3's scan looked only for early breaks).
+- STYLE.md: no findings; the same three as a nit outside STYLE.md.
+- TIGER_STYLE.md: no must-fix; two of the same three as nits.
+- Fixed: `add_rollup`'s doc (91 to 93 columns), `Route.parse`'s doc and `build.zig`'s check comment; also every other M20 comment line past 78 columns (the client thread doc in `test_tcp.zig`, the `RETURNING` note in `Comment.zig`, `remove_totals_above`'s doc and one line in its walk). Two one-line comments were shortened, not split, so no word stands alone on a line. A scan of the M20 lines now finds no comment line past 78 columns and no early break (except `answer.zig:84`, where the next item is a code span that cannot be split).
