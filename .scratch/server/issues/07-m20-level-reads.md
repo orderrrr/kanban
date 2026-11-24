@@ -313,6 +313,9 @@ Decided here (the operator can change them):
 
 **Round 12** (mr-review and WEB_STYLE.md reviews of `4c8c725..99f4f39`): mr-review PASS, no findings; WEB_STYLE.md no findings. The WEB_STYLE pass noted that the narrowing comment overstated what `stale()` covers; mr-review judged it correct (`sidebarPages` is null whenever the board is not loaded). Decided: the comment now names only `pages === null`, which both agree is exact.
 
+**Round 13** (mr-review and WEB_STYLE.md reviews of `99f4f39..aec5cfa`): mr-review PASS with no findings; WEB_STYLE.md no findings. Its two judgement calls re-ask round 12's decision on the comment's wording. **The web half of the gate passed on 25/11/2026.** 764 tests pass; `npm run check` is clean; 4180 runs this build. M20 waits for the server half of the gate (work-server) and for the operator's sign-off before it is resolved.
+
+
 
 
 
