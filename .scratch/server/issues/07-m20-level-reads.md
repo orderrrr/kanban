@@ -116,7 +116,7 @@ Risks:
 The plan is also on the operator's board (server on 127.0.0.1:4180, `~/.local/share/kanban/board.db`), asked by the operator on 24/11/2026: open it at http://localhost:4173/#TL-2.
 - TL-2 "Kanban" (Backlog): the project, with the repo and the design.
 - TL-3 "M20: level reads" (Backlog since 24/11/2026; it was To do): the goal, done when, seams and decisions. It moves to In progress when coding starts, and to Done only after the operator's sign-off.
-- One sub-ticket per plan item, in Backlog, each with the item's detail, seam and reviews: items 1 to 20 are TL-4 to TL-23 (item n is TL-(n+3)).
+- One sub-ticket per plan item, in Backlog, each with the item's detail, seam and reviews: items 1 to 20 are TL-4 to TL-23 (item n is TL-(n+3)). Item 12a (added for M19) is TL-70, after TL-15. TL-3 and the changed items (TL-14 to TL-18, TL-21, TL-22) carry a "Changed for M19" note.
 - While M20 runs: an item's ticket moves to In progress when it starts and to Done when it is committed, with a comment giving the commit and the review results.
 
 ## Changes for the UI pass (M19)
