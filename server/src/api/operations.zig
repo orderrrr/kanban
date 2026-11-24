@@ -181,12 +181,14 @@ pub fn move_ticket(
 /// Removes ticket `number`, which has no sub-tickets.
 pub fn remove_ticket(changes: *Changes, number: u32) store.tickets.RemoveError!void {
     std.debug.assert(number >= 1);
-    // A removal stamps no time; it only takes its turn at the writer.
-    _ = changes.begin();
-    errdefer changes.end_refused();
+    {
+        // A removal stamps no time; it only takes its turn at the writer.
+        _ = changes.begin();
+        errdefer changes.end_refused();
 
-    try store.tickets.remove(changes.store, number);
-    changes.end_committed();
+        try store.tickets.remove(changes.store, number);
+        changes.end_committed();
+    }
 }
 
 /// The page of comments `cursor` names, newest first.
@@ -243,12 +245,14 @@ pub fn add_comment(
 /// Removes comment `number`.
 pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError!void {
     std.debug.assert(number >= 1);
-    // A removal stamps no time; it only takes its turn at the writer.
-    _ = changes.begin();
-    errdefer changes.end_refused();
+    {
+        // A removal stamps no time; it only takes its turn at the writer.
+        _ = changes.begin();
+        errdefer changes.end_refused();
 
-    try store.comments.remove(changes.store, number);
-    changes.end_committed();
+        try store.comments.remove(changes.store, number);
+        changes.end_committed();
+    }
 }
 
 const test_operations = struct {
@@ -320,7 +324,8 @@ test "each committed change counts once" {
 }
 
 // A refused change commits nothing, so it counts nothing: no stream reloads
-// for it.
+// for it. Each of the eight is refused once, and the writer is free after
+// each, as the change that follows shows.
 test "a refused change counts nothing" {
     const board_test = try test_operations.Board.create();
     defer board_test.destroy();
@@ -331,6 +336,12 @@ test "a refused change counts nothing" {
     try std.testing.expectError(error.NotFound, create_ticket(changes, result, &orphan));
     try std.testing.expectError(error.NotFound, rename_ticket(changes, result, 99, "A name"));
     try std.testing.expectError(error.NotFound, remove_ticket(changes, 99));
+    try std.testing.expectError(error.NotFound, set_schedule(changes, result, 99, null));
+    try std.testing.expectError(error.NotFound, set_description(changes, result, 99, "Text."));
+    const place: store.tickets.Position = .{ .stage = .done, .index = .bottom };
+    try std.testing.expectError(error.NotFound, move_ticket(changes, result, 99, place));
+    try std.testing.expectError(error.NotFound, add_comment(changes, result, 99, "A comment."));
+    try std.testing.expectError(error.NotFound, remove_comment(changes, 99));
     try board_test.expect_count(0);
 
     const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };

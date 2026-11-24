@@ -35,8 +35,11 @@ pub fn begin(changes: *Changes) Time {
 /// Ends a change that has committed: counts it, so every open event stream
 /// gets an event, then unlocks the writer. The count is made under the
 /// writer, so it follows the changes' order; it never waits on a stream's
-/// socket.
+/// socket. The writer is always taken before the pool's mutex, and the pool
+/// never takes the writer, so the two cannot deadlock.
 pub fn end_committed(changes: *Changes) void {
+    // Only inside a change `begin` started.
+    std.debug.assert(changes.lock.state.load(.monotonic) != .unlocked);
     changes.streams.changed();
     changes.lock.unlock(changes.io);
 }
@@ -44,5 +47,7 @@ pub fn end_committed(changes: *Changes) void {
 /// Ends a change the store refused: it committed nothing, so it is not
 /// counted. Unlocks the writer.
 pub fn end_refused(changes: *Changes) void {
+    // Only inside a change `begin` started.
+    std.debug.assert(changes.lock.state.load(.monotonic) != .unlocked);
     changes.lock.unlock(changes.io);
 }
