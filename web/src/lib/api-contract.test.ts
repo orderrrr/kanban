@@ -2,8 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { Api } from './api';
 import type { ContractTarget } from './contract-targets';
 import { fakeTarget, serverTarget } from './contract-targets';
-import { childrenOf } from './tickets';
-import type { ApiErrorCode, Column, Level, PagedComment, Schedule, TicketComment } from './types';
+import type {
+	ApiErrorCode,
+	Column,
+	Level,
+	PagedComment,
+	Schedule,
+	Ticket,
+	TicketComment
+} from './types';
 import {
 	ApiError,
 	columnPageCards,
@@ -52,6 +59,24 @@ async function columnIds(api: Api, parent: string | null, column: Column): Promi
 	return ids;
 }
 
+// Returns the ticket `id` whole, as its own level gives it.
+async function ticketOf(api: Api, id: string): Promise<Ticket> {
+	const { parent } = await api.getLevel(id);
+	if (parent === null) throw new Error(`no ticket ${id}`);
+	return parent;
+}
+
+// Returns how many tickets each column of the level under `parent` holds.
+async function countsOf(api: Api, parent: string | null): Promise<number[]> {
+	const level = await api.getLevel(parent);
+	return columns.map((column) => level.columns[column].count);
+}
+
+// Returns the IDs of the comments on `ticketId` and below, newest first.
+async function commentIds(api: Api, ticketId: string): Promise<string[]> {
+	return (await api.listComments(ticketId, null)).comments.map((comment) => comment.id);
+}
+
 // Makes `count` top-level tickets, TL-1 to TL-(count), in Backlog in that
 // order, on an empty board.
 async function topLevelTickets(api: Api, count: number): Promise<void> {
@@ -72,17 +97,17 @@ async function chain(api: Api, length: number): Promise<void> {
 // Each test runs against the fake `Api` and against the server, from an
 // empty board, so any difference between them fails a test.
 describe.each([fakeTarget, serverTarget])('$name', (target) => {
-	it('starts with no tickets and no comments', async () => {
+	it('starts with no tickets', async () => {
 		const { api } = await target.start();
-		expect(await api.listTickets()).toEqual([]);
-		expect(await api.listAllComments()).toEqual([]);
+		expect(await countsOf(api, null)).toEqual([0, 0, 0, 0]);
 	});
 
 	it('keeps a change after a reload', async () => {
 		const board = await target.start();
 		const created = await board.api.createTicket('Login', null, null);
 		const again = await board.reload();
-		expect(await again.listTickets()).toEqual([created]);
+		expect(await ticketOf(again, 'TL-1')).toEqual(created);
+		expect(await countsOf(again, null)).toEqual([1, 0, 0, 0]);
 	});
 
 	describe('createTicket', () => {
@@ -99,7 +124,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				description: ''
 			});
 			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-1', 'TL-2']);
-			expect(childrenOf(await api.listTickets(), 'TL-2')).toEqual([]);
+			expect(await countsOf(api, 'TL-2')).toEqual([0, 0, 0, 0]);
 		});
 
 		it('adds a sub-ticket at the end of Backlog under its parent', async () => {
@@ -190,7 +215,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await chain(api, depthMax);
 			const deepest = `TL-${depthMax}`;
 			expect((await api.renameTicket('TL-1', '  Renamed ')).name).toBe('Renamed');
-			const before = (await api.listTickets()).find((ticket) => ticket.id === deepest);
+			const before = await ticketOf(api, deepest);
 			expect(await api.renameTicket(deepest, 'Deepest')).toEqual({ ...before, name: 'Deepest' });
 			const schedule = { start: '2026-12-01', due: '2026-12-01' };
 			expect((await api.setSchedule(deepest, schedule)).schedule).toEqual(schedule);
@@ -227,8 +252,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			const schedule = { start: '2026-11-03', due: '2026-11-04' };
 			await api.setSchedule('TL-1', schedule);
 			schedule.due = '2000-01-01';
-			const [stored] = await api.listTickets();
-			expect(stored?.schedule).toEqual({ start: '2026-11-03', due: '2026-11-04' });
+			const stored = await ticketOf(api, 'TL-1');
+			expect(stored.schedule).toEqual({ start: '2026-11-03', due: '2026-11-04' });
 		});
 
 		it('accepts a proxy, as Svelte state passes one', async () => {
@@ -302,22 +327,22 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await topLevelTickets(api, 3);
 			await api.moveTicket('TL-1', 'done', 0);
 			await api.moveTicket('TL-2', 'done', 1);
-			const once = await api.listTickets();
+			const once = await api.getLevel(null);
 			await api.moveTicket('TL-2', 'done', 1);
-			expect(await api.listTickets()).toEqual(once);
+			expect(await api.getLevel(null)).toEqual(once);
 		});
 
 		it('refuses a whole-number index outside the siblings in the column', async () => {
 			const { api } = await target.start();
 			await topLevelTickets(api, 2);
-			const before = await api.listTickets();
+			const before = await api.getLevel(null);
 			await expectRefused(api.moveTicket('TL-1', 'done', -1), 'bad_position');
 			await expectRefused(api.moveTicket('TL-1', 'done', 1), 'bad_position');
 			await expectRefused(api.moveTicket('TL-1', 'backlog', 2), 'bad_position');
 			const largest = Number.MAX_SAFE_INTEGER;
 			await expectRefused(api.moveTicket('TL-1', 'done', largest), 'bad_position');
 			await expectRefused(api.moveTicket('TL-1', 'done', -largest), 'bad_position');
-			expect(await api.listTickets()).toEqual(before);
+			expect(await api.getLevel(null)).toEqual(before);
 			expect((await api.moveTicket('TL-1', 'backlog', 1)).column).toBe('backlog');
 			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-2', 'TL-1']);
 		});
@@ -345,8 +370,9 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await board.api.removeTicket('TL-1');
 			await board.api.removeTicket('TL-4');
 			const again = await board.reload();
-			const ids = (await again.listTickets()).map((ticket) => ticket.id);
-			expect(ids).toEqual(['TL-2', 'TL-3']);
+			expect(await columnIds(again, null, 'backlog')).toEqual(['TL-2', 'TL-3']);
+			expect(await countsOf(again, null)).toEqual([2, 0, 0, 0]);
+			expect(await countsOf(again, 'TL-3')).toEqual([0, 0, 0, 0]);
 		});
 
 		it('refuses a ticket that has sub-tickets, until they are gone', async () => {
@@ -360,7 +386,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(api.removeTicket('TL-1'), 'has_sub_tickets');
 			await api.removeTicket('TL-4');
 			await api.removeTicket('TL-1');
-			expect(await api.listTickets()).toEqual([]);
+			expect(await countsOf(api, null)).toEqual([0, 0, 0, 0]);
 		});
 
 		it('refuses a malformed ID before an unknown one, and a removed ticket as unknown', async () => {
@@ -382,8 +408,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			const changed = await board.api.setDescription('TL-1', '  First line\nSecond line \n');
 			expect(changed.description).toBe('First line\nSecond line');
 			const again = await board.reload();
-			const [reloaded] = await again.listTickets();
-			expect(reloaded?.description).toBe('First line\nSecond line');
+			const reloaded = await ticketOf(again, 'TL-1');
+			expect(reloaded.description).toBe('First line\nSecond line');
 		});
 
 		it('clears the description when only whitespace is left', async () => {
@@ -426,23 +452,23 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(at).toBeLessThanOrEqual(after);
 			expect(added.at).toBe(new Date(at).toISOString());
 			const again = await board.reload();
-			expect(await again.listAllComments()).toEqual([added]);
+			const page = await again.listComments('TL-1', null);
+			expect(page.comments).toEqual([{ ...added, ticketName: 'Ticket 1' }]);
 		});
 
-		it('lists every comment on every ticket, oldest first', async () => {
+		it("lists a ticket's comments newest first, numbered and timed in the order written", async () => {
 			const { api } = await target.start();
 			await topLevelTickets(api, 2);
 			await api.addComment('TL-2', 'First');
 			await api.addComment('TL-1', 'Second');
 			await api.addComment('TL-2', 'Third');
-			const comments = await api.listAllComments();
-			expect(comments.map((comment) => [comment.id, comment.ticketId])).toEqual([
-				['C-1', 'TL-2'],
-				['C-2', 'TL-1'],
-				['C-3', 'TL-2']
+			const { comments } = await api.listComments('TL-2', null);
+			expect(comments.map((comment) => [comment.id, comment.text])).toEqual([
+				['C-3', 'Third'],
+				['C-1', 'First']
 			]);
 			const times = comments.map((comment) => comment.at);
-			expect(times).toEqual(times.toSorted());
+			expect(times).toEqual(times.toSorted().toReversed());
 		});
 
 		it(`takes exactly ${commentCharsMax} characters and refuses one more`, async () => {
@@ -478,19 +504,21 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(board.api.removeComment('C-0'), 'invalid_id');
 			expect((await board.api.addComment('TL-1', 'Next')).id).toBe('C-3');
 			const again = await board.reload();
-			const ids = (await again.listAllComments()).map((comment) => comment.id);
-			expect(ids).toEqual(['C-1', 'C-3']);
+			expect(await commentIds(again, 'TL-1')).toEqual(['C-3', 'C-1']);
 			expect((await again.addComment('TL-1', 'After the reload')).id).toBe('C-4');
 		});
 
 		it('removes a ticket with its comments, and no other', async () => {
 			const { api } = await target.start();
-			await topLevelTickets(api, 2);
-			await api.addComment('TL-1', 'On the first');
-			await api.addComment('TL-2', 'On the second');
-			await api.removeTicket('TL-1');
-			const comments = await api.listAllComments();
-			expect(comments.map((comment) => comment.id)).toEqual(['C-2']);
+			// TL-2 and TL-3 under TL-1, so TL-1's page and count cover both.
+			await chain(api, 2);
+			await api.createTicket('Beside', null, 'TL-1');
+			await api.addComment('TL-2', 'On the first');
+			await api.addComment('TL-3', 'On the second');
+			await api.removeTicket('TL-2');
+			expect(await commentIds(api, 'TL-1')).toEqual(['C-2']);
+			expect((await api.getLevel('TL-1')).parentCommentCount).toBe(1);
+			await expectRefused(api.listComments('TL-2', null), 'not_found');
 		});
 	});
 
@@ -724,16 +752,15 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			// @ts-expect-error An ID that is not text.
 			await expectMalformed(target, api.removeTicket(1));
 			// The board is still there, and none of these changed it.
-			expect(await api.listTickets()).toEqual([
-				{
-					id: 'TL-1',
-					name: 'Ticket 1',
-					column: 'backlog',
-					schedule: null,
-					parent: null,
-					description: ''
-				}
-			]);
+			expect(await countsOf(api, null)).toEqual([1, 0, 0, 0]);
+			expect(await ticketOf(api, 'TL-1')).toEqual({
+				id: 'TL-1',
+				name: 'Ticket 1',
+				column: 'backlog',
+				schedule: null,
+				parent: null,
+				description: ''
+			});
 		});
 
 		it('are refused before any rule in a move: an index that is not a safe whole number, or an unknown column', async () => {
@@ -747,7 +774,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectMalformed(target, api.moveTicket('TL-5555', 'blocked', 0));
 			// @ts-expect-error An ID that is not text.
 			await expectMalformed(target, api.moveTicket(1, 'done', 0));
-			expect((await api.listTickets())[0]?.column).toBe('backlog');
+			expect((await ticketOf(api, 'TL-1')).column).toBe('backlog');
 		});
 
 		it('are refused before any rule in the comment calls', async () => {
@@ -759,7 +786,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectMalformed(target, api.addComment(1, ' '));
 			// @ts-expect-error An ID that is not text.
 			await expectMalformed(target, api.removeComment(1));
-			expect(await api.listAllComments()).toEqual([]);
+			expect(await commentIds(api, 'TL-1')).toEqual([]);
 		});
 	});
 });

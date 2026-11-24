@@ -11,7 +11,7 @@ import {
 	ticketLimitReached
 } from './fake-api';
 import { seedComments, seedTickets } from './seed';
-import { childrenOf } from './tickets';
+import { levelOf } from './tickets';
 import type { ApiErrorCode, Column, Schedule, Ticket } from './types';
 import {
 	ApiError,
@@ -95,19 +95,23 @@ async function expectMalformed(request: Promise<unknown>): Promise<void> {
 	expect(error).toBeInstanceOf(MalformedRequest);
 }
 
-async function findTicket(api: Api, id: string): Promise<Ticket | undefined> {
-	return (await api.listTickets()).find((candidate) => candidate.id === id);
+// Returns the ticket `id` whole, as its own level gives it.
+async function findTicket(api: Api, id: string): Promise<Ticket | null> {
+	return (await api.getLevel(id)).parent;
+}
+
+// Returns the board the fake saved in `storage`, as it wrote it.
+function savedBoard(storage: MemoryStorage): { tickets: unknown[]; comments: unknown[] } {
+	return JSON.parse(storage.items.get(storageKey) ?? 'null');
 }
 
 describe('loading', () => {
 	it('seeds and saves the board on the first visit', async () => {
 		const { api, storage } = freshApi();
-		expect(await api.listTickets()).toEqual(seedTickets(today));
-		const comments = await api.listAllComments();
-		expect(comments).toEqual(seedComments(today));
-		const times = comments.map((comment) => comment.at);
-		expect(times).toEqual(times.toSorted());
-		expect(storage.items.has(storageKey)).toBe(true);
+		const tickets = seedTickets(today);
+		const comments = seedComments(today);
+		expect(await api.getLevel(null)).toEqual(levelOf(tickets, comments, null));
+		expect(savedBoard(storage)).toMatchObject({ tickets, comments });
 	});
 
 	it('reads the saved board on the next visit', async () => {
@@ -119,7 +123,7 @@ describe('loading', () => {
 
 	it('reads a saved board whose next number is one above its highest, nested depthMax deep', async () => {
 		const api = savedApi(chain(depthMax), depthMax + 1);
-		expect(await api.listTickets()).toHaveLength(depthMax);
+		expect((await api.getLevel(`TL-${depthMax}`)).trail).toHaveLength(depthMax);
 		expect((await api.createTicket('Next', null, null)).id).toBe(`TL-${depthMax + 1}`);
 	});
 
@@ -194,7 +198,10 @@ describe('loading', () => {
 		await expect(api.renameTicket('TL-1', 'Lost')).rejects.toThrow('storage full');
 		await expect(api.createTicket('Lost', null, null)).rejects.toThrow('storage full');
 		await expect(api.removeTicket('TL-17')).rejects.toThrow('storage full');
-		expect(await api.listTickets()).toEqual(seedTickets(today));
+		expect(savedBoard(storage).tickets).toEqual(seedTickets(today));
+		expect(await api.getLevel(null)).toEqual(
+			levelOf(seedTickets(today), seedComments(today), null)
+		);
 		storage.failSaves = false;
 		// The failed create took no number.
 		expect((await api.createTicket('Kept', null, null)).id).toBe(generatedNext);
@@ -202,11 +209,14 @@ describe('loading', () => {
 
 	it('hands out copies, so changing one does not change the board', async () => {
 		const { api } = freshApi();
-		const tickets = await api.listTickets();
-		tickets[0]!.name = 'Changed outside';
+		const level = await api.getLevel('TL-1');
+		level.parent!.name = 'Changed outside';
+		level.columns.done.cards[0]!.name = 'Changed outside';
 		const changed = await api.renameTicket('TL-1', 'Inside');
 		changed.name = 'Changed outside too';
-		expect((await api.listTickets())[0]!.name).toBe('Inside');
+		const again = await api.getLevel('TL-1');
+		expect(again.parent?.name).toBe('Inside');
+		expect(again.columns.done.cards[0]?.name).toBe('Write the design note');
 	});
 });
 
@@ -266,6 +276,13 @@ describe("loading a saved board's descriptions", () => {
 });
 
 describe('comments', () => {
+	it("keeps none of a removed ticket's comments", async () => {
+		const { api, storage } = freshApi();
+		// TL-6 holds C-4 in the seed.
+		await api.removeTicket('TL-6');
+		expect(savedBoard(storage).comments).not.toContainEqual(expect.objectContaining({ id: 'C-4' }));
+	});
+
 	it("adds one with the next ID, trimmed, stamped with the API's clock, kept after a reload", async () => {
 		const { api, storage } = freshApi();
 		const added = await api.addComment('TL-17', '  Looks good\nShip it \n');
@@ -276,7 +293,8 @@ describe('comments', () => {
 			at: '2026-11-03T09:00:00.000Z'
 		});
 		const again = createFakeApi(storage, today, clock);
-		expect((await again.listAllComments()).at(-1)).toEqual(added);
+		const page = await again.listComments('TL-17', null);
+		expect(page.comments[0]).toEqual({ ...added, ticketName: 'Disk space alert' });
 	});
 
 	it.each([

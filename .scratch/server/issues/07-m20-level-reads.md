@@ -66,7 +66,7 @@ The page:
 - [x] 14. **The sidebar pages its comments.** The sidebar reads the first 50 comments when it opens, and loads the next 50 when its oldest loaded comment comes into view (decision 2). Adding a comment puts it in place, removing one takes it out. Tests with a stubbed observer.
   - *Changed for M19:* a sub-ticket's comment says "on <name> <ID>", and the Comments button says "Comments N" with the count of the ticket's comments and those below it; with level reads the page has neither the names of tickets it has not loaded nor that count. Both wait on the operator (restart decisions A and B below). The sidebar keeps M19's other behaviour: below the header, Markdown text, a press outside closes it, the unsent comment is kept.
 - [x] 12a. **Live reload reads the level** (new for M19's R1 to R5). On each `watch` call the page reads the open level again with the pages it has loaded: `getLevel`, then `listColumn` for each column as far as it was loaded, and the sidebar's loaded comment pages when it is open. Cards are keyed by ID, so nothing remounts: open editors, the fold, the selection, the open sidebar and each column's scroll stay. R3's rules carry over: at most one re-read under way and one queued, and a re-read under way when the page applies a change is dropped and done again. When `getLevel` answers `not_found` for the open ticket, the page says "TL-n was removed elsewhere." and goes to all tickets (as M19 does). Tests with a stub `watch`, as M19's `live-reload.svelte.test.ts`: a card added elsewhere shows in a loaded column; a column loaded to its third page keeps all three; an open editor keeps its text; a burst makes two re-reads; the open ticket removed elsewhere.
-- [ ] 15. **The whole-board reads go from the web.** `listTickets` and the whole-board `listAllComments` (renamed from `listComments` in item 6) are removed from `Api`, the fake and `http-api.ts`, with anything only they used.
+- [x] 15. **The whole-board reads go from the web.** `listTickets` and the whole-board `listAllComments` (renamed from `listComments` in item 6) are removed from `Api`, the fake and `http-api.ts`, with anything only they used.
   - *Changed for M19:* M19's re-read (R3) used them; item 12a moves it to level reads first. `watch` and its tests stay as they are.
 
 The server (server reviews):
@@ -249,6 +249,10 @@ Decided here (the operator can change them):
   - Decided: a column or a sidebar shown to its end is read to its end again, so something added there shows. A read that lands after a page was loaded by scrolling reads again, so a column never gets shorter under the operator; a scrolled page read before a level was read again is dropped. One sidebar read covers a burst whose changes all came before it.
   - WEB_STYLE.md: `parentShown` (6.1); `subTickets` and a full-sentence comment in the tests (6.1, 6.2); tests for a first page only, a column that got shorter and a failed page re-read (7.1).
   - mr-review: the races above, each with a test, and a change applied while further pages were read; the sidebar's re-read inside the queue; one `parentOf` in `level.ts`; `readLoadedPages`.
+- **M20.15** (mr-review, WEB_STYLE.md): `listTickets` and `listAllComments` are gone from `Api`, the fake and `http-api.ts`, with `listOf`. The tests that read the whole board read levels instead: a ticket whole from its own level, each column's count, a ticket's comment page; the fake's tests also check its saved board.
+  - WEB_STYLE.md: two comments made sentences (6.2); `emptyColumn` (6.1).
+  - mr-review: the removal test proves the comments go, with the rolled-up count (and the fake keeps none in its storage); the `tickets.ts` header says what uses it now; an unused import, a seed check and a duplicate fixture.
+  - work-server told it can start items 16 and 17.
 
 ## Comments
 

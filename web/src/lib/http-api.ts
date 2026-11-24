@@ -75,9 +75,6 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 	}
 
 	return {
-		async listTickets(): Promise<Ticket[]> {
-			return listOf(await send('GET', '/api/board'), isTicket, 'GET /api/board');
-		},
 		async getLevel(parent) {
 			const path = levelPath(parent);
 			return answerOf(await send('GET', path), isLevel, `GET ${path}`);
@@ -109,9 +106,6 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 		},
 		async removeTicket(id) {
 			await send('DELETE', ticketPath(id));
-		},
-		async listAllComments() {
-			return listOf(await send('GET', '/api/comments'), isComment, 'GET /api/comments');
 		},
 		async listComments(ticketId, before) {
 			const query = before === null ? '' : `?before=${encodeURIComponent(before)}`;
@@ -217,17 +211,4 @@ function answerOf<Value>(
 ): Value {
 	if (!is(body)) throw new Error(`${request}: the answer is not the shape asked for`);
 	return body;
-}
-
-// Gives the answer to `request` when it is a list that `is` takes each item
-// of, or fails.
-function listOf<Value>(
-	body: unknown,
-	is: (value: unknown) => value is Value,
-	request: string
-): Value[] {
-	if (!Array.isArray(body)) throw new Error(`${request}: the answer is not a list`);
-	const list: unknown[] = body;
-	if (!list.every(is)) throw new Error(`${request}: the answer is not the shape asked for`);
-	return list;
 }

@@ -83,10 +83,6 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 	}
 
 	return {
-		async listTickets() {
-			return structuredClone(board.tickets);
-		},
-
 		async getLevel(parent) {
 			if (parent === null) return levelOf(board.tickets, board.comments, null);
 			requireString(parent, 'parent');
@@ -188,10 +184,6 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 				tickets: board.tickets.filter((ticket) => ticket.id !== id),
 				comments: board.comments.filter((comment) => comment.ticketId !== id)
 			});
-		},
-
-		async listAllComments() {
-			return structuredClone(board.comments);
 		},
 
 		async listComments(ticketId, before) {

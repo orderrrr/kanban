@@ -79,11 +79,20 @@ async function expectFault(request: Promise<unknown>, text: string): Promise<voi
 	if (error instanceof Error) expect(error.message).toContain(text);
 }
 
+// The top level of an empty board, as the server answers.
+const emptyColumn = { count: 0, cards: [], next: null };
+const top = {
+	trail: [],
+	parent: null,
+	parentCommentCount: null,
+	columns: { backlog: emptyColumn, todo: emptyColumn, in_progress: emptyColumn, done: emptyColumn }
+};
+
 describe('reading an answer', () => {
 	it('gives the body of a 2xx answer', async () => {
-		const { api, sent } = stubFetch(json(200, [login]));
-		expect(await api.listTickets()).toEqual([login]);
-		expect(sent).toEqual([{ path: '/api/board', options: { method: 'GET' } }]);
+		const { api, sent } = stubFetch(json(200, top));
+		expect(await api.getLevel(null)).toEqual(top);
+		expect(sent).toEqual([{ path: '/api/levels/top', options: { method: 'GET' } }]);
 	});
 
 	it('turns a refusal with a known code into an ApiError', async () => {
@@ -95,7 +104,7 @@ describe('reading an answer', () => {
 		];
 		for (const { status, code } of cases) {
 			const { api } = stubFetch(json(status, { code }));
-			const error = await rejection(api.listTickets());
+			const error = await rejection(api.getLevel(null));
 			expect(error).toBeInstanceOf(ApiError);
 			if (error instanceof ApiError) expect(error.code).toBe(code);
 		}
@@ -111,38 +120,39 @@ describe('reading an answer', () => {
 		];
 		for (const answer of answers) {
 			const { api } = stubFetch(answer);
-			await expectFault(api.listTickets(), 'GET /api/board: 4');
+			await expectFault(api.getLevel(null), 'GET /api/levels/top: 4');
 		}
 	});
 
 	it('fails every other status as a fault naming the request and the status', async () => {
 		for (const status of [400, 403, 413, 500, 503]) {
 			const { api } = stubFetch(empty(status));
-			await expectFault(api.listTickets(), `GET /api/board: ${status}`);
+			await expectFault(api.getLevel(null), `GET /api/levels/top: ${status}`);
 		}
 	});
 
 	it('fails a 2xx answer that is not JSON, or not the shape asked for, as a fault', async () => {
-		const { parent: _parent, ...withoutParent } = login;
+		const shape = 'GET /api/levels/top: the answer is not the shape';
 		const cases = [
-			{ answer: () => new Response('[{"id":', { status: 200 }), text: 'GET /api/board: 200' },
-			{ answer: json(200, { tickets: [] }), text: 'GET /api/board: the answer is not a list' },
-			{ answer: json(200, [{ ...login, id: 'DEV-1' }]), text: 'GET /api/board: the answer' },
-			{ answer: json(200, [{ ...login, parent: 'TL-0' }]), text: 'GET /api/board: the answer' },
-			{ answer: json(200, [withoutParent]), text: 'GET /api/board: the answer' },
-			{ answer: json(200, [{ ...login, parent: ['TL-1'] }]), text: 'GET /api/board: the answer' },
-			{ answer: json(200, [null]), text: 'GET /api/board: the answer' }
+			{
+				answer: () => new Response('{"trail":', { status: 200 }),
+				text: 'GET /api/levels/top: 200'
+			},
+			{ answer: json(200, []), text: shape },
+			{ answer: json(200, { ...top, trail: [{ id: 'TL-1' }] }), text: shape },
+			{ answer: json(200, { ...top, columns: {} }), text: shape },
+			{ answer: json(200, null), text: shape }
 		];
 		for (const { answer, text } of cases) {
 			const { api } = stubFetch(answer);
-			await expectFault(api.listTickets(), text);
+			await expectFault(api.getLevel(null), text);
 		}
 	});
 
 	it('passes on a rejected fetch, such as a lost connection', async () => {
 		const lost = new TypeError('Failed to fetch');
 		const { api } = stubFetch(empty(200), lost);
-		expect(await rejection(api.listTickets())).toBe(lost);
+		expect(await rejection(api.getLevel(null))).toBe(lost);
 	});
 });
 
@@ -223,18 +233,6 @@ describe('the ticket requests', () => {
 });
 
 describe('the level request', () => {
-	const top = {
-		trail: [],
-		parent: null,
-		parentCommentCount: null,
-		columns: {
-			backlog: { count: 0, cards: [], next: null },
-			todo: { count: 0, cards: [], next: null },
-			in_progress: { count: 0, cards: [], next: null },
-			done: { count: 0, cards: [], next: null }
-		}
-	};
-
 	it('reads the top level', async () => {
 		const { api, sent } = stubFetch(json(200, top));
 		expect(await api.getLevel(null)).toEqual(top);
@@ -351,12 +349,6 @@ describe('the comment requests', () => {
 		at: '2026-11-24T09:00:00.000Z'
 	};
 
-	it('lists every comment', async () => {
-		const { api, sent } = stubFetch(json(200, [comment]));
-		expect(await api.listAllComments()).toEqual([comment]);
-		expect(sent).toEqual([{ path: '/api/comments', options: { method: 'GET' } }]);
-	});
-
 	it('adds a comment to a ticket', async () => {
 		const { api, sent } = stubFetch(json(201, comment));
 		expect(await api.addComment('TL-1', 'Looks good')).toEqual(comment);
@@ -378,15 +370,18 @@ describe('the comment requests', () => {
 
 	it('fails an answer that is not comments as a fault', async () => {
 		const answers = [
-			[{ ...comment, id: 'TL-1' }],
-			[{ ...comment, id: ['C-1'] }],
-			[{ ...comment, ticketId: 'TL-0' }],
-			[{ ...comment, ticketId: ['TL-1'] }],
-			[null]
+			{ ...comment, id: 'TL-1' },
+			{ ...comment, id: ['C-1'] },
+			{ ...comment, ticketId: 'TL-0' },
+			{ ...comment, ticketId: ['TL-1'] },
+			null
 		];
 		for (const answer of answers) {
-			const listed = stubFetch(json(200, answer));
-			await expectFault(listed.api.listAllComments(), 'GET /api/comments: the answer');
+			const added = stubFetch(json(201, answer));
+			await expectFault(
+				added.api.addComment('TL-1', 'x'),
+				'POST /api/tickets/TL-1/comments: the answer'
+			);
 		}
 		const added = stubFetch(json(201, { ...comment, at: 'today' }));
 		await expectFault(

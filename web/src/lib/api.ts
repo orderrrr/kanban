@@ -23,11 +23,6 @@ import type {
 // checked first (well formed, and existing where the call needs it); then the
 // text, the schedule and the position; then the limits.
 export interface Api {
-	// Returns every ticket at every level, in board order: among the tickets
-	// under one parent (or at the top), within each column, the order you
-	// arranged them.
-	listTickets(): Promise<Ticket[]>;
-
 	// Returns one level: the top level (`parent` null) or the sub-tickets of
 	// `parent`. Each column gives its count and its first `levelPageCards`
 	// cards in board order, with a cursor for the rest, or null when there are
@@ -61,9 +56,6 @@ export interface Api {
 	// `has_sub_tickets`.
 	removeTicket(id: string): Promise<void>;
 
-	// Returns every comment on every ticket, oldest first. The page moves to
-	// `listComments` and this goes.
-	listAllComments(): Promise<TicketComment[]>;
 	// Returns the comments on the ticket and on every ticket under it, newest
 	// first, `commentPageComments` at a time, each with its ticket's name.
 	// `before` is null for the first page, or the `next` an earlier page gave:

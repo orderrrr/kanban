@@ -10,8 +10,8 @@ import type {
 } from './types';
 import { columns, depthMax, levelPageCards } from './types';
 
-// Questions about the flat board that the API and the page both ask, so both
-// answer them by the same rules.
+// Questions about the flat board that the fake API answers, kept here so its
+// tests can ask them by the same rules.
 
 // The tickets directly under `parent` (null for the top level), in board order.
 export function childrenOf(tickets: Ticket[], parent: string | null): Ticket[] {
