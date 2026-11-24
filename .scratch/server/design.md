@@ -293,6 +293,13 @@ Why 50 and 100:
 - The page opens `GET /api/events` with the browser's `EventSource`.
 - After each committed change, the server sends one event to every open stream. This includes changes from MCP and from another browser.
 
+**M19: one event, `changed` (live reload, added 24/11/2026):**
+- M19 builds the stream with one event only, so the page re-reads what it shows after any change. The plan is on the M19 ticket ("Server: live reload", S1 to S14; the page's side is R1 to R5).
+- After each committed change (a refused one sends nothing), every open stream gets `id: <n>`, `event: changed`, `data: {}` and a blank line. The data is not empty, as `EventSource` drops an event with empty data. It carries no board data.
+- The ID counts up from 1 at each start-up. A burst of changes may come out as fewer events, each with the newest ID. `Last-Event-ID` is ignored: the page re-reads on each reconnect.
+- The stream answers `200` with `Content-Type: text/event-stream`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and no length. Host and Origin are checked as on every route; a query is `400`; another method is `400`, as on every `/api` route.
+- The limits, the heartbeat and the hand-off below apply from M19. The event kinds, `rank` and the gaps below stay for M22.
+
 **Why SSE:**
 - Updates only go one way, from the server to the page. Changes already go through the normal routes.
 - `EventSource` comes with the browser and reconnects by itself.
@@ -321,11 +328,13 @@ Why 50 and 100:
 **Limits:**
 - 64 open streams. The 65th gets `503`, and that page reads its level again every 10 seconds instead.
 - The server sends a comment line (`:`) every 15 seconds, so proxies keep the stream open.
-- Event streams use their own fixed pool of threads, so they cannot use up the request threads.
+- Event streams have their own thread, so they cannot use up the request threads.
 - **How a stream leaves the request threads (the hand-off):**
   - A request thread reads the head of `GET /api/events` and runs the usual Host and Origin checks, as for any request.
-  - It then hands the socket to the stream pool and goes back to the queue at once. It never writes the stream itself.
-  - The stream pool has one slot for each of the 64 streams. One stream thread waits on every slot's socket and on the event queue, and writes each event and each 15-second `:` line, with the usual write timeout. A slow stream is closed, and that page reconnects.
+  - It then hands the socket to the stream pool (`api.Streams`) and goes back to the queue at once. It never writes the stream itself.
+  - The stream pool has one slot for each of the 64 streams. One stream thread waits on the pool's condition for a new slot, a change, the heartbeat or the stop. It writes each new slot's head, each event and each 15-second `:` line, outside the pool's lock, with a write timeout of 1 s (`stream_write_timeout_ms`): each write is a few bytes, so only a stuck client waits that long. A slow stream is closed, and that page reconnects.
+  - At each heartbeat, the stream thread peeks at each socket without waiting, and frees the slot of a client that left (a closed tab), so a slot is free again within about 15 s.
+  - A change adds 1 to the pool's change count and wakes the stream thread. It never waits on a socket.
   - When every slot is full, the request thread answers `503` itself before the hand-off.
   - A streamed answer from `/mcp` (M17), if one is ever needed, uses the same hand-off and pool. Its own requests stay on the request threads.
   - So the request threads (M16: one for each reader, `Connection: close`) only ever hold a request for its one read and one answer.
@@ -349,7 +358,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
 | `GET /api/board`, `GET /api/comments` | `listTickets`, `listComments` (all) | | `Ticket[]`, `TicketComment[]` |
-| `GET /api/events` | (section 5, M22) | | SSE stream |
+| `GET /api/events` | (section 5: `changed` in M19, the event kinds in M22) | | SSE stream |
 | `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
 | `GET /*` | the web build | | files |
 
@@ -397,7 +406,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once. In the same way, a local program that reads a whole-board answer a few bytes at a time keeps that answer open (and its thread busy; a large web file is the same) for as long as it keeps reading; a browser reads the whole answer, and the server is local only.
 - After an answer, the thread shuts down its sending side and drops what the client still sends (briefly), so an answer given before the body was read is not lost to a reset.
 - The listening socket sets `SO_REUSEADDR` only, so a restart listens at once, but a second server on the same port fails to start.
-- From M22, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).
+- From M19, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).
 - The server runs until it is killed; SQLite's WAL keeps the file sound. `--check` opens and migrates the file, then exits.
 
 **Swapping the fake `Api` for an HTTP `Api` (M18):**
@@ -513,7 +522,7 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M19 | **UI pass.** The page as in the approved mockup (24/11/2026): a header with the trail by name; on a ticket, a details panel beside its board; the description folded, with Markdown shown; cards with the ID beside the name, progress as text and a comment count; "No tickets"; the comments sidebar over the board; on a phone, stage tabs with one column at a time. Plan: `.scratch/server/issues/08-m19-ui.md`. | `npm run check` and `npm test` pass; the page matches the mockup in Chromium and Zen at 1440×900 and 390×844, side by side; gate passed. |
 | M20 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
 | M21 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
-| M22 | **Live updates.** `/api/events`; the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
+| M22 | **Live updates.** The event kinds on `/api/events` (M19 sends only `changed`); the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
 
 Order:
 - **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.
