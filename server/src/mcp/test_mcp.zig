@@ -143,7 +143,8 @@ pub const Board = struct {
         errdefer board_test.directory.cleanup();
 
         try store.testing.store_open(&board_test.store, &board_test.directory);
-        // It only counts changes: its thread never runs.
+        // It only counts changes, which the contract tests read: its thread
+        // never runs.
         board_test.streams = .{ .io = std.testing.io };
         board_test.changes = .{
             .store = &board_test.store,

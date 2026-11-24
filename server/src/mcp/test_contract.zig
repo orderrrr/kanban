@@ -57,12 +57,16 @@ const Expected = enum { success, refusal };
 /// Runs `case` on a new pair of boards and checks the route's answer and the
 /// tool's agree as `expected`: the same JSON text for a value (the API's own
 /// writers make it, so it is stricter than equal JSON: the same members in
-/// the same order), a removal for `204`, the same code for a refusal.
+/// the same order), a removal for `204`, the same code for a refusal. Both
+/// also count the same for the event streams: one for a change that
+/// commits, none for a read or a refusal.
 fn expect_contract(case: *const Case, expected: Expected) !void {
     std.debug.assert(case.tool.len >= 1);
     std.debug.assert(std.mem.startsWith(u8, case.target, "/api/"));
     var pair = try Pair.create();
     defer pair.destroy();
+    std.debug.assert(pair.route.streams.change_id == 0);
+    std.debug.assert(pair.tool.streams.change_id == 0);
 
     var route = try pair.route.route(case.method, case.target, case.body);
     defer route.deinit();
@@ -71,6 +75,21 @@ fn expect_contract(case: *const Case, expected: Expected) !void {
     errdefer std.debug.print("case: {t} {s} / {s} {s}\n", .{
         case.method, case.target, case.tool, case.arguments,
     });
+
+    // `fill` writes through the store itself, which counts nothing, so each
+    // board's count is the case's own. Every read in the API is a `GET`, and
+    // every other method makes one change, so the method gives the count.
+    std.debug.assert(case.method == .GET or case.method == .POST or
+        case.method == .PUT or case.method == .DELETE);
+    // `change_id` counts changes from 0: after the case, it is the count.
+    const change_count: u64 = switch (expected) {
+        .refusal => 0,
+        .success => if (case.method == .GET) 0 else 1,
+    };
+    // The contract first: the route and the tool count the same.
+    try std.testing.expectEqual(pair.route.streams.change_id, pair.tool.streams.change_id);
+    try std.testing.expectEqual(change_count, pair.route.streams.change_id);
+    try std.testing.expectEqual(change_count, pair.tool.streams.change_id);
 
     switch (expected) {
         .refusal => {
@@ -312,7 +331,8 @@ const refusal_cases = [_]Case{
 };
 
 // One success per tool: the route's JSON answer and the tool's structured
-// content are the same.
+// content are the same, and both count one change for a write, none for a
+// read.
 test "each tool gives what its route answers" {
     var buffers: ColumnBuffers = undefined;
     const column = try column_case("top", &buffers);
@@ -321,7 +341,8 @@ test "each tool gives what its route answers" {
     try expect_contract(&column, .success);
 }
 
-// One refusal per tool that has one: the route's code and the tool's agree.
+// One refusal per tool that has one: the route's code and the tool's agree,
+// and neither counts a change.
 test "each tool refuses with its route's code" {
     var buffers: ColumnBuffers = undefined;
     const column = try column_case("TL-99", &buffers);
