@@ -1,0 +1,9 @@
+//! The board's MCP server: each JSON-RPC request to `POST /mcp` becomes one
+//! call to the same operation as its HTTP route, answered with one JSON-RPC
+//! message (a notification gets `202` and no body). It never streams and
+//! keeps no session.
+
+// Pulls the tests of every declaration in this module into its test step.
+test {
+    @import("std").testing.refAllDecls(@This());
+}

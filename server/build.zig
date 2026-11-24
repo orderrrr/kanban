@@ -6,6 +6,7 @@ const Modules = struct {
     sqlite: *std.Build.Module,
     store: *std.Build.Module,
     api: *std.Build.Module,
+    mcp: *std.Build.Module,
     server: *std.Build.Module,
 };
 
@@ -23,6 +24,7 @@ pub fn build(b: *std.Build) void {
     _ = build_module_tests(b, test_all, "sqlite", modules.sqlite);
     _ = build_module_tests(b, test_all, "store", modules.store);
     _ = build_module_tests(b, test_all, "api", modules.api);
+    _ = build_module_tests(b, test_all, "mcp", modules.mcp);
     const test_server = build_module_tests(b, test_all, "server", modules.server);
 
     // The built binary itself, checking a new file in the build cache: it must
@@ -38,60 +40,45 @@ pub fn build(b: *std.Build) void {
     test_all.dependOn(&binary_run.step);
 }
 
-/// Makes the `board`, `sqlite`, `store` and `api` modules (each exported on its own)
+/// Makes the `board`, `sqlite`, `store`, `api` and `mcp` modules (each exported on its own)
 /// and the executable's module, wired to the vendored packages.
 fn build_modules(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
 ) Modules {
-    const log = b.dependency("log", .{ .target = target, .optimize = optimize }).module("log");
-    const sqlite3_package = b.dependency("sqlite3", .{ .target = target, .optimize = optimize });
-    // `zig build test -Dsnapshot=true` rewrites the snapshot files instead of
-    // checking against them.
-    const snapshot_update = b.option(bool, "snapshot", "Update snapshots") orelse false;
-    const snapshot_package = b.dependency("snapshot", .{
-        .target = target,
-        .optimize = optimize,
-        .snapshot = snapshot_update,
-        // Relative to the test run's working directory, which is `server/`.
-        .@"snapshot-dir" = @as([]const u8, "snapshots"),
-    });
+    const packages = build_modules_packages(b, target, optimize);
+    const log = packages.log;
+    const settings: Settings = .{ .target = target, .optimize = optimize };
 
     // The rules need nothing but std, so every other module can use them.
-    const board = b.addModule("board", .{
-        .root_source_file = b.path("src/board/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
+    const board = build_modules_add(b, &settings, "board", &.{});
     // Only `sqlite` calls C (SQLite), so only it links libc.
     const sqlite = b.addModule("sqlite", .{
         .root_source_file = b.path("src/sqlite/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "sqlite3", .module = sqlite3_package.module("sqlite3") }},
+        .imports = &.{.{ .name = "sqlite3", .module = packages.sqlite3 }},
     });
-    const store = b.addModule("store", .{
-        .root_source_file = b.path("src/store/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "board", .module = board },
-            .{ .name = "sqlite", .module = sqlite },
-            .{ .name = "log", .module = log },
-            .{ .name = "snapshot", .module = snapshot_package.module("snapshot") },
-        },
+    const store = build_modules_add(b, &settings, "store", &.{
+        .{ .name = "board", .module = board },
+        .{ .name = "sqlite", .module = sqlite },
+        .{ .name = "log", .module = log },
+        .{ .name = "snapshot", .module = packages.snapshot },
     });
-    const api = b.addModule("api", .{
-        .root_source_file = b.path("src/api/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "board", .module = board },
-            .{ .name = "store", .module = store },
-            .{ .name = "log", .module = log },
-        },
+    const api = build_modules_add(b, &settings, "api", &.{
+        .{ .name = "board", .module = board },
+        .{ .name = "store", .module = store },
+        .{ .name = "log", .module = log },
+    });
+    // MCP calls the API's operations, so `mcp` imports `api`; `api` reaches
+    // MCP only through the hook in `api.Site`, so there is no cycle.
+    const mcp = build_modules_add(b, &settings, "mcp", &.{
+        .{ .name = "board", .module = board },
+        .{ .name = "store", .module = store },
+        .{ .name = "api", .module = api },
+        .{ .name = "log", .module = log },
     });
     const server = b.createModule(.{
         .root_source_file = b.path("src/server/root.zig"),
@@ -104,7 +91,68 @@ fn build_modules(
             .{ .name = "log", .module = log },
         },
     });
-    return .{ .board = board, .sqlite = sqlite, .store = store, .api = api, .server = server };
+    return .{
+        .board = board,
+        .sqlite = sqlite,
+        .store = store,
+        .api = api,
+        .mcp = mcp,
+        .server = server,
+    };
+}
+
+/// What every module is built for.
+const Settings = struct {
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+};
+
+/// Adds the module `name`, exported on its own, rooted at
+/// `src/<name>/root.zig`, with `imports`.
+fn build_modules_add(
+    b: *std.Build,
+    settings: *const Settings,
+    comptime name: []const u8,
+    imports: []const std.Build.Module.Import,
+) *std.Build.Module {
+    return b.addModule(name, .{
+        .root_source_file = b.path("src/" ++ name ++ "/root.zig"),
+        .target = settings.target,
+        .optimize = settings.optimize,
+        .imports = imports,
+    });
+}
+
+/// The vendored packages' modules the server's modules import.
+const Packages = struct {
+    log: *std.Build.Module,
+    sqlite3: *std.Build.Module,
+    snapshot: *std.Build.Module,
+};
+
+/// Opens the vendored packages for `target` and `optimize`.
+fn build_modules_packages(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) Packages {
+    const log_package = b.dependency("log", .{ .target = target, .optimize = optimize });
+    const sqlite3_package = b.dependency("sqlite3", .{ .target = target, .optimize = optimize });
+    // `zig build test -Dsnapshot=true` rewrites the snapshot files instead of
+    // checking against them.
+    const snapshot_update = b.option(bool, "snapshot", "Update snapshots") orelse false;
+    const snapshot_package = b.dependency("snapshot", .{
+        .target = target,
+        .optimize = optimize,
+        .snapshot = snapshot_update,
+        // Relative to the test run's working directory, which is `server/`.
+        .@"snapshot-dir" = @as([]const u8, "snapshots"),
+    });
+    return .{
+        .log = log_package.module("log"),
+        .sqlite3 = sqlite3_package.module("sqlite3"),
+        .snapshot = snapshot_package.module("snapshot"),
+    };
 }
 
 /// Adds the step `test-<name>` that runs `module`'s tests, makes `test_all`
