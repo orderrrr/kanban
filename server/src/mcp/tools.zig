@@ -139,7 +139,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = false,
-        .call = null,
+        .call = calls.create_ticket,
     },
     .{
         .name = "rename_ticket",
@@ -151,7 +151,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
-        .call = null,
+        .call = calls.rename_ticket,
     },
     .{
         .name = "set_schedule",
@@ -165,7 +165,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
-        .call = null,
+        .call = calls.set_schedule,
     },
     .{
         .name = "set_description",
@@ -178,7 +178,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
-        .call = null,
+        .call = calls.set_description,
     },
     .{
         .name = "move_ticket",
@@ -192,7 +192,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
-        .call = null,
+        .call = calls.move_ticket,
     },
     .{
         .name = "remove_ticket",
@@ -201,7 +201,7 @@ pub const table = [_]Tool{
         .input_schema = object("\"id\":" ++ ticket_id, "\"id\""),
         .effect = .removal,
         .idempotent = true,
-        .call = null,
+        .call = calls.remove_ticket,
     },
     .{
         .name = "list_comments",

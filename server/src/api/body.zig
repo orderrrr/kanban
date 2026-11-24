@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const board = @import("board");
+const store = @import("store");
 const limits = @import("limits.zig");
 
 /// `POST /api/tickets`: `{ name, schedule, parent }`, every field present.
@@ -56,13 +57,30 @@ pub const Column = struct {
 /// range (`Number.isSafeInteger`), written as an integer (`-0` is 0).
 /// `std.json` alone would also take `1e3` or `1000.0` as 1000. A safe index
 /// the store cannot hold (below 0 or above `maxInt(u32)`) is not malformed:
-/// the handler refuses it as `bad_position`, after `not_found`, as the store
-/// does an index past the end.
+/// `at` gives it as past every column, so the store refuses it as
+/// `bad_position`, after `not_found`, as it does an index past the end.
 pub const Index = struct {
     value: i64,
 
     /// The largest safe integer, 2^53 − 1.
     pub const safe_max: i64 = (1 << 53) - 1;
+
+    /// The index given for a safe index the store cannot hold (below 0, or
+    /// past a `u32`): past every column, so the store refuses it as it does
+    /// any index past the end, after `not_found`.
+    const beyond: u32 = std.math.maxInt(u32);
+
+    comptime {
+        std.debug.assert(beyond > board.limits.ticket_count_max);
+    }
+
+    /// The store's index for this one: at it, or past every column when the
+    /// store cannot hold it.
+    pub fn at(index: Index) store.tickets.Index {
+        std.debug.assert(index.value <= safe_max);
+        std.debug.assert(index.value >= -safe_max);
+        return .{ .at = std.math.cast(u32, index.value) orelse beyond };
+    }
 
     pub fn jsonParse(
         allocator: std.mem.Allocator,

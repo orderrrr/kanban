@@ -5,6 +5,7 @@
 //! ID that is not one, dates out of order) the tool refuses the same way.
 
 const std = @import("std");
+const store = @import("store");
 const api = @import("api");
 const Envelope = @import("Envelope.zig");
 const tools = @import("tools.zig");
@@ -15,17 +16,67 @@ pub const GetLevel = struct { parent: ?Text = null };
 pub const ListColumn = struct { parent: ?Text = null, column: api.body.Column, after: Text };
 /// `get_ticket`.
 pub const GetTicket = struct { id: Text };
-/// `create_ticket`: `start` and `due` both or neither.
+/// `create_ticket`: its dates are both given or neither.
 pub const CreateTicket = struct {
     name: Text,
-    parent: ?Text = null,
-    start: ?Text = null,
-    due: ?Text = null,
+    parent: ?Text,
+    dates: ?store.tickets.Dates,
+
+    /// As a client sends it.
+    pub const Raw = struct {
+        name: Text,
+        parent: ?Text = null,
+        start: ?Text = null,
+        due: ?Text = null,
+    };
+
+    /// The arguments `raw` gives, or null when only one date is given.
+    fn from_raw(raw: *const Raw) ?CreateTicket {
+        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
+            .both => |both| both,
+            .neither => null,
+            .one => return null,
+        };
+        return .{ .name = raw.name, .parent = raw.parent, .dates = dates };
+    }
 };
 /// `rename_ticket`.
 pub const RenameTicket = struct { id: Text, name: Text };
-/// `set_schedule`: both dates, or both null to clear them; neither is left out.
-pub const SetSchedule = struct { id: Text, start: ?Text, due: ?Text };
+/// `set_schedule`: both dates, or null to clear them.
+pub const SetSchedule = struct {
+    id: Text,
+    dates: ?store.tickets.Dates,
+
+    /// As a client sends it: both dates, or both null; neither is left out.
+    pub const Raw = struct { id: Text, start: ?Text, due: ?Text };
+
+    /// The arguments `raw` gives, or null when only one date is null.
+    fn from_raw(raw: *const Raw) ?SetSchedule {
+        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
+            .both => |both| both,
+            .neither => null,
+            .one => return null,
+        };
+        return .{ .id = raw.id, .dates = dates };
+    }
+};
+
+/// What a client gave of a schedule's two dates: both, neither, or one,
+/// which the route's `schedule` (both or null) cannot be.
+const Dates = union(enum) {
+    both: store.tickets.Dates,
+    neither,
+    one,
+
+    fn of(start: ?Text, due: ?Text) Dates {
+        const start_text = start orelse {
+            if (due == null) return .neither;
+            return .one;
+        };
+        const due_text = due orelse return .one;
+        return .{ .both = .{ .start = start_text.value, .due = due_text.value } };
+    }
+};
 /// `set_description`.
 pub const SetDescription = struct { id: Text, description: Text };
 /// `move_ticket`: to `index`, or to the bottom when it is left out.
@@ -90,7 +141,10 @@ pub fn parse(
     std.debug.assert(body.len <= api.limits.body_bytes_max);
     std.debug.assert(parse_arena.buffer.len >= api.limits.parse_bytes_max);
     const allocator = parse_arena.allocator();
-    const Body = struct { params: struct { arguments: ?Strict(Arguments) = null } };
+    // Arguments a client sends in another shape than the call takes are read
+    // as their `Raw` shape first.
+    const Read = Shape(Arguments);
+    const Body = struct { params: struct { arguments: ?Strict(Read) = null } };
     const read = std.json.parseFromSliceLeaky(Body, allocator, body, options_base) catch |cause| {
         switch (cause) {
             // A string's copy grows in place, as the last allocation, to
@@ -102,7 +156,7 @@ pub fn parse(
     };
     const arguments = if (read.params.arguments) |strict| strict.value else empty: {
         // `{}` is an object of no members: it parses, or misses a member.
-        const empty = std.json.parseFromSliceLeaky(Arguments, allocator, "{}", options_strict);
+        const empty = std.json.parseFromSliceLeaky(Read, allocator, "{}", options_strict);
         break :empty empty catch |cause| switch (cause) {
             // The scanner of `{}` needs a few bytes; the buffer holds twice
             // the body.
@@ -110,15 +164,14 @@ pub fn parse(
             else => return null,
         };
     };
-    if (@hasField(Arguments, "start")) {
-        // Both dates or neither, as the route's `schedule` is both or null.
-        if (arguments.start == null) {
-            if (arguments.due != null) return null;
-        } else {
-            if (arguments.due == null) return null;
-        }
-    }
-    return arguments;
+    if (Read == Arguments) return arguments;
+    return Arguments.from_raw(&arguments);
+}
+
+/// The shape a client sends `Arguments` in: its `Raw`, or itself.
+pub fn Shape(comptime Arguments: type) type {
+    if (@hasDecl(Arguments, "Raw")) return Arguments.Raw;
+    return Arguments;
 }
 
 /// The arguments' own options: an unknown member is refused, not skipped.
@@ -151,7 +204,7 @@ fn Strict(comptime Arguments: type) type {
 pub fn sentence(comptime Arguments: type, comptime tool_name: []const u8) []const u8 {
     comptime {
         var text: []const u8 = "The arguments do not fit " ++ tool_name ++ ": it takes ";
-        const info = @typeInfo(Arguments).@"struct";
+        const info = @typeInfo(Shape(Arguments)).@"struct";
         std.debug.assert(info.field_names.len >= 1);
         for (info.field_names, info.field_attrs, 0..) |name, attrs, index| {
             if (index >= 1) text = text ++ ", ";
@@ -192,12 +245,12 @@ test "each tool's arguments are read into its struct" {
         "{\"name\":\"A\\n\",\"start\":\"2026-11-24\",\"due\":\"2026-11-30\"}",
     ).?;
     try std.testing.expectEqualStrings("A\n", create.name.value);
-    try std.testing.expectEqualStrings("2026-11-24", create.start.?.value);
-    try std.testing.expectEqualStrings("2026-11-30", create.due.?.value);
-    try std.testing.expectEqual(null, test_parse(CreateTicket, "{\"name\":\"A\"}").?.due);
+    try std.testing.expectEqualStrings("2026-11-24", create.dates.?.start);
+    try std.testing.expectEqualStrings("2026-11-30", create.dates.?.due);
+    try std.testing.expectEqual(null, test_parse(CreateTicket, "{\"name\":\"A\"}").?.dates);
 
     const schedule = test_parse(SetSchedule, "{\"id\":\"TL-1\",\"start\":null,\"due\":null}").?;
-    try std.testing.expectEqual(null, schedule.start);
+    try std.testing.expectEqual(null, schedule.dates);
 
     const moved = test_parse(MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\"}").?;
     try std.testing.expectEqual(null, moved.index);
@@ -324,7 +377,7 @@ test "each tool's arguments match its input schema" {
         defer parsed.deinit();
 
         const schema = parsed.value.object;
-        const info = @typeInfo(pair[1]).@"struct";
+        const info = @typeInfo(Shape(pair[1])).@"struct";
         const properties = schema.get("properties").?.object;
         try std.testing.expectEqual(info.field_names.len, properties.count());
         var required_count: u32 = 0;

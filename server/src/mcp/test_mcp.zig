@@ -58,6 +58,12 @@ pub const Answer = struct {
         return call.get("structuredContent") orelse error.TestNoStructuredContent;
     }
 
+    /// The call's text block, which must be there.
+    pub fn text(answer: *const Answer) ![]const u8 {
+        const call = try answer.result();
+        return call.get("content").?.array.items[0].object.get("text").?.string;
+    }
+
     /// A refused call's code, from its `structuredContent`.
     pub fn refusal_code(answer: *const Answer) ![]const u8 {
         const call = try answer.result();

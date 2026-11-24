@@ -156,15 +156,6 @@ pub fn ticket_description(
     try respond_json(request, .ok, result, answer.ticket);
 }
 
-/// The index given for a safe index the store cannot hold (below 0, or past
-/// a `u32`): past every column, so the store refuses it as it does any index
-/// past the end, after `not_found`.
-const index_beyond: u32 = std.math.maxInt(u32);
-
-comptime {
-    std.debug.assert(index_beyond > board.limits.ticket_count_max);
-}
-
 /// `PUT /api/tickets/{id}/place`: moves the ticket to `{ column, index }`.
 pub fn ticket_place(
     changes: *Changes,
@@ -178,7 +169,7 @@ pub fn ticket_place(
     const number = try board.ticket_id.parse(change.id);
     const position: store.tickets.Position = .{
         .stage = given.column.stage,
-        .index = .{ .at = std.math.cast(u32, given.index.value) orelse index_beyond },
+        .index = given.index.at(),
     };
     const result = try operations.move_ticket(changes, &worker.result, number, position);
     try respond_json(request, .ok, result, answer.ticket);

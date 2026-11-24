@@ -107,6 +107,135 @@ pub fn list_comments(
     return .{ .value = .{ .comment_page = page } };
 }
 
+/// `create_ticket`: a ticket at the bottom of Backlog. As in the route, the
+/// parent's ID is read after the arguments' shape, and the dates are the
+/// store's to check.
+pub fn create_ticket(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.CreateTicket;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "create_ticket");
+    const parent = ticket_number(given.parent) catch return invalid_id;
+    const new: store.tickets.New = .{
+        .parent = parent,
+        .name = given.name.value,
+        .dates = given.dates,
+    };
+    const ticket = api.operations.create_ticket(
+        call.changes,
+        &call.worker.result,
+        &new,
+    ) catch |cause| return refused_or_fault(cause, ticket_of(parent));
+    std.debug.assert(ticket.number >= 1);
+    return .{ .value = .{ .ticket = ticket } };
+}
+
+/// `rename_ticket`.
+pub fn rename_ticket(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.RenameTicket;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "rename_ticket");
+    const number = ticket_number(given.id) catch return invalid_id;
+    const ticket = api.operations.rename_ticket(
+        call.changes,
+        &call.worker.result,
+        number.?,
+        given.name.value,
+    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    std.debug.assert(ticket.number == number.?);
+    return .{ .value = .{ .ticket = ticket } };
+}
+
+/// `set_schedule`: both dates, or both null to clear them.
+pub fn set_schedule(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.SetSchedule;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "set_schedule");
+    const number = ticket_number(given.id) catch return invalid_id;
+    const ticket = api.operations.set_schedule(
+        call.changes,
+        &call.worker.result,
+        number.?,
+        if (given.dates) |*both| both else null,
+    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    std.debug.assert(ticket.number == number.?);
+    return .{ .value = .{ .ticket = ticket } };
+}
+
+/// `set_description`.
+pub fn set_description(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.SetDescription;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "set_description");
+    const number = ticket_number(given.id) catch return invalid_id;
+    const ticket = api.operations.set_description(
+        call.changes,
+        &call.worker.result,
+        number.?,
+        given.description.value,
+    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    std.debug.assert(ticket.number == number.?);
+    return .{ .value = .{ .ticket = ticket } };
+}
+
+/// `move_ticket`: to `index` in `column`, or to its bottom when the index is
+/// left out. An index the store cannot hold is past every column, so it is
+/// refused as `bad_position` after `not_found`, as in the route.
+pub fn move_ticket(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.MoveTicket;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "move_ticket");
+    const number = ticket_number(given.id) catch return invalid_id;
+    const position: store.tickets.Position = .{
+        .stage = given.column.stage,
+        .index = if (given.index) |index| index.at() else .bottom,
+    };
+    const ticket = api.operations.move_ticket(
+        call.changes,
+        &call.worker.result,
+        number.?,
+        position,
+    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    std.debug.assert(ticket.number == number.?);
+    return .{ .value = .{ .ticket = ticket } };
+}
+
+/// `remove_ticket`: a ticket with no sub-tickets.
+pub fn remove_ticket(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.RemoveTicket;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "remove_ticket");
+    const number = ticket_number(given.id) catch return invalid_id;
+    api.operations.remove_ticket(call.changes, number.?) catch |cause| {
+        return refused_or_fault(cause, ticket_of(number));
+    };
+    std.debug.assert(number.? >= 1);
+    return .{ .removed = .{ .ticket = number.? } };
+}
+
 /// The outcome of arguments not of `Arguments`' shape, for the tool
 /// `tool_name`, which must be in the tool table.
 fn bad_arguments(comptime Arguments: type, comptime tool_name: []const u8) Outcome {
@@ -331,9 +460,8 @@ test "the read tools refuse in the route's error order" {
     defer board_test.destroy();
 
     try board_test.add_ticket(null, "Login");
-    const cursor = "1.0.a";
-    const Case = struct { tool: []const u8, arguments: []const u8, code: ?[]const u8 };
-    const cases = [_]Case{
+    const todo = "\"column\":\"todo\",\"after\":\"1.0.a\"";
+    const cases = [_]RefusalCase{
         .{
             .tool = "list_column",
             .arguments = "{\"parent\":\"tl-1\",\"column\":\"todo\",\"after\":\"x\"}",
@@ -341,12 +469,12 @@ test "the read tools refuse in the route's error order" {
         },
         .{
             .tool = "list_column",
-            .arguments = "{\"parent\":\"tl-1\",\"column\":\"todo\",\"after\":\"" ++ cursor ++ "\"}",
+            .arguments = "{\"parent\":\"tl-1\"," ++ todo ++ "}",
             .code = "invalid_id",
         },
         .{
             .tool = "list_column",
-            .arguments = "{\"parent\":\"TL-9\",\"column\":\"todo\",\"after\":\"" ++ cursor ++ "\"}",
+            .arguments = "{\"parent\":\"TL-9\"," ++ todo ++ "}",
             .code = "not_found",
         },
         .{
@@ -354,17 +482,247 @@ test "the read tools refuse in the route's error order" {
             .arguments = "{\"ticket_id\":\"tl-1\",\"before\":\"C-0\"}",
             .code = null,
         },
-        .{ .tool = "list_comments", .arguments = "{\"ticket_id\":\"tl-1\"}", .code = "invalid_id" },
-        .{ .tool = "get_ticket", .arguments = "{\"id\":\"C-1\"}", .code = "invalid_id" },
-        .{ .tool = "get_level", .arguments = "{\"parent\":\"C-1\"}", .code = "invalid_id" },
+        .{
+            .tool = "list_comments",
+            .arguments = "{\"ticket_id\":\"tl-1\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "get_ticket",
+            .arguments = "{\"id\":\"C-1\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "get_level",
+            .arguments = "{\"parent\":\"C-1\"}",
+            .code = "invalid_id",
+        },
     };
+    try expect_refusal_cases(board_test, &cases);
+}
+
+/// Calls `tool` with `tool_arguments` and checks its ticket's `field` is
+/// `expected`.
+fn expect_ticket_field(
+    board_test: *test_mcp.Board,
+    tool: []const u8,
+    tool_arguments: []const u8,
+    field: []const u8,
+    expected: []const u8,
+) !void {
+    var answer = try board_test.call(tool, tool_arguments);
+    defer answer.deinit();
+    const ticket = (try answer.structured()).object;
+    try std.testing.expectEqualStrings(expected, ticket.get(field).?.string);
+}
+
+// Each change, as its route makes it, and what it gives: the ticket after the
+// change, or a sentence for a removal.
+test "the ticket change tools make each change" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try expect_ticket_field(board_test, "create_ticket", "{\"name\":\"Login\"}", "id", "TL-1");
+    var sub = try board_test.call("create_ticket", "{\"name\":\"Form\",\"parent\":\"TL-1\"," ++
+        "\"start\":\"2026-11-24\",\"due\":\"2026-11-30\"}");
+    defer sub.deinit();
+    const form = (try sub.structured()).object;
+    try std.testing.expectEqualStrings("TL-1", form.get("parent").?.string);
+    const schedule = form.get("schedule").?.object;
+    try std.testing.expectEqualStrings("2026-11-30", schedule.get("due").?.string);
+
+    const renamed = "{\"id\":\"TL-2\",\"name\":\"Sign-in\"}";
+    try expect_ticket_field(board_test, "rename_ticket", renamed, "name", "Sign-in");
+    const no_dates = "{\"id\":\"TL-2\",\"start\":null,\"due\":null}";
+    var cleared = try board_test.call("set_schedule", no_dates);
+    defer cleared.deinit();
+    const cleared_schedule = (try cleared.structured()).object.get("schedule").?;
+    try std.testing.expectEqual(.null, std.meta.activeTag(cleared_schedule));
+    const described = "{\"id\":\"TL-2\",\"description\":\"Two fields\"}";
+    try expect_ticket_field(board_test, "set_description", described, "description", "Two fields");
+    // With no index, the ticket goes below the one already there.
+    try expect_ticket_field(board_test, "create_ticket", "{\"name\":\"Search\"}", "id", "TL-3");
+    const first = "{\"id\":\"TL-3\",\"column\":\"in_progress\"}";
+    try expect_ticket_field(board_test, "move_ticket", first, "column", "in_progress");
+    const to_bottom = "{\"id\":\"TL-1\",\"column\":\"in_progress\"}";
+    try expect_ticket_field(board_test, "move_ticket", to_bottom, "column", "in_progress");
+    var level = try board_test.call("get_level", "{}");
+    defer level.deinit();
+    const columns = (try level.structured()).object.get("columns").?.object;
+    const in_progress = columns.get("in_progress").?.object.get("cards").?.array.items;
+    try std.testing.expectEqual(2, in_progress.len);
+    try std.testing.expectEqualStrings("TL-1", in_progress[1].object.get("id").?.string);
+    const to_top = "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":0}";
+    try expect_ticket_field(board_test, "move_ticket", to_top, "column", "done");
+
+    var removed = try board_test.call("remove_ticket", "{\"id\":\"TL-2\"}");
+    defer removed.deinit();
+    try std.testing.expectEqualStrings("Removed TL-2.", try removed.text());
+    var gone = try board_test.call("get_ticket", "{\"id\":\"TL-2\"}");
+    defer gone.deinit();
+    try std.testing.expectEqualStrings("not_found", try gone.refusal_code());
+}
+
+/// A call and what it should give: a refusal's code, or null for bad
+/// arguments.
+const RefusalCase = struct { tool: []const u8, arguments: []const u8, code: ?[]const u8 };
+
+fn expect_refusal_cases(board_test: *test_mcp.Board, cases: []const RefusalCase) !void {
     for (cases) |case| {
         var answer = try board_test.call(case.tool, case.arguments);
         defer answer.deinit();
+        errdefer std.debug.print("case: {s} {s}\n", .{ case.tool, case.arguments });
         if (case.code) |code| {
             try std.testing.expectEqualStrings(code, try answer.refusal_code());
         } else {
             try std.testing.expect(try answer.is_bad_arguments());
         }
     }
+}
+
+// Each refusal the ticket changes can meet, with its code, as the route
+// refuses it; and the route's error order: a malformed argument, then an ID
+// that is not one, then a ticket not on the board, then the text's rules.
+test "the ticket change tools refuse as their routes do" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
+    const name_long = "{\"id\":\"TL-1\",\"name\":\"" ++ store.testing.repeated("n", 33).* ++ "\"}";
+    const description_long = "{\"id\":\"TL-1\",\"description\":\"" ++
+        store.testing.repeated("d", 4001).* ++ "\"}";
+    const dates_reversed = "\"start\":\"2026-12-01\",\"due\":\"2026-11-01\"";
+    const dates_unreal = "\"start\":\"2026-02-30\",\"due\":\"2026-03-01\"";
+    const cases = [_]RefusalCase{
+        .{
+            .tool = "create_ticket",
+            .arguments = "{\"name\":\"A\",\"parent\":\"TL-9\"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "create_ticket",
+            .arguments = "{\"name\":\"A\",\"parent\":\"x\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "create_ticket",
+            .arguments = "{\"name\":\"  \"}",
+            .code = "blank",
+        },
+        .{
+            .tool = "create_ticket",
+            .arguments = "{\"name\":\"A\"," ++ dates_reversed ++ "}",
+            .code = "bad_schedule",
+        },
+        .{
+            .tool = "create_ticket",
+            .arguments = "{\"name\":\"A\",\"due\":\"2026-12-01\"}",
+            .code = null,
+        },
+        .{
+            .tool = "create_ticket",
+            .arguments = "{\"name\":\"A\",\"start\":\"2026-12-01\"}",
+            .code = null,
+        },
+        .{
+            .tool = "set_schedule",
+            .arguments = "{\"id\":\"TL-1\",\"start\":\"2026-12-01\",\"due\":null}",
+            .code = null,
+        },
+        .{
+            .tool = "move_ticket",
+            .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":9007199254740991}",
+            .code = "bad_position",
+        },
+        .{
+            .tool = "rename_ticket",
+            .arguments = name_long,
+            .code = "too_long",
+        },
+        .{
+            .tool = "rename_ticket",
+            .arguments = "{\"id\":\"tl-1\"}",
+            .code = null,
+        },
+        .{
+            .tool = "rename_ticket",
+            .arguments = "{\"id\":\"tl-1\",\"name\":\"\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "rename_ticket",
+            .arguments = "{\"id\":\"TL-9\",\"name\":\"\"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "rename_ticket",
+            .arguments = "{\"id\":\"TL-1\",\"name\":\"\"}",
+            .code = "blank",
+        },
+        .{
+            .tool = "set_schedule",
+            .arguments = "{\"id\":\"TL-1\"," ++ dates_unreal ++ "}",
+            .code = "bad_schedule",
+        },
+        .{
+            .tool = "set_schedule",
+            .arguments = "{\"id\":\"TL-9\"," ++ dates_unreal ++ "}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "set_description",
+            .arguments = description_long,
+            .code = "too_long",
+        },
+        .{
+            .tool = "move_ticket",
+            .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":1}",
+            .code = "bad_position",
+        },
+        .{
+            .tool = "move_ticket",
+            .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":-1}",
+            .code = "bad_position",
+        },
+        .{
+            .tool = "move_ticket",
+            .arguments = "{\"id\":\"TL-9\",\"column\":\"todo\",\"index\":-1}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "remove_ticket",
+            .arguments = "{\"id\":\"TL-1\"}",
+            .code = "has_sub_tickets",
+        },
+        .{
+            .tool = "remove_ticket",
+            .arguments = "{\"id\":\"TL-9\"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "remove_ticket",
+            .arguments = "{\"id\":\"C-1\"}",
+            .code = "invalid_id",
+        },
+    };
+    try expect_refusal_cases(board_test, &cases);
+}
+
+// A ticket at the deepest level takes no sub-ticket.
+test "create_ticket refuses a sub-ticket below the deepest level" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Level 1");
+    for (1..board.limits.depth_max) |number| try board_test.add_ticket(@intCast(number), "Deeper");
+    var arguments_buffer: [64]u8 = undefined;
+    const format = "{{\"name\":\"A\",\"parent\":\"TL-{d}\"}}";
+    const deepest = try std.fmt.bufPrint(&arguments_buffer, format, .{board.limits.depth_max});
+    const cases = [_]RefusalCase{.{
+        .tool = "create_ticket",
+        .arguments = deepest,
+        .code = "depth_limit",
+    }};
+    try expect_refusal_cases(board_test, &cases);
 }
