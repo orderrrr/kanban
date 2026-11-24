@@ -28,6 +28,18 @@ To run the page against a server:
 3. Start the server on a board file: `zig-out/bin/server --db <file> --web ../web/build` (port 4180).
 4. Open `http://127.0.0.1:4180/`, or run `npm run dev` in `web/` and open the address it prints.
 
+`npm run build` replaces `build/`, and a server or `vite preview` that was serving it keeps serving
+the old files, so the page breaks until it is restarted. The operator's own board therefore runs
+from a stable copy of the page, not from `build/`:
+
+- `http://localhost:4180/` is the operator's board: the server on
+  `~/.local/share/kanban/board.db` with `--web ~/.local/share/kanban/web`.
+- After each committed web change, the copy is rebuilt from the committed tree (not from work in
+  progress) and the server restarted. Only one agent restarts it at a time: it first takes the
+  lock `mkdir ~/.local/share/kanban/restart.lock`, then checks the page and its entry script
+  answer 200, then removes the lock.
+- `npm run preview` (port 4173) is for checking work in progress; restart it after each build.
+
 The component tests use a fake `Api` (`src/lib/fake-api.ts`) that keeps the board in
 `localStorage`, seeded with the synthetic tickets in `src/lib/seed.ts`. The contract suite
 (`src/lib/api-contract.test.ts`) runs the same tests against the fake and against the server
