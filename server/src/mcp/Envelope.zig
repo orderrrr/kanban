@@ -282,7 +282,7 @@ comptime {
 }
 
 /// The custom parsers read both options, which `body_options` sets.
-pub fn assert_options(options: *const std.json.ParseOptions) void {
+fn assert_options(options: *const std.json.ParseOptions) void {
     std.debug.assert(options.allocate != null);
     std.debug.assert(options.max_value_len != null);
 }

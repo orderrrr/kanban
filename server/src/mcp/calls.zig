@@ -300,7 +300,7 @@ const bad_cursor_before: Outcome = .{
 const invalid_id: Outcome = .{ .refused = .{ .refusal = error.InvalidId, .id = null } };
 
 /// The ticket `id` names, or null for none (the top level).
-fn ticket_number(id: ?arguments.Text) error{InvalidId}!?u32 {
+fn ticket_number(id: ?api.body.Text) error{InvalidId}!?u32 {
     return try ticket_required(id orelse return null);
 }
 
@@ -313,7 +313,7 @@ fn refused_or_fault_in_set(comptime Set: type, comptime name: []const u8) bool {
 }
 
 /// The ticket a required `id` names.
-fn ticket_required(id: arguments.Text) error{InvalidId}!u32 {
+fn ticket_required(id: api.body.Text) error{InvalidId}!u32 {
     const number = try board.ticket_id.parse(id.value);
     std.debug.assert(number >= 1);
     std.debug.assert(number <= board.limits.generated_number_max);
@@ -690,6 +690,17 @@ const change_refusal_cases = [_]RefusalCase{
     .{
         .tool = "rename_ticket",
         .arguments = "{\"id\":\"tl-1\"}",
+        .code = null,
+    },
+    // `std.json` alone would read `[65]` as the text "A".
+    .{
+        .tool = "rename_ticket",
+        .arguments = "{\"id\":\"TL-1\",\"name\":[65]}",
+        .code = null,
+    },
+    .{
+        .tool = "set_schedule",
+        .arguments = "{\"id\":\"TL-1\",\"start\":[50],\"due\":\"2026-12-01\"}",
         .code = null,
     },
     .{

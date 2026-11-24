@@ -43,6 +43,8 @@ pub const Place = struct { column: Column, index: Index };
 /// A string, only as a JSON string: `std.json` alone would also take an
 /// array of numbers as a string's bytes.
 pub const Text = struct {
+    /// Borrowed: in the parsed JSON, or in the parse buffer when the string
+    /// has escapes. It lives only as long as both of them.
     value: []const u8,
 
     pub fn jsonParse(
@@ -76,7 +78,7 @@ pub const Column = struct {
         source: anytype,
         options: std.json.ParseOptions,
     ) std.json.ParseError(@TypeOf(source.*))!Column {
-        // `parse` sets both options, so neither is null here.
+        // Every parse here and in `mcp` sets both options, so neither is null.
         const allocate = options.allocate.?;
         const token = try source.nextAllocMax(allocator, allocate, options.max_value_len.?);
         const name = switch (token) {
@@ -123,7 +125,7 @@ pub const Index = struct {
         source: anytype,
         options: std.json.ParseOptions,
     ) std.json.ParseError(@TypeOf(source.*))!Index {
-        // `parse` sets both options, so neither is null here.
+        // Every parse here and in `mcp` sets both options, so neither is null.
         const allocate = options.allocate.?;
         const token = try source.nextAllocMax(allocator, allocate, options.max_value_len.?);
         const text = switch (token) {

@@ -74,9 +74,8 @@ const DatesGiven = union(enum) {
             return .one;
         };
         const due_text = due orelse return .one;
-        std.debug.assert(start_text.value.len <= api.limits.body_bytes_max);
-        std.debug.assert(due_text.value.len <= api.limits.body_bytes_max);
-        return .{ .both = .{ .start = start_text.value, .due = due_text.value } };
+        const both: api.body.Dates = .{ .start = start_text, .due = due_text };
+        return .{ .both = both.store_dates() };
     }
 };
 
@@ -94,7 +93,7 @@ pub const AddComment = struct { ticket_id: Text, text: Text };
 pub const RemoveComment = struct { id: Text };
 
 /// A string argument, only as a JSON string, as in the routes' bodies.
-pub const Text = api.body.Text;
+const Text = api.body.Text;
 
 /// Reads `params.arguments` of the `tools/call` `body` as `Arguments`, or
 /// null when they are not of its shape. A missing or null `arguments` is an
