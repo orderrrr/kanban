@@ -300,7 +300,10 @@
 	// or another ticket opened, is dropped.
 	async function readComments(ticketId: string, loaded: CommentPages | null): Promise<void> {
 		const read = ++commentReads;
-		const stale = () => read !== commentReads || sidebarMovedOn(ticketId);
+		// A later read, or a sidebar that closed or moved on, makes this read
+		// stale. While the address names another ticket the pages are still
+		// kept, in case the address comes back, but a failure says nothing.
+		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
 		// It keeps the pages shown as this read starts, to tell a page loaded
 		// meanwhile.
 		const shownAtStart = sidebarPages;
@@ -333,7 +336,7 @@
 			load = { status: 'loaded', data: { ...load.data, comments: pages } };
 			clearReadFailure('comments read');
 		} catch (error) {
-			if (stale()) return;
+			if (stale() || openId !== ticketId) return;
 			showReadFailure(error, commentsFailed, 'comments read');
 		}
 	}
@@ -344,8 +347,8 @@
 		return sidebarTicket !== ticketId || openId !== ticketId;
 	}
 
-	// The older page being read, by sidebar read, ticket and cursor, so it is
-	// asked for once.
+	// It holds the older page under way, keyed by sidebar read, ticket and
+	// cursor, so the page asks for it once.
 	let olderUnderWay: string | null = null;
 
 	// Reads the sidebar's next older page and adds it, unless the sidebar
@@ -366,7 +369,9 @@
 		try {
 			const page = await api.listComments(ticketId, next);
 			const pages = sidebarPages;
-			if (load.status !== 'loaded' || pages === null || stale()) return;
+			// A page asked for with another cursor than the one shown now would
+			// leave a gap: a sidebar read again moved it.
+			if (load.status !== 'loaded' || pages === null || stale() || pages.next !== next) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure('comments read');
 		} catch (error) {

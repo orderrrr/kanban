@@ -857,4 +857,76 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await tick();
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
+
+	it('leaves no gap when an older page lands after a reopened sidebar read a moved first page', async () => {
+		const { api, watched, observers } = await openSidebar();
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		await api.addComment('TL-1', 'Said elsewhere');
+		const reads = vi.spyOn(watched, 'listComments');
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		const releases: (() => void)[] = [];
+		const held = async (ticketId: string, before: string | null) => {
+			await new Promise<void>((resolve) => releases.push(resolve));
+			return working.listComments(ticketId, before);
+		};
+		reads.mockImplementationOnce(held).mockImplementationOnce(held);
+		// Reopened, the old pages show while the first page is read; the older
+		// page under them is asked for too.
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		releases[0]!();
+		await reads.mock.results[0]?.value;
+		await tick();
+		releases[1]!();
+		await reads.mock.results[1]?.value;
+		await tick();
+		const numbers = shown().flatMap((text) => {
+			const note = /Note (\d+)$/.exec(text);
+			return note === null ? [] : [Number(note[1])];
+		});
+		expect(numbers.at(-1)! - numbers[0]! + 1).toBe(numbers.length);
+	});
+
+	it('keeps the first page read while the address was away, once it comes back', async () => {
+		saveCommentedBoard();
+		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
+		location.hash = '#TL-1';
+		const { watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Talked about' });
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let release = () => {};
+		const reads = vi
+			.spyOn(watched, 'listComments')
+			.mockImplementationOnce(async (ticketId, before) => {
+				await new Promise<void>((resolve) => (release = resolve));
+				return working.listComments(ticketId, before);
+			});
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		// The address names another ticket, whose level is slow; the first page
+		// lands meanwhile, then the address comes back.
+		let level = () => {};
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(async (id) => {
+			await new Promise<void>((resolve) => (level = resolve));
+			return working.getLevel(id);
+		});
+		const away = new Promise((resolve) =>
+			window.addEventListener('hashchange', resolve, { once: true })
+		);
+		location.hash = '#TL-5555';
+		await away;
+		release();
+		await reads.mock.results[0]?.value;
+		await tick();
+		const back = new Promise((resolve) =>
+			window.addEventListener('hashchange', resolve, { once: true })
+		);
+		location.hash = '#TL-1';
+		await back;
+		level();
+		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
+	});
 });

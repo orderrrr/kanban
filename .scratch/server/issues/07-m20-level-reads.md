@@ -293,6 +293,11 @@ Decided here (the operator can change them):
 - WEB_STYLE.md: no findings.
 - mr-review: round 5 lost an older comment page when a sidebar read landed first with the same cursor (the page was dropped as stale, and its key blocked asking again); the key now names the sidebar read, as a column page's key names the level read. A test proves that a read for the old ticket says nothing once the address names another. `sidebarMovedOn` holds the shared check; two comments made exact. Both new tests fail without their fixes (checked).
 
+**Round 7** (mr-review and WEB_STYLE.md reviews of `999a258..d80b523`):
+- WEB_STYLE.md 6.2: one comment made a sentence.
+- mr-review, two faults from round 5 found in the same flow, each reproduced: an older page asked for during a reopened sidebar's first read could land after that read with another cursor and leave a comment out (now dropped when the cursor moved, as a column page is); and a first page that landed while the address named another ticket was dropped and never read again once the address came back (now kept; only its failure says nothing while the address is away). A test for each, failing without its fix (checked).
+
+
 
 ## Comments
 
