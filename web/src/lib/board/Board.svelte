@@ -9,7 +9,7 @@
 	import type { Lifted } from './lift';
 	import { contains, landingIndex, middlesOf, pressToLift } from './lift';
 	import type { Box } from './select';
-	import { overlaps, pressToSelect } from './select';
+	import { overlaps, visiblePart, pressToSelect } from './select';
 	import TicketCard from './TicketCard.svelte';
 
 	interface Props {
@@ -245,9 +245,12 @@
 		if (event.target.closest('[data-ticket], button, input, select, textarea, a, form') !== null) {
 			return;
 		}
-		// A press on the board's own scrollbar scrolls; it doesn't select.
-		if (event.target === board && board !== null) {
-			if (event.offsetX >= board.clientWidth || event.offsetY >= board.clientHeight) return;
+		// A press on a scrollbar scrolls; it doesn't select. The board scrolls
+		// sideways and each column's list up and down, so both have one.
+		const target = event.target;
+		const scroller = target === board || target.matches('[data-column] > ul');
+		if (scroller && target instanceof HTMLElement) {
+			if (event.offsetX >= target.clientWidth || event.offsetY >= target.clientHeight) return;
 		}
 		const adding = event.shiftKey;
 		selectedBefore = selected;
@@ -270,8 +273,14 @@
 	// The cards `box` touches, with `kept`, in the order they are seen.
 	function cardsIn(box: Box, kept: string[]): string[] {
 		if (board === null) return kept;
+		// Only the part of a card inside its list is seen, so only that part counts.
 		const hit = [...board.querySelectorAll('[data-ticket]:not([inert])')]
-			.filter((row) => overlaps(box, row.getBoundingClientRect()))
+			.filter((row) => {
+				const list = row.parentElement ?? board;
+				if (list === null) return false;
+				const seen = visiblePart(row.getBoundingClientRect(), list.getBoundingClientRect());
+				return seen !== null && overlaps(box, seen);
+			})
 			.map((row) => row.getAttribute('data-ticket'));
 		return inStageOrder(
 			siblings.filter((ticket) => kept.includes(ticket.id) || hit.includes(ticket.id))
@@ -375,8 +384,10 @@
 		flex: 1;
 		/* Each column keeps a readable width; when they don't all fit, the board
 		   scrolls sideways rather than squeezing them or stacking them. */
-		grid-template-columns: repeat(var(--column-count), minmax(300px, 1fr));
-		gap: 16px;
+		grid-template-columns: repeat(var(--column-count), minmax(220px, 1fr));
+		/* The grid has one row, as high as the board, so each column scrolls inside it. */
+		grid-auto-rows: minmax(0, 1fr);
+		gap: 12px;
 		overflow-x: auto;
 		/* As a flex item it may be narrower than its columns, so it, not the
 		   page, is what scrolls; positioned, so the visually hidden text inside

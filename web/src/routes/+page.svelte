@@ -80,9 +80,9 @@
 
 <main>
 	{#if load.status === 'failed'}
-		<p role="alert">Something went wrong loading the board.</p>
+		<p class="status" role="alert">Something went wrong loading the board.</p>
 	{:else if load.status === 'loading'}
-		<p>Loading the board…</p>
+		<p class="status">Loading the board…</p>
 	{:else}
 		{#if message !== null}
 			<div
@@ -97,7 +97,9 @@
 		{#if openTicket === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 				<PageHeader steps={[]} current={null} />
-				<Board tickets={load.board.tickets} parent={null} {today} onEdit={edit} onOpen={open} />
+				<div class="board-area">
+					<Board tickets={load.board.tickets} parent={null} {today} onEdit={edit} onOpen={open} />
+				</div>
 			</div>
 		{:else}
 			<!-- A fresh view for each ticket, so nothing typed for one (an open editor,
@@ -121,13 +123,13 @@
 </main>
 
 <style>
-	/* The board fills the window down to its bottom edge. */
+	/* The page is as high as the window; the views inside scroll their own
+	   parts, so the header stays in place. */
 	main {
 		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
-		min-height: 100vh;
-		padding: 0 16px;
+		height: 100dvh;
 	}
 
 	/* Each view slides in when it opens and fills the rest of the window. */
@@ -136,6 +138,7 @@
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
+		min-height: 0;
 	}
 
 	.message {
@@ -146,12 +149,30 @@
 		border: 1px solid #cf222e;
 		border-radius: 6px;
 		padding: 4px 12px;
-		margin: 12px 0;
+		margin: 12px 16px;
 	}
 
-	/* Until the views get their own layout, the header spans the page's
-	   padding, edge to edge. */
-	main :global(.page-header) {
-		margin: 0 -16px 16px;
+	/* The loading and failure lines sit inside the page's margin. */
+	.status {
+		margin: 16px 20px;
+	}
+
+	.board-area {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		padding: 16px 20px;
+	}
+
+	/* On a narrow screen the page scrolls as a whole. */
+	@media (max-width: 699px) {
+		main {
+			height: auto;
+			min-height: 100dvh;
+		}
+
+		.board-area {
+			padding: 12px;
+		}
 	}
 </style>

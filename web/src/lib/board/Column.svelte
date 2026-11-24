@@ -139,10 +139,15 @@
 </section>
 
 <style>
+	/* A column is as high as the board, and its cards scroll inside it, so the
+	   header and the new-ticket line stay in sight. */
 	.column {
+		display: flex;
+		flex-direction: column;
 		min-height: 200px;
 		background: #eceef1;
 		padding: 12px;
+		box-sizing: border-box;
 	}
 
 	/* The heading reads: the stage's box, its name, and how many are in it. */
@@ -167,7 +172,13 @@
 		font-size: 0.85rem;
 	}
 
+	/* The list takes only the room its cards need, so the new-ticket line
+	   follows the last card; when the cards need more than the column has,
+	   the list scrolls. */
 	ul {
+		flex: 0 1 auto;
+		min-height: 0;
+		overflow-y: auto;
 		list-style: none;
 		margin: 0;
 		padding: 0;

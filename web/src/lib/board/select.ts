@@ -89,3 +89,16 @@ export function overlaps(first: Box, second: Box): boolean {
 		second.top < first.bottom
 	);
 }
+
+// Gives the part of `box` inside `clip`, or null when none of it is: a card
+// scrolled out of its list is not seen, so a drawn box must not catch it.
+export function visiblePart(box: Box, clip: Box): Box | null {
+	const part = {
+		left: Math.max(box.left, clip.left),
+		top: Math.max(box.top, clip.top),
+		right: Math.min(box.right, clip.right),
+		bottom: Math.min(box.bottom, clip.bottom)
+	};
+	if (part.left >= part.right || part.top >= part.bottom) return null;
+	return part;
+}

@@ -78,6 +78,14 @@
 		if (document.activeElement !== document.body) return;
 		opened.querySelector<HTMLElement>('button')?.focus();
 	}
+
+	// When the view opens with focus nowhere (the link or button that opened
+	// it went with the old view), focus goes to the ticket's name, so a
+	// keyboard or screen reader user carries on from the top of the ticket.
+	function focusHeadingIfLost(heading: HTMLElement): void {
+		if (document.activeElement !== document.body) return;
+		heading.focus();
+	}
 </script>
 
 <svelte:window onkeydown={closeOnEscape} />
@@ -120,43 +128,94 @@
 			</button>
 		{/snippet}
 	</PageHeader>
-	{#if editing}
-		<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
-		<h1 class="visually-hidden">{ticket.name}</h1>
-		<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
-	{:else}
-		<div class="heading">
-			<h1>{ticket.name}</h1>
-			<button
-				type="button"
-				class="edit"
-				aria-label="Edit {ticket.id}"
-				title="Edit name and dates"
-				onclick={() => (editing = true)}
-			>
-				<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-					<path
-						d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L5.9 13.1 2 14l.9-3.9 8.4-8.4z"
-						fill="currentColor"
-					/>
-				</svg>
-			</button>
+	<div class="panes">
+		<section class="details" aria-label="Ticket details">
+			{#if editing}
+				<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
+				<h1 class="visually-hidden">{ticket.name}</h1>
+				<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
+			{:else}
+				<div class="heading">
+					<h1 tabindex="-1" {@attach focusHeadingIfLost}>{ticket.name}</h1>
+					<button
+						type="button"
+						class="edit"
+						aria-label="Edit {ticket.id}"
+						title="Edit name and dates"
+						onclick={() => (editing = true)}
+					>
+						<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+							<path
+								d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L5.9 13.1 2 14l.9-3.9 8.4-8.4z"
+								fill="currentColor"
+							/>
+						</svg>
+					</button>
+				</div>
+				<p class="schedule">
+					<DateRange schedule={ticket.schedule} />
+					{#if isOverdue(ticket, today)}<strong class="overdue-label">Overdue</strong>{/if}
+				</p>
+			{/if}
+			<Description {ticket} {onEdit} />
+		</section>
+		<div class="board-area">
+			<Board {tickets} parent={ticket.id} {today} {onEdit} {onOpen} />
 		</div>
-		<p class="schedule">
-			<DateRange schedule={ticket.schedule} />
-			{#if isOverdue(ticket, today)}<strong class="overdue-label">Overdue</strong>{/if}
-		</p>
-	{/if}
-	<Description {ticket} {onEdit} />
-	<Board {tickets} parent={ticket.id} {today} {onEdit} {onOpen} />
+	</div>
 </section>
 
 <style>
+	/* The view fills the window: the header, then the ticket's details in a
+	   panel of their own on the left and the board in the rest. Each scrolls
+	   on its own, so a long description never pushes the board off the screen. */
 	.ticket-view {
 		flex: 1;
 		min-width: 0;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
+	}
+
+	.panes {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+	}
+
+	.details {
+		flex: none;
+		width: 400px;
+		box-sizing: border-box;
+		padding: 20px 24px;
+		border-right: 1px solid #d8dee4;
+		overflow-y: auto;
+	}
+
+	.board-area {
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+		display: flex;
+		padding: 16px 20px;
+	}
+
+	/* On a narrow screen the details sit above the board, and the page scrolls. */
+	@media (max-width: 699px) {
+		.panes {
+			flex-direction: column;
+		}
+
+		.details {
+			width: auto;
+			border-right: none;
+			border-bottom: 1px solid #d8dee4;
+			overflow-y: visible;
+		}
+
+		.board-area {
+			padding: 12px;
+		}
 	}
 
 	.comments-toggle {
@@ -244,7 +303,7 @@
 			background-color var(--duration-short) var(--easing);
 	}
 
-	.ticket-view:hover .edit,
+	.details:hover .edit,
 	.edit:focus-visible {
 		opacity: 1;
 	}

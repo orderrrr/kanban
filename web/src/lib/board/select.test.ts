@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Box } from './select';
-import { overlaps, pressToSelect } from './select';
+import { overlaps, pressToSelect, visiblePart } from './select';
 
 afterEach(() => {
 	window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
@@ -26,6 +26,23 @@ describe('overlaps', () => {
 
 	it("says boxes apart don't", () => {
 		expect(overlaps(box(0, 0, 10, 10), box(30, 30, 40, 40))).toBe(false);
+	});
+});
+
+describe('visiblePart', () => {
+	const list = box(0, 100, 200, 400);
+
+	it('gives a box inside its list whole', () => {
+		expect(visiblePart(box(10, 150, 190, 200), list)).toEqual(box(10, 150, 190, 200));
+	});
+
+	it('cuts a box that runs past the list to the part inside it', () => {
+		expect(visiblePart(box(10, 380, 190, 440), list)).toEqual(box(10, 380, 190, 400));
+	});
+
+	it('gives nothing for a box scrolled out of the list, or only touching its edge', () => {
+		expect(visiblePart(box(10, 420, 190, 470), list)).toBeNull();
+		expect(visiblePart(box(10, 40, 190, 100), list)).toBeNull();
 	});
 });
 

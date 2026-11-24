@@ -60,6 +60,34 @@ describe('a ticket view', () => {
 		expect(columnIds('Done')).toEqual(['TL-5']);
 	});
 
+	it('shows the ticket in a details panel beside its board of sub-tickets', async () => {
+		await openTicket('Login page');
+		const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+		expect(details.getByRole('heading', { level: 1, name: 'Login page' })).toBeTruthy();
+		expect(details.getByText(/^Users sign in with their email/)).toBeTruthy();
+		// The board's columns are not in the panel, but beside it.
+		expect(details.queryByRole('region', { name: 'Backlog' })).toBeNull();
+		expect(screen.getByRole('region', { name: 'Backlog' })).toBeTruthy();
+	});
+
+	it("puts focus on the ticket's heading when it opens from the trail", async () => {
+		renderBoard();
+		await screen.findByRole('article', { name: /^TL-1 / });
+		location.hash = 'TL-4';
+		window.dispatchEvent(new HashChangeEvent('hashchange'));
+		await screen.findByRole('heading', { level: 1, name: 'Develop with tests' });
+		// jsdom follows a link only on the element's own click.
+		trail().getByRole('link', { name: /TL-1$/ }).click();
+		const heading = await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		expect(document.activeElement).toBe(heading);
+	});
+
+	it('shows the board alone at the top, with no details panel', async () => {
+		renderBoard();
+		await screen.findByRole('article', { name: /^TL-1 / });
+		expect(screen.queryByRole('region', { name: 'Ticket details' })).toBeNull();
+	});
+
 	it('names the browser tab after the open ticket, and the board at the top', async () => {
 		renderBoard();
 		await screen.findByRole('article', { name: /^TL-1 / });

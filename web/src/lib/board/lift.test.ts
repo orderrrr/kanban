@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { landingIndex } from './lift';
+import { landingIndex, seenMiddle } from './lift';
+
+describe('seenMiddle', () => {
+	const list = { top: 100, bottom: 400 };
+
+	it('gives the middle of a row in view', () => {
+		expect(seenMiddle({ top: 150, height: 50 }, list)).toBe(175);
+	});
+
+	it('puts a row scrolled out above the list before any pointer, and one below after', () => {
+		expect(seenMiddle({ top: 20, height: 50 }, list)).toBe(-Infinity);
+		expect(seenMiddle({ top: 420, height: 50 }, list)).toBe(Infinity);
+	});
+
+	it('lands a pointer below the rows in view after the last one seen, not among hidden rows', () => {
+		const middles = [175, 275, Infinity, Infinity];
+		expect(landingIndex(390, middles)).toBe(2);
+	});
+});
 
 describe('landingIndex', () => {
 	const middles = [100, 200, 300];

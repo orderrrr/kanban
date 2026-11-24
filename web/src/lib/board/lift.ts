@@ -99,12 +99,27 @@ export function landingIndex(y: number, middles: number[]): number {
 }
 
 // Gives the vertical middles of the elements matching `selector` inside
-// `container`, in page order.
+// `container`, in page order, each as `seenMiddle` gives it against the list
+// that holds it.
 export function middlesOf(container: Element, selector: string): number[] {
 	return [...container.querySelectorAll(selector)].map((item) => {
-		const box = item.getBoundingClientRect();
-		return box.top + box.height / 2;
+		const list = item.parentElement ?? container;
+		return seenMiddle(item.getBoundingClientRect(), list.getBoundingClientRect());
 	});
+}
+
+// Gives a row's vertical middle, or, for a row scrolled out of its list,
+// a middle that puts it before every pointer (above the list) or after
+// every pointer (below it). So a carried card lands among the rows in view,
+// never in the hidden part of a list, where it would vanish.
+export function seenMiddle(
+	row: { top: number; height: number },
+	list: { top: number; bottom: number }
+): number {
+	const middle = row.top + row.height / 2;
+	if (middle < list.top) return -Infinity;
+	if (middle > list.bottom) return Infinity;
+	return middle;
 }
 
 // Says whether the point lies inside `element`'s box.

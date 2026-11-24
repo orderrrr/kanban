@@ -279,6 +279,8 @@ describe('carrying cards', () => {
 		const column = columnOrder.indexOf(columnElement?.getAttribute('data-column') ?? '');
 		const left = column * 300;
 		if (element.matches('[data-column]')) return box(left, 0, 290, 2000);
+		// A column's list of cards fills the column, so every card is in view.
+		if (element.matches('[data-column] > ul')) return box(left, 0, 290, 2000);
 		const cardRow = element.closest('[data-ticket]');
 		if (cardRow === null) return box(0, 0, 0, 0);
 		const cardTop = 100 + positionIn(cardRow) * cardGap;
