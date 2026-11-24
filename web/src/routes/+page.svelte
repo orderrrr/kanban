@@ -167,16 +167,16 @@
 		return state;
 	}
 
-	// Gives how many cards or comments a read again must reach: as many as were
-	// loaded, or all of them when they were loaded to the end, so something
-	// added at the end shows.
+	// Gives how many cards a read again of a column must reach: as many as were
+	// loaded, or all of them when they were loaded to the end, so a card added
+	// at the end shows.
 	function wantedAgain(loaded: number, next: string | null): number {
 		return next === null ? Infinity : loaded;
 	}
 
-	// What a page that adds nothing but still has a cursor is: a fault in the
-	// server, which would otherwise make the page read without end.
-	const noProgress = 'a page added nothing but gave a cursor';
+	// A page that adds nothing but still has a cursor is a fault in the server,
+	// which would otherwise make the page read without end.
+	const noProgressFault = 'a page added nothing but gave a cursor';
 
 	// Reads the pages of `column` after those `level` holds, until at least
 	// `wanted` cards are loaded or the column ends.
@@ -190,7 +190,7 @@
 		let after = level.columns[column].next;
 		while (after !== null && loaded < wanted) {
 			const page = await api.listColumn(parentOf(level), column, after);
-			if (page.cards.length === 0 && page.next !== null) throw new Error(noProgress);
+			if (page.cards.length === 0 && page.next !== null) throw new Error(noProgressFault);
 			pages.push(page);
 			loaded += page.cards.length;
 			after = page.next;
@@ -278,7 +278,8 @@
 			while (pages.next !== null && !reached()) {
 				const before = pages.comments.length;
 				pages = withOlderPage(pages, await api.listComments(ticketId, pages.next));
-				if (pages.comments.length === before && pages.next !== null) throw new Error(noProgress);
+				if (pages.comments.length === before && pages.next !== null)
+					throw new Error(noProgressFault);
 			}
 			if (load.status !== 'loaded' || stale()) return;
 			// An older page loaded by scrolling meanwhile is kept: read again to it.

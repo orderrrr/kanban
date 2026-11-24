@@ -294,6 +294,14 @@ describe('the level request', () => {
 			commentCount: 0,
 			rank: 'V'
 		};
+		const full = Array.from({ length: levelPageCards }, () => card);
+		const atLimit = {
+			...top,
+			columns: { ...top.columns, backlog: { count: full.length, cards: full, next: 'x' } }
+		};
+		expect(
+			(await stubFetch(json(200, atLimit)).api.getLevel(null)).columns.backlog.cards
+		).toHaveLength(levelPageCards);
 		const cards = Array.from({ length: levelPageCards + 1 }, () => card);
 		const long = {
 			...top,
@@ -383,6 +391,14 @@ describe('the comment page request', () => {
 	});
 
 	it('fails a page of more comments than a page holds as a fault', async () => {
+		const full = Array.from({ length: commentPageComments }, (_unused, index) => ({
+			...comment,
+			id: `C-${100 - index}`
+		}));
+		const atLimit = stubFetch(json(200, { comments: full, next: full.at(-1)?.id }));
+		expect((await atLimit.api.listComments('TL-7', null)).comments).toHaveLength(
+			commentPageComments
+		);
 		const comments = Array.from({ length: commentPageComments + 1 }, (_unused, index) => ({
 			...comment,
 			id: `C-${100 - index}`

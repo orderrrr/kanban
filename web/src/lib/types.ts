@@ -329,7 +329,7 @@ export function noProgress(): Record<Column, number> {
 	return { backlog: 0, todo: 0, in_progress: 0, done: 0 };
 }
 
-// Whether `card` belongs in `column` of the level under `parentId`.
+// It is true when `card` belongs in `column` of the level under `parentId`.
 export function cardFits(card: TicketCard, column: Column, parentId: string | null): boolean {
 	return card.column === column && card.parent === parentId;
 }

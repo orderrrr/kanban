@@ -378,6 +378,44 @@ describe('the page, reading again what it has loaded', () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(screen.getByRole('button', { name: 'Renamed here' })).toBeTruthy();
 	});
+
+	it('stops reading again, and says so, when a column page adds nothing but gives a cursor', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'listColumn').mockResolvedValue({ cards: [], next: 'again' });
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh');
+		expect(logged).toHaveBeenCalled();
+		expect(todoCards()).toHaveLength(levelPageCards + columnPageCards);
+	});
+
+	it('says nothing when a further page fails after another level opened', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		let fail = () => {};
+		vi.spyOn(watched, 'listColumn').mockImplementationOnce(
+			() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+		);
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		location.hash = '';
+		await screen.findByRole('button', { name: 'Wide' });
+		fail();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 });
 
 describe('the open sidebar, reading again what it has loaded', () => {
@@ -422,7 +460,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 			oldest.observer.show(oldest.element);
 			await vi.waitFor(() => expect(shown()).toHaveLength(total));
 		};
-		return { ...watchedPage, older };
+		return { ...watchedPage, older, observers };
 	}
 
 	it('keeps two loaded pages, with a comment added elsewhere', async () => {
@@ -431,8 +469,9 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await api.addComment('TL-1', 'Said elsewhere');
 		changed();
 		await vi.waitFor(() => expect(shown().at(-1)).toContain('Said elsewhere'));
-		// The oldest comment that was shown, Note 21, is still shown.
-		expect(shown().some((text) => text.includes('Note 21'))).toBe(true);
+		// The oldest comment that was shown is still shown.
+		const oldestShown = `Note ${120 - 2 * commentPageComments + 1}`;
+		expect(shown().some((text) => text.endsWith(oldestShown))).toBe(true);
 	});
 
 	it('keeps every comment when all were loaded, with one added elsewhere', async () => {
@@ -461,5 +500,32 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		release();
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
+	});
+
+	it('stops reading again, and says so, when a comment page adds nothing but gives a cursor', async () => {
+		const { changed, older, watched } = await openSidebar();
+		await older(2 * commentPageComments);
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		const first = await working.listComments('TL-1', null);
+		// The server gives the first page again for each cursor.
+		vi.spyOn(watched, 'listComments').mockResolvedValue(first);
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('loading the comments');
+		expect(logged).toHaveBeenCalled();
+	});
+
+	it('says nothing when an older page fails after the sidebar closed', async () => {
+		const { observers, watched } = await openSidebar();
+		let fail = () => {};
+		vi.spyOn(watched, 'listComments').mockImplementationOnce(
+			() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+		);
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		fail();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

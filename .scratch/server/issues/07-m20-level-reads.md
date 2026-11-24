@@ -70,7 +70,7 @@ The page:
   - *Changed for M19:* M19's re-read (R3) used them; item 12a moves it to level reads first. `watch` and its tests stay as they are.
 
 The server (server reviews):
-- [ ] 16. **The whole-board routes go.** `GET /api/board` and `GET /api/comments` are removed from `api.route` and `api.routes` (with `BoardStream`); both answer `404`. Route tests follow.
+- [ ] 16. **The whole-board routes go.** `GET /api/board` and `GET /api/comments` are removed from `api.route` and `api.routes` (with `BoardStream`); both answer `400`, as any unknown `/api` route does (decided 24/11/2026; the plan first said `404`). Route tests follow.
 - [ ] 16a. **Comment pages carry the ticket's name** (decision A, added 24/11/2026). The store's paged comment read joins each comment to its ticket by primary key and gives `ticketName`; the HTTP route and MCP's `list_comments` give it. Tests: a page over a ticket and its sub-tickets names each comment's ticket; the query-plan test allows no scan.
 - [ ] 16b. **A rolled-up comment count** (decision B, added 24/11/2026). A count per ticket of the comments on it and every ticket below it, kept in the same transaction as the `comment_rollup` rows (at most 32 changes per comment added or removed, and taken off up the trail when a ticket is removed with its comments); a migration fills it for an existing board; the counts check covers it. `getLevel` gives it as `Level.parentCommentCount`, null at the top level. Tests: add, remove and remove-with-ticket at depth 1 and 32; the migration; the counts check.
 - [ ] 17. **The whole-board reads go from the store.** `store.levels.list_all_tickets` and `list_all_comments`, their statements, `BoardTooLarge`, `whole_board_count_max`, and the query-plan test's two allowed full scans. Tests follow; the query-plan test then allows no full scan of `tickets` or `comments`.
@@ -268,6 +268,10 @@ Decided here (the operator can change them):
 - mr-review: a sidebar re-read no longer drops an older page loaded by scrolling meanwhile (it reads again to it), and it reads back to the oldest comment shown, by comment number, so a comment added elsewhere never pushes one out; a page that adds nothing but gives a cursor stops the read as a fault; a failure for a sidebar or level no longer open says nothing; tests for re-reads with two pages and with all pages loaded, and for a page loaded during a re-read (`+page.svelte`).
 - mr-review: `getLevel` answers must be the level asked for, each column a first page at most, and comment pages at most 50, as `listColumn`'s are checked; shared helpers for the scroll observer (`when-shown.ts`), a card that fits its column (`cardFits`) and empty progress (`noProgress`); the design's limits table names its old column "Before M20".
 - Decided, not changed: `readsComments` beside `send` stays (one question per edit, read by the page); `levelFrom` and `levelOf` stay apart (one shapes a read for the page, the other builds a level for the fake); `+page.svelte` keeps its readers together, as each needs the page's state.
+
+**Round 2** (mr-review and WEB_STYLE.md reviews of `54dac77..45e4503`):
+- WEB_STYLE.md 7.1: tests that a level column and a comment page of exactly a page are taken; that a column page or a comment page that adds nothing but gives a cursor stops the read again and says so; and that a failure for a closed sidebar or a level no longer open says nothing.
+- WEB_STYLE.md 6.2: two comments made sentences. Also `noProgressFault` (not the same name as `noProgress()`), `wantedAgain`'s comment says cards, and a test computes its oldest comment from the page size.
 
 ## Comments
 
