@@ -23,7 +23,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `list_all_tickets` and `list_all_comments`: the two temporary whole-board reads, for the page until it reads levels (M20). Each passes every row to the caller's visitor, in board order or oldest first, and refuses a board over 10,000 of its own rows (`BoardTooLarge`), before it passes any.
 - The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
-  - answers are JSON, written straight to the socket (a page, a ticket, a level; the two temporary whole-board arrays row by row from inside the read);
+  - answers are JSON, written straight to the socket (a page, a ticket, a level);
   - `--web <dir>` serves the web build at `/`;
   - one accept thread and a queue of 64 (`503` when full); one request thread for each reader, one request each, then the connection closes; changes take turns at the writer under one lock; every request socket read and write times out after 10 s.
 - It serves live reload at `GET /api/events` (M19, `api.Streams`; the design's section 5):

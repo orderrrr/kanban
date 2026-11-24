@@ -43,6 +43,7 @@ const TestServer = struct {
     const StartOptions = struct {
         socket_timeout_ms: u32 = limits.socket_timeout_ms,
         heartbeat_ms: u32 = limits.stream_heartbeat_ms,
+        send_buffer_bytes: ?u32 = null,
     };
 
     /// Starts a server with `reader_count` request threads and the timings
@@ -75,6 +76,7 @@ const TestServer = struct {
             .clock = store.time.clock_real,
             .workers = test_server.workers,
             .socket_timeout_ms = options.socket_timeout_ms,
+            .send_buffer_bytes = options.send_buffer_bytes,
             .stream_timings = .{
                 .heartbeat_ms = options.heartbeat_ms,
                 .write_timeout_ms = test_stream_write_timeout_ms,
@@ -89,6 +91,19 @@ const TestServer = struct {
         test_server.store.close();
         test_server.directory.cleanup();
         std.testing.allocator.destroy(test_server);
+    }
+
+    /// Makes ticket 1 with a full page of comments, each at its longest in
+    /// four-byte characters: a comment page of about 400 KB, the largest
+    /// answer. The system's own buffers can hold it, so a test that needs a
+    /// write to block sets small ones too.
+    fn comments_make(test_server: *TestServer) !void {
+        try test_server.tickets_make(1);
+        const text = comptime store.testing.repeated("\u{1F600}", board.limits.comment_chars_max);
+        var made: store.Comment = undefined;
+        for (0..board.limits.comment_page_comment_count) |_| {
+            try store.comments.add(&test_server.store, 1, text, &store.testing.now, &made);
+        }
     }
 
     /// Makes `count` top-level tickets through the store.
@@ -110,6 +125,40 @@ const TestServer = struct {
         };
         const stream = try address.connect(io, options);
         errdefer stream.close(io);
+
+        const timeout: std.c.timeval = .{ .sec = test_read_timeout_s, .usec = 0 };
+        try socket_option_set(stream, std.c.SO.RCVTIMEO, std.mem.asBytes(&timeout));
+        return stream;
+    }
+
+    /// A new connection whose receive buffer is set small before it
+    /// connects (set after, it changes nothing). The system still grows it,
+    /// but less: with the server's send buffer small too, macOS takes about
+    /// 330 KB of an answer the client does not read before the server's
+    /// write blocks, below a full comment page. Its reads fail after
+    /// `test_read_timeout_s`.
+    fn connect_small_window(test_server: *const TestServer) !Stream {
+        const handle = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
+        if (handle < 0) return error.Socket;
+        std.debug.assert(handle >= 0);
+        const port = test_server.server.port();
+        std.debug.assert(port >= 1);
+        const socket: std.Io.net.Socket = .{
+            .handle = handle,
+            .address = .{ .ip4 = .loopback(port) },
+        };
+        const stream: Stream = .{ .socket = socket };
+        errdefer stream.close(io);
+
+        const receive_buffer_bytes: c_int = test_receive_buffer_bytes;
+        try socket_option_set(stream, std.c.SO.RCVBUF, std.mem.asBytes(&receive_buffer_bytes));
+        const loopback: u32 = 0x7f00_0001;
+        const address: std.c.sockaddr.in = .{
+            .port = std.mem.nativeToBig(u16, port),
+            .addr = std.mem.nativeToBig(u32, loopback),
+        };
+        const address_length: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
+        if (std.c.connect(handle, @ptrCast(&address), address_length) != 0) return error.Connect;
 
         const timeout: std.c.timeval = .{ .sec = test_read_timeout_s, .usec = 0 };
         try socket_option_set(stream, std.c.SO.RCVTIMEO, std.mem.asBytes(&timeout));
@@ -188,6 +237,21 @@ fn send(stream: Stream, text: []const u8) !void {
 /// The first line of every event stream's answer.
 const events_head_start = "HTTP/1.1 200 OK\r\n";
 
+/// The small send buffer a test sets on the server's connections, and the
+/// small receive buffer its client sets. With both, macOS 27 took about 330
+/// KB of an unread answer before the server's write blocked (measured on
+/// 25/11/2026); unset, it took all of a comment page.
+const test_send_buffer_bytes: u32 = 8 * 1024;
+const test_receive_buffer_bytes: u32 = 4 * 1024;
+/// The measured bytes the system takes of an unread answer with both small
+/// buffers set: a test that needs a blocked write sends more than this.
+const test_unread_bytes_measured: u32 = 330 * 1024;
+
+comptime {
+    const page_bytes = board.limits.comment_page_comment_count * board.limits.comment_bytes_max;
+    std.debug.assert(page_bytes > test_unread_bytes_measured);
+}
+
 /// Reads until `marker` ends what was read, which it gives. A read that times
 /// out is `TestTimedOut`.
 fn read_until(stream: Stream, buffer: []u8, marker: []const u8) ![]const u8 {
@@ -250,13 +314,13 @@ test "the server answers a request over TCP and stops" {
 
     var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     var answer_buffer: [4096]u8 = undefined;
-    const text = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
     const answer = try test_server.exchange(text, &answer_buffer);
     try std.testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 200 OK\r\n"));
-    try std.testing.expect(std.mem.endsWith(u8, answer, "\r\n\r\n[]"));
+    try std.testing.expect(std.mem.endsWith(u8, answer, "\"next\":null}}}"));
 }
 
-/// One test client thread: makes tickets and reads the board, `round_count`
+/// One test client thread: makes tickets and reads the top level, `round_count`
 /// times, counting every request that fails or gets the wrong status.
 const ClientThread = struct {
     const round_count = 10;
@@ -274,7 +338,6 @@ const ClientThread = struct {
         const steps = [_]Step{
             .{ .POST, "/api/tickets", create, 201 },
             .{ .GET, "/api/levels/top", null, 200 },
-            .{ .GET, "/api/board", null, 200 },
         };
         for (0..round_count) |_| {
             for (steps) |step| {
@@ -338,7 +401,7 @@ test "a full queue gives 503" {
 
     const held = try test_server.connect();
     defer held.close(io);
-    try send(held, "GET /api/board HTTP/1.1\r\n");
+    try send(held, "GET /api/levels/top HTTP/1.1\r\n");
 
     var queued: [limits.connection_queue_count + 1]Stream = undefined;
     var queued_count: u32 = 0;
@@ -362,11 +425,11 @@ test "a client that sends half a head is cut off and its thread serves again" {
 
     const half = try test_server.connect();
     defer half.close(io);
-    try send(half, "GET /api/board HTTP/1.1\r\n");
+    try send(half, "GET /api/levels/top HTTP/1.1\r\n");
 
     var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
     var answer_buffer: [4096]u8 = undefined;
-    const text = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
     const answer = try test_server.exchange(text, &answer_buffer);
     try std.testing.expectEqual(200, try test_http.status_of(answer));
 
@@ -374,21 +437,23 @@ test "a client that sends half a head is cut off and its thread serves again" {
     try std.testing.expectEqualStrings("", try read_all(half, &half_buffer));
 }
 
-// A client that never reads a full whole-board answer (about 1 MB, more than
-// the sockets' buffers hold) holds the reader's transaction only until the
-// write timeout: the thread serves the next request, and the stalled client
-// finds its answer cut short.
+// A client that never reads a full comment page (about 400 KB) holds its
+// request thread only until the write timeout: the thread serves the next
+// request, and the stalled client finds its answer cut short. Both ends'
+// buffers are set small, as the system's own grow to hold any answer.
 test "a client that never reads a large answer is cut off by the write timeout" {
-    const test_server = try TestServer.start(1, .{ .socket_timeout_ms = 200 });
+    const test_server = try TestServer.start(1, .{
+        .socket_timeout_ms = 200,
+        .send_buffer_bytes = test_send_buffer_bytes,
+    });
     defer test_server.stop();
 
-    try test_server.tickets_make(board.limits.whole_board_count_max);
-    const stalled = try test_server.connect();
+    try test_server.comments_make();
+    const stalled = try test_server.connect_small_window();
     defer stalled.close(io);
-    const small: c_int = 4096;
-    try socket_option_set(stalled, std.c.SO.RCVBUF, std.mem.asBytes(&small));
     var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
-    try send(stalled, try test_server.request_text(&request_buffer, .GET, "/api/board", null));
+    const page = "/api/tickets/TL-1/comments";
+    try send(stalled, try test_server.request_text(&request_buffer, .GET, page, null));
 
     const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
     const answer_buffer = try std.testing.allocator.alloc(u8, 2 * 1024 * 1024);
@@ -396,24 +461,32 @@ test "a client that never reads a large answer is cut off by the write timeout" 
 
     const answer = try test_server.exchange(text, answer_buffer);
     try std.testing.expectEqual(200, try test_http.status_of(answer));
-    const stalled_answer = try read_all(stalled, answer_buffer);
+    const stalled_buffer = try std.testing.allocator.alloc(u8, 2 * 1024 * 1024);
+    defer std.testing.allocator.free(stalled_buffer);
+    const stalled_answer = try read_all(stalled, stalled_buffer);
     try std.testing.expectEqual(200, try test_http.status_of(stalled_answer));
-    try std.testing.expect(!std.mem.endsWith(u8, stalled_answer, "]"));
+    // Cut short: shorter than the whole page, read again in full.
+    const whole_text = try test_server.request_text(&request_buffer, .GET, page, null);
+    const whole = try test_server.exchange(whole_text, answer_buffer);
+    try std.testing.expectEqual(200, try test_http.status_of(whole));
+    try std.testing.expect(stalled_answer.len < whole.len);
 }
 
-// A client that closes partway through a whole-board answer: the server's
-// writes fail (no `SIGPIPE`), and it serves the next request.
+// A client that closes partway through a large comment page: with both
+// ends' buffers small, the answer is still being written when it closes, so
+// the server's writes fail (no `SIGPIPE`), and it serves the next request.
 test "a client that closes mid-answer does not stop the server" {
-    const test_server = try TestServer.start(1, .{});
+    const test_server = try TestServer.start(1, .{ .send_buffer_bytes = test_send_buffer_bytes });
     defer test_server.stop();
 
-    try test_server.tickets_make(board.limits.whole_board_count_max);
+    try test_server.comments_make();
     var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
+    const page = "/api/tickets/TL-1/comments";
     {
-        const leaving = try test_server.connect();
+        const leaving = try test_server.connect_small_window();
         defer leaving.close(io);
 
-        try send(leaving, try test_server.request_text(&request_buffer, .GET, "/api/board", null));
+        try send(leaving, try test_server.request_text(&request_buffer, .GET, page, null));
         var first: [1024]u8 = undefined;
         _ = try std.posix.read(leaving.socket.handle, &first);
     }
@@ -432,7 +505,7 @@ test "a head over its limit is 400" {
 
     const long: [limits.head_bytes_max]u8 = @splat('a');
     var request_buffer: [limits.head_bytes_max + 256]u8 = undefined;
-    const format = "GET /api/board HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nX-Long: {s}\r\n\r\n";
+    const format = "GET /api/levels/top HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nX-Long: {s}\r\n\r\n";
     const port = test_server.server.port();
     const text = try std.fmt.bufPrint(&request_buffer, format, .{ port, &long });
     var answer_buffer: [512]u8 = undefined;
@@ -453,7 +526,7 @@ comptime {
 
 // The deepest paths, on a request thread's own stack: a level at the deepest
 // depth with a full page in each column, the longest description sent
-// escaped, and a whole-board answer.
+// escaped, and the ticket with the longest trail read back.
 test "the deepest paths fit a request thread's stack" {
     const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
@@ -512,9 +585,10 @@ test "the deepest paths fit a request thread's stack" {
     const put_answer = try test_server.exchange(put, answer_buffer);
     try std.testing.expectEqual(200, try test_http.status_of(put_answer));
 
-    const whole = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
-    const whole_answer = try test_server.exchange(whole, answer_buffer);
-    try std.testing.expectEqual(200, try test_http.status_of(whole_answer));
+    const deepest_target = std.fmt.comptimePrint("/api/tickets/TL-{d}", .{parent_deepest});
+    const read = try test_server.request_text(&request_buffer, .GET, deepest_target, null);
+    const read_answer = try test_server.exchange(read, answer_buffer);
+    try std.testing.expectEqual(200, try test_http.status_of(read_answer));
 }
 
 // A stream gets its head, and a change from another connection gives it one
@@ -574,8 +648,8 @@ test "an open stream leaves its request thread free" {
     const stream = try test_server.events_open();
     defer stream.close(io);
     var request_buffer: [512]u8 = undefined;
-    const board_read = try test_server.request_text(&request_buffer, .GET, "/api/board", null);
-    try std.testing.expectEqual(200, try test_server.status_of(board_read));
+    const level_read = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
+    try std.testing.expectEqual(200, try test_server.status_of(level_read));
 }
 
 // The pool holds 64 streams: the 65th is `503`. Once a client resets its

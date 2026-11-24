@@ -135,8 +135,6 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             try routes.comment_add(served.changes, served.worker, request, query, &change);
         },
         .comment_remove => |id| try routes.comment_remove(served.changes, request, query, id),
-        .board_tickets => try routes.board_tickets(served.reader, request, query),
-        .board_comments => try routes.board_comments(served.reader, request, query),
         .events => return handle_route_events(served.changes, request, query, served.stream),
         .web => |path| try web.serve(served.site, served.worker, request, path),
         .mcp => try handle_route_mcp(served.site, query, &.{
@@ -326,18 +324,21 @@ test "each refused request gets its status and no body" {
         // A head that is not HTTP.
         .{ .status = 400, .request = "hello\r\n\r\n" },
         // Host: missing, another name, another port, or twice.
-        .{ .status = 403, .request = "GET /api/board HTTP/1.1\r\n\r\n" },
-        .{ .status = 403, .request = "GET /api/board HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n" },
-        .{ .status = 403, .request = "GET /api/board HTTP/1.1\r\nHost: localhost:80\r\n\r\n" },
+        .{ .status = 403, .request = "GET /api/levels/top HTTP/1.1\r\n\r\n" },
+        .{
+            .status = 403,
+            .request = "GET /api/levels/top HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n",
+        },
+        .{ .status = 403, .request = "GET /api/levels/top HTTP/1.1\r\nHost: localhost:80\r\n\r\n" },
         .{
             .status = 403,
             .request = "GET /" ++ target_long ++ " HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n",
         },
-        .{ .status = 400, .request = "GET /api/board HTTP/1.1\r\n" ++ host ++ host ++ "\r\n" },
+        .{ .status = 400, .request = "GET /api/levels/top HTTP/1.1\r\n" ++ host ++ host ++ "\r\n" },
         // Origin: another page, `null`, or twice.
         .{
             .status = 403,
-            .request = "GET /api/board HTTP/1.1\r\n" ++ host ++
+            .request = "GET /api/levels/top HTTP/1.1\r\n" ++ host ++
                 "Origin: http://evil.example\r\n\r\n",
         },
         .{
@@ -346,7 +347,7 @@ test "each refused request gets its status and no body" {
         },
         .{
             .status = 400,
-            .request = "GET /api/board HTTP/1.1\r\n" ++ host ++
+            .request = "GET /api/levels/top HTTP/1.1\r\n" ++ host ++
                 "Origin: http://127.0.0.1:4180\r\nOrigin: http://127.0.0.1:4180\r\n\r\n",
         },
         // An unknown route or method.
@@ -530,7 +531,7 @@ test "each refused body gets its status and no body" {
         },
         .{
             .status = 400,
-            .request = "GET /api/board HTTP/1.1\r\n" ++ host ++
+            .request = "GET /api/levels/top HTTP/1.1\r\n" ++ host ++
                 "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
         },
         // A change with no body: neither a length nor chunks.

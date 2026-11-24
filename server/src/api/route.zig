@@ -32,10 +32,6 @@ pub const Route = union(enum) {
     comment_add: []const u8,
     /// `DELETE /api/comments/{id}`.
     comment_remove: []const u8,
-    /// `GET /api/board`, the temporary whole-board read of the tickets.
-    board_tickets,
-    /// `GET /api/comments`, the temporary whole-board read of the comments.
-    board_comments,
     /// `GET /api/events`: the event stream, handed to the stream pool.
     events,
     /// `GET` of any path outside `/api`: a file of the web build.
@@ -51,7 +47,7 @@ pub const Route = union(enum) {
     pub const Parsed = struct { route: Route, query: Query };
 
     /// The route of `method` on the request target `target` (origin form,
-    /// such as `/api/board?x`), and its query. An unknown method or path under
+    /// such as `/api/levels/top?x`), and its query. An unknown method or path under
     /// `/api` is `Malformed`, as is anything but a `GET` outside it. `/mcp`
     /// takes `POST` only: another method there is `MethodNotAllowed`.
     pub fn parse(
@@ -114,11 +110,6 @@ fn match(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
     if (std.mem.eql(u8, resource, "levels")) return match_level(method, parts[1..]);
     if (std.mem.eql(u8, resource, "tickets")) return match_ticket(method, parts[1..]);
     if (std.mem.eql(u8, resource, "comments")) return match_comment(method, parts[1..]);
-    if (std.mem.eql(u8, resource, "board")) {
-        if (parts.len != 1) return error.Malformed;
-        if (method != .GET) return error.Malformed;
-        return .board_tickets;
-    }
     if (std.mem.eql(u8, resource, "events")) {
         if (parts.len != 1) return error.Malformed;
         if (method != .GET) return error.Malformed;
@@ -173,10 +164,6 @@ fn match_ticket(method: std.http.Method, parts: []const Part) error{Malformed}!R
 /// The comment routes, from the parts after `comments`.
 fn match_comment(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
     std.debug.assert(parts.len < part_count_max);
-    if (parts.len == 0) {
-        if (method != .GET) return error.Malformed;
-        return .board_comments;
-    }
     if (parts.len != 1) return error.Malformed;
     if (method != .DELETE) return error.Malformed;
     std.debug.assert(parts[0].len >= 1);
@@ -208,8 +195,6 @@ test "each API route is read from its method and path" {
     try expect_route(.GET, "/api/tickets/TL-4/comments", .{ .comment_list = "TL-4" });
     try expect_route(.POST, "/api/tickets/TL-4/comments", .{ .comment_add = "TL-4" });
     try expect_route(.DELETE, "/api/comments/C-9", .{ .comment_remove = "C-9" });
-    try expect_route(.GET, "/api/board", .board_tickets);
-    try expect_route(.GET, "/api/comments", .board_comments);
     try expect_route(.GET, "/api/events", .events);
 }
 
@@ -235,9 +220,9 @@ test "the query is split from the path" {
     const with_query = try Route.parse(.GET, "/api/tickets/TL-4/comments?before=C-9");
     try std.testing.expectEqualDeep(Route{ .comment_list = "TL-4" }, with_query.route);
     try std.testing.expectEqualStrings("before=C-9", with_query.query.text.?);
-    const empty_query = try Route.parse(.GET, "/api/board?");
+    const empty_query = try Route.parse(.GET, "/api/levels/top?");
     try std.testing.expectEqualStrings("", empty_query.query.text.?);
-    const no_query = try Route.parse(.GET, "/api/board");
+    const no_query = try Route.parse(.GET, "/api/levels/top");
     try std.testing.expectEqual(null, no_query.query.text);
     const web_query = try Route.parse(.GET, "/index.html?v=1");
     try std.testing.expectEqualDeep(Route{ .web = "/index.html" }, web_query.route);
@@ -261,8 +246,8 @@ test "an unknown route is malformed" {
     const cases = [_]Case{
         // Not a path at all.
         .{ .method = .GET, .target = "" },
-        .{ .method = .GET, .target = "api/board" },
-        .{ .method = .GET, .target = "http://127.0.0.1:4180/api/board" },
+        .{ .method = .GET, .target = "api/levels/top" },
+        .{ .method = .GET, .target = "http://127.0.0.1:4180/api/levels/top" },
         // Unknown paths under `/api`.
         .{ .method = .GET, .target = "/api" },
         .{ .method = .GET, .target = "/api/" },
@@ -276,21 +261,24 @@ test "an unknown route is malformed" {
         .{ .method = .GET, .target = "/api/tickets/TL-4/comments/C-1" },
         .{ .method = .GET, .target = "/api/levels/top/columns/backlog/more" },
         .{ .method = .GET, .target = "/api/unknown" },
-        .{ .method = .GET, .target = "/api/board/x" },
+        .{ .method = .GET, .target = "/api/levels/top/x" },
+        // The two whole-board reads, removed: unknown like any other path.
+        .{ .method = .GET, .target = "/api/board" },
+        .{ .method = .GET, .target = "/api/comments" },
         .{ .method = .DELETE, .target = "/api/comments/C-9/x" },
         .{ .method = .GET, .target = "/api/events/x" },
         // A trailing slash, or an empty part.
-        .{ .method = .GET, .target = "/api/board/" },
+        .{ .method = .GET, .target = "/api/levels/top/" },
         .{ .method = .GET, .target = "/api/tickets/TL-4/" },
         .{ .method = .GET, .target = "/api/tickets//name" },
-        .{ .method = .GET, .target = "/api//board" },
+        .{ .method = .GET, .target = "/api//levels" },
         // A known path with another method.
-        .{ .method = .POST, .target = "/api/board" },
+        .{ .method = .POST, .target = "/api/levels/top" },
         .{ .method = .PUT, .target = "/api/tickets/TL-4" },
         .{ .method = .GET, .target = "/api/tickets/TL-4/name" },
         .{ .method = .DELETE, .target = "/api/tickets/TL-4/comments" },
         .{ .method = .GET, .target = "/api/comments/C-9" },
-        .{ .method = .HEAD, .target = "/api/board" },
+        .{ .method = .HEAD, .target = "/api/levels/top" },
         .{ .method = .PUT, .target = "/api/levels/top" },
         .{ .method = .DELETE, .target = "/api/comments" },
         .{ .method = .OPTIONS, .target = "/api/tickets" },

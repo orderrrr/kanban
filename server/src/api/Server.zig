@@ -36,8 +36,9 @@ accept_thread: std.Thread,
 stream_thread: std.Thread,
 /// Set by `stop`, so the accept thread ends at its next connection.
 stopping: std.atomic.Value(bool),
-/// Each connection's read and write timeout.
-socket_timeout_ms: u32,
+/// Each connection's socket settings: its read and write timeout, and its
+/// send buffer.
+client_settings: Client.Settings,
 
 /// What `start` needs.
 pub const Options = struct {
@@ -56,6 +57,12 @@ pub const Options = struct {
     /// Each connection's read and write timeout: `limits.socket_timeout_ms`,
     /// or a short one in tests.
     socket_timeout_ms: u32 = limits.socket_timeout_ms,
+    /// Each served connection's send buffer, or null for the system's own
+    /// (a refused connection always keeps the system's own). The system's own
+    /// grows to hold a whole comment page, so a test sets a small one: an
+    /// answer the client does not read then blocks the write until its
+    /// timeout.
+    send_buffer_bytes: ?u32 = null,
     /// The event streams' heartbeat and write timeout: the limits, or short
     /// ones in tests.
     stream_timings: Streams.Timings = .{},
@@ -85,6 +92,7 @@ const stop_wake_count_max: u32 = 3;
 pub fn start(server: *Server, options: *const Options) StartError!void {
     const reader_count = options.store.reader_count;
     std.debug.assert(options.socket_timeout_ms >= 1);
+    if (options.send_buffer_bytes) |bytes| std.debug.assert(bytes >= 1);
     // A stuck stream write ends before the next heartbeat is due.
     std.debug.assert(options.stream_timings.write_timeout_ms >= 1);
     std.debug.assert(options.stream_timings.heartbeat_ms >
@@ -111,7 +119,10 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     server.connections.init();
     server.workers = options.workers;
     server.stopping = .init(false);
-    server.socket_timeout_ms = options.socket_timeout_ms;
+    server.client_settings = .{
+        .timeout_ms = options.socket_timeout_ms,
+        .send_buffer_bytes = options.send_buffer_bytes,
+    };
 
     const config: std.Thread.SpawnConfig = .{
         .stack_size = limits.thread_stack_bytes,
@@ -262,7 +273,7 @@ fn accept_loop(server: *Server) void {
             // The queue took it: a request thread, or the stream pool it
             // hands the socket to, closes it.
         } else {
-            accept_refuse(io, stream, server.socket_timeout_ms);
+            accept_refuse(io, stream, server.client_settings.timeout_ms);
         }
     }
 }
@@ -274,7 +285,8 @@ fn accept_refuse(io: std.Io, stream: std.Io.net.Stream, timeout_ms: u32) void {
 
     var client: Client = undefined;
     var read_buffer: [1]u8 = undefined;
-    client.init(stream.socket.handle, &read_buffer, &.{}, timeout_ms) catch |cause| {
+    const settings: Client.Settings = .{ .timeout_ms = timeout_ms };
+    client.init(stream.socket.handle, &read_buffer, &.{}, settings) catch |cause| {
         log.Logger.err("cannot set a refused connection's options: {t}", .{cause}, @src());
         return;
     };
@@ -298,7 +310,7 @@ fn request_loop(server: *Server, index: u8) void {
             stream.socket.handle,
             &worker.head_buffer,
             &worker.answer_buffer,
-            server.socket_timeout_ms,
+            server.client_settings,
         ) catch |cause| {
             log.Logger.err("cannot set a connection's options: {t}", .{cause}, @src());
             stream.close(io);

@@ -16,8 +16,6 @@ pub const Fault = error{
     Forbidden,
     /// A body over `limits.body_bytes_max`.
     BodyTooLarge,
-    /// A whole-board read over its limit.
-    BoardTooLarge,
     /// A web file not in the build, or a path the server serves no file at.
     WebNotFound,
     /// A method other than `POST` on `/mcp`.
@@ -69,7 +67,6 @@ fn of_known(cause: Known) Failure {
         error.Malformed => .{ .status = .bad_request, .code = null },
         error.Forbidden => .{ .status = .forbidden, .code = null },
         error.BodyTooLarge => .{ .status = .payload_too_large, .code = null },
-        error.BoardTooLarge => .{ .status = .service_unavailable, .code = null },
         error.WebNotFound => .{ .status = .not_found, .code = null },
         error.MethodNotAllowed => .{ .status = .method_not_allowed, .code = null },
         error.McpNotServed => .{ .status = .not_found, .code = null },
@@ -124,7 +121,6 @@ test "each fault in the request has its status and no body" {
         .{ .cause = error.Malformed, .status = .bad_request },
         .{ .cause = error.Forbidden, .status = .forbidden },
         .{ .cause = error.BodyTooLarge, .status = .payload_too_large },
-        .{ .cause = error.BoardTooLarge, .status = .service_unavailable },
         .{ .cause = error.WebNotFound, .status = .not_found },
         .{ .cause = error.MethodNotAllowed, .status = .method_not_allowed },
         .{ .cause = error.McpNotServed, .status = .not_found },

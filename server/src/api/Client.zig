@@ -19,6 +19,10 @@ write_failed: bool = false,
 
 const Client = @This();
 
+/// A connection's socket settings: its read and write timeout, and its send
+/// buffer (see `Server.Options.send_buffer_bytes`).
+pub const Settings = struct { timeout_ms: u32, send_buffer_bytes: ?u32 = null };
+
 /// Whether a write must ask not to be signalled when the client has gone:
 /// on Linux, which has no socket option for it.
 pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
@@ -54,7 +58,8 @@ comptime {
 
 /// Sets up `client` on `handle` in place, reading through `read_buffer` and
 /// writing through `write_buffer`, and sets the socket's options: the read
-/// and write timeouts (`timeout_ms`), and on systems that have it, no
+/// and write timeouts (`settings.timeout_ms`), the send buffer when
+/// `settings.send_buffer_bytes` is set, and on systems that have it, no
 /// `SIGPIPE` when writing to a client that has gone (else it would end the
 /// server). The reader and writer find the client from their own addresses,
 /// so they are used where they are, inside the client, never copied out.
@@ -63,11 +68,17 @@ pub fn init(
     handle: std.posix.fd_t,
     read_buffer: []u8,
     write_buffer: []u8,
-    timeout_ms: u32,
+    settings: Settings,
 ) error{SocketOption}!void {
     std.debug.assert(handle >= 0);
     std.debug.assert(read_buffer.len >= 1);
-    try options_set(handle, timeout_ms);
+    try options_set(handle, settings.timeout_ms);
+    if (settings.send_buffer_bytes) |bytes| {
+        std.debug.assert(bytes >= 1);
+        std.debug.assert(bytes <= std.math.maxInt(c_int));
+        const value: c_int = @intCast(bytes);
+        try option_set(handle, std.c.SO.SNDBUF, std.mem.asBytes(&value));
+    }
     client.* = .{
         .handle = handle,
         .reader = .{ .vtable = &reader_vtable, .buffer = read_buffer, .seek = 0, .end = 0 },

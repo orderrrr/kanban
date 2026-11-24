@@ -371,15 +371,13 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `GET /api/tickets/{id}/comments?before=C-n` | `listComments` | | `CommentPage` |
 | `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
-| `GET /api/board`, `GET /api/comments` | none since M20.15 (were `listTickets`, `listAllComments`); the routes go in M20.16 | | `Ticket[]`, `TicketComment[]` |
 | `GET /api/events` | (section 5: `changed` in M19, the event kinds in M22) | | SSE stream |
 | `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
 | `GET /*` | the web build | | files |
 
-- **The two whole-board routes (`GET /api/board`, `GET /api/comments`) are temporary.**
-  - They let the page move to the server in M18 with its reads unchanged.
-  - M20 removes them, when the page switches to level reads.
-  - Until then they refuse a board over 10,000 tickets (the board route) or 10,000 comments (the comments route) with `503`, so they cannot stall the server.
+- **The two whole-board routes (`GET /api/board`, `GET /api/comments`) were temporary.**
+  - They let the page move to the server in M18 with its reads unchanged. They refused a board over 10,000 tickets or 10,000 comments with `503`.
+  - M20 removed them (M20.16), once the page read levels. Both are now unknown routes, so they answer `400` with no body, as any unknown route under `/api` does.
 - **`PUT` routes send the wanted state, not a step**, so a repeated request changes nothing. This is the same rule as `moveTicket` today.
 
 **Answer shapes** (built in M16; M20 adds the level reads' shapes to `types.ts`):
@@ -402,9 +400,8 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - A body over 64 KiB gets `413`, from its `Content-Length` before a byte is read, or once a chunked body passes the limit.
 - A refused Host or Origin gets `403` (section 8).
 - A safe index that no column can hold (below 0, or very large) is `bad_position`, after `not_found`, as an index past the end is.
-- `503` with no body: a whole-board read over its limit, every request thread busy and the queue of 64 full, or every one of the 64 event streams open (section 5).
+- `503` with no body: every request thread busy and the queue of 64 full, or every one of the 64 event streams open (section 5).
 - A server fault gets `500` with no body, and the server logs the cause with `vendor/log`. A client fault (a cut head, a client that left) is not logged as one.
-- If a whole-board read fails after rows went out, the answer stays cut short (no closing `]`), and the connection closes: the client sees bad JSON, and treats it as a fault.
 - Every answer closes the connection (`Connection: close`).
 - The page treats `400`, `403`, `413`, `500` and `503` as faults, not as the user's input.
 
@@ -417,7 +414,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - One thread accepts connections into a queue of 64. When the queue is full, it answers `503` itself, at once.
 - One request thread for each store reader (`--readers`, default 8) takes each connection: one request, one answer, then it closes the connection. Each thread has its own reader and its own fixed memory (its worker, about 626 KB, made once at start-up) and a 1 MiB stack.
 - Changes take turns at the one writer under one lock; reads run on the thread's own reader, so they never wait for a change.
-- Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once. In the same way, a local program that reads a whole-board answer a few bytes at a time keeps that answer open (and its thread busy; a large web file is the same) for as long as it keeps reading; a browser reads the whole answer, and the server is local only.
+- Each socket read and write times out after 10 s. An idle client holds a thread for 10 s at most; a client that sends a little at a time can hold it longer, as each read gets its own 10 s (the server is local only, and the queue's `503` still answers others). A client whose write timed out is dropped at once. In the same way, a local program that reads a large answer (a comment page is up to about 400 KB) a few bytes at a time keeps that answer open (and its thread busy; a large web file is the same) for as long as it keeps reading; a browser reads the whole answer, and the server is local only.
 - After an answer, the thread shuts down its sending side and drops what the client still sends (briefly), so an answer given before the body was read is not lost to a reset.
 - The listening socket sets `SO_REUSEADDR` only, so a restart listens at once, but a second server on the same port fails to start.
 - From M19, long-lived streams (`/api/events`, and any streamed `/mcp` answer) go to their own pool (section 5).

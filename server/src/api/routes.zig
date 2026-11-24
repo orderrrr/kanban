@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const board = @import("board");
-const log = @import("log");
 const store = @import("store");
 const answer = @import("answer.zig");
 const column_cursor = @import("column_cursor.zig");
@@ -247,108 +246,6 @@ pub fn comment_remove(
     try operations.remove_comment(changes, number);
     try respond_empty(request);
 }
-
-/// `GET /api/board`: every ticket on the board, in board order, as
-/// `Ticket[]`. A temporary route, for the page until it reads levels.
-pub fn board_tickets(
-    reader: *store.Connection,
-    request: *Request,
-    query: *const Query,
-) RouteError!void {
-    try query.expect_empty();
-    var stream: BoardStream = .{ .request = request };
-    store.levels.list_all_tickets(BoardStream, reader, &stream) catch |cause| {
-        return stream.fail(cause);
-    };
-    try stream.finish();
-}
-
-/// `GET /api/comments`: every comment on the board, oldest first, as
-/// `TicketComment[]`. A temporary route, as `board_tickets` is.
-pub fn board_comments(
-    reader: *store.Connection,
-    request: *Request,
-    query: *const Query,
-) RouteError!void {
-    try query.expect_empty();
-    var stream: BoardStream = .{ .request = request };
-    store.levels.list_all_comments(BoardStream, reader, &stream) catch |cause| {
-        return stream.fail(cause);
-    };
-    try stream.finish();
-}
-
-/// A whole-board answer, written a row at a time from inside the store's
-/// read transaction. Its `200` and `[` go out with the first row, or with
-/// `[]` when there is none, so a refusal before any row can still be its own
-/// answer (`503`).
-const BoardStream = struct {
-    request: *Request,
-    /// The answer, once it has begun; it must not move after.
-    begun: ?Begun = null,
-    /// The rows written, at most `whole_board_count_max`, as the store reads.
-    row_count: u32 = 0,
-    /// The last comment written, null before the first: comments come oldest
-    /// first.
-    comment_number_last: ?u32 = null,
-
-    /// What writing a row can fail with: the client left.
-    pub const Error = error{WriteFailed};
-
-    /// An answer that has begun: its body and the JSON array it writes.
-    const Begun = struct { body_writer: std.http.BodyWriter, json: answer.Json };
-
-    /// Writes `given` as the next element, beginning the answer first.
-    pub fn ticket(stream: *BoardStream, given: *const store.Ticket) Error!void {
-        std.debug.assert(given.number >= 1);
-        const begun = try stream.begin();
-        stream.row_count += 1;
-        std.debug.assert(stream.row_count <= board.limits.whole_board_count_max);
-        try answer.ticket(&begun.json, given);
-    }
-
-    /// Writes `given` as the next element, beginning the answer first.
-    pub fn comment(stream: *BoardStream, given: *const store.Comment) Error!void {
-        if (stream.comment_number_last) |last| std.debug.assert(given.number > last);
-        const begun = try stream.begin();
-        stream.row_count += 1;
-        stream.comment_number_last = given.number;
-        std.debug.assert(stream.row_count <= board.limits.whole_board_count_max);
-        try answer.comment(&begun.json, given);
-    }
-
-    /// Ends the array and the answer, beginning it first when no row came.
-    fn finish(stream: *BoardStream) Error!void {
-        std.debug.assert(stream.row_count <= board.limits.whole_board_count_max);
-        const begun = try stream.begin();
-        try begun.json.endArray();
-        try begun.body_writer.end();
-    }
-
-    /// Passes a failure before the answer began on, to be answered on its
-    /// own. After it began, it cannot be taken back: the answer stays cut
-    /// short (no closing `]`), which the client sees as a fault when the
-    /// connection closes, and the failure is logged, unless the client left.
-    fn fail(stream: *BoardStream, cause: RouteError) RouteError!void {
-        if (stream.begun == null) return cause;
-        // The store refuses a board over its limit before any row.
-        std.debug.assert(cause != error.BoardTooLarge);
-        // The client left: no one to tell, and no fault to log.
-        if (cause == error.WriteFailed) return;
-        log.Logger.err("whole-board answer cut short: {t}", .{cause}, @src());
-    }
-
-    /// The answer, beginning it with its head and `[` the first time.
-    fn begin(stream: *BoardStream) Error!*Begun {
-        if (stream.begun) |*begun| return begun;
-        const body_writer = try respond.json_start(stream.request, .ok);
-        stream.begun = .{ .body_writer = body_writer, .json = undefined };
-        const begun = &stream.begun.?;
-        begun.json = .{ .writer = &begun.body_writer.writer, .options = answer.options };
-        try begun.json.beginArray();
-        return begun;
-    }
-};
 
 /// The ticket `id` names, or null for no ID (the top level).
 fn ticket_number(id: ?[]const u8) error{InvalidId}!?u32 {
@@ -904,10 +801,11 @@ test "a text field sent as an array of numbers is malformed and changes nothing"
     const ticket_after = try board_test.get("/api/tickets/TL-1");
     try std.testing.expectEqual(200, ticket_after.status);
     try std.testing.expectEqualStrings(ticket_json_before, ticket_after.body);
-    const tickets = try board_test.get("/api/board");
-    try std.testing.expectEqual(1, std.mem.count(u8, tickets.body, "\"id\""));
-    const comments = try board_test.get("/api/comments");
-    try std.testing.expectEqualStrings("[]", comments.body);
+    const top_level = try board_test.get("/api/levels/top");
+    const backlog_one = "\"backlog\":{\"count\":1,";
+    try std.testing.expect(std.mem.indexOf(u8, top_level.body, backlog_one) != null);
+    const comments = try board_test.get("/api/tickets/TL-1/comments");
+    try std.testing.expectEqualStrings("{\"comments\":[],\"next\":null}", comments.body);
 }
 
 // A comment added, read back on its ticket and on the ticket above it, then
@@ -1028,119 +926,4 @@ test "the comment routes refuse in the error order" {
     try expect_refusals(board_test, &.{
         .{ .POST, "/api/tickets/TL-1/comments", "{\"text\":\"A\"}", 422, "comment_limit" },
     });
-}
-
-// Every ticket in board order, and every comment oldest first, as JSON
-// arrays; an empty board gives two empty arrays.
-test "the whole board is read as two arrays" {
-    const board_test = try test_routes.Board.create();
-    defer board_test.destroy();
-
-    const empty_tickets = try board_test.get("/api/board");
-    try std.testing.expectEqual(200, empty_tickets.status);
-    try std.testing.expectEqualStrings("[]", empty_tickets.body);
-    const empty_comments = try board_test.get("/api/comments");
-    try std.testing.expectEqual(200, empty_comments.status);
-    try std.testing.expectEqualStrings("[]", empty_comments.body);
-
-    try board_test.add_ticket(null, "Login");
-    try board_test.add_ticket(1, "Form");
-    var made: store.Comment = undefined;
-    try store.comments.add(&board_test.store, 2, "First", &store.testing.now, &made);
-    try store.comments.add(&board_test.store, 1, "Second", &store.testing.now, &made);
-
-    const tickets = try board_test.get("/api/board");
-    try std.testing.expectEqual(200, tickets.status);
-    try std.testing.expect(tickets.has_header("content-type: application/json"));
-    const top = "{\"id\":\"TL-1\",\"name\":\"Login\",\"column\":\"backlog\",\"schedule\":null," ++
-        "\"parent\":null,\"description\":\"\"}";
-    const sub = "{\"id\":\"TL-2\",\"name\":\"Form\",\"column\":\"backlog\",\"schedule\":null," ++
-        "\"parent\":\"TL-1\",\"description\":\"\"}";
-    try std.testing.expectEqualStrings("[" ++ top ++ "," ++ sub ++ "]", tickets.body);
-
-    const comments = try board_test.get("/api/comments");
-    try std.testing.expectEqual(200, comments.status);
-    const at = ",\"at\":\"2026-11-23T10:00:00.000Z\"}";
-    const first = "{\"id\":\"C-1\",\"ticketId\":\"TL-2\",\"text\":\"First\"" ++ at;
-    const second = "{\"id\":\"C-2\",\"ticketId\":\"TL-1\",\"text\":\"Second\"" ++ at;
-    try std.testing.expectEqualStrings("[" ++ first ++ "," ++ second ++ "]", comments.body);
-}
-
-// A board at the whole-board limit is read; one more is `503` with no body,
-// as the refusal comes before any row. The counts are set by SQL.
-test "a whole-board read over its limit is refused before any row" {
-    const board_test = try test_routes.Board.create();
-    defer board_test.destroy();
-
-    try board_test.add_ticket(null, "Login");
-    var made: store.Comment = undefined;
-    try store.comments.add(&board_test.store, 1, "Note", &store.testing.now, &made);
-    const database = &board_test.store.writer.database;
-
-    const limit = board.limits.whole_board_count_max;
-    const format = "UPDATE totals SET tickets = {d}, comments = {d}";
-    try database.exec(std.fmt.comptimePrint(format, .{ limit, limit }));
-    try std.testing.expectEqual(200, (try board_test.get("/api/board")).status);
-    try std.testing.expectEqual(200, (try board_test.get("/api/comments")).status);
-
-    try database.exec(std.fmt.comptimePrint(format, .{ limit + 1, limit + 1 }));
-    for ([_][]const u8{ "/api/board", "/api/comments" }) |target| {
-        const refused = try board_test.get(target);
-        try std.testing.expectEqual(503, refused.status);
-        try std.testing.expectEqualStrings("", refused.body);
-    }
-}
-
-// A damaged file found after the first row: the answer has begun, so it is
-// cut short (no closing `]`) and the connection closes, rather than a second
-// answer after the first. The count is set below the rows by SQL.
-test "a whole-board read that fails after its first row is cut short" {
-    const board_test = try test_routes.Board.create();
-    defer board_test.destroy();
-
-    try board_test.add_ticket(null, "Login");
-    try board_test.add_ticket(null, "Form");
-    var made: store.Comment = undefined;
-    try store.comments.add(&board_test.store, 1, "First", &store.testing.now, &made);
-    try store.comments.add(&board_test.store, 1, "Second", &store.testing.now, &made);
-    try board_test.store.writer.database.exec("UPDATE totals SET tickets = 1, comments = 1");
-
-    for ([_][]const u8{ "/api/board", "/api/comments" }) |target| {
-        const cut = try board_test.get(target);
-        try std.testing.expectEqual(200, cut.status);
-        try std.testing.expect(std.mem.startsWith(u8, cut.body, "[{"));
-        try std.testing.expect(!std.mem.endsWith(u8, cut.body, "]"));
-        // No second answer (a `500`) follows the first.
-        try std.testing.expectEqual(0, std.mem.count(u8, cut.body, "HTTP/1.1"));
-    }
-}
-
-// A query on a whole-board route is malformed: they take none.
-test "the whole-board routes take no query" {
-    const board_test = try test_routes.Board.create();
-    defer board_test.destroy();
-
-    try expect_refusals(board_test, &.{
-        .{ .GET, "/api/board?x=1", null, 400, "" },
-        .{ .GET, "/api/comments?x=1", null, 400, "" },
-    });
-}
-
-// A client that stops reading partway: the answer's buffer fills after a few
-// rows and the write fails. The answer stays cut short, with no second
-// answer after it.
-test "a whole-board answer to a client that leaves is cut short" {
-    const board_test = try test_routes.Board.create();
-    defer board_test.destroy();
-
-    for (0..20) |_| try board_test.add_ticket(null, "Card");
-    const request_text = "GET /api/board HTTP/1.1\r\n" ++ test_http.host ++ "\r\n";
-    var answer_buffer: [512]u8 = undefined;
-    const reader = &board_test.store.readers[0];
-    const changes = &board_test.changes;
-    const site = &test_http.site_none;
-    const cut = try test_http.serve_on(site, changes, reader, request_text, &answer_buffer);
-    try std.testing.expectEqual(200, cut.status);
-    try std.testing.expect(std.mem.startsWith(u8, cut.body, "[{"));
-    try std.testing.expectEqual(0, std.mem.count(u8, cut.body, "HTTP/1.1"));
 }
