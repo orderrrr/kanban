@@ -9,13 +9,14 @@ const tools = @import("tools.zig");
 const test_mcp = @import("test_mcp.zig");
 
 /// Makes a board as both of a `Pair` are made: TL-1 at the top, TL-2 under
-/// it, 60 more cards at the top (so the top's Backlog has a second page), and
-/// a comment on TL-1.
+/// it, 60 more cards at the top (so the top's Backlog has a second page), a
+/// comment on TL-1, and one on TL-2 (so a page on TL-1 names two tickets).
 fn fill(board_test: *test_mcp.Board) !void {
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(1, "Form");
     for (0..60) |_| try board_test.add_ticket(null, "Card");
     try board_test.add_comment(1, "First");
+    try board_test.add_comment(2, "Second");
 }
 
 /// Two boards made the same way: one the route changes or reads, the other
@@ -332,6 +333,28 @@ const refusal_cases = [_]Case{
         .arguments = "{\"id\":\"C-9\"}",
     },
 };
+
+// A comment page over a ticket names each comment's own ticket: the
+// sub-ticket's comment on TL-2 says "Form", the ticket's own says "Login".
+// This guards the board `fill` makes: the `list_comments` contract case,
+// which holds the route and the tool to the same text, only checks
+// `ticketName` if its page names two tickets.
+test "list_comments names a sub-ticket's comment after that sub-ticket" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+    try fill(board_test);
+
+    var page = try board_test.call("list_comments", "{\"ticket_id\":\"TL-1\"}");
+    defer page.deinit();
+    const structured = try page.structured();
+    const comments = structured.object.get("comments") orelse return error.TestNoComments;
+    const names = [_][]const u8{ "Form", "Login" };
+    try std.testing.expectEqual(names.len, comments.array.items.len);
+    for (comments.array.items, names) |given, name| {
+        const ticket_name = given.object.get("ticketName") orelse return error.TestNoTicketName;
+        try std.testing.expectEqualStrings(name, ticket_name.string);
+    }
+}
 
 // One success per tool: the route's JSON answer and the tool's structured
 // content are the same, and both count one change for a write, none for a

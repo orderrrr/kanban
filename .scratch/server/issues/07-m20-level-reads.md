@@ -219,3 +219,9 @@ Decided here (the operator can change them):
   - STYLE.md 3.1 and TIGER_STYLE.md (must-fix) and mr-review: `page_comment` repeated `comment`'s fields. Both now write them through `comment_fields_head` (`id`, `ticketId`) and `comment_fields_tail` (`text`, `at`), with `ticketName` between in a page; two writers, no flag (STYLE.md 5.5).
   - TIGER_STYLE.md and STYLE.md (nits): `page_comment` asserts its name; the test helper says its text; a `PageComment` alias as for the other store types; "the web page" in the doc; the test's description names the `ticketName` check.
   - The route test planned for 16a.3 is done here: a comment on TL-2 read on TL-1 is named "Form", and the `POST` answer stays without `ticketName`. 16a.3 keeps the MCP contract case, with a sub-ticket's comment (mr-review: today's case pages only a ticket's own comment).
+  - Late mr-review report (applied in the 16a.3 commit): `page_comment` is `comment_page_comment`, as a helper with one caller takes its caller's name (TIGER_STYLE.md). The design's shapes (section 6) are item 16c's. The server's `PageComment` and the web's `PagedComment` name the same thing; the wire names agree, so the type names are left to each side.
+- **M20.16a.3** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - The contract board (`fill`) gains a comment on TL-2, so the `list_comments` case pages two comments with different `ticketName`s on both sides. mr-review traced every other contract case with the extra comment: each keeps its meaning (`get_level` on TL-1 now also compares a sub-ticket's comment count).
+  - A test checks that board: `list_comments` on TL-1 names "Form", then "Login".
+  - TIGER_STYLE.md and mr-review (nits): a missing field fails the test with a named error, not a panic; the test's comment says it guards the board the contract case needs.
+  - STYLE.md: no findings.

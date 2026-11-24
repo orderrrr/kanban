@@ -129,7 +129,7 @@ pub fn comment_page(json: *Json, page: *const levels.CommentPage) Json.Error!voi
     try json.beginObject();
     try json.objectField("comments");
     try json.beginArray();
-    for (comments) |*given| try page_comment(json, given);
+    for (comments) |*given| try comment_page_comment(json, given);
     try json.endArray();
     try json.objectField("next");
     if (page.next) |next| try comment_id(json, next) else try json.write(null);
@@ -139,7 +139,7 @@ pub fn comment_page(json: *Json, page: *const levels.CommentPage) Json.Error!voi
 /// A comment in a page: `{ id, ticketId, ticketName, text, at }`. The
 /// ticket's name lets the web page label a sub-ticket's comment without
 /// loading that ticket; a single comment (`comment`) has no need of it.
-fn page_comment(json: *Json, given: *const PageComment) Json.Error!void {
+fn comment_page_comment(json: *Json, given: *const PageComment) Json.Error!void {
     std.debug.assert(given.ticket_name().len >= 1);
     try json.beginObject();
     try comment_fields_head(json, &given.comment);
