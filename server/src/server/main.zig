@@ -129,7 +129,6 @@ fn run_serve(
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
-        .socket_timeout_ms = api.limits.socket_timeout_ms,
     }) catch |cause| {
         log.Logger.err("cannot start serving on 127.0.0.1:{d}: {t}", .{
             serve.port,

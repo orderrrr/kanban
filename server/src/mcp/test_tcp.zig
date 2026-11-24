@@ -35,7 +35,6 @@ test "a running server answers server/discover over TCP" {
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
-        .socket_timeout_ms = api.limits.socket_timeout_ms,
     });
     defer server.stop();
 

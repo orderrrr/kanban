@@ -5,8 +5,8 @@
 //! store call succeeds, and with `end_refused` (an `errdefer`) otherwise, so
 //! only a change that commits is counted for the event streams. A result
 //! goes in the worker's result slot, and the operation gives a pointer to it,
-//! valid until the next operation on that slot. An operation takes the slot only, not the whole worker, so it cannot
-//! touch the request's buffers.
+//! valid until the next operation on that slot. An operation takes the slot
+//! only, not the whole worker, so it cannot touch the request's buffers.
 
 const std = @import("std");
 const board = @import("board");

@@ -41,11 +41,11 @@ pub const Ending = enum { answered, handed_off };
 /// What one request is served with: the server's site and shared changes,
 /// and the request thread's own reader, memory and connection.
 pub const Served = struct {
+    /// The port and the web build.
     site: *const Site,
+    /// The writer's turns, and the event streams.
     changes: *Changes,
-    /// The request thread's own reader.
     reader: *store.Connection,
-    /// The request thread's fixed memory.
     worker: *Worker,
     /// The connection's socket, which only an events request hands over.
     stream: Stream,
@@ -83,63 +83,67 @@ const Error = routes.RouteError;
 /// Strings in the head are valid only until the body is read, so everything
 /// that reads them comes first.
 fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!Ending {
-    const site = served.site;
-    const changes = served.changes;
-    const reader = served.reader;
-    const worker = served.worker;
     const headers = try HandleRouteHeaders.read(request);
-    try checks.host(headers.host, site.port);
-    try checks.origin(headers.origin, site.port);
-    const target = try handle_route_target_copy(request.head.target, &worker.target_buffer);
+    try checks.host(headers.host, served.site.port);
+    try checks.origin(headers.origin, served.site.port);
+    const target = try handle_route_target_copy(request.head.target, &served.worker.target_buffer);
     const parsed = try Route.parse(request.head.method, target);
     try checks.content_type(request.head.method, request.head.content_type);
     // Copied now, as reading the body reuses the head's buffer; only `/mcp`
     // reads them, so no other route is refused for them.
     var mcp_headers: McpCall.Headers = .{};
     if (parsed.route == .mcp) try mcp_headers.read(request);
-    const body = try handle_route_body_read(worker, request);
+    const body = try handle_route_body_read(served.worker, request);
     std.debug.assert(target.len <= limits.target_bytes_max);
     std.debug.assert(body.len <= limits.body_bytes_max);
     const query = &parsed.query;
     switch (parsed.route) {
-        .level => |level| try routes.level(reader, worker, request, query, level.parent),
-        .column => |column| try routes.column(reader, worker, request, query, &column),
-        .ticket_get => |id| try routes.ticket_get(reader, worker, request, query, id),
-        .ticket_create => try routes.ticket_create(changes, worker, request, query, body),
+        .level => |level| {
+            try routes.level(served.reader, served.worker, request, query, level.parent);
+        },
+        .column => |column| {
+            try routes.column(served.reader, served.worker, request, query, &column);
+        },
+        .ticket_get => |id| try routes.ticket_get(served.reader, served.worker, request, query, id),
+        .ticket_create => {
+            try routes.ticket_create(served.changes, served.worker, request, query, body);
+        },
         .ticket_name => |id| {
             const change: routes.Change = .{ .id = id, .body_text = body };
-            try routes.ticket_name(changes, worker, request, query, &change);
+            try routes.ticket_name(served.changes, served.worker, request, query, &change);
         },
         .ticket_schedule => |id| {
             const change: routes.Change = .{ .id = id, .body_text = body };
-            try routes.ticket_schedule(changes, worker, request, query, &change);
+            try routes.ticket_schedule(served.changes, served.worker, request, query, &change);
         },
         .ticket_description => |id| {
             const change: routes.Change = .{ .id = id, .body_text = body };
-            try routes.ticket_description(changes, worker, request, query, &change);
+            try routes.ticket_description(served.changes, served.worker, request, query, &change);
         },
         .ticket_place => |id| {
             const change: routes.Change = .{ .id = id, .body_text = body };
-            try routes.ticket_place(changes, worker, request, query, &change);
+            try routes.ticket_place(served.changes, served.worker, request, query, &change);
         },
-        .ticket_remove => |id| try routes.ticket_remove(changes, request, query, id),
-        .comment_list => |id| try routes.comment_list(reader, worker, request, query, id),
+        .ticket_remove => |id| try routes.ticket_remove(served.changes, request, query, id),
+        .comment_list => |id| {
+            try routes.comment_list(served.reader, served.worker, request, query, id);
+        },
         .comment_add => |id| {
             const change: routes.Change = .{ .id = id, .body_text = body };
-            try routes.comment_add(changes, worker, request, query, &change);
+            try routes.comment_add(served.changes, served.worker, request, query, &change);
         },
-        .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
-        .board_tickets => try routes.board_tickets(reader, request, query),
-        .board_comments => try routes.board_comments(reader, request, query),
-        .events => return handle_route_events(changes, request, query, served.stream),
-        .web => |path| try web.serve(site, worker, request, path),
-        .mcp => try handle_route_mcp(site, query, &.{
+        .comment_remove => |id| try routes.comment_remove(served.changes, request, query, id),
+        .board_tickets => try routes.board_tickets(served.reader, request, query),
+        .board_comments => try routes.board_comments(served.reader, request, query),
+        .events => return handle_route_events(served.changes, request, query, served.stream),
+        .web => |path| try web.serve(served.site, served.worker, request, path),
+        .mcp => try handle_route_mcp(served.site, query, &.{
             .request = request,
             .headers = &mcp_headers,
             .body = body,
-            .changes = changes,
-            .reader = reader,
-            .worker = worker,
+            .changes = served.changes,
+            .reader = served.reader,
+            .worker = served.worker,
         }),
     }
     return .answered;
@@ -670,9 +674,9 @@ test "an events request is handed to the pool, with nothing written" {
     var answer_buffer: [1024]u8 = undefined;
     const stream = test_http.stream_fake(7);
     const request_text = test_events.request_head ++ "\r\n";
-    const served = try test_events.serve(&streams, stream, request_text, &answer_buffer);
-    try std.testing.expectEqual(Ending.handed_off, served.ending);
-    try std.testing.expectEqualStrings("", served.written);
+    const outcome = try test_events.serve(&streams, stream, request_text, &answer_buffer);
+    try std.testing.expectEqual(Ending.handed_off, outcome.ending);
+    try std.testing.expectEqualStrings("", outcome.written);
     const slot = streams.slots[0] orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(stream.socket.handle, slot.stream.socket.handle);
 }
@@ -699,9 +703,9 @@ test "a refused events request is answered, not handed over" {
         var streams: Streams = .{ .io = std.testing.io };
         var answer_buffer: [1024]u8 = undefined;
         const stream = test_http.stream_fake(7);
-        const served = try test_events.serve(&streams, stream, case.request, &answer_buffer);
-        try std.testing.expectEqual(Ending.answered, served.ending);
-        try std.testing.expectEqual(case.status, try test_http.status_of(served.written));
+        const outcome = try test_events.serve(&streams, stream, case.request, &answer_buffer);
+        try std.testing.expectEqual(Ending.answered, outcome.ending);
+        try std.testing.expectEqual(case.status, try test_http.status_of(outcome.written));
         for (streams.slots) |slot| try std.testing.expectEqual(null, slot);
     }
 
@@ -712,8 +716,8 @@ test "a refused events request is answered, not handed over" {
     var answer_buffer: [1024]u8 = undefined;
     const request_text = test_events.request_head ++ "\r\n";
     const stream = test_http.stream_fake(7);
-    const served = try test_events.serve(&streams, stream, request_text, &answer_buffer);
-    try std.testing.expectEqual(Ending.answered, served.ending);
-    try std.testing.expectEqual(503, try test_http.status_of(served.written));
-    try std.testing.expect(std.mem.indexOf(u8, served.written, "connection: close") != null);
+    const outcome = try test_events.serve(&streams, stream, request_text, &answer_buffer);
+    try std.testing.expectEqual(Ending.answered, outcome.ending);
+    try std.testing.expectEqual(503, try test_http.status_of(outcome.written));
+    try std.testing.expect(std.mem.indexOf(u8, outcome.written, "connection: close") != null);
 }

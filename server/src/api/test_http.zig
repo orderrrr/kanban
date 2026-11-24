@@ -76,6 +76,59 @@ pub fn stream_fake(number: std.posix.fd_t) std.Io.net.Stream {
 /// request would hand it to a pool, which these helpers never run.
 const stream_unused = stream_fake(std.math.maxInt(std.posix.fd_t));
 
+/// How long a test waits for a thread it watches to end: a stop, which with
+/// the tests' timings waits a few write timeouts at most (3 s with the longest
+/// test timeout, 1 s).
+pub const thread_wait_ms: u32 = 5_000;
+
+/// A thread a test runs and waits for with a time limit, so a function that
+/// hangs fails the test rather than hangs it.
+pub const Watched = struct {
+    thread: std.Thread,
+    /// Set as the function returns. From the page allocator, not the testing
+    /// one: a thread left running after a failed test still sets it.
+    done: *std.Io.Event,
+
+    /// Runs `function` with `arguments` on a thread of its own. The test ends
+    /// it with `join_within`, which frees the flag.
+    pub fn start(comptime function: anytype, arguments: anytype) !Watched {
+        const Run = struct {
+            fn run(run_arguments: @TypeOf(arguments), done: *std.Io.Event) void {
+                @call(.auto, function, run_arguments);
+                done.set(std.testing.io);
+            }
+        };
+        const done = try std.heap.page_allocator.create(std.Io.Event);
+        errdefer std.heap.page_allocator.destroy(done);
+        done.* = .unset;
+        const config: std.Thread.SpawnConfig = .{ .stack_size = 256 * 1024, .allocator = null };
+        const thread = try std.Thread.spawn(config, Run.run, .{ arguments, done });
+        return .{ .thread = thread, .done = done };
+    }
+
+    /// Waits `thread_wait_ms` at most for the function to return, then joins
+    /// the thread. `TestTimedOut` when it does not: the thread is then left
+    /// running, with its flag, as the test has failed.
+    pub fn join_within(watched: *const Watched) !void {
+        const wait: std.Io.Clock.Duration = .{
+            .raw = .fromMilliseconds(thread_wait_ms),
+            .clock = .awake,
+        };
+        watched.done.waitTimeout(std.testing.io, .{ .duration = wait }) catch |cause| {
+            switch (cause) {
+                error.Timeout => {
+                    watched.thread.detach();
+                    return error.TestTimedOut;
+                },
+                // The test thread is not an io task.
+                error.Canceled => unreachable,
+            }
+        };
+        watched.thread.join();
+        std.heap.page_allocator.destroy(watched.done);
+    }
+};
+
 /// Serves `request_text` for `site` with `changes` and `reader`, and reads
 /// back the answer, which must close the connection.
 pub fn serve_on(

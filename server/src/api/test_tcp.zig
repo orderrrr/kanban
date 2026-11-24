@@ -59,9 +59,7 @@ const TestServer = struct {
 
     /// As `start`, with the event streams' heartbeat as `options` gives it.
     fn start_options(reader_count: u8, options: StartOptions) !*TestServer {
-        const socket_timeout_ms = options.socket_timeout_ms;
-        const heartbeat_ms = options.heartbeat_ms;
-        std.debug.assert(heartbeat_ms > test_stream_write_timeout_ms);
+        std.debug.assert(options.heartbeat_ms > test_stream_write_timeout_ms);
         const allocator = std.testing.allocator;
         const test_server = try allocator.create(TestServer);
         errdefer allocator.destroy(test_server);
@@ -84,9 +82,9 @@ const TestServer = struct {
             .io = io,
             .clock = store.time.clock_real,
             .workers = test_server.workers,
-            .socket_timeout_ms = socket_timeout_ms,
+            .socket_timeout_ms = options.socket_timeout_ms,
             .stream_timings = .{
-                .heartbeat_ms = heartbeat_ms,
+                .heartbeat_ms = options.heartbeat_ms,
                 .write_timeout_ms = test_stream_write_timeout_ms,
             },
         });
@@ -654,48 +652,15 @@ test "the 65th stream gets 503 until a slot is free" {
     }
 }
 
-/// How long a test waits for `Server.stop`: with no stuck stream, a stop
-/// takes well under a second.
-const test_stop_wait_ms: u32 = 5_000;
-
-/// Stops `test_server` on a thread of its own and waits `test_stop_wait_ms`
-/// at most, so a stop that hangs fails the test. Its thread is then left to
-/// run, with the server and the flag it sets: the test has failed. The flag
-/// comes from the page allocator, not the testing one, as it outlives a
-/// failed test on purpose.
+/// Stops `test_server` on a thread of its own and waits
+/// `test_http.thread_wait_ms` at most, so a stop that hangs fails the test.
 fn stop_within(test_server: *TestServer) !void {
-    const Stopper = struct {
-        fn run(server: *TestServer, done: *std.Io.Event) void {
-            server.stop();
-            done.set(io);
-        }
-    };
-    // Off the test's stack: a thread left running still sets it.
-    const done = try std.heap.page_allocator.create(std.Io.Event);
-    done.* = .unset;
-    const config: std.Thread.SpawnConfig = .{ .stack_size = 256 * 1024, .allocator = null };
-    const thread = std.Thread.spawn(config, Stopper.run, .{ test_server, done }) catch |cause| {
-        std.heap.page_allocator.destroy(done);
-        return cause;
-    };
-    const wait: std.Io.Clock.Duration = .{
-        .raw = .fromMilliseconds(test_stop_wait_ms),
-        .clock = .awake,
-    };
-    done.waitTimeout(io, .{ .duration = wait }) catch |cause| switch (cause) {
-        error.Timeout => {
-            thread.detach();
-            return error.TestTimedOut;
-        },
-        // The test thread is not an io task.
-        error.Canceled => unreachable,
-    };
-    thread.join();
-    std.heap.page_allocator.destroy(done);
+    const watched = try test_http.Watched.start(TestServer.stop, .{test_server});
+    try watched.join_within();
 }
 
 // Stopping the server closes every open stream: each client reads the end.
-// A stop that hangs fails the test after `test_stop_wait_ms`.
+// A stop that hangs fails the test after `test_http.thread_wait_ms`.
 test "stop closes the open streams" {
     const test_server = try TestServer.start(1, limits.socket_timeout_ms);
     var streams: [2]Stream = undefined;
