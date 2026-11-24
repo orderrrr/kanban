@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fly, slide } from 'svelte/transition';
 	import Board from '../lib/board/Board.svelte';
+	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { BoardData, Edit } from '../lib/board/edits';
 	import { failureMessage, isPageFault, send } from '../lib/board/edits';
@@ -77,7 +78,6 @@
 </svelte:head>
 
 <main>
-	<h1>Ticket Board</h1>
 	{#if load.status === 'failed'}
 		<p role="alert">Something went wrong loading the board.</p>
 	{:else if load.status === 'loading'}
@@ -95,6 +95,7 @@
 		{/if}
 		{#if openTicket === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
+				<PageHeader steps={[]} current={null} />
 				<Board tickets={load.board.tickets} parent={null} {today} onEdit={edit} onOpen={open} />
 			</div>
 		{:else}
@@ -125,7 +126,7 @@
 		display: flex;
 		flex-direction: column;
 		min-height: 100vh;
-		padding: 16px 16px 0;
+		padding: 0 16px;
 	}
 
 	/* Each view slides in when it opens and fills the rest of the window. */
@@ -144,11 +145,12 @@
 		border: 1px solid #cf222e;
 		border-radius: 6px;
 		padding: 4px 12px;
-		margin-bottom: 12px;
+		margin: 12px 0;
 	}
 
-	h1 {
-		font-size: 1.4rem;
-		margin: 0 0 16px;
+	/* Until the views get their own layout, the header spans the page's
+	   padding, edge to edge. */
+	main :global(.page-header) {
+		margin: 0 -16px 16px;
 	}
 </style>

@@ -15,7 +15,7 @@ afterEach(() => {
 async function openTicket(name: string) {
 	renderBoard();
 	await fireEvent.click(await screen.findByRole('button', { name }));
-	await screen.findByRole('navigation', { name: 'Where this ticket sits' });
+	await screen.findByRole('link', { name: 'All tickets' });
 }
 
 function column(name: string) {
@@ -29,20 +29,20 @@ function columnIds(name: string): (string | undefined)[] {
 }
 
 function trail() {
-	return within(screen.getByRole('navigation', { name: 'Where this ticket sits' }));
+	return within(screen.getByRole('navigation', { name: 'Where you are' }));
 }
 
 async function reload() {
 	cleanup();
 	renderBoard();
-	await screen.findByRole('navigation', { name: 'Where this ticket sits' });
+	await screen.findByRole('link', { name: 'All tickets' });
 }
 
 describe('a ticket view', () => {
 	it("opens from a ticket's name and shows its sub-tickets on the board by stage", async () => {
 		await openTicket('Login page');
 		expect(location.hash).toBe('#TL-1');
-		expect(screen.getByRole('heading', { level: 2, name: 'Login page' })).toBeTruthy();
+		expect(screen.getByRole('heading', { level: 1, name: 'Login page' })).toBeTruthy();
 		expect(columnIds('Backlog')).toEqual(['TL-119']);
 		expect(columnIds('To do')).toEqual(['TL-7']);
 		expect(columnIds('In progress')).toEqual(['TL-4']);
@@ -55,8 +55,8 @@ describe('a ticket view', () => {
 		expect(develop.getByRole('progressbar', { name: '1 done, 1 to do' })).toBeTruthy();
 		await fireEvent.click(develop.getByRole('button', { name: 'Develop with tests' }));
 		expect(location.hash).toBe('#TL-4');
-		await screen.findByRole('heading', { level: 2, name: 'Develop with tests' });
-		expect(trail().getByRole('button', { name: 'TL-1' })).toBeTruthy();
+		await screen.findByRole('heading', { level: 1, name: 'Develop with tests' });
+		expect(trail().getByRole('link', { name: /TL-1$/ })).toBeTruthy();
 		expect(columnIds('Done')).toEqual(['TL-5']);
 	});
 
@@ -65,13 +65,15 @@ describe('a ticket view', () => {
 		await screen.findByRole('article', { name: /^TL-1 / });
 		location.hash = 'TL-4';
 		window.dispatchEvent(new HashChangeEvent('hashchange'));
-		await screen.findByRole('navigation', { name: 'Where this ticket sits' });
-		await fireEvent.click(trail().getByRole('button', { name: 'TL-1' }));
+		await screen.findByRole('link', { name: 'All tickets' });
+		// jsdom follows a link only on the element's own click, not a dispatched
+		// one, and changes the address a moment later.
+		trail().getByRole('link', { name: /TL-1$/ }).click();
+		expect(await screen.findByRole('heading', { level: 1, name: 'Login page' })).toBeTruthy();
 		expect(location.hash).toBe('#TL-1');
-		expect(await screen.findByRole('heading', { level: 2, name: 'Login page' })).toBeTruthy();
-		await fireEvent.click(trail().getByRole('button', { name: 'All tickets' }));
+		trail().getByRole('link', { name: 'All tickets' }).click();
 		expect(await screen.findByRole('article', { name: /^TL-8 / })).toBeTruthy();
-		expect(screen.queryByRole('navigation', { name: 'Where this ticket sits' })).toBeNull();
+		expect(trail().queryAllByRole('link')).toHaveLength(0);
 	});
 
 	it('adds a sub-ticket here from the new line, numbered, kept after a reload', async () => {
@@ -110,7 +112,7 @@ describe('a ticket view', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-1' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Develop with tests' }));
 		expect(
-			await screen.findByRole('heading', { level: 2, name: 'Develop with tests' })
+			await screen.findByRole('heading', { level: 1, name: 'Develop with tests' })
 		).toBeTruthy();
 		expect(screen.queryByRole('form', { name: /^Edit / })).toBeNull();
 	});
@@ -118,7 +120,7 @@ describe('a ticket view', () => {
 	it('keeps the name as a heading while the pencil is replaced by the fields', async () => {
 		await openTicket('Login page');
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-1' }));
-		expect(screen.getByRole('heading', { level: 2, name: 'Login page' })).toBeTruthy();
+		expect(screen.getByRole('heading', { level: 1, name: 'Login page' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Edit TL-1' })).toBeNull();
 		expect(screen.getByRole('form', { name: 'Edit TL-1' })).toBeTruthy();
 	});
@@ -137,7 +139,7 @@ describe('a ticket view', () => {
 		const editor = within(screen.getByRole('form', { name: 'Edit TL-17' }));
 		await fireEvent.input(editor.getByLabelText('Name'), { target: { value: 'Disk alerts' } });
 		await fireEvent.click(editor.getByRole('button', { name: 'Save' }));
-		expect(await screen.findByRole('heading', { level: 2, name: 'Disk alerts' })).toBeTruthy();
+		expect(await screen.findByRole('heading', { level: 1, name: 'Disk alerts' })).toBeTruthy();
 	});
 
 	it('shows the description with its line breaks, edits it on click, and saves on leaving', async () => {
@@ -283,7 +285,7 @@ describe('a ticket view', () => {
 		await openTicket('Login page');
 		const panel = await openComments();
 		await fireEvent.click(panel.getByRole('button', { name: 'Open TL-4' }));
-		await screen.findByRole('heading', { level: 2, name: 'Develop with tests' });
+		await screen.findByRole('heading', { level: 1, name: 'Develop with tests' });
 		// The sidebar stays open on the ticket it opened.
 		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
 		expect(commentLines()).toEqual([
@@ -449,7 +451,7 @@ describe('a ticket view', () => {
 		});
 		location.hash = 'TL-17';
 		render(PageWithApi, { api });
-		await screen.findByRole('navigation', { name: 'Where this ticket sits' });
+		await screen.findByRole('link', { name: 'All tickets' });
 		const panel = await openComments();
 		const box = panel.getByLabelText('Write a comment');
 		await fireEvent.input(box, { target: { value: 'Sent' } });
@@ -546,7 +548,7 @@ describe('a ticket view', () => {
 		);
 		location.hash = 'TL-17';
 		render(PageWithApi, { api });
-		await screen.findByRole('navigation', { name: 'Where this ticket sits' });
+		await screen.findByRole('link', { name: 'All tickets' });
 		const panel = await openComments();
 		const box = panel.getByLabelText('Write a comment');
 		for (const text of ['First', 'Second', 'Third']) {
@@ -573,9 +575,10 @@ describe('a ticket view', () => {
 	it('opens a ticket from all tickets without its comments, even after they were open', async () => {
 		await openTicket('Login page');
 		await openComments();
-		await fireEvent.click(trail().getByRole('button', { name: 'All tickets' }));
+		// jsdom follows a link only on the element's own click, not a dispatched one.
+		trail().getByRole('link', { name: 'All tickets' }).click();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Search index' }));
-		await screen.findByRole('heading', { level: 2, name: 'Search index' });
+		await screen.findByRole('heading', { level: 1, name: 'Search index' });
 		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
 	});
 

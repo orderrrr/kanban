@@ -8,6 +8,7 @@
 	import Board from './Board.svelte';
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
+	import PageHeader from './PageHeader.svelte';
 	import Description from './Description.svelte';
 	import type { OnEdit } from './edits';
 	import TicketEditor from './TicketEditor.svelte';
@@ -96,34 +97,36 @@
 			<Comments {ticket} {shown} {onEdit} {onOpen} onClose={closeComments} />
 		</aside>
 	{/if}
-	<div class="top">
-		<nav class="trail" aria-label="Where this ticket sits">
-			<button type="button" onclick={() => onOpen(null)}>All tickets</button>
-			{#each above as step (step.id)}
-				<span aria-hidden="true">›</span>
-				<button type="button" title={step.name} onclick={() => onOpen(step.id)}>{step.id}</button>
-			{/each}
-			<span aria-hidden="true">›</span>
-			<span aria-current="page">{ticket.id}</span>
-		</nav>
-		<button
-			type="button"
-			class="comments-toggle"
-			aria-expanded={commentsOpen}
-			aria-controls="comments-panel"
-			bind:this={toggle}
-			onclick={() => (commentsOpen ? closeComments() : onComments(true))}
-		>
-			Comments <span class="count">{shown.length}</span>
-		</button>
-	</div>
+	<PageHeader steps={above} current={ticket}>
+		{#snippet actions()}
+			<button
+				type="button"
+				class="comments-toggle"
+				aria-expanded={commentsOpen}
+				aria-controls="comments-panel"
+				bind:this={toggle}
+				onclick={() => (commentsOpen ? closeComments() : onComments(true))}
+			>
+				<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+					<path
+						d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.5"
+						stroke-linejoin="round"
+					/>
+				</svg>
+				Comments <span class="count">{shown.length}</span>
+			</button>
+		{/snippet}
+	</PageHeader>
 	{#if editing}
 		<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
-		<h2 class="visually-hidden">{ticket.name}</h2>
+		<h1 class="visually-hidden">{ticket.name}</h1>
 		<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
 	{:else}
 		<div class="heading">
-			<h2>{ticket.name}</h2>
+			<h1>{ticket.name}</h1>
 			<button
 				type="button"
 				class="edit"
@@ -156,29 +159,25 @@
 		flex-direction: column;
 	}
 
-	/* The trail and, at the right, the comments toggle share the top line. */
-	.top {
-		display: flex;
-		gap: 12px;
-		align-items: baseline;
-		justify-content: space-between;
-	}
-
 	.comments-toggle {
 		flex: none;
-		padding: 4px 10px;
-		border: 1px dashed #8c959f;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 36px;
+		padding: 6px 12px;
+		border: 1px solid #d0d7de;
 		border-radius: 6px;
-		background: none;
+		background: #ffffff;
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: 14px;
 		color: inherit;
 		cursor: pointer;
 	}
 
 	.comments-toggle:hover,
 	.comments-toggle[aria-expanded='true'] {
-		background: #eceef1;
+		background: #eaeef2;
 	}
 
 	.count {
@@ -201,32 +200,6 @@
 		box-shadow: -8px 0 24px rgb(31 35 40 / 0.12);
 	}
 
-	.trail {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		align-items: baseline;
-		font-size: 0.85rem;
-		color: #59636e;
-	}
-
-	.trail button {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	.trail button:hover {
-		text-decoration: underline;
-	}
-
-	.trail [aria-current] {
-		color: #1f2328;
-	}
-
 	.heading {
 		display: flex;
 		align-items: center;
@@ -235,7 +208,7 @@
 
 	/* The name and the line of dates sit inside the padding their fields have
 	   when they are edited, so nothing moves when the pencil opens them. */
-	h2 {
+	h1 {
 		margin: 6px 0;
 		padding: 2px 8px;
 		font-size: 1.2rem;
