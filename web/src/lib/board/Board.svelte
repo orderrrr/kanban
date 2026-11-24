@@ -129,7 +129,10 @@
 
 	function gapIn(column: ColumnName): { index: number; height: number } | null {
 		if (carried === null || carried.target?.column !== column) return null;
-		return { index: carried.target.index, height: carried.lifted.height };
+		// Over a tab the gap opens last, where the drop goes, even when the stage
+		// has gained a card since the count was taken.
+		const index = carried.target.onTab ? shownIn(column).length : carried.target.index;
+		return { index, height: carried.lifted.height };
 	}
 
 	// The tabs and the board together; on a narrow screen its stage tabs take

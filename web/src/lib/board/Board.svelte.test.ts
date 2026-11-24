@@ -2,6 +2,7 @@
 import { fireEvent, isInaccessible, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
+import { columns, columnTitles } from '../types';
 import Board from './Board.svelte';
 
 const today = '2026-11-03';
@@ -220,6 +221,29 @@ describe('Board', () => {
 	});
 
 	describe('on a narrow screen', () => {
+		// jsdom has no layout: the column fills the top, the tabs sit in a row
+		// below it, 100px each, in board order, and every card at one place.
+		function useNarrowLayout(): void {
+			vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+				this: Element
+			) {
+				const tab = this.closest('[role="tab"]');
+				if (tab !== null) {
+					const at = columns.findIndex((column) =>
+						tab.textContent?.trim().startsWith(columnTitles[column])
+					);
+					return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
+				}
+				if (this.matches('[data-column], [data-column] > ul')) {
+					return DOMRect.fromRect({ x: 0, y: 0, width: 290, height: 2000 });
+				}
+				if (this.closest('[data-ticket]') !== null) {
+					return DOMRect.fromRect({ x: 10, y: 100, width: 270, height: 200 });
+				}
+				return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+			});
+		}
+
 		afterEach(() => {
 			window.innerWidth = 1024;
 		});
@@ -293,25 +317,7 @@ describe('Board', () => {
 
 		it('drops on a tab at the very bottom, though a card joined that stage during the carry', async () => {
 			window.innerWidth = 699;
-			// jsdom has no layout: the column fills the top, the tabs sit in a row
-			// below it, 100px each, in board order.
-			const stages = ['Backlog', 'To do', 'In progress', 'Done'];
-			vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-				this: Element
-			) {
-				const tab = this.closest('[role="tab"]');
-				if (tab !== null) {
-					const at = stages.findIndex((stage) => tab.textContent?.trim().startsWith(stage));
-					return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
-				}
-				if (this.matches('[data-column], [data-column] > ul')) {
-					return DOMRect.fromRect({ x: 0, y: 0, width: 290, height: 2000 });
-				}
-				if (this.closest('[data-ticket]') !== null) {
-					return DOMRect.fromRect({ x: 10, y: 100, width: 270, height: 200 });
-				}
-				return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
-			});
+			useNarrowLayout();
 			const onEdit = vi.fn(async () => true);
 			let tickets = seedTickets(today);
 			const { rerender } = render(Board, {
@@ -350,6 +356,39 @@ describe('Board', () => {
 				column: 'done',
 				index: doneCount
 			});
+		});
+
+		it('opens the gap last when a card joins the shown stage while a card waits over its tab', async () => {
+			window.innerWidth = 699;
+			useNarrowLayout();
+			let tickets = seedTickets(today);
+			const { rerender } = render(Board, {
+				tickets,
+				comments: [],
+				parent: null,
+				today,
+				onEdit: async () => true,
+				onOpen: () => {}
+			});
+			// TL-13 is carried over the tab of In progress, the stage shown.
+			const card = screen.getByRole('heading', { name: 'Fix session timeout' });
+			await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 150, clientY: 150 });
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: 150, clientY: 170, isPrimary: true })
+			);
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: 250, clientY: 2120, isPrimary: true })
+			);
+			tickets = [
+				...tickets,
+				{ ...tickets.find((ticket) => ticket.id === 'TL-1')!, id: 'TL-500', name: 'Joined' }
+			];
+			await rerender({ tickets });
+			const rows = within(screen.getByRole('region', { name: 'In progress' })).getAllByRole(
+				'listitem'
+			);
+			expect(rows.at(-1)?.textContent).toContain('Drop here');
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 		});
 
 		it('shows all four columns and no tabs from 700px', () => {
