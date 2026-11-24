@@ -27,10 +27,13 @@ describe('send', () => {
 	// board, so the page never drifts from the server.
 	async function expectMatchesApi(edit: Edit): Promise<Ticket[]> {
 		const api = freshApi();
-		const before = { tickets: await api.listTickets(), comments: await api.listComments() };
+		const before = { tickets: await api.listTickets(), comments: await api.listAllComments() };
 		const apply = await send(api, edit);
 		const after = apply(before);
-		expect(after).toEqual({ tickets: await api.listTickets(), comments: await api.listComments() });
+		expect(after).toEqual({
+			tickets: await api.listTickets(),
+			comments: await api.listAllComments()
+		});
 		return after.tickets;
 	}
 
@@ -115,10 +118,10 @@ describe('send', () => {
 		await expectMatchesApi({ kind: 'addComment', ticketId: 'TL-17', text: 'Noted' });
 		await expectMatchesApi({ kind: 'removeComment', commentId: 'C-2' });
 		const api = freshApi();
-		const before = { tickets: await api.listTickets(), comments: await api.listComments() };
+		const before = { tickets: await api.listTickets(), comments: await api.listAllComments() };
 		const after = (await send(api, { kind: 'removeTicket', ticketId: 'TL-6' }))(before);
 		expect(after.comments.map((comment) => comment.ticketId)).not.toContain('TL-6');
-		expect(after.comments).toEqual(await api.listComments());
+		expect(after.comments).toEqual(await api.listAllComments());
 	});
 
 	it('adds a new ticket or comment once, though a read of the board already holds it', async () => {
@@ -131,7 +134,7 @@ describe('send', () => {
 		});
 		const addComment = await send(api, { kind: 'addComment', ticketId: 'TL-1', text: 'Said here' });
 		// This read landed after the server made both, before this page applied them.
-		const read = { tickets: await api.listTickets(), comments: await api.listComments() };
+		const read = { tickets: await api.listTickets(), comments: await api.listAllComments() };
 		const after = addComment(addTicket(read));
 		expect(after).toEqual(read);
 	});

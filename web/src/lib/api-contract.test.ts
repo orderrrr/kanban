@@ -58,7 +58,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 	it('starts with no tickets and no comments', async () => {
 		const { api } = await target.start();
 		expect(await api.listTickets()).toEqual([]);
-		expect(await api.listComments()).toEqual([]);
+		expect(await api.listAllComments()).toEqual([]);
 	});
 
 	it('keeps a change after a reload', async () => {
@@ -409,7 +409,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(at).toBeLessThanOrEqual(after);
 			expect(added.at).toBe(new Date(at).toISOString());
 			const again = await board.reload();
-			expect(await again.listComments()).toEqual([added]);
+			expect(await again.listAllComments()).toEqual([added]);
 		});
 
 		it('lists every comment on every ticket, oldest first', async () => {
@@ -418,7 +418,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await api.addComment('TL-2', 'First');
 			await api.addComment('TL-1', 'Second');
 			await api.addComment('TL-2', 'Third');
-			const comments = await api.listComments();
+			const comments = await api.listAllComments();
 			expect(comments.map((comment) => [comment.id, comment.ticketId])).toEqual([
 				['C-1', 'TL-2'],
 				['C-2', 'TL-1'],
@@ -461,7 +461,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(board.api.removeComment('C-0'), 'invalid_id');
 			expect((await board.api.addComment('TL-1', 'Next')).id).toBe('C-3');
 			const again = await board.reload();
-			const ids = (await again.listComments()).map((comment) => comment.id);
+			const ids = (await again.listAllComments()).map((comment) => comment.id);
 			expect(ids).toEqual(['C-1', 'C-3']);
 			expect((await again.addComment('TL-1', 'After the reload')).id).toBe('C-4');
 		});
@@ -472,7 +472,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await api.addComment('TL-1', 'On the first');
 			await api.addComment('TL-2', 'On the second');
 			await api.removeTicket('TL-1');
-			const comments = await api.listComments();
+			const comments = await api.listAllComments();
 			expect(comments.map((comment) => comment.id)).toEqual(['C-2']);
 		});
 	});
@@ -544,7 +544,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectMalformed(target, api.addComment(1, ' '));
 			// @ts-expect-error An ID that is not text.
 			await expectMalformed(target, api.removeComment(1));
-			expect(await api.listComments()).toEqual([]);
+			expect(await api.listAllComments()).toEqual([]);
 		});
 	});
 });

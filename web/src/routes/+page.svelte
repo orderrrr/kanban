@@ -60,7 +60,7 @@
 	async function readBoard(): Promise<boolean> {
 		const changesBefore = changesApplied;
 		try {
-			const [tickets, comments] = await Promise.all([api.listTickets(), api.listComments()]);
+			const [tickets, comments] = await Promise.all([api.listTickets(), api.listAllComments()]);
 			if (changesApplied !== changesBefore) return true;
 			const wasOpen = openTicket;
 			load = { status: 'loaded', board: { tickets, comments } };

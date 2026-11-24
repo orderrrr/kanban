@@ -46,10 +46,10 @@ Limits and the contract's shapes:
 The fake:
 - [x] 4. **`getLevel` in the `Api` and the fake.** `api.ts` gains `getLevel(parent)`. The fake builds it from its board: the trail, the parent, and for each column its count, first 50 cards (progress and comment count counted from the board, `rank` from the place in the column) and a cursor. Tests: the top level, a ticket's level, an empty column, a column of 51, `invalid_id` and `not_found`.
 - [x] 5. **`listColumn` in the `Api` and the fake.** The next 100 cards after a cursor. The fake's cursor is how many cards came before (decision 3). Tests: paging 260 cards to the end; a cursor that is not one the fake gave is malformed.
-- [ ] 6. **Paged `listComments` in the `Api` and the fake.** `listComments(ticketId, before)`: the ticket's and its sub-tickets' comments, newest first, 50 at a time. Tests: 120 comments paged to the end; the roll-up from a sub-ticket; `invalid_id`, `not_found`, a `before` that is not a comment ID.
+- [x] 6. **Paged `listComments` in the `Api` and the fake.** `listComments(ticketId, before)`: the ticket's and its sub-tickets' comments, newest first, 50 at a time. Tests: 120 comments paged to the end; the roll-up from a sub-ticket; `invalid_id`, `not_found`, a `before` that is not a comment ID.
 
 The HTTP `Api`:
-- [ ] 7. **The new requests.** `getLevel` (`GET /api/levels/top` or `/api/levels/{id}`), `listColumn` (`…/columns/{column}?after=`) and `listComments` (`GET /api/tickets/{id}/comments?before=`), with the cursor and the comment ID encoded in the query, and each answer checked. Stub-fetch tests: each request and each wrong answer.
+- [x] 7. **The new requests.** *Built in items 4, 5 and 6, each with its request (see M20.4).* `getLevel` (`GET /api/levels/top` or `/api/levels/{id}`), `listColumn` (`…/columns/{column}?after=`) and `listComments` (`GET /api/tickets/{id}/comments?before=`), with the cursor and the comment ID encoded in the query, and each answer checked. Stub-fetch tests: each request and each wrong answer.
 
 The contract suite:
 - [ ] 8. **Contract: level reads.** On both targets: the counts and first cards of each column, a card's progress and comment count, the trail and parent at depth 3, ranks rising down a column, paging 260 cards to the end with nothing skipped or repeated, an empty column, and the refusals in order. The helpers that read the board through `listTickets` move to `getLevel` and `listColumn`.
@@ -66,7 +66,7 @@ The page:
 - [ ] 14. **The sidebar pages its comments.** The sidebar reads the first 50 comments when it opens, and loads the next 50 when its oldest loaded comment comes into view (decision 2). Adding a comment puts it in place, removing one takes it out. Tests with a stubbed observer.
   - *Changed for M19:* a sub-ticket's comment says "on <name> <ID>", and the Comments button says "Comments N" with the count of the ticket's comments and those below it; with level reads the page has neither the names of tickets it has not loaded nor that count. Both wait on the operator (restart decisions A and B below). The sidebar keeps M19's other behaviour: below the header, Markdown text, a press outside closes it, the unsent comment is kept.
 - [ ] 12a. **Live reload reads the level** (new for M19's R1 to R5). On each `watch` call the page reads the open level again with the pages it has loaded: `getLevel`, then `listColumn` for each column as far as it was loaded, and the sidebar's loaded comment pages when it is open. Cards are keyed by ID, so nothing remounts: open editors, the fold, the selection, the open sidebar and each column's scroll stay. R3's rules carry over: at most one re-read under way and one queued, and a re-read under way when the page applies a change is dropped and done again. When `getLevel` answers `not_found` for the open ticket, the page says "TL-n was removed elsewhere." and goes to all tickets (as M19 does). Tests with a stub `watch`, as M19's `live-reload.svelte.test.ts`: a card added elsewhere shows in a loaded column; a column loaded to its third page keeps all three; an open editor keeps its text; a burst makes two re-reads; the open ticket removed elsewhere.
-- [ ] 15. **The whole-board reads go from the web.** `listTickets` and the whole-board `listComments` are removed from `Api`, the fake and `http-api.ts`, with anything only they used.
+- [ ] 15. **The whole-board reads go from the web.** `listTickets` and the whole-board `listAllComments` (renamed from `listComments` in item 6) are removed from `Api`, the fake and `http-api.ts`, with anything only they used.
   - *Changed for M19:* M19's re-read (R3) used them; item 12a moves it to level reads first. `watch` and its tests stay as they are.
 
 The server (server reviews):
@@ -200,6 +200,13 @@ Decided here (the operator can change them):
   - `listColumn(parent, column, after)` in `api.ts`, the fake and `http-api.ts`; `columnPageCards` (100). The fake's `levelColumn` reuses its `columnPage`; the HTTP side shares `levelPath` with `getLevel`.
   - WEB_STYLE.md: a test that `0`, the smallest cursor, starts the column (7.1); two comments made sentences (6.2).
   - mr-review: the `api.ts` comment says a cursor not in the API's form is malformed (both sides take any well-formed cursor); the HTTP side checks each card is of the column and level asked for and that the page holds at most 100; a test that a malformed cursor comes before a malformed ID; a comment on why `pathPart` runs first.
+- **M20.6** (mr-review, WEB_STYLE.md):
+  - Paged `listComments(ticketId, before)` in `api.ts`, the fake and `http-api.ts`; `commentPageComments` (50). Newest first over the ticket and every ticket under it, each with `ticketName`; a page of exactly 50 gives no cursor, as on the server.
+  - Decided: the whole-board read is renamed `listAllComments` in every user, so the paged read has the planned name; item 15 removes it. Design sections 6 and 9 name it so.
+  - WEB_STYLE.md: no findings.
+  - mr-review: pass; nits applied (tests that a malformed cursor comes before a malformed ID and that paging goes on from a removed comment; `matching` for `newest`; an `expectMalformed` helper in the fake's tests).
+- **M20.7**: nothing left; its three requests and their wrong-answer tests were built in items 4, 5 and 6.
+- Order (24/11/2026): item 8's server target needs `Level.parentCommentCount` (16b), not yet in server/. Item 9 (needs only 16a, live) and items 10 and 11 run first; item 8 runs once 16b lands.
 
 ## Comments
 

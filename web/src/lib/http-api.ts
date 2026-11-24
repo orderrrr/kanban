@@ -5,6 +5,7 @@ import {
 	apiErrorCodes,
 	columnPageCards,
 	isColumnPage,
+	isCommentPage,
 	isComment,
 	isLevel,
 	isTicket,
@@ -110,8 +111,13 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 		async removeTicket(id) {
 			await send('DELETE', ticketPath(id));
 		},
-		async listComments() {
+		async listAllComments() {
 			return listOf(await send('GET', '/api/comments'), isComment, 'GET /api/comments');
+		},
+		async listComments(ticketId, before) {
+			const query = before === null ? '' : `?before=${encodeURIComponent(before)}`;
+			const path = `${ticketPath(ticketId)}/comments${query}`;
+			return answerOf(await send('GET', path), isCommentPage, `GET ${path}`);
 		},
 		async addComment(ticketId, text) {
 			const path = `${ticketPath(ticketId)}/comments`;

@@ -4,6 +4,7 @@ import { childrenOf, familyOf, placeAt, trailTo } from './tickets';
 import type {
 	Column,
 	ColumnPage,
+	CommentPage,
 	IsoDate,
 	Level,
 	LevelColumn,
@@ -17,6 +18,7 @@ import {
 	charCount,
 	columnPageCards,
 	columns,
+	commentPageComments,
 	commentCharsMax,
 	commentNumber,
 	commentsMax,
@@ -209,8 +211,30 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			});
 		},
 
-		async listComments() {
+		async listAllComments() {
 			return structuredClone(board.comments);
+		},
+
+		async listComments(ticketId, before) {
+			requireString(ticketId, 'ticketId');
+			if (before !== null) {
+				requireString(before, 'before');
+				if (!isCommentId(before)) throw new MalformedRequest('before is not a comment ID');
+			}
+			findTicket(board, ticketId);
+			const family = familyOf(board.tickets, ticketId);
+			const below = before === null ? Infinity : commentNumber(before);
+			// Comment numbers only grow, so the highest is the newest.
+			const matching = board.comments
+				.filter((comment) => family.has(comment.ticketId) && commentNumber(comment.id) < below)
+				.toSorted((first, second) => commentNumber(second.id) - commentNumber(first.id));
+			const comments = matching.slice(0, commentPageComments).map((comment) => ({
+				...structuredClone(comment),
+				ticketName: findTicket(board, comment.ticketId).name
+			}));
+			const more = matching.length > commentPageComments;
+			const page: CommentPage = { comments, next: more ? (comments.at(-1)?.id ?? null) : null };
+			return page;
 		},
 
 		async addComment(ticketId, text) {

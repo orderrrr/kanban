@@ -365,7 +365,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `GET /api/tickets/{id}/comments?before=C-n` | `listComments` | | `CommentPage` |
 | `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
-| `GET /api/board`, `GET /api/comments` | `listTickets`, `listComments` (all) | | `Ticket[]`, `TicketComment[]` |
+| `GET /api/board`, `GET /api/comments` | `listTickets`, `listAllComments` (named `listComments` until M20) | | `Ticket[]`, `TicketComment[]` |
 | `GET /api/events` | (section 5: `changed` in M19, the event kinds in M22) | | SSE stream |
 | `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
 | `GET /*` | the web build | | files |
@@ -430,7 +430,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
    - The page keeps the browser's default referrer policy. With `no-referrer`, a browser sends `Origin: null` on the page's own changes, and the server refuses them.
 6. `localStorage` is then used only by the tests.
 
-In M20, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full `listComments` are removed.
+In M20, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full read, renamed `listAllComments` in M20.6, are removed.
 
 ## 7. The MCP tools
 

@@ -308,6 +308,35 @@ describe('the column request', () => {
 	});
 });
 
+describe('the comment page request', () => {
+	const comment = {
+		id: 'C-9',
+		ticketId: 'TL-8',
+		ticketName: 'Card',
+		text: 'Fine',
+		at: '2026-11-03T09:00:00.000Z'
+	};
+
+	it("reads a ticket's first page of comments", async () => {
+		const { api, sent } = stubFetch(json(200, { comments: [comment], next: null }));
+		expect(await api.listComments('TL-7', null)).toEqual({ comments: [comment], next: null });
+		expect(sent).toEqual([{ path: '/api/tickets/TL-7/comments', options: { method: 'GET' } }]);
+	});
+
+	it('reads the page before a comment, its ID encoded in the query', async () => {
+		const { api, sent } = stubFetch(json(200, { comments: [], next: null }));
+		await api.listComments('TL-7', 'C-9 &');
+		expect(sent[0]?.path).toBe('/api/tickets/TL-7/comments?before=C-9%20%26');
+	});
+
+	it('fails an answer that is not a page of comments as a fault', async () => {
+		const { api } = stubFetch(
+			json(200, { comments: [{ ...comment, ticketName: undefined }], next: null })
+		);
+		await expectFault(api.listComments('TL-7', null), 'the answer is not the shape');
+	});
+});
+
 describe('the comment requests', () => {
 	const comment: TicketComment = {
 		id: 'C-1',
@@ -318,7 +347,7 @@ describe('the comment requests', () => {
 
 	it('lists every comment', async () => {
 		const { api, sent } = stubFetch(json(200, [comment]));
-		expect(await api.listComments()).toEqual([comment]);
+		expect(await api.listAllComments()).toEqual([comment]);
 		expect(sent).toEqual([{ path: '/api/comments', options: { method: 'GET' } }]);
 	});
 
@@ -351,7 +380,7 @@ describe('the comment requests', () => {
 		];
 		for (const answer of answers) {
 			const listed = stubFetch(json(200, answer));
-			await expectFault(listed.api.listComments(), 'GET /api/comments: the answer');
+			await expectFault(listed.api.listAllComments(), 'GET /api/comments: the answer');
 		}
 		const added = stubFetch(json(201, { ...comment, at: 'today' }));
 		await expectFault(

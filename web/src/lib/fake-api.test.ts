@@ -21,7 +21,9 @@ import {
 	descriptionCharsMax,
 	generatedNumberMax,
 	columnPageCards,
+	commentPageComments,
 	isColumnPage,
+	isCommentPage,
 	isLevel,
 	levelPageCards,
 	textCharsMax,
@@ -85,6 +87,14 @@ async function expectRefused(request: Promise<unknown>, code: ApiErrorCode): Pro
 	if (error instanceof ApiError) expect(error.code).toBe(code);
 }
 
+async function expectMalformed(request: Promise<unknown>): Promise<void> {
+	const error = await request.then(
+		() => null,
+		(reason: unknown) => reason
+	);
+	expect(error).toBeInstanceOf(MalformedRequest);
+}
+
 async function findTicket(api: Api, id: string): Promise<Ticket | undefined> {
 	return (await api.listTickets()).find((candidate) => candidate.id === id);
 }
@@ -93,7 +103,7 @@ describe('loading', () => {
 	it('seeds and saves the board on the first visit', async () => {
 		const { api, storage } = freshApi();
 		expect(await api.listTickets()).toEqual(seedTickets(today));
-		const comments = await api.listComments();
+		const comments = await api.listAllComments();
 		expect(comments).toEqual(seedComments(today));
 		const times = comments.map((comment) => comment.at);
 		expect(times).toEqual(times.toSorted());
@@ -266,7 +276,7 @@ describe('comments', () => {
 			at: '2026-11-03T09:00:00.000Z'
 		});
 		const again = createFakeApi(storage, today, clock);
-		expect((await again.listComments()).at(-1)).toEqual(added);
+		expect((await again.listAllComments()).at(-1)).toEqual(added);
 	});
 
 	it.each([
@@ -580,29 +590,112 @@ describe('listColumn', () => {
 	it.each(['', '-1', '1.5', '05', 'x', '50 '])(
 		'refuses the cursor %j, not in the form the fake gives, as malformed',
 		async (cursor) => {
-			const error = await wide(60)
-				.listColumn('TL-1', 'todo', cursor)
-				.then(
-					() => null,
-					(reason: unknown) => reason
-				);
-			expect(error).toBeInstanceOf(MalformedRequest);
+			await expectMalformed(wide(60).listColumn('TL-1', 'todo', cursor));
 		}
 	);
 
 	it('refuses a malformed cursor before a malformed ID', async () => {
-		const error = await wide(0)
-			.listColumn('TL-0', 'todo', 'x')
-			.then(
-				() => null,
-				(reason: unknown) => reason
-			);
-		expect(error).toBeInstanceOf(MalformedRequest);
+		await expectMalformed(wide(0).listColumn('TL-0', 'todo', 'x'));
 	});
 
 	it('refuses a malformed ID, then a ticket that is not there', async () => {
 		await expectRefused(wide(0).listColumn('TL-0', 'todo', '0'), 'invalid_id');
 		await expectRefused(wide(0).listColumn('TL-5555', 'todo', '0'), 'not_found');
+	});
+});
+
+describe('listComments', () => {
+	// TL-1 with its sub-ticket TL-2, and TL-3 beside them; `count` comments
+	// taking turns on TL-1 and TL-2, C-1 first, and one on TL-3.
+	function commented(count: number): Api {
+		const storage = new MemoryStorage();
+		const tickets = [ticket('TL-1', null), ticket('TL-2', 'TL-1'), ticket('TL-3', null)];
+		const comments = Array.from({ length: count }, (_unused, index) => ({
+			id: `C-${index + 1}`,
+			ticketId: index % 2 === 0 ? 'TL-1' : 'TL-2',
+			text: `Note ${index + 1}`,
+			at: '2026-11-03T09:00:00.000Z'
+		}));
+		comments.push({
+			id: `C-${count + 1}`,
+			ticketId: 'TL-3',
+			text: 'Elsewhere',
+			at: '2026-11-03T09:00:00.000Z'
+		});
+		const board = { tickets, generatedNumberNext: 4, comments, commentNumberNext: count + 2 };
+		storage.items.set(storageKey, JSON.stringify(board));
+		return createFakeApi(storage, today, clock);
+	}
+
+	it(`pages 120 comments over a ticket and its sub-ticket, newest first, ${commentPageComments} at a time`, async () => {
+		const api = commented(120);
+		const ids: string[] = [];
+		const sizes: number[] = [];
+		let before: string | null = null;
+		do {
+			const page = await api.listComments('TL-1', before);
+			expect(isCommentPage(page)).toBe(true);
+			sizes.push(page.comments.length);
+			ids.push(...page.comments.map((comment) => comment.id));
+			before = page.next;
+		} while (before !== null);
+		expect(sizes).toEqual([
+			commentPageComments,
+			commentPageComments,
+			120 - 2 * commentPageComments
+		]);
+		expect(ids).toEqual(Array.from({ length: 120 }, (_unused, index) => `C-${120 - index}`));
+	});
+
+	it('names the ticket each comment is on', async () => {
+		const page = await commented(2).listComments('TL-1', null);
+		expect(
+			page.comments.map((comment) => [comment.id, comment.ticketId, comment.ticketName])
+		).toEqual([
+			['C-2', 'TL-2', 'Name of TL-2'],
+			['C-1', 'TL-1', 'Name of TL-1']
+		]);
+	});
+
+	it("gives a sub-ticket's own comments, not its parent's", async () => {
+		const page = await commented(4).listComments('TL-2', null);
+		expect(page.comments.map((comment) => comment.id)).toEqual(['C-4', 'C-2']);
+		expect(page.next).toBeNull();
+	});
+
+	it(`gives no cursor after exactly ${commentPageComments}`, async () => {
+		const page = await commented(commentPageComments).listComments('TL-1', null);
+		expect(page.comments).toHaveLength(commentPageComments);
+		expect(page.next).toBeNull();
+	});
+
+	it('gives an empty page for a ticket with no comments', async () => {
+		const { api } = freshApi();
+		const quiet = await api.createTicket('Quiet', null, null);
+		expect(await api.listComments(quiet.id, null)).toEqual({ comments: [], next: null });
+	});
+
+	it.each(['', 'C-0', 'C-01', 'TL-5', 'C-1 '])(
+		'refuses the cursor %j, which is not a comment ID, as malformed',
+		async (before) => {
+			await expectMalformed(commented(2).listComments('TL-1', before));
+		}
+	);
+
+	it('refuses a malformed cursor before a malformed ID', async () => {
+		await expectMalformed(commented(0).listComments('TL-0', 'C-0'));
+	});
+
+	it('pages on from a comment that was removed', async () => {
+		const api = commented(4);
+		await api.removeComment('C-3');
+		const page = await api.listComments('TL-1', 'C-3');
+		expect(page.comments.map((comment) => comment.id)).toEqual(['C-2', 'C-1']);
+	});
+
+	it('refuses a malformed ID, then a ticket that is not there', async () => {
+		await expectRefused(commented(0).listComments('TL-0', null), 'invalid_id');
+		await expectRefused(commented(0).listComments('TL-5555', null), 'not_found');
 	});
 });
 

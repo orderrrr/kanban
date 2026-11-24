@@ -1,4 +1,12 @@
-import type { Column, ColumnPage, Level, Schedule, Ticket, TicketComment } from './types';
+import type {
+	Column,
+	ColumnPage,
+	CommentPage,
+	Level,
+	Schedule,
+	Ticket,
+	TicketComment
+} from './types';
 
 // The only way the page reads or changes board data. Every change returns the
 // whole updated ticket (removal returns nothing), so a component replaces its
@@ -53,8 +61,15 @@ export interface Api {
 	// `has_sub_tickets`.
 	removeTicket(id: string): Promise<void>;
 
-	// Returns every comment on every ticket, oldest first.
-	listComments(): Promise<TicketComment[]>;
+	// Returns every comment on every ticket, oldest first. The page moves to
+	// `listComments` and this goes.
+	listAllComments(): Promise<TicketComment[]>;
+	// Returns the comments on the ticket and on every ticket under it, newest
+	// first, `commentPageComments` at a time, each with its ticket's name.
+	// `before` is null for the first page, or the `next` an earlier page gave:
+	// the page holds the comments before that one. A `before` that is not a
+	// comment ID is a malformed request.
+	listComments(ticketId: string, before: string | null): Promise<CommentPage>;
 	// Adds a comment to a ticket, stamped with the time the API received it.
 	// Comments are not edited, only added and removed; removing a ticket
 	// removes its comments.

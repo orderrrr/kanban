@@ -89,7 +89,7 @@ describe('the board page', () => {
 		const working = createFakeApi(localStorage, testToday, () => new Date());
 		const api: Api = {
 			...working,
-			listComments: () => Promise.reject(new Error('server down'))
+			listAllComments: () => Promise.reject(new Error('server down'))
 		};
 		render(PageWithApi, { api });
 		expect((await screen.findByRole('alert')).textContent).toContain(
