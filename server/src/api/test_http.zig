@@ -76,9 +76,10 @@ pub fn stream_fake(number: std.posix.fd_t) std.Io.net.Stream {
 /// request would hand it to a pool, which these helpers never run.
 const stream_unused = stream_fake(std.math.maxInt(std.posix.fd_t));
 
-/// How long a test waits for a thread it watches to end: a stop, which with
-/// the tests' timings waits a few write timeouts at most (3 s with the longest
-/// test timeout, 1 s).
+/// How long a test waits for a thread it watches to end: a stop. The stream
+/// pool's stop waits a few stream write timeouts at most (3 s with the
+/// tests' longest, 1 s); a server stop with no request in flight, as in the
+/// tests, adds no more.
 pub const thread_wait_ms: u32 = 5_000;
 
 /// A thread a test runs and waits for with a time limit, so a function that
@@ -92,6 +93,8 @@ pub const Watched = struct {
     /// Runs `function` with `arguments` on a thread of its own. The test ends
     /// it with `join_within`, which frees the flag.
     pub fn start(comptime function: anytype, arguments: anytype) !Watched {
+        // `function` is called with `arguments` as its parameters.
+        comptime std.debug.assert(@typeInfo(@TypeOf(arguments)).@"struct".is_tuple);
         const Run = struct {
             fn run(run_arguments: @TypeOf(arguments), done: *std.Io.Event) void {
                 @call(.auto, function, run_arguments);
@@ -101,7 +104,11 @@ pub const Watched = struct {
         const done = try std.heap.page_allocator.create(std.Io.Event);
         errdefer std.heap.page_allocator.destroy(done);
         done.* = .unset;
-        const config: std.Thread.SpawnConfig = .{ .stack_size = 256 * 1024, .allocator = null };
+        std.debug.assert(!done.isSet());
+        const config: std.Thread.SpawnConfig = .{
+            .stack_size = 256 * 1024,
+            .allocator = null,
+        };
         const thread = try std.Thread.spawn(config, Run.run, .{ arguments, done });
         return .{ .thread = thread, .done = done };
     }
@@ -124,6 +131,7 @@ pub const Watched = struct {
                 error.Canceled => unreachable,
             }
         };
+        std.debug.assert(watched.done.isSet());
         watched.thread.join();
         std.heap.page_allocator.destroy(watched.done);
     }

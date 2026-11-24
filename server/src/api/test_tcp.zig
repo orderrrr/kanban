@@ -37,28 +37,16 @@ const TestServer = struct {
     workers: []Worker,
     server: Server,
 
-    fn start(reader_count: u8, socket_timeout_ms: u32) !*TestServer {
-        return start_options(reader_count, .{
-            .socket_timeout_ms = socket_timeout_ms,
-            .heartbeat_ms = limits.stream_heartbeat_ms,
-        });
-    }
-
-    /// As `start`, with a short heartbeat (`test_stream_heartbeat_ms`) and
-    /// the real socket timeout.
-    fn start_heartbeat_short(reader_count: u8) !*TestServer {
-        return start_options(reader_count, .{
-            .socket_timeout_ms = limits.socket_timeout_ms,
-            .heartbeat_ms = test_stream_heartbeat_ms,
-        });
-    }
-
     /// The timings a test server starts with, named so they cannot be
-    /// swapped.
-    const StartOptions = struct { socket_timeout_ms: u32, heartbeat_ms: u32 };
+    /// swapped: the limits, unless a test sets a short one.
+    const StartOptions = struct {
+        socket_timeout_ms: u32 = limits.socket_timeout_ms,
+        heartbeat_ms: u32 = limits.stream_heartbeat_ms,
+    };
 
-    /// As `start`, with the event streams' heartbeat as `options` gives it.
-    fn start_options(reader_count: u8, options: StartOptions) !*TestServer {
+    /// Starts a server with `reader_count` request threads and the timings
+    /// `options` gives; the event streams' write timeout is always short.
+    fn start(reader_count: u8, options: StartOptions) !*TestServer {
         std.debug.assert(options.heartbeat_ms > test_stream_write_timeout_ms);
         const allocator = std.testing.allocator;
         const test_server = try allocator.create(TestServer);
@@ -253,7 +241,7 @@ fn read_all(stream: Stream, answer_buffer: []u8) ![]const u8 {
 
 // A server on a free port answers one request over TCP, then stops.
 test "the server answers a request over TCP and stops" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
 
     var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
@@ -307,7 +295,7 @@ const ClientThread = struct {
 // Eight clients at once on four request threads: every request is answered,
 // and every count in the store agrees after.
 test "requests at once on every thread are all answered" {
-    const test_server = try TestServer.start(4, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(4, .{});
     defer test_server.stop();
 
     const client_count = 8;
@@ -341,7 +329,7 @@ test "requests at once on every thread are all answered" {
 // client than the queue holds then connects, so the queue is full whether or
 // not the thread has taken the held client yet; the next client gets `503`.
 test "a full queue gives 503" {
-    const test_server = try TestServer.start(1, 2_000);
+    const test_server = try TestServer.start(1, .{ .socket_timeout_ms = 2_000 });
     defer test_server.stop();
 
     const held = try test_server.connect();
@@ -365,7 +353,7 @@ test "a full queue gives 503" {
 // A client that sends half a head is cut off after the timeout with no
 // answer, and the one thread then serves the next request.
 test "a client that sends half a head is cut off and its thread serves again" {
-    const test_server = try TestServer.start(1, 200);
+    const test_server = try TestServer.start(1, .{ .socket_timeout_ms = 200 });
     defer test_server.stop();
 
     const half = try test_server.connect();
@@ -387,7 +375,7 @@ test "a client that sends half a head is cut off and its thread serves again" {
 // write timeout: the thread serves the next request, and the stalled client
 // finds its answer cut short.
 test "a client that never reads a large answer is cut off by the write timeout" {
-    const test_server = try TestServer.start(1, 200);
+    const test_server = try TestServer.start(1, .{ .socket_timeout_ms = 200 });
     defer test_server.stop();
 
     try test_server.tickets_make(board.limits.whole_board_count_max);
@@ -412,7 +400,7 @@ test "a client that never reads a large answer is cut off by the write timeout" 
 // A client that closes partway through a whole-board answer: the server's
 // writes fail (no `SIGPIPE`), and it serves the next request.
 test "a client that closes mid-answer does not stop the server" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
 
     try test_server.tickets_make(board.limits.whole_board_count_max);
@@ -435,7 +423,7 @@ test "a client that closes mid-answer does not stop the server" {
 
 // A head over 16 KiB is `400`, as the head buffer cannot hold it.
 test "a head over its limit is 400" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
 
     const long: [limits.head_bytes_max]u8 = @splat('a');
@@ -463,7 +451,7 @@ comptime {
 // depth with a full page in each column, the longest description sent
 // escaped, and a whole-board answer.
 test "the deepest paths fit a request thread's stack" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
 
     var made: store.Ticket = undefined;
@@ -528,7 +516,7 @@ test "the deepest paths fit a request thread's stack" {
 // A stream gets its head, and a change from another connection gives it one
 // event, with ID 1, and no board data.
 test "an event stream gets an event after a change from another connection" {
-    const test_server = try TestServer.start(2, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(2, .{});
     defer test_server.stop();
     try test_server.tickets_make(1);
 
@@ -556,7 +544,7 @@ test "an event stream gets an event after a change from another connection" {
 // The checks of every route come first: a foreign Host or Origin is `403`, a
 // query `400`, and none of them gets a stream.
 test "an events request with a foreign Host or Origin, or a query, is refused" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
     const port = test_server.server.port();
 
@@ -576,7 +564,7 @@ test "an events request with a foreign Host or Origin, or a query, is refused" {
 // A stream does not hold its request thread: with one thread and a stream
 // open, another request is still answered.
 test "an open stream leaves its request thread free" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     defer test_server.stop();
 
     const stream = try test_server.events_open();
@@ -590,7 +578,7 @@ test "an open stream leaves its request thread free" {
 // stream, the next heartbeat frees its slot (its peek or its write finds the
 // client gone), and a new stream is taken.
 test "the 65th stream gets 503 until a slot is free" {
-    const test_server = try TestServer.start_heartbeat_short(1);
+    const test_server = try TestServer.start(1, .{ .heartbeat_ms = test_stream_heartbeat_ms });
     defer test_server.stop();
 
     var streams: [limits.stream_count_max]Stream = undefined;
@@ -662,7 +650,7 @@ fn stop_within(test_server: *TestServer) !void {
 // Stopping the server closes every open stream: each client reads the end.
 // A stop that hangs fails the test after `test_http.thread_wait_ms`.
 test "stop closes the open streams" {
-    const test_server = try TestServer.start(1, limits.socket_timeout_ms);
+    const test_server = try TestServer.start(1, .{});
     var streams: [2]Stream = undefined;
     var open_count: u32 = 0;
     defer for (streams[0..open_count]) |stream| stream.close(io);

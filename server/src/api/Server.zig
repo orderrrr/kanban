@@ -87,7 +87,8 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     std.debug.assert(options.socket_timeout_ms >= 1);
     // A stuck stream write ends before the next heartbeat is due.
     std.debug.assert(options.stream_timings.write_timeout_ms >= 1);
-    std.debug.assert(options.stream_timings.heartbeat_ms > options.stream_timings.write_timeout_ms);
+    std.debug.assert(options.stream_timings.heartbeat_ms >
+        options.stream_timings.write_timeout_ms);
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);

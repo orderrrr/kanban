@@ -41,10 +41,12 @@ pub const Ending = enum { answered, handed_off };
 /// What one request is served with: the server's site and shared changes,
 /// and the request thread's own reader, memory and connection.
 pub const Served = struct {
+    // Shared by every request thread.
     /// The port and the web build.
     site: *const Site,
     /// The writer's turns, and the event streams.
     changes: *Changes,
+    // The request thread's own.
     reader: *store.Connection,
     worker: *Worker,
     /// The connection's socket, which only an events request hands over.
