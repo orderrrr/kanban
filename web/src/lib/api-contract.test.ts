@@ -3,8 +3,15 @@ import type { Api } from './api';
 import type { ContractTarget } from './contract-targets';
 import { fakeTarget, serverTarget } from './contract-targets';
 import { childrenOf } from './tickets';
-import type { ApiErrorCode, Column, Schedule } from './types';
-import { ApiError, commentCharsMax, depthMax, descriptionCharsMax, textCharsMax } from './types';
+import type { ApiErrorCode, Column, PagedComment, Schedule, TicketComment } from './types';
+import {
+	ApiError,
+	commentCharsMax,
+	commentPageComments,
+	depthMax,
+	descriptionCharsMax,
+	textCharsMax
+} from './types';
 
 const backwards: Schedule = { start: '2026-11-05', due: '2026-11-04' };
 
@@ -474,6 +481,92 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await api.removeTicket('TL-1');
 			const comments = await api.listAllComments();
 			expect(comments.map((comment) => comment.id)).toEqual(['C-2']);
+		});
+	});
+
+	describe('comment pages', () => {
+		// Makes TL-1, its sub-ticket TL-2 and TL-2's sub-ticket TL-3, and TL-4
+		// beside TL-1; then `count` comments taking turns on TL-1, TL-2 and TL-3,
+		// and one on TL-4. Gives the comments under TL-1, as added.
+		async function commented(api: Api, count: number): Promise<TicketComment[]> {
+			await api.createTicket('Top', null, null);
+			await api.createTicket('Middle', null, 'TL-1');
+			await api.createTicket('Bottom', null, 'TL-2');
+			await api.createTicket('Beside', null, null);
+			const added: TicketComment[] = [];
+			for (let index = 0; index < count; index += 1) {
+				added.push(await api.addComment(`TL-${(index % 3) + 1}`, `Note ${index + 1}`));
+			}
+			await api.addComment('TL-4', 'Elsewhere');
+			return added;
+		}
+
+		const names: Record<string, string> = { 'TL-1': 'Top', 'TL-2': 'Middle', 'TL-3': 'Bottom' };
+
+		it(`pages 120 comments over a ticket and the tickets under it, newest first, ${commentPageComments} at a time`, async () => {
+			const { api } = await target.start();
+			const added = await commented(api, 120);
+			const comments: PagedComment[] = [];
+			const sizes: number[] = [];
+			let before: string | null = null;
+			do {
+				const page = await api.listComments('TL-1', before);
+				sizes.push(page.comments.length);
+				comments.push(...page.comments);
+				// The cursor, when there is one, is the page's last comment.
+				if (page.next !== null) expect(page.next).toBe(page.comments.at(-1)?.id);
+				before = page.next;
+				// Bounded, so a cursor that never ends fails on the sizes, not as a hang.
+			} while (before !== null && sizes.length < 4);
+			expect(sizes).toEqual([
+				commentPageComments,
+				commentPageComments,
+				120 - 2 * commentPageComments
+			]);
+			const expected = added
+				.toReversed()
+				.map((comment) => ({ ...comment, ticketName: names[comment.ticketId] }));
+			expect(comments).toEqual(expected);
+		});
+
+		it("gives a sub-ticket's comments and those below it, not its parent's", async () => {
+			const { api } = await target.start();
+			await commented(api, 6);
+			const page = await api.listComments('TL-2', null);
+			expect(page.comments.map((comment) => [comment.id, comment.ticketId])).toEqual([
+				['C-6', 'TL-3'],
+				['C-5', 'TL-2'],
+				['C-3', 'TL-3'],
+				['C-2', 'TL-2']
+			]);
+			expect(page.next).toBeNull();
+		});
+
+		it(`gives a full page with no cursor after exactly ${commentPageComments}`, async () => {
+			const { api } = await target.start();
+			const added = await commented(api, commentPageComments);
+			const page = await api.listComments('TL-1', null);
+			expect(page.comments.map((comment) => comment.id)).toEqual(
+				added.toReversed().map((comment) => comment.id)
+			);
+			expect(page.next).toBeNull();
+		});
+
+		it('gives an empty page for a ticket with no comments, and before the oldest', async () => {
+			const { api } = await target.start();
+			await commented(api, 1);
+			const quiet = await api.createTicket('Quiet', null, null);
+			expect(await api.listComments(quiet.id, null)).toEqual({ comments: [], next: null });
+			expect(await api.listComments('TL-1', 'C-1')).toEqual({ comments: [], next: null });
+		});
+
+		it('refuses a malformed cursor first, then a malformed ID, then a ticket that is not there', async () => {
+			const { api } = await target.start();
+			await commented(api, 1);
+			await expectMalformed(target, api.listComments('TL-0', 'C-0'));
+			await expectMalformed(target, api.listComments('TL-1', 'TL-1'));
+			await expectRefused(api.listComments('TL-0', null), 'invalid_id');
+			await expectRefused(api.listComments('TL-5555', 'C-1'), 'not_found');
 		});
 	});
 

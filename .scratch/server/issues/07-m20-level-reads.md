@@ -53,7 +53,7 @@ The HTTP `Api`:
 
 The contract suite:
 - [ ] 8. **Contract: level reads.** On both targets: the counts and first cards of each column, a card's progress and comment count, the trail and parent at depth 3, ranks rising down a column, paging 260 cards to the end with nothing skipped or repeated, an empty column, and the refusals in order. The helpers that read the board through `listTickets` move to `getLevel` and `listColumn`.
-- [ ] 9. **Contract: comment pages.** On both targets: 120 comments over a ticket and its sub-tickets, paged newest first to the end; the refusals in order.
+- [x] 9. **Contract: comment pages.** On both targets: 120 comments over a ticket and its sub-tickets, paged newest first to the end; the refusals in order.
 
 The page:
 - [ ] 10. **The level state.** `lib/board/level.ts`: what the page holds of one level (trail, parent, and per column its count, loaded cards and cursor), and one pure function per change: a created ticket (added only when Backlog is loaded to its end; the count always), a changed ticket (its card keeps progress and comment count), a move (placed at the index the page asked for, the two counts moved by one), a removal, and a further page (added at the end, a card already shown is skipped). Tests for each.
@@ -207,6 +207,9 @@ Decided here (the operator can change them):
   - mr-review: pass; nits applied (tests that a malformed cursor comes before a malformed ID and that paging goes on from a removed comment; `matching` for `newest`; an `expectMalformed` helper in the fake's tests).
 - **M20.7**: nothing left; its three requests and their wrong-answer tests were built in items 4, 5 and 6.
 - Order (24/11/2026): item 8's server target needs `Level.parentCommentCount` (16b), not yet in server/. Item 9 (needs only 16a, live) and items 10 and 11 run first; item 8 runs once 16b lands.
+- **M20.9** (mr-review, WEB_STYLE.md): on both targets, 120 comments over a ticket, its sub-ticket and theirs, paged newest first to the end with each `ticketName`; a sub-ticket's page leaves out its parent's; exactly 50 gives a full page and no cursor; an empty page for a ticket with no comments and before the oldest; a malformed cursor before `invalid_id` before `not_found`.
+  - WEB_STYLE.md: no findings.
+  - mr-review: the exact-50 case checks the whole page; the empty-page case uses a ticket with no comments; the paging loop is bounded.
 
 ## Comments
 
