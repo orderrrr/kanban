@@ -32,7 +32,7 @@ pub const CreateTicket = struct {
 
     /// The arguments `raw` gives, or null when only one date is given.
     fn from_raw(raw: *const Raw) ?CreateTicket {
-        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
+        const dates: ?store.tickets.Dates = switch (DatesGiven.of(raw.start, raw.due)) {
             .both => |both| both,
             .neither => null,
             .one => return null,
@@ -52,7 +52,7 @@ pub const SetSchedule = struct {
 
     /// The arguments `raw` gives, or null when only one date is null.
     fn from_raw(raw: *const Raw) ?SetSchedule {
-        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
+        const dates: ?store.tickets.Dates = switch (DatesGiven.of(raw.start, raw.due)) {
             .both => |both| both,
             .neither => null,
             .one => return null,
@@ -63,12 +63,12 @@ pub const SetSchedule = struct {
 
 /// What a client gave of a schedule's two dates: both, neither, or one,
 /// which the route's `schedule` (both or null) cannot be.
-const Dates = union(enum) {
+const DatesGiven = union(enum) {
     both: store.tickets.Dates,
     neither,
     one,
 
-    fn of(start: ?Text, due: ?Text) Dates {
+    fn of(start: ?Text, due: ?Text) DatesGiven {
         const start_text = start orelse {
             if (due == null) return .neither;
             return .one;
@@ -79,6 +79,7 @@ const Dates = union(enum) {
         return .{ .both = .{ .start = start_text.value, .due = due_text.value } };
     }
 };
+
 /// `set_description`.
 pub const SetDescription = struct { id: Text, description: Text };
 /// `move_ticket`: to `index`, or to the bottom when it is left out.
