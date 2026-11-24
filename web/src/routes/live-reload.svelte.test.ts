@@ -1067,4 +1067,37 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
+
+	it('says nothing when an older page fails after a reopened sidebar read a moved first page', async () => {
+		const { api, watched, observers } = await openSidebar();
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		await api.addComment('TL-1', 'Said elsewhere');
+		const reads = vi.spyOn(watched, 'listComments');
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		let releaseFirst = () => {};
+		let failOlder = () => {};
+		reads
+			.mockImplementationOnce(async (ticketId, before) => {
+				await new Promise<void>((resolve) => (releaseFirst = resolve));
+				return working.listComments(ticketId, before);
+			})
+			.mockImplementationOnce(async () => {
+				await new Promise<void>((resolve) => (failOlder = resolve));
+				throw new Error('server down');
+			});
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		releaseFirst();
+		await reads.mock.results[0]?.value;
+		await tick();
+		failOlder();
+		// The page has handled the rejection; the test only waits for it.
+		await reads.mock.results[1]?.value.catch(() => {});
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 });

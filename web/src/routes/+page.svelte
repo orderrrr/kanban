@@ -151,8 +151,9 @@
 			// page goes with a failed level read.
 			levelFailure = null;
 			clearReadFailure('column read');
-			// The sidebar's pages are read again after a change elsewhere, within
-			// this queue, so a burst costs two reads of them too.
+			// The sidebar's pages are read again when they were marked (see
+			// `commentsStale`), within this queue, so a burst costs two reads of
+			// them too.
 			// A sidebar that shows another ticket now is read by the sidebar
 			// effect, so only one that kept its ticket is read here.
 			if (commentsStale) {
@@ -372,21 +373,22 @@
 		const key = `${readsBefore} ${ticketId} ${next}`;
 		if (olderUnderWay === key) return;
 		olderUnderWay = key;
-		// An answer for a sidebar that closed, shows another ticket or was read
-		// again meanwhile is not wanted, nor is its failure. While only the
-		// address names another ticket, a failure says nothing and marks the
-		// sidebar to be read again with the level.
-		const stale = () => commentReads !== readsBefore || sidebarTicket !== ticketId;
+		// An answer for a sidebar that closed, shows another ticket, was read
+		// again or moved its cursor meanwhile is not wanted, nor is its failure:
+		// a page asked for with a cursor different from the one shown now would
+		// leave a gap.
+		const stale = () =>
+			commentReads !== readsBefore || sidebarTicket !== ticketId || sidebarPages?.next !== next;
 		try {
 			const page = await api.listComments(ticketId, next);
 			const pages = sidebarPages;
-			// A page asked for with a cursor different from the one shown now
-			// would leave a gap: a sidebar read again moved it.
-			if (load.status !== 'loaded' || pages === null || stale() || pages.next !== next) return;
+			if (load.status !== 'loaded' || pages === null || stale()) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure('comments read');
 		} catch (error) {
 			if (stale()) return;
+			// While only the address names another ticket, a failure says nothing
+			// and marks the sidebar to be read again with the level.
 			if (openId !== ticketId) {
 				commentsStale = true;
 				return;

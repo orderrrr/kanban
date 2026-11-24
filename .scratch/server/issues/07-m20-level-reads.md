@@ -305,6 +305,11 @@ Decided here (the operator can change them):
 - WEB_STYLE.md: no findings; `goTo` now used by every test that changes the address.
 - mr-review: a comment failure already shown when the address moved away was taken away and never read again on return (empty sidebar, no message); the move away now marks the sidebar to be read again. A failure while away made a duplicate read when the address went on to another ticket; the level read now re-reads the sidebar only when it kept its ticket (the sidebar effect reads a new one). The mark is set inline in each catch, not inside a check-like function; comments made exact; a test for an older page that fails while away. Tests for each; the two key ones fail without their fixes (checked).
 
+**Round 10** (mr-review and WEB_STYLE.md reviews of `97420df..21f1b8b`; mr-review redid the comment-flow table and confirmed every cell but one):
+- WEB_STYLE.md: no findings; the comment at the level read's re-read says the sidebar is read when it was marked.
+- mr-review: an older page that failed after its cursor moved (a reopened sidebar's first read landed first) still showed a failure; its success and its failure now share one `stale()` check, cursor included. A test, failing without its fix (checked). The `wasOpen?.id` guard was confirmed never to skip a wanted read.
+
+
 
 
 
