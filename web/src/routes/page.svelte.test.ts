@@ -5,6 +5,8 @@ import type { Api } from '../lib/api';
 import { createFakeApi, storageKey } from '../lib/fake-api';
 import LayoutWithPage from './LayoutWithPage.test.svelte';
 import PageWithApi from './PageWithApi.test.svelte';
+import { renderBoard } from './render-board';
+import { testToday } from './test-today';
 
 afterEach(() => {
 	localStorage.clear();
@@ -13,7 +15,7 @@ afterEach(() => {
 
 describe('the board page', () => {
 	it('loads the seed tickets through the Api on the first visit, and saves them', async () => {
-		render(LayoutWithPage);
+		renderBoard();
 		expect(await screen.findByRole('article', { name: /^TL-1 / })).toBeTruthy();
 		expect(localStorage.getItem(storageKey)).not.toBeNull();
 	});
@@ -26,7 +28,7 @@ describe('the board page', () => {
 			generatedNumberNext: 8
 		};
 		localStorage.setItem(storageKey, JSON.stringify(board));
-		render(LayoutWithPage);
+		renderBoard();
 		expect(await screen.findByRole('article', { name: 'TL-7 Saved earlier' })).toBeTruthy();
 		expect(screen.queryByRole('article', { name: /^TL-1 / })).toBeNull();
 	});
@@ -38,7 +40,7 @@ describe('the board page', () => {
 			generatedNumberNext: 1
 		});
 		localStorage.setItem('ticket-board', boardBefore);
-		render(LayoutWithPage);
+		renderBoard();
 		expect(await screen.findByRole('article', { name: 'TL-1 Login page' })).toBeTruthy();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(localStorage.getItem('ticket-board')).toBe(boardBefore);
@@ -67,7 +69,7 @@ describe('the board page', () => {
 
 	it('says something went wrong, and logs why, when loading the comments fails', async () => {
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const working = createFakeApi(localStorage, '2026-11-03', () => new Date());
+		const working = createFakeApi(localStorage, testToday, () => new Date());
 		const api: Api = {
 			...working,
 			listComments: () => Promise.reject(new Error('server down'))
@@ -81,7 +83,7 @@ describe('the board page', () => {
 
 	it('says something went wrong, and logs why, when loading the tickets fails', async () => {
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const working = createFakeApi(localStorage, '2026-11-03', () => new Date());
+		const working = createFakeApi(localStorage, testToday, () => new Date());
 		const api: Api = {
 			...working,
 			listTickets: () => Promise.reject(new Error('server down'))

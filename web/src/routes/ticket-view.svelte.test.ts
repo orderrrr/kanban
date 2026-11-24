@@ -2,8 +2,9 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeApi } from '../lib/fake-api';
-import LayoutWithPage from './LayoutWithPage.test.svelte';
 import PageWithApi from './PageWithApi.test.svelte';
+import { renderBoard } from './render-board';
+import { testToday } from './test-today';
 
 afterEach(() => {
 	localStorage.clear();
@@ -12,7 +13,7 @@ afterEach(() => {
 });
 
 async function openTicket(name: string) {
-	render(LayoutWithPage);
+	renderBoard();
 	await fireEvent.click(await screen.findByRole('button', { name }));
 	await screen.findByRole('navigation', { name: 'Where this ticket sits' });
 }
@@ -33,7 +34,7 @@ function trail() {
 
 async function reload() {
 	cleanup();
-	render(LayoutWithPage);
+	renderBoard();
 	await screen.findByRole('navigation', { name: 'Where this ticket sits' });
 }
 
@@ -60,7 +61,7 @@ describe('a ticket view', () => {
 	});
 
 	it('goes back up the trail, and reopens from the address', async () => {
-		render(LayoutWithPage);
+		renderBoard();
 		await screen.findByRole('article', { name: /^TL-1 / });
 		location.hash = 'TL-4';
 		window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -195,7 +196,7 @@ describe('a ticket view', () => {
 	});
 
 	it('keeps cards free of descriptions', async () => {
-		render(LayoutWithPage);
+		renderBoard();
 		const card = await screen.findByRole('article', { name: /^TL-1 / });
 		expect(card.textContent).not.toContain('Users sign in');
 	});
@@ -439,7 +440,7 @@ describe('a ticket view', () => {
 	});
 
 	it('keeps what is typed while a comment is being added, as the next comment', async () => {
-		const api = createFakeApi(localStorage, '2026-11-03', () => new Date('2026-11-03T09:00:00Z'));
+		const api = createFakeApi(localStorage, testToday, () => new Date('2026-11-03T09:00:00Z'));
 		const addComment = api.addComment.bind(api);
 		let release = () => {};
 		vi.spyOn(api, 'addComment').mockImplementation(async (ticketId, text) => {
@@ -540,7 +541,7 @@ describe('a ticket view', () => {
 		let call = 0;
 		const api = createFakeApi(
 			localStorage,
-			'2026-11-03',
+			testToday,
 			() => new Date(times[call++] ?? '2026-11-03T07:00:00Z')
 		);
 		location.hash = 'TL-17';

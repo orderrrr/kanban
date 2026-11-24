@@ -4,6 +4,7 @@
 	import type { Api } from '../lib/api';
 	import { setApi, setToday } from '../lib/context';
 	import Page from './+page.svelte';
+	import { testToday } from './test-today';
 
 	interface Props {
 		api: Api;
@@ -13,7 +14,7 @@
 
 	// Context is set once, from the first value, as the root layout does.
 	setApi(untrack(() => api));
-	setToday('2026-11-03');
+	setToday(testToday);
 </script>
 
 <Page />

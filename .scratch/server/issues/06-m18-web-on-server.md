@@ -57,7 +57,7 @@ Contract suite:
 - [ ] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
 
 The page:
-- [ ] 15. **Component tests use the fake through `PageWithApi`.** The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
+- [x] 15. **Component tests use the fake through `PageWithApi`.** (Done 24/11/2026: the two layout storage-alert tests stay until item 16, as the layout keeps that behaviour until then.) The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
 - [ ] 16. **The layout uses `createHttpApi`.** `+layout.svelte` calls `setApi(createHttpApi(fetch))`. The storage failure alerts go, as nothing in the layout can fail now; a failed first load shows the page's "Something went wrong loading the board." Test: the layout with the page and a stubbed global `fetch` asks `/api/board` and `/api/comments` and shows the tickets they return.
 - [ ] 17. **The Vite proxy.** In `vite.config.ts`, `server.proxy` and `preview.proxy` send `/api` and `/mcp` to `http://127.0.0.1:4180`, with `changeOrigin: true`, and the `proxyReq` hook rewrites `Origin` to `http://127.0.0.1:4180`. Checked by hand: a `POST /api/tickets` through `vite preview` gets `201`.
 - [ ] 18. **Docs.** `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
@@ -132,6 +132,10 @@ Risks:
   - WEB_STYLE.md: `init` renamed `options` (Web 6.1); `serverBinary` not exported (Web 1.4); `reload` was unused (Web 1.4), so a test now uses it: a created ticket is still there after a reload, on both targets.
   - Decided: `--readers 1`, as one test needs one reader, and each process stays small.
   - Checked by the reviewer: 15 reload cycles on one port passed (`SO_REUSEADDR`).
+- **M18.15** (mr-review, WEB_STYLE.md):
+  - WEB_STYLE.md: the first version gave `PageWithApi` a default fake `Api`, so a second component made the `Api` (Web 1.3). Now `PageWithApi` still takes it, and a test helper, `renderBoard()`, makes the fake on `localStorage`.
+  - mr-review: pass. Applied: the helper's comment says the layout still makes this fake until item 16; one test date, `testToday`, for the page and the fake's seed, as the layout gave both one date; the `./` imports after the `../` ones; an unused import removed.
+  - mr-review, for item 16: no fake test covers a save that fails while `createFakeApi` seeds the board (the layout test does). Item 16 adds one before it removes the layout test.
 
 ## Comments
 
