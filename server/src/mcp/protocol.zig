@@ -98,10 +98,10 @@ pub fn cache_write(json: *std.json.Stringify) std.json.Stringify.Error!void {
 comptime {
     // The revision is a date, `YYYY-MM-DD`, as the spec names revisions.
     std.debug.assert(version.len == "YYYY-MM-DD".len);
-    for (version, 0..) |char, index| {
+    for (version, 0..) |character, index| {
         switch (index) {
-            4, 7 => std.debug.assert(char == '-'),
-            else => std.debug.assert(std.ascii.isDigit(char)),
+            4, 7 => std.debug.assert(character == '-'),
+            else => std.debug.assert(std.ascii.isDigit(character)),
         }
     }
     // The build's version is a semantic version, as `build.zig.zon` needs.

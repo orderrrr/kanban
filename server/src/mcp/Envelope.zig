@@ -95,10 +95,12 @@ const Text = union(enum) {
     string: []const u8,
 
     fn text(given: *const Text) ?[]const u8 {
-        return switch (given.*) {
+        const string = switch (given.*) {
             .string => |string| string,
-            .absent, .wrong => null,
+            .absent, .wrong => return null,
         };
+        std.debug.assert(string.len <= api.limits.body_bytes_max);
+        return string;
     }
 
     pub fn jsonParse(
@@ -116,11 +118,14 @@ const Text = union(enum) {
             options.allocate.?,
             options.max_value_len.?,
         );
-        return switch (token) {
+        const parsed: Text = switch (token) {
             .string, .allocated_string => |string| .{ .string = string },
             // The next token was peeked as a string.
             else => unreachable,
         };
+        // A parser runs only for a member that is there.
+        std.debug.assert(parsed != .absent);
+        return parsed;
     }
 };
 
@@ -151,7 +156,7 @@ const RawId = union(enum) {
             options.allocate.?,
             options.max_value_len.?,
         );
-        return switch (token) {
+        const parsed: RawId = switch (token) {
             .string, .allocated_string => |string| .{ .string = string },
             // A fraction or an exponent is not an integer's text.
             .number, .allocated_number => |number| .{
@@ -160,6 +165,9 @@ const RawId = union(enum) {
             // The next token was peeked as a string or a number.
             else => unreachable,
         };
+        // A parser runs only for a member that is there.
+        std.debug.assert(parsed != .absent);
+        return parsed;
     }
 };
 
@@ -184,10 +192,13 @@ const Params = union(enum) {
     }
 
     fn tool_name(params: *const Params) ?[]const u8 {
-        return switch (params.*) {
-            .object => |*object| object.name.text(),
-            .absent, .wrong => null,
+        const object = switch (params.*) {
+            .object => |*object| object,
+            .absent, .wrong => return null,
         };
+        const name = object.name.text() orelse return null;
+        std.debug.assert(name.len <= api.limits.body_bytes_max);
+        return name;
     }
 
     pub fn jsonParse(
@@ -200,7 +211,11 @@ const Params = union(enum) {
             try source.skipValue();
             return .wrong;
         }
-        return .{ .object = try std.json.innerParse(Object, allocator, source, options) };
+        const object = try std.json.innerParse(Object, allocator, source, options);
+        // A parser runs only for a member that is there.
+        const parsed: @This() = .{ .object = object };
+        std.debug.assert(parsed != .absent);
+        return parsed;
     }
 };
 
@@ -226,7 +241,11 @@ const Meta = union(enum) {
             try source.skipValue();
             return .wrong;
         }
-        return .{ .object = try std.json.innerParse(Object, allocator, source, options) };
+        const object = try std.json.innerParse(Object, allocator, source, options);
+        // A parser runs only for a member that is there.
+        const parsed: @This() = .{ .object = object };
+        std.debug.assert(parsed != .absent);
+        return parsed;
     }
 };
 
@@ -245,16 +264,19 @@ const Shape = enum {
         assert_options(&options);
         const token_type = try source.peekNextTokenType();
         try source.skipValue();
-        if (token_type == .object_begin) return .object;
-        return .wrong;
+        const shape: Shape = if (token_type == .object_begin) .object else .wrong;
+        // A parser runs only for a member that is there.
+        std.debug.assert(shape != .absent);
+        return shape;
     }
 };
 
 const Envelope = @This();
 
-/// The options for the first read of the body: every member this file does
-/// not name is skipped, and a repeated one is an invalid request.
-const raw_options: std.json.ParseOptions = .{
+/// The options both reads of a body use (the envelope's here, a tool's
+/// arguments' in `arguments`): a member a read does not name is skipped, and
+/// a repeated one is refused.
+pub const body_options: std.json.ParseOptions = .{
     .duplicate_field_behavior = .@"error",
     .ignore_unknown_fields = true,
     // A string without escapes stays in the body; only escaped ones are copied.
@@ -269,8 +291,8 @@ comptime {
     std.debug.assert(api.limits.parse_bytes_max >= 2 * api.limits.body_bytes_max);
 }
 
-/// The custom parsers read both options, which `raw_options` sets.
-fn assert_options(options: *const std.json.ParseOptions) void {
+/// The custom parsers read both options, which `body_options` sets.
+pub fn assert_options(options: *const std.json.ParseOptions) void {
     std.debug.assert(options.allocate != null);
     std.debug.assert(options.max_value_len != null);
 }
@@ -295,7 +317,7 @@ pub fn parse(body: []const u8, parse_arena: *std.heap.FixedBufferAllocator) Pars
     // freed in place, as the arena's last allocation.
     const json_valid = std.json.validate(allocator, body) catch unreachable;
     if (!json_valid) return .{ .refused = .{ .code = .parse_error, .id = null } };
-    const raw = std.json.parseFromSliceLeaky(Raw, allocator, body, raw_options) catch |cause| {
+    const raw = std.json.parseFromSliceLeaky(Raw, allocator, body, body_options) catch |cause| {
         switch (cause) {
             // A string's copy grows in place, as the last allocation, to
             // about 1.5 times its length, so a body-long one fits the parse

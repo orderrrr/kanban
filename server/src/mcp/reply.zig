@@ -19,6 +19,7 @@ pub const Failure = struct {
     /// Writes the error message: the `id` (or null), the code and message,
     /// and for an unsupported version, `data` with the versions.
     pub fn write(failure: *const Failure, json: *Json) Json.Error!void {
+        const indent_level = json.indent_level;
         const code = failure.problem.code();
         try json.beginObject();
         try json.objectField("jsonrpc");
@@ -48,6 +49,7 @@ pub const Failure = struct {
         }
         try json.endObject();
         try json.endObject();
+        std.debug.assert(json.indent_level == indent_level);
     }
 };
 
@@ -76,13 +78,27 @@ pub const Answer = struct {
     body_writer: std.http.BodyWriter,
     json: Json,
 
-    /// Starts the answer to `request` with a result, `200`, in place, as the
-    /// JSON writer points into the body's writer.
+    /// Starts the answer to `request` with the result of request `id`,
+    /// `200`, in place, as the JSON writer points into the body's writer: the
+    /// result is left open for the method's own members, which
+    /// `finish_result` closes.
     pub fn start_result(
         answer: *Answer,
         request: *std.http.Server.Request,
+        id: *const Envelope.Id,
     ) error{WriteFailed}!void {
         try answer.start(request, .ok);
+        try result_begin(&answer.json, id);
+        // Inside the result, inside the message.
+        std.debug.assert(answer.json.indent_level == 2);
+    }
+
+    /// Closes the result `start_result` opened, and ends the answer.
+    pub fn finish_result(answer: *Answer) error{WriteFailed}!void {
+        // The method's members are all closed.
+        std.debug.assert(answer.json.indent_level == 2);
+        try result_end(&answer.json);
+        try answer.finish();
     }
 
     /// Starts the answer to `request` with `failure`'s status, in place.
@@ -103,6 +119,7 @@ pub const Answer = struct {
     ) error{WriteFailed}!void {
         answer.body_writer = try api.respond.json_start(request, status);
         answer.json = .{ .writer = &answer.body_writer.writer, .options = api.answer.options };
+        std.debug.assert(answer.json.indent_level == 0);
     }
 
     /// Ends the answer's body; the answer must not have moved since it
@@ -116,7 +133,7 @@ pub const Answer = struct {
 /// Writes a result's start: the message with its `id`, then the result's
 /// `resultType` and `_meta` with the server's info, leaving the result open
 /// for the method's own members. `result_end` closes it.
-pub fn result_begin(json: *Json, id: *const Envelope.Id) Json.Error!void {
+fn result_begin(json: *Json, id: *const Envelope.Id) Json.Error!void {
     std.debug.assert(protocol.server_name.len >= 1);
     std.debug.assert(protocol.server_version.len >= 1);
     try json.beginObject();
@@ -141,7 +158,7 @@ pub fn result_begin(json: *Json, id: *const Envelope.Id) Json.Error!void {
 }
 
 /// Closes the result and the message `result_begin` opened.
-pub fn result_end(json: *Json) Json.Error!void {
+fn result_end(json: *Json) Json.Error!void {
     // The message and the result are open, at least.
     std.debug.assert(json.indent_level >= 2);
     try json.endObject();

@@ -53,11 +53,9 @@ pub fn handle(call: *const api.McpCall) error{WriteFailed}!void {
         return handle_error(call.request, &failure);
     };
     var answer: reply.Answer = undefined;
-    try answer.start_result(call.request);
-    try reply.result_begin(&answer.json, &id);
+    try answer.start_result(call.request, &id);
     try outcome.write(&answer.json);
-    try reply.result_end(&answer.json);
-    try answer.finish();
+    try answer.finish_result();
 }
 
 /// The methods the server serves; any other is not found (`initialize` and
@@ -71,14 +69,9 @@ fn handle_result(
     comptime write: fn (*reply.Json) reply.Json.Error!void,
 ) error{WriteFailed}!void {
     var answer: reply.Answer = undefined;
-    try answer.start_result(request);
-    try reply.result_begin(&answer.json, id);
-    // Inside the result, inside the message, before and after the members.
-    std.debug.assert(answer.json.indent_level == 2);
+    try answer.start_result(request, id);
     try write(&answer.json);
-    std.debug.assert(answer.json.indent_level == 2);
-    try reply.result_end(&answer.json);
-    try answer.finish();
+    try answer.finish_result();
 }
 
 /// Answers `failure` with its status.
@@ -86,6 +79,8 @@ fn handle_error(
     request: *std.http.Server.Request,
     failure: *const reply.Failure,
 ) error{WriteFailed}!void {
+    // A failure is answered with a client's or the server's error status.
+    std.debug.assert(@backingInt(failure.problem.code().status()) >= 400);
     var answer: reply.Answer = undefined;
     try answer.start_error(request, failure);
     try failure.write(&answer.json);
@@ -94,6 +89,8 @@ fn handle_error(
 
 /// Answers a notification: `202` and no body.
 fn handle_accepted(request: *std.http.Server.Request) error{WriteFailed}!void {
+    // Only `POST /mcp` reaches the hook.
+    std.debug.assert(request.head.method == .POST);
     const head = api.respond.options(.accepted, .length, &api.respond.headers_empty);
     request.respond("", head) catch |cause| switch (cause) {
         error.WriteFailed => return error.WriteFailed,

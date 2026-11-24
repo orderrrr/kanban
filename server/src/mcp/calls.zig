@@ -51,8 +51,7 @@ pub fn list_column(
     const Arguments = arguments.ListColumn;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "list_column");
-    const after = api.column_cursor.parse(given.after.value) catch
-        return bad_arguments(Arguments, "list_column");
+    const after = api.column_cursor.parse(given.after.value) catch return bad_cursor_after;
     const parent = ticket_number(given.parent) catch return invalid_id;
     const column: store.levels.Column = .{ .parent = parent, .stage = given.column.stage };
     const page = api.operations.list_column(
@@ -94,7 +93,7 @@ pub fn list_comments(
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "list_comments");
     const before: ?u32 = if (given.before) |text|
-        board.comment_id.parse(text.value) catch return bad_arguments(Arguments, "list_comments")
+        board.comment_id.parse(text.value) catch return bad_cursor_before
     else
         null;
     const number = ticket_required(given.ticket_id) catch return invalid_id;
@@ -288,20 +287,25 @@ fn bad_arguments(comptime Arguments: type, comptime tool_name: []const u8) Outco
     return .{ .bad_arguments = sentence };
 }
 
+/// The outcomes of a cursor that is not one a page gave: its shape is right,
+/// so the sentence says what it must be.
+const bad_cursor_after: Outcome = .{
+    .bad_arguments = "`after` is not a cursor a page gave: use a page's `next`.",
+};
+const bad_cursor_before: Outcome = .{
+    .bad_arguments = "`before` is not a comment's ID a page gave: use a page's `next`.",
+};
+
 /// The outcome of an ID that is not one: it is not given back.
 const invalid_id: Outcome = .{ .refused = .{ .refusal = error.InvalidId, .id = null } };
 
 /// The ticket `id` names, or null for none (the top level).
 fn ticket_number(id: ?arguments.Text) error{InvalidId}!?u32 {
-    const text = id orelse return null;
-    const number = try board.ticket_id.parse(text.value);
-    std.debug.assert(number >= 1);
-    std.debug.assert(number <= board.limits.generated_number_max);
-    return number;
+    return try ticket_required(id orelse return null);
 }
 
 /// Whether the error set `Set` has the error `name`.
-fn in_set(comptime Set: type, comptime name: []const u8) bool {
+fn refused_or_fault_in_set(comptime Set: type, comptime name: []const u8) bool {
     for (@typeInfo(Set).error_set.error_names.?) |set_name| {
         if (std.mem.eql(u8, set_name, name)) return true;
     }
@@ -331,12 +335,13 @@ fn refused_or_fault(cause: anytype, id: ?Outcome.Id) Fault!Outcome {
     const names = @typeInfo(@TypeOf(cause)).error_set.error_names.?;
     comptime {
         for (names) |name| {
-            if (!in_set(board.refusal.Refusal, name)) std.debug.assert(in_set(Fault, name));
+            const refusal = refused_or_fault_in_set(board.refusal.Refusal, name);
+            if (!refusal) std.debug.assert(refused_or_fault_in_set(Fault, name));
         }
     }
     inline for (names) |name| {
         if (cause == @field(anyerror, name)) {
-            if (comptime in_set(board.refusal.Refusal, name)) {
+            if (comptime refused_or_fault_in_set(board.refusal.Refusal, name)) {
                 const refusal = @field(board.refusal.Refusal, name);
                 return .{ .refused = .{ .refusal = refusal, .id = id } };
             }
@@ -626,6 +631,127 @@ fn expect_refusal_cases(board_test: *test_mcp.Board, cases: []const RefusalCase)
     }
 }
 
+/// The ticket changes' refusals and the route's error order, as the next
+/// test calls them.
+const change_name_long = "{\"id\":\"TL-1\",\"name\":\"" ++
+    store.testing.repeated("n", 33).* ++ "\"}";
+const change_description_long = "{\"id\":\"TL-1\",\"description\":\"" ++
+    store.testing.repeated("d", 4001).* ++ "\"}";
+const change_dates_reversed = "\"start\":\"2026-12-01\",\"due\":\"2026-11-01\"";
+const change_dates_unreal = "\"start\":\"2026-02-30\",\"due\":\"2026-03-01\"";
+const change_refusal_cases = [_]RefusalCase{
+    .{
+        .tool = "create_ticket",
+        .arguments = "{\"name\":\"A\",\"parent\":\"TL-9\"}",
+        .code = "not_found",
+    },
+    .{
+        .tool = "create_ticket",
+        .arguments = "{\"name\":\"A\",\"parent\":\"x\"}",
+        .code = "invalid_id",
+    },
+    .{
+        .tool = "create_ticket",
+        .arguments = "{\"name\":\"  \"}",
+        .code = "blank",
+    },
+    .{
+        .tool = "create_ticket",
+        .arguments = "{\"name\":\"A\"," ++ change_dates_reversed ++ "}",
+        .code = "bad_schedule",
+    },
+    .{
+        .tool = "create_ticket",
+        .arguments = "{\"name\":\"A\",\"due\":\"2026-12-01\"}",
+        .code = null,
+    },
+    .{
+        .tool = "create_ticket",
+        .arguments = "{\"name\":\"A\",\"start\":\"2026-12-01\"}",
+        .code = null,
+    },
+    .{
+        .tool = "set_schedule",
+        .arguments = "{\"id\":\"TL-1\",\"start\":\"2026-12-01\",\"due\":null}",
+        .code = null,
+    },
+    .{
+        .tool = "move_ticket",
+        .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":9007199254740991}",
+        .code = "bad_position",
+    },
+    .{
+        .tool = "rename_ticket",
+        .arguments = change_name_long,
+        .code = "too_long",
+    },
+    .{
+        .tool = "rename_ticket",
+        .arguments = "{\"id\":\"tl-1\"}",
+        .code = null,
+    },
+    .{
+        .tool = "rename_ticket",
+        .arguments = "{\"id\":\"tl-1\",\"name\":\"\"}",
+        .code = "invalid_id",
+    },
+    .{
+        .tool = "rename_ticket",
+        .arguments = "{\"id\":\"TL-9\",\"name\":\"\"}",
+        .code = "not_found",
+    },
+    .{
+        .tool = "rename_ticket",
+        .arguments = "{\"id\":\"TL-1\",\"name\":\"\"}",
+        .code = "blank",
+    },
+    .{
+        .tool = "set_schedule",
+        .arguments = "{\"id\":\"TL-1\"," ++ change_dates_unreal ++ "}",
+        .code = "bad_schedule",
+    },
+    .{
+        .tool = "set_schedule",
+        .arguments = "{\"id\":\"TL-9\"," ++ change_dates_unreal ++ "}",
+        .code = "not_found",
+    },
+    .{
+        .tool = "set_description",
+        .arguments = change_description_long,
+        .code = "too_long",
+    },
+    .{
+        .tool = "move_ticket",
+        .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":1}",
+        .code = "bad_position",
+    },
+    .{
+        .tool = "move_ticket",
+        .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":-1}",
+        .code = "bad_position",
+    },
+    .{
+        .tool = "move_ticket",
+        .arguments = "{\"id\":\"TL-9\",\"column\":\"todo\",\"index\":-1}",
+        .code = "not_found",
+    },
+    .{
+        .tool = "remove_ticket",
+        .arguments = "{\"id\":\"TL-1\"}",
+        .code = "has_sub_tickets",
+    },
+    .{
+        .tool = "remove_ticket",
+        .arguments = "{\"id\":\"TL-9\"}",
+        .code = "not_found",
+    },
+    .{
+        .tool = "remove_ticket",
+        .arguments = "{\"id\":\"C-1\"}",
+        .code = "invalid_id",
+    },
+};
+
 // Each refusal the ticket changes can meet, with its code, as the route
 // refuses it; and the route's error order: a malformed argument, then an ID
 // that is not one, then a ticket not on the board, then the text's rules.
@@ -635,124 +761,7 @@ test "the ticket change tools refuse as their routes do" {
 
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(1, "Form");
-    const name_long = "{\"id\":\"TL-1\",\"name\":\"" ++ store.testing.repeated("n", 33).* ++ "\"}";
-    const description_long = "{\"id\":\"TL-1\",\"description\":\"" ++
-        store.testing.repeated("d", 4001).* ++ "\"}";
-    const dates_reversed = "\"start\":\"2026-12-01\",\"due\":\"2026-11-01\"";
-    const dates_unreal = "\"start\":\"2026-02-30\",\"due\":\"2026-03-01\"";
-    const cases = [_]RefusalCase{
-        .{
-            .tool = "create_ticket",
-            .arguments = "{\"name\":\"A\",\"parent\":\"TL-9\"}",
-            .code = "not_found",
-        },
-        .{
-            .tool = "create_ticket",
-            .arguments = "{\"name\":\"A\",\"parent\":\"x\"}",
-            .code = "invalid_id",
-        },
-        .{
-            .tool = "create_ticket",
-            .arguments = "{\"name\":\"  \"}",
-            .code = "blank",
-        },
-        .{
-            .tool = "create_ticket",
-            .arguments = "{\"name\":\"A\"," ++ dates_reversed ++ "}",
-            .code = "bad_schedule",
-        },
-        .{
-            .tool = "create_ticket",
-            .arguments = "{\"name\":\"A\",\"due\":\"2026-12-01\"}",
-            .code = null,
-        },
-        .{
-            .tool = "create_ticket",
-            .arguments = "{\"name\":\"A\",\"start\":\"2026-12-01\"}",
-            .code = null,
-        },
-        .{
-            .tool = "set_schedule",
-            .arguments = "{\"id\":\"TL-1\",\"start\":\"2026-12-01\",\"due\":null}",
-            .code = null,
-        },
-        .{
-            .tool = "move_ticket",
-            .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":9007199254740991}",
-            .code = "bad_position",
-        },
-        .{
-            .tool = "rename_ticket",
-            .arguments = name_long,
-            .code = "too_long",
-        },
-        .{
-            .tool = "rename_ticket",
-            .arguments = "{\"id\":\"tl-1\"}",
-            .code = null,
-        },
-        .{
-            .tool = "rename_ticket",
-            .arguments = "{\"id\":\"tl-1\",\"name\":\"\"}",
-            .code = "invalid_id",
-        },
-        .{
-            .tool = "rename_ticket",
-            .arguments = "{\"id\":\"TL-9\",\"name\":\"\"}",
-            .code = "not_found",
-        },
-        .{
-            .tool = "rename_ticket",
-            .arguments = "{\"id\":\"TL-1\",\"name\":\"\"}",
-            .code = "blank",
-        },
-        .{
-            .tool = "set_schedule",
-            .arguments = "{\"id\":\"TL-1\"," ++ dates_unreal ++ "}",
-            .code = "bad_schedule",
-        },
-        .{
-            .tool = "set_schedule",
-            .arguments = "{\"id\":\"TL-9\"," ++ dates_unreal ++ "}",
-            .code = "not_found",
-        },
-        .{
-            .tool = "set_description",
-            .arguments = description_long,
-            .code = "too_long",
-        },
-        .{
-            .tool = "move_ticket",
-            .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":1}",
-            .code = "bad_position",
-        },
-        .{
-            .tool = "move_ticket",
-            .arguments = "{\"id\":\"TL-1\",\"column\":\"todo\",\"index\":-1}",
-            .code = "bad_position",
-        },
-        .{
-            .tool = "move_ticket",
-            .arguments = "{\"id\":\"TL-9\",\"column\":\"todo\",\"index\":-1}",
-            .code = "not_found",
-        },
-        .{
-            .tool = "remove_ticket",
-            .arguments = "{\"id\":\"TL-1\"}",
-            .code = "has_sub_tickets",
-        },
-        .{
-            .tool = "remove_ticket",
-            .arguments = "{\"id\":\"TL-9\"}",
-            .code = "not_found",
-        },
-        .{
-            .tool = "remove_ticket",
-            .arguments = "{\"id\":\"C-1\"}",
-            .code = "invalid_id",
-        },
-    };
-    try expect_refusal_cases(board_test, &cases);
+    try expect_refusal_cases(board_test, &change_refusal_cases);
 }
 
 // A ticket at the deepest level takes no sub-ticket.

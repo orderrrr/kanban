@@ -62,7 +62,10 @@ pub const Headers = struct {
     ) error{Malformed}!void {
         inline for (names) |name| std.debug.assert(@field(headers, name[1]) == null);
         var iterator = request.iterateHeaders();
-        while (iterator.next()) |header| {
+        // Each header takes a line of the head, so there are fewer than its
+        // bytes.
+        for (0..limits.head_bytes_max) |_| {
+            const header = iterator.next() orelse return;
             std.debug.assert(header.value.len <= limits.head_bytes_max);
             inline for (names) |name| {
                 if (std.ascii.eqlIgnoreCase(header.name, name[0])) {
@@ -73,6 +76,7 @@ pub const Headers = struct {
                 }
             }
         }
+        unreachable; // The head is at most `head_bytes_max` bytes, so it ended.
     }
 };
 

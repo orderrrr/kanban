@@ -452,7 +452,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 
 - **Text:** a result's text block is its `structuredContent` as JSON, written a second time through an escaping writer, so no buffer holds a whole answer. The agent works out "overdue" and progress from the dates and counts itself.
 - **Hints:** every tool sets all four. Only the reads are read-only; only the two removals are destructive; the reads, renames, `set_schedule`, `set_description`, moves and removals are idempotent; `create_ticket` and `add_comment` are not; `openWorldHint` is false for all.
-- **Refusals:** a refused call returns `isError: true`, with `{ code }` (the `ApiErrorCode`) in `structuredContent` and one plain sentence that names the ID, for example: "TL-7 has sub-tickets, so it can't be removed."
+- **Refusals:** a refused call returns `isError: true`, with `{ code }` (the `ApiErrorCode`) in `structuredContent`, and two text blocks: one plain sentence that names the ID, for example "TL-7 has sub-tickets, so it can't be removed.", then the code's JSON, `{"code":"has_sub_tickets"}`. A client may show the agent the text alone (Claude Code does), so the code is in the text too.
 - **Bad arguments** (what the route finds malformed: a missing, unknown or mistyped member, a bad cursor or `before`, one date without the other) return `isError: true` with a sentence that names the tool's arguments, so the agent can correct itself.
 - **Same operations:** contract tests run one success and one refusal per tool through `/mcp` and compare them with the route's answer on a board made the same way.
 - **Live updates:** from M21, a change made through MCP sends the same SSE event as a change from the page.

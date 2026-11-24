@@ -312,7 +312,7 @@ test "each tool has a unique plain name" {
     for (&table, 0..) |*tool, index| {
         try std.testing.expect(tool.name.len >= 1);
         for (tool.name) |character| {
-            try std.testing.expect(std.ascii.isLower(character) or character == '_');
+            if (character != '_') try std.testing.expect(std.ascii.isLower(character));
         }
         for (table[index + 1 ..]) |*other| {
             try std.testing.expect(!std.mem.eql(u8, tool.name, other.name));

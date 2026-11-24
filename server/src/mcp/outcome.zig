@@ -95,6 +95,30 @@ pub const Outcome = union(enum) {
         refusal: board.refusal.Refusal,
         id: ?Id,
 
+        /// The longest refusal's code as JSON, `{"code":"..."}`.
+        const code_json_bytes_max: u32 = longest: {
+            var code_bytes_max: u32 = 0;
+            for (board.refusal.order) |refusal| {
+                code_bytes_max = @max(code_bytes_max, board.refusal.code(refusal).len);
+            }
+            break :longest "{\"code\":\"\"}".len + code_bytes_max;
+        };
+
+        /// The refusal's code as JSON, `{"code":"..."}`, in `buffer`: the
+        /// structured content, and a text block of its own. The codes are
+        /// plain `a-z` and `_`, so none needs escaping.
+        fn code_json(refused: *const Refused, buffer: *[code_json_bytes_max]u8) []const u8 {
+            const code = board.refusal.code(refused.refusal);
+            for (code) |character| {
+                if (character != '_') std.debug.assert(std.ascii.isLower(character));
+            }
+            // The buffer holds the longest code.
+            const code_format = "{{\"code\":\"{s}\"}}";
+            const text = std.fmt.bufPrint(buffer, code_format, .{code}) catch unreachable;
+            std.debug.assert(text.len <= code_json_bytes_max);
+            return text;
+        }
+
         /// The plain sentence for the refusal, in `buffer`.
         fn sentence(refused: *const Refused, buffer: *[sentence_bytes_max]u8) []const u8 {
             if (refused.refusal == error.InvalidId) std.debug.assert(refused.id == null);
@@ -131,7 +155,7 @@ pub const Outcome = union(enum) {
                     "The dates are not real dates, or the start is after the due date.",
                 ),
                 error.BadPosition => try writer.writeAll(
-                    "The index is past the bottom of the column.",
+                    "The index is below 0 or past the bottom of the column.",
                 ),
                 error.HasSubTickets => try writer.print(
                     "{f} has sub-tickets, so it can't be removed.",
@@ -168,34 +192,37 @@ pub const Outcome = union(enum) {
         };
     };
 
-    /// Writes the call's result members: `content` with one text block, and
-    /// `structuredContent` and `isError` when they apply.
+    /// Writes the call's result members: `content` with its text blocks, and
+    /// `structuredContent` and `isError` when they apply. A value's text is
+    /// its JSON; a refusal has two blocks, its sentence and its code's JSON,
+    /// as a client may show the agent the text alone.
     pub fn write(outcome: *const Outcome, json: *Json) Json.Error!void {
         // Inside the result, inside the message.
         std.debug.assert(json.indent_level >= 2);
         const indent_level = json.indent_level;
         try json.objectField("content");
         try json.beginArray();
-        try json.beginObject();
-        try json.objectField("type");
-        try json.write("text");
-        try json.objectField("text");
         switch (outcome.*) {
-            .value => |*value| try value.write_text(json),
+            .value => |*value| {
+                try text_begin(json);
+                try value.write_text(json);
+                try json.endObject();
+            },
             .removed => |*removed| {
                 var buffer: [sentence_bytes_max]u8 = undefined;
                 var sentence: std.Io.Writer = .fixed(&buffer);
                 // The longest ID fits the buffer with room to spare.
                 sentence.print("Removed {f}.", .{removed}) catch unreachable;
-                try json.write(sentence.buffered());
+                try text_write(json, sentence.buffered());
             },
             .refused => |*refused| {
                 var buffer: [sentence_bytes_max]u8 = undefined;
-                try json.write(refused.sentence(&buffer));
+                try text_write(json, refused.sentence(&buffer));
+                var code_buffer: [Refused.code_json_bytes_max]u8 = undefined;
+                try text_write(json, refused.code_json(&code_buffer));
             },
-            .bad_arguments => |sentence| try json.write(sentence),
+            .bad_arguments => |sentence| try text_write(json, sentence),
         }
-        try json.endObject();
         try json.endArray();
         switch (outcome.*) {
             .value => |*value| {
@@ -204,11 +231,11 @@ pub const Outcome = union(enum) {
             },
             .removed => {},
             .refused => |*refused| {
+                var code_buffer: [Refused.code_json_bytes_max]u8 = undefined;
                 try json.objectField("structuredContent");
-                try json.beginObject();
-                try json.objectField("code");
-                try json.write(board.refusal.code(refused.refusal));
-                try json.endObject();
+                try json.beginWriteRaw();
+                try json.writer.writeAll(refused.code_json(&code_buffer));
+                json.endWriteRaw();
                 try json.objectField("isError");
                 try json.write(true);
             },
@@ -218,6 +245,24 @@ pub const Outcome = union(enum) {
             },
         }
         std.debug.assert(json.indent_level == indent_level);
+    }
+
+    /// Opens a text block, up to its `text` member's value.
+    fn text_begin(json: *Json) Json.Error!void {
+        const indent_level = json.indent_level;
+        try json.beginObject();
+        try json.objectField("type");
+        try json.write("text");
+        try json.objectField("text");
+        std.debug.assert(json.indent_level == indent_level + 1);
+    }
+
+    /// Writes a text block with `text`.
+    fn text_write(json: *Json, text: []const u8) Json.Error!void {
+        std.debug.assert(text.len >= 1);
+        try text_begin(json);
+        try json.write(text);
+        try json.endObject();
     }
 };
 
@@ -259,21 +304,21 @@ const Escaper = struct {
     ) std.Io.Writer.Error!usize {
         std.debug.assert(data.len >= 1);
         const escaper: *Escaper = @alignCast(@fieldParentPtr("writer", writer));
-        try escape(escaper.target, writer.buffered());
+        try drain_escape(escaper.target, writer.buffered());
         writer.end = 0;
         var consumed_bytes: usize = 0;
         for (data[0 .. data.len - 1]) |bytes| {
-            try escape(escaper.target, bytes);
+            try drain_escape(escaper.target, bytes);
             consumed_bytes += bytes.len;
         }
         const last = data[data.len - 1];
-        for (0..splat) |_| try escape(escaper.target, last);
+        for (0..splat) |_| try drain_escape(escaper.target, last);
         consumed_bytes += last.len * splat;
         std.debug.assert(writer.end == 0);
         return consumed_bytes;
     }
 
-    fn escape(target: *std.Io.Writer, bytes: []const u8) std.Io.Writer.Error!void {
+    fn drain_escape(target: *std.Io.Writer, bytes: []const u8) std.Io.Writer.Error!void {
         std.debug.assert(!api.answer.options.escape_unicode);
         try std.json.Stringify.encodeJsonStringChars(bytes, api.answer.options, target);
     }
@@ -382,18 +427,26 @@ test "a removal is a sentence with no structured content" {
     try expect_outcome(test_content("Removed C-12.") ++ "}", &.{ .removed = .{ .comment = 12 } });
 }
 
+// A refusal's text is its sentence, then its code's JSON, so an agent that
+// sees only the text still has the code.
 test "a refusal is an error result with its code and a sentence" {
     const error_tail = ",\"isError\":true}";
     try expect_outcome(
-        test_content("TL-7 has sub-tickets, so it can't be removed.") ++
+        test_refusal_content("TL-7 has sub-tickets, so it can't be removed.", "has_sub_tickets") ++
             ",\"structuredContent\":{\"code\":\"has_sub_tickets\"}" ++ error_tail,
         &.{ .refused = .{ .refusal = error.HasSubTickets, .id = .{ .ticket = 7 } } },
     );
     try expect_outcome(
-        test_content("C-5 is not on the board.") ++
+        test_refusal_content("C-5 is not on the board.", "not_found") ++
             ",\"structuredContent\":{\"code\":\"not_found\"}" ++ error_tail,
         &.{ .refused = .{ .refusal = error.NotFound, .id = .{ .comment = 5 } } },
     );
+}
+
+/// A refusal's two text blocks: `sentence`, and `code` as JSON (escaped).
+fn test_refusal_content(comptime sentence: []const u8, comptime code: []const u8) []const u8 {
+    return "{\"content\":[{\"type\":\"text\",\"text\":\"" ++ sentence ++ "\"}," ++
+        "{\"type\":\"text\",\"text\":\"{\\\"code\\\":\\\"" ++ code ++ "\\\"}\"}]";
 }
 
 test "bad arguments are an error result with the sentence only" {

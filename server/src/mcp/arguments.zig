@@ -32,11 +32,7 @@ pub const CreateTicket = struct {
 
     /// The arguments `raw` gives, or null when only one date is given.
     fn from_raw(raw: *const Raw) ?CreateTicket {
-        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
-            .both => |both| both,
-            .neither => null,
-            .one => return null,
-        };
+        const dates = dates_of(raw.start, raw.due) catch return null;
         return .{ .name = raw.name, .parent = raw.parent, .dates = dates };
     }
 };
@@ -52,31 +48,23 @@ pub const SetSchedule = struct {
 
     /// The arguments `raw` gives, or null when only one date is null.
     fn from_raw(raw: *const Raw) ?SetSchedule {
-        const dates: ?store.tickets.Dates = switch (Dates.of(raw.start, raw.due)) {
-            .both => |both| both,
-            .neither => null,
-            .one => return null,
-        };
+        const dates = dates_of(raw.start, raw.due) catch return null;
         return .{ .id = raw.id, .dates = dates };
     }
 };
 
-/// What a client gave of a schedule's two dates: both, neither, or one,
-/// which the route's `schedule` (both or null) cannot be.
-const Dates = union(enum) {
-    both: store.tickets.Dates,
-    neither,
-    one,
-
-    fn of(start: ?Text, due: ?Text) Dates {
-        const start_text = start orelse {
-            if (due == null) return .neither;
-            return .one;
-        };
-        const due_text = due orelse return .one;
-        return .{ .both = .{ .start = start_text.value, .due = due_text.value } };
-    }
-};
+/// The dates a client gave: both (the dates to set), neither (null), or one
+/// alone (`OneDate`), which the route's `schedule` (both or null) cannot be.
+fn dates_of(start: ?Text, due: ?Text) error{OneDate}!?store.tickets.Dates {
+    const start_text = start orelse {
+        if (due == null) return null;
+        return error.OneDate;
+    };
+    const due_text = due orelse return error.OneDate;
+    std.debug.assert(start_text.value.len <= api.limits.body_bytes_max);
+    std.debug.assert(due_text.value.len <= api.limits.body_bytes_max);
+    return .{ .start = start_text.value, .due = due_text.value };
+}
 /// `set_description`.
 pub const SetDescription = struct { id: Text, description: Text };
 /// `move_ticket`: to `index`, or to the bottom when it is left out.
@@ -101,8 +89,7 @@ pub const Text = struct {
         options: std.json.ParseOptions,
     ) std.json.ParseError(@TypeOf(source.*))!Text {
         // Both reads set both options.
-        std.debug.assert(options.allocate != null);
-        std.debug.assert(options.max_value_len != null);
+        Envelope.assert_options(&options);
         const token = try source.nextAllocMax(
             allocator,
             options.allocate.?,
@@ -116,16 +103,6 @@ pub const Text = struct {
             else => return error.UnexpectedToken,
         }
     }
-};
-
-/// The options both reads of the body share: a repeated member is refused,
-/// strings without escapes stay in the body, and none is longer than it.
-const options_base: std.json.ParseOptions = .{
-    .duplicate_field_behavior = .@"error",
-    .ignore_unknown_fields = true,
-    .allocate = .alloc_if_needed,
-    .max_value_len = api.limits.body_bytes_max,
-    .parse_numbers = true,
 };
 
 /// Reads `params.arguments` of the `tools/call` `body` as `Arguments`, or
@@ -145,7 +122,8 @@ pub fn parse(
     // as their `Raw` shape first.
     const Read = Shape(Arguments);
     const Body = struct { params: struct { arguments: ?Strict(Read) = null } };
-    const read = std.json.parseFromSliceLeaky(Body, allocator, body, options_base) catch |cause| {
+    const options = Envelope.body_options;
+    const read = std.json.parseFromSliceLeaky(Body, allocator, body, options) catch |cause| {
         switch (cause) {
             // A string's copy grows in place, as the last allocation, to
             // about 1.5 times its length; the envelope's copies and these
@@ -169,14 +147,14 @@ pub fn parse(
 }
 
 /// The shape a client sends `Arguments` in: its `Raw`, or itself.
-pub fn Shape(comptime Arguments: type) type {
+fn Shape(comptime Arguments: type) type {
     if (@hasDecl(Arguments, "Raw")) return Arguments.Raw;
     return Arguments;
 }
 
 /// The arguments' own options: an unknown member is refused, not skipped.
 const options_strict: std.json.ParseOptions = options: {
-    var options = options_base;
+    var options = Envelope.body_options;
     options.ignore_unknown_fields = false;
     break :options options;
 };
