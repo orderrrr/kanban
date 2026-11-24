@@ -640,9 +640,43 @@ test "the 65th stream gets 503 until a slot is free" {
     }
 }
 
+/// How long a test waits for `Server.stop`: with no stuck stream, a stop
+/// takes well under a second.
+const test_stop_wait_ms: u32 = 5_000;
+
+/// Stops `test_server` on a thread of its own and waits `test_stop_wait_ms`
+/// at most, so a stop that hangs fails the test. Its thread is then left to
+/// run, with the server and the flag it sets: the test has failed.
+fn stop_within(test_server: *TestServer) !void {
+    const Stopper = struct {
+        fn run(server: *TestServer, done: *std.Io.Event) void {
+            server.stop();
+            done.set(io);
+        }
+    };
+    // Off the test's stack: a thread left running still sets it.
+    const done = try std.heap.page_allocator.create(std.Io.Event);
+    done.* = .unset;
+    const config: std.Thread.SpawnConfig = .{ .stack_size = 256 * 1024, .allocator = null };
+    const thread = try std.Thread.spawn(config, Stopper.run, .{ test_server, done });
+    const wait: std.Io.Clock.Duration = .{
+        .raw = .fromMilliseconds(test_stop_wait_ms),
+        .clock = .awake,
+    };
+    done.waitTimeout(io, .{ .duration = wait }) catch |cause| switch (cause) {
+        error.Timeout => {
+            thread.detach();
+            return error.TestTimedOut;
+        },
+        // The test thread is not an io task.
+        error.Canceled => unreachable,
+    };
+    thread.join();
+    std.heap.page_allocator.destroy(done);
+}
+
 // Stopping the server closes every open stream: each client reads the end.
-// A stop that never ended would hang this test, not fail it: `stop` has no
-// deadline of its own.
+// A stop that hangs fails the test after `test_stop_wait_ms`.
 test "stop closes the open streams" {
     const test_server = try TestServer.start(1, limits.socket_timeout_ms);
     var streams: [2]Stream = undefined;
@@ -655,7 +689,7 @@ test "stop closes the open streams" {
             open_count += 1;
         }
     }
-    test_server.stop();
+    try stop_within(test_server);
     // The real heartbeat (15 s) does not come in this test, so nothing comes
     // between the head and the end.
     var rest_buffer: [64]u8 = undefined;

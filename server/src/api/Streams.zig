@@ -858,6 +858,83 @@ test "a joining stream gets the changes after it joined, and only those" {
     for (pass.slots[2..]) |write| try std.testing.expectEqual(null, write);
 }
 
+/// A connected pair over loopback TCP, as a browser's stream is: the pool's
+/// end, with the stream options and the tests' write timeout, and the
+/// client's end. Over TCP, unlike a local pair, a write to a client that
+/// closed its end still succeeds once.
+const TestTcpPair = struct {
+    pool: Stream,
+    client: Stream,
+
+    fn open() !TestTcpPair {
+        var listener = try @import("Server.zig").listener_open(0);
+        defer listener.deinit(std.testing.io);
+
+        const address: std.Io.net.IpAddress = .{
+            .ip4 = .loopback(listener.socket.address.getPort()),
+        };
+        const options: std.Io.net.IpAddress.ConnectOptions = .{
+            .mode = .stream,
+            .protocol = .tcp,
+            .timeout = .none,
+        };
+        const client = try address.connect(std.testing.io, options);
+        errdefer client.close(std.testing.io);
+        const pool = try listener.accept(std.testing.io);
+        errdefer pool.close(std.testing.io);
+
+        try Client.options_set(pool.socket.handle, test_write_timeout_ms);
+        return .{ .pool = pool, .client = client };
+    }
+};
+
+/// Waits, for a bounded time, until the peek finds the client of slot
+/// `index` gone: the client's close takes a moment to arrive.
+fn test_wait_gone(streams: *const Streams, index: u32) !void {
+    std.debug.assert(index < limits.stream_count_max);
+    for (0..1_000) |_| {
+        if (streams.slot_gone(index)) return;
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.TestTimedOut;
+}
+
+// A tab that closes its stream over TCP sends an end. The next write to it
+// would still succeed, so only the heartbeat's peek frees its slot in that
+// pass, and nothing is written to it.
+test "a heartbeat frees the slot of a TCP client that closed, before any write" {
+    var streams = test_streams(test_heartbeat_off_ms);
+    const pair = try TestTcpPair.open();
+    try std.testing.expect(streams.offer(pair.pool));
+    defer if (streams.slots[0] != null) streams.slot_free(0);
+    streams.slots[0].?.phase = .live;
+
+    pair.client.close(std.testing.io);
+    try test_wait_gone(&streams, 0);
+    var pass: Pass = .{ .slots = @splat(null), .change_id = 0, .heartbeat_due = true };
+    pass.slots[0] = .{ .head = false, .event = false };
+    streams.pass_write(&pass);
+    try std.testing.expectEqual(null, streams.slots[0]);
+}
+
+// A client that resets its stream is gone too, through the peek's reset
+// error rather than an end.
+test "a TCP client that reset its stream is gone" {
+    var streams = test_streams(test_heartbeat_off_ms);
+    const pair = try TestTcpPair.open();
+    try std.testing.expect(streams.offer(pair.pool));
+    defer streams.slot_free(0);
+
+    try std.testing.expect(!streams.slot_gone(0));
+    const linger: std.c.linger = .{ .onoff = 1, .linger = 0 };
+    const handle = pair.client.socket.handle;
+    const length: std.c.socklen_t = @sizeOf(std.c.linger);
+    const result = std.c.setsockopt(handle, std.c.SOL.SOCKET, std.c.SO.LINGER, &linger, length);
+    try std.testing.expectEqual(0, result);
+    pair.client.close(std.testing.io);
+    try test_wait_gone(&streams, 0);
+}
+
 // Each change adds 1 to the count, which is the next event's ID, from 1. A
 // stream keeps the count it joined at, so it gets only the changes after it.
 test "each change adds one to the change count" {
