@@ -194,14 +194,21 @@ const count_checks = [_][:0]const u8{
     \\  + (SELECT count(*) FROM (SELECT comment, ancestor FROM comment_rollup
     \\    EXCEPT SELECT comment, ancestor FROM chain))
     ,
+    // A ticket whose comment total is not its count of roll-up rows: the
+    // comments on it and on every ticket below it.
+    \\SELECT count(*) FROM ticket
+    \\WHERE comment_total != (SELECT count(*) FROM comment_rollup
+    \\  WHERE comment_rollup.ancestor = ticket.number)
+    ,
 };
 
 /// How many counts disagree with the tickets and comments: the column counts,
 /// the count rows of removed parents, the board's totals, each ticket's own
-/// comment count, and each comment's roll-up rows. `rekey_count` counts no
-/// tickets, so no ticket row says what it should be, and it is not checked.
-/// It reads on the writer, so it also sees a test's own open changes. It is
-/// one of the tests' own SQL reads: no store read gives the real counts.
+/// comment count, each comment's roll-up rows, and each ticket's comment
+/// total. `rekey_count` counts no tickets, so no ticket row says what it
+/// should be, and it is not checked. It reads on the writer, so it also sees
+/// a test's own open changes. It is one of the tests' own SQL reads: no store
+/// read gives the real counts.
 pub fn mismatch_count(store: *Store) !u32 {
     var mismatches: u32 = 0;
     for (count_checks) |sql| {
@@ -235,6 +242,7 @@ test "the counts check finds every count that disagrees with the tickets or comm
     try tickets.create(&store, &.{ .parent = 1, .name = "Field", .dates = null }, &now, &made);
     var comment: Comment = undefined;
     try comments.add(&store, 2, "Looks good", &now, &comment);
+    try comments.add(&store, 3, "Noted", &now, &comment);
     try std.testing.expectEqual(0, try mismatch_count(&store));
     // Each case with the number of checks that find it, so each check has a
     // case that it alone finds.
@@ -254,11 +262,21 @@ test "the counts check finds every count that disagrees with the tickets or comm
         .{ .sql = "UPDATE ticket SET comment_count = 5 WHERE number = 2", .mismatches = 1 },
         // A wrong board total of comments: the sixth check alone.
         .{ .sql = "UPDATE totals SET comments = 7", .mismatches = 1 },
-        // A comment missing a roll-up row: the seventh check alone.
-        .{ .sql = "DELETE FROM comment_rollup WHERE ancestor = 1", .mismatches = 1 },
+        // A comment missing a roll-up row: the seventh check, and the eighth
+        // for the ticket whose total counts it.
+        .{
+            .sql = "DELETE FROM comment_rollup WHERE ancestor = 1 AND comment = 1",
+            .mismatches = 2,
+        },
         // A roll-up row on a sibling in place of the comment's own ticket: the
-        // seventh check, for the row missing and the row on the wrong ticket.
-        .{ .sql = "UPDATE comment_rollup SET ancestor = 3 WHERE ancestor = 2", .mismatches = 2 },
+        // seventh check, for the row missing and the row on the wrong ticket,
+        // and the eighth for the two tickets' totals.
+        .{ .sql = "UPDATE comment_rollup SET ancestor = 3 WHERE ancestor = 2", .mismatches = 4 },
+        // A roll-up row given to the other comment on the same ticket count:
+        // the seventh check alone, for the row missing and the row extra.
+        .{ .sql = "UPDATE comment_rollup SET comment = 2 WHERE ancestor = 2", .mismatches = 2 },
+        // A ticket's comment total wrong: the eighth check alone.
+        .{ .sql = "UPDATE ticket SET comment_total = 5 WHERE number = 1", .mismatches = 1 },
         // No totals row at all: both totals checks.
         .{ .sql = "DELETE FROM totals", .mismatches = 2 },
     };
