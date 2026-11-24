@@ -60,6 +60,18 @@ describe('a ticket view', () => {
 		expect(columnIds('Done')).toEqual(['TL-5']);
 	});
 
+	it('names the browser tab after the open ticket, and the board at the top', async () => {
+		renderBoard();
+		await screen.findByRole('article', { name: /^TL-1 / });
+		expect(document.title).toBe('Ticket Board');
+		await fireEvent.click(screen.getByRole('button', { name: 'Login page' }));
+		await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		expect(document.title).toBe('Login page · Ticket Board');
+		trail().getByRole('link', { name: 'All tickets' }).click();
+		await screen.findByRole('article', { name: /^TL-8 / });
+		expect(document.title).toBe('Ticket Board');
+	});
+
 	it('goes back up the trail, and reopens from the address', async () => {
 		renderBoard();
 		await screen.findByRole('article', { name: /^TL-1 / });
@@ -140,6 +152,7 @@ describe('a ticket view', () => {
 		await fireEvent.input(editor.getByLabelText('Name'), { target: { value: 'Disk alerts' } });
 		await fireEvent.click(editor.getByRole('button', { name: 'Save' }));
 		expect(await screen.findByRole('heading', { level: 1, name: 'Disk alerts' })).toBeTruthy();
+		expect(document.title).toBe('Disk alerts · Ticket Board');
 	});
 
 	it('shows the description with its line breaks, edits it on click, and saves on leaving', async () => {

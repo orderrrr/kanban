@@ -73,8 +73,9 @@
 	}
 </script>
 
+<!-- The tab is named after the open ticket, so several open tabs can be told apart. -->
 <svelte:head>
-	<title>Ticket Board</title>
+	<title>{openTicket === undefined ? 'Ticket Board' : `${openTicket.name} · Ticket Board`}</title>
 </svelte:head>
 
 <main>
