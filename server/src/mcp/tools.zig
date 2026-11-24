@@ -5,6 +5,7 @@ const std = @import("std");
 const api = @import("api");
 const snapshot = @import("snapshot");
 const protocol = @import("protocol.zig");
+const calls = @import("calls.zig");
 
 /// One tool, as `tools/list` gives it.
 pub const Tool = struct {
@@ -20,6 +21,8 @@ pub const Tool = struct {
     effect: Effect,
     /// A second call with the same arguments changes nothing more.
     idempotent: bool,
+    /// What a call does, or null until the tool is built.
+    call: ?calls.Call,
 
     /// What a tool does to the board, which sets its read-only and
     /// destructive hints: only a read is read-only, only a removal destroys.
@@ -95,6 +98,7 @@ pub const table = [_]Tool{
         .input_schema = object("\"parent\":" ++ ticket_id, ""),
         .effect = .read,
         .idempotent = true,
+        .call = calls.get_level,
     },
     .{
         .name = "list_column",
@@ -110,6 +114,7 @@ pub const table = [_]Tool{
         ),
         .effect = .read,
         .idempotent = true,
+        .call = calls.list_column,
     },
     .{
         .name = "get_ticket",
@@ -119,6 +124,7 @@ pub const table = [_]Tool{
         .input_schema = object("\"id\":" ++ ticket_id, "\"id\""),
         .effect = .read,
         .idempotent = true,
+        .call = calls.get_ticket,
     },
     .{
         .name = "create_ticket",
@@ -133,6 +139,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = false,
+        .call = null,
     },
     .{
         .name = "rename_ticket",
@@ -144,6 +151,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
+        .call = null,
     },
     .{
         .name = "set_schedule",
@@ -157,6 +165,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
+        .call = null,
     },
     .{
         .name = "set_description",
@@ -169,6 +178,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
+        .call = null,
     },
     .{
         .name = "move_ticket",
@@ -182,6 +192,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = true,
+        .call = null,
     },
     .{
         .name = "remove_ticket",
@@ -190,6 +201,7 @@ pub const table = [_]Tool{
         .input_schema = object("\"id\":" ++ ticket_id, "\"id\""),
         .effect = .removal,
         .idempotent = true,
+        .call = null,
     },
     .{
         .name = "list_comments",
@@ -203,6 +215,7 @@ pub const table = [_]Tool{
         ),
         .effect = .read,
         .idempotent = true,
+        .call = calls.list_comments,
     },
     .{
         .name = "add_comment",
@@ -214,6 +227,7 @@ pub const table = [_]Tool{
         ),
         .effect = .change,
         .idempotent = false,
+        .call = null,
     },
     .{
         .name = "remove_comment",
@@ -222,6 +236,7 @@ pub const table = [_]Tool{
         .input_schema = object("\"id\":" ++ comment_id, "\"id\""),
         .effect = .removal,
         .idempotent = true,
+        .call = null,
     },
 };
 

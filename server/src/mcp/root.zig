@@ -4,7 +4,9 @@
 //! keeps no session.
 
 pub const arguments = @import("arguments.zig");
+pub const calls = @import("calls.zig");
 pub const Envelope = @import("Envelope.zig");
+pub const handle = @import("handle.zig").handle;
 pub const headers = @import("headers.zig");
 pub const Outcome = @import("outcome.zig").Outcome;
 pub const protocol = @import("protocol.zig");

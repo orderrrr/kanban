@@ -1,0 +1,183 @@
+//! What the MCP tests share: a board on a new file, served through
+//! `api.request.handle` with the MCP hook, as a client reaches it, and its
+//! answers read back.
+
+const std = @import("std");
+const board = @import("board");
+const store = @import("store");
+const api = @import("api");
+const handle = @import("handle.zig").handle;
+
+/// The port the tests' site answers to.
+pub const port: u16 = 4180;
+
+/// The most a card's JSON takes: its fields, and its name, of up to
+/// `name_bytes_max` bytes, each escaped to at most six (`\u0001`).
+const card_json_bytes_max: u32 = 1024;
+/// The largest answer a test reads: a column page of 100 cards, written
+/// twice (as the structured content, and as its text, escaped again, at
+/// most twice as long once more).
+const answer_bytes_max: u32 = 1024 * 1024;
+/// The longest request a test sends: a body at the limit, and its head.
+const request_bytes_max: u32 = api.limits.body_bytes_max + 1024;
+
+comptime {
+    std.debug.assert(card_json_bytes_max >= 256 + 6 * board.limits.name_bytes_max);
+    const page_json_bytes_max = board.limits.column_page_card_count * card_json_bytes_max;
+    std.debug.assert(answer_bytes_max >= 3 * page_json_bytes_max);
+}
+
+/// An answer as a test reads it: its status, and its body as JSON, or null
+/// for none.
+pub const Answer = struct {
+    status: u16,
+    body: []const u8,
+    json: ?std.json.Parsed(std.json.Value),
+
+    pub fn deinit(answer: *Answer) void {
+        if (answer.json) |*parsed| parsed.deinit();
+        answer.* = undefined;
+    }
+
+    /// The answer's `result`, which must be there.
+    pub fn result(answer: *const Answer) !std.json.ObjectMap {
+        try std.testing.expectEqual(200, answer.status);
+        const message = answer.json.?.value.object;
+        const value = message.get("result") orelse return error.TestNoResult;
+        return value.object;
+    }
+
+    /// A tool call's `structuredContent`, which must be there and not an
+    /// error.
+    pub fn structured(answer: *const Answer) !std.json.Value {
+        const call = try answer.result();
+        if (call.get("isError")) |is_error| {
+            std.debug.print("error result: {s}\n", .{answer.body});
+            try std.testing.expect(!is_error.bool);
+        }
+        return call.get("structuredContent") orelse error.TestNoStructuredContent;
+    }
+
+    /// A refused call's code, from its `structuredContent`.
+    pub fn refusal_code(answer: *const Answer) ![]const u8 {
+        const call = try answer.result();
+        try std.testing.expect(call.get("isError").?.bool);
+        return call.get("structuredContent").?.object.get("code").?.string;
+    }
+
+    /// Whether the call's result is an error with no structured content: bad
+    /// arguments.
+    pub fn is_bad_arguments(answer: *const Answer) !bool {
+        const call = try answer.result();
+        const is_error = call.get("isError") orelse return false;
+        if (!is_error.bool) return false;
+        return call.get("structuredContent") == null;
+    }
+};
+
+/// A store on a new file, its writer's turns and a request thread's memory,
+/// served with MCP.
+pub const Board = struct {
+    directory: std.testing.TmpDir,
+    store: store.Store,
+    changes: api.Changes,
+    worker: api.Worker,
+    answer_buffer: [answer_bytes_max]u8,
+    body_buffer: [api.limits.body_bytes_max]u8,
+    request_buffer: [request_bytes_max]u8,
+    /// The next request's ID.
+    id_next: u32,
+
+    pub fn create() !*Board {
+        const board_test = try std.testing.allocator.create(Board);
+        errdefer std.testing.allocator.destroy(board_test);
+
+        board_test.directory = store.testing.temporary_directory();
+        errdefer board_test.directory.cleanup();
+
+        try store.testing.store_open(&board_test.store, &board_test.directory);
+        board_test.changes = .{
+            .store = &board_test.store,
+            .io = std.testing.io,
+            .clock = clock_fixed,
+        };
+        board_test.id_next = 1;
+        return board_test;
+    }
+
+    pub fn destroy(board_test: *Board) void {
+        board_test.store.close();
+        board_test.directory.cleanup();
+        std.testing.allocator.destroy(board_test);
+    }
+
+    /// Serves `request_text` and reads back its answer.
+    pub fn serve(board_test: *Board, request_text: []const u8) !Answer {
+        const site: api.Site = .{ .port = port, .web = null, .io = std.testing.io, .mcp = handle };
+        var in: std.Io.Reader = .fixed(request_text);
+        var out: std.Io.Writer = .fixed(&board_test.answer_buffer);
+        const reader = &board_test.store.readers[0];
+        api.request.handle(&site, &board_test.changes, reader, &board_test.worker, &in, &out);
+        const written = out.buffered();
+        const head_end = std.mem.indexOf(u8, written, "\r\n\r\n") orelse return error.TestNoAnswer;
+        const status_text = written["HTTP/1.1 ".len.."HTTP/1.1 200".len];
+        const body = written[head_end + 4 ..];
+        var answer: Answer = .{
+            .status = try std.fmt.parseInt(u16, status_text, 10),
+            .body = body,
+            .json = null,
+        };
+        if (body.len >= 1) {
+            answer.json = std.json.parseFromSlice(std.json.Value, std.testing.allocator, body, .{
+                .duplicate_field_behavior = .@"error",
+                .ignore_unknown_fields = false,
+                .allocate = .alloc_always,
+            }) catch |cause| {
+                std.debug.print("answer not JSON: {s}\n", .{body});
+                return cause;
+            };
+        }
+        return answer;
+    }
+
+    /// Calls the tool `name` with `arguments` (a JSON object's text), with
+    /// the headers a client sends.
+    pub fn call(board_test: *Board, name: []const u8, arguments: []const u8) !Answer {
+        const id = board_test.id_next;
+        board_test.id_next += 1;
+        const body_format = "{{\"jsonrpc\":\"2.0\",\"id\":{d}," ++
+            "\"method\":\"tools/call\",\"params\":{{\"name\":\"{s}\",\"arguments\":{s}," ++
+            "\"_meta\":{{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"," ++
+            "\"io.modelcontextprotocol/clientCapabilities\":{{}}}}}}}}";
+        const body_arguments = .{ id, name, arguments };
+        const body = try std.fmt.bufPrint(&board_test.body_buffer, body_format, body_arguments);
+        const request_format = "POST /mcp HTTP/1.1\r\n" ++
+            "Host: 127.0.0.1:{d}\r\nContent-Type: application/json\r\n" ++
+            "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: {s}\r\n" ++
+            "Content-Length: {d}\r\n\r\n{s}";
+        const request_arguments = .{ port, name, body.len, body };
+        const request_buffer = &board_test.request_buffer;
+        const request_text =
+            try std.fmt.bufPrint(request_buffer, request_format, request_arguments);
+        return board_test.serve(request_text);
+    }
+
+    /// Makes a ticket under `parent` (null at the top) in the store itself.
+    pub fn add_ticket(board_test: *Board, parent: ?u32, name: []const u8) !void {
+        var made: store.Ticket = undefined;
+        const new: store.tickets.New = .{ .parent = parent, .name = name, .dates = null };
+        try store.tickets.create(&board_test.store, &new, &store.testing.now, &made);
+    }
+
+    /// Adds a comment to `ticket` in the store itself.
+    pub fn add_comment(board_test: *Board, ticket: u32, text: []const u8) !void {
+        var made: store.Comment = undefined;
+        try store.comments.add(&board_test.store, ticket, text, &store.testing.now, &made);
+    }
+};
+
+/// The fixed clock tests make changes by.
+fn clock_fixed(io: std.Io) store.time.Time {
+    _ = io;
+    return store.testing.now;
+}
