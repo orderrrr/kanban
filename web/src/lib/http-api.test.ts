@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import type { HttpFetch } from './http-api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EventStream, HttpFetch } from './http-api';
+import { noEvents } from './contract-targets';
 import { createHttpApi } from './http-api';
 import type { Ticket, TicketComment } from './types';
 import { ApiError } from './types';
@@ -18,7 +19,29 @@ function stubFetch(answer: () => Response, failure: Error | null = null) {
 		if (failure !== null) throw failure;
 		return answer();
 	};
-	return { api: createHttpApi(fetch), sent };
+	return { api: createHttpApi(fetch, noEvents), sent };
+}
+
+// A stand-in for the browser's `EventSource`: the test sends its events.
+class StubStream implements EventStream {
+	path = '';
+	closed = false;
+	// 0 connecting, 1 open, 2 closed for good, as `EventSource` counts.
+	readyState = 0;
+	listeners = new Map<string, (() => void)[]>();
+
+	addEventListener(type: string, listener: () => void): void {
+		this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+	}
+
+	close(): void {
+		this.closed = true;
+		this.readyState = 2;
+	}
+
+	send(type: string): void {
+		for (const listener of this.listeners.get(type) ?? []) listener();
+	}
 }
 
 function json(status: number, body: unknown): () => Response {
@@ -250,5 +273,92 @@ describe('the comment requests', () => {
 			added.api.addComment('TL-1', 'x'),
 			'POST /api/tickets/TL-1/comments: the answer'
 		);
+	});
+});
+
+describe('watching the board', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	function watched() {
+		const streams: StubStream[] = [];
+		const api = createHttpApi(
+			async () => new Response(null, { status: 204 }),
+			(path) => {
+				const stream = new StubStream();
+				stream.path = path;
+				streams.push(stream);
+				return stream;
+			}
+		);
+		const calls: unknown[][] = [];
+		const stop = api.watch((...args: unknown[]) => calls.push(args));
+		return { streams, stop, calls };
+	}
+
+	it('opens the event stream at /api/events', () => {
+		expect(watched().streams.map((stream) => stream.path)).toEqual(['/api/events']);
+	});
+
+	it('calls back, with nothing, on each changed event', () => {
+		const { streams, calls } = watched();
+		streams[0]?.send('changed');
+		streams[0]?.send('changed');
+		expect(calls).toEqual([[], []]);
+	});
+
+	it('calls back when the stream opens, the first time and on each reconnect', () => {
+		const { streams, calls } = watched();
+		streams[0]?.send('open');
+		streams[0]?.send('open');
+		expect(calls).toHaveLength(2);
+	});
+
+	it('ignores any other event', () => {
+		const { streams, calls } = watched();
+		streams[0]?.send('message');
+		expect(calls).toHaveLength(0);
+	});
+
+	it('closes the stream when it stops watching', () => {
+		const { streams, stop } = watched();
+		stop();
+		expect(streams[0]?.closed).toBe(true);
+	});
+
+	it('leaves a stream the browser is reconnecting to itself', () => {
+		vi.useFakeTimers();
+		const { streams } = watched();
+		streams[0]?.send('error');
+		vi.advanceTimersByTime(10_000);
+		expect(streams).toHaveLength(1);
+	});
+
+	it('opens a new stream 3 s after the browser gives one up for good', () => {
+		vi.useFakeTimers();
+		const { streams, calls } = watched();
+		const first = streams[0];
+		if (first === undefined) throw new Error('no stream');
+		first.readyState = 2;
+		first.send('error');
+		vi.advanceTimersByTime(2_999);
+		expect(streams).toHaveLength(1);
+		vi.advanceTimersByTime(1);
+		expect(streams).toHaveLength(2);
+		streams[1]?.send('changed');
+		expect(calls).toHaveLength(1);
+	});
+
+	it('opens none once it has stopped, even when one was due', () => {
+		vi.useFakeTimers();
+		const { streams, stop } = watched();
+		const first = streams[0];
+		if (first === undefined) throw new Error('no stream');
+		first.readyState = 2;
+		first.send('error');
+		stop();
+		vi.advanceTimersByTime(10_000);
+		expect(streams).toHaveLength(1);
 	});
 });

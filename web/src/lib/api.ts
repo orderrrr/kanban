@@ -49,4 +49,9 @@ export interface Api {
 	// removes its comments.
 	addComment(ticketId: string, text: string): Promise<TicketComment>;
 	removeComment(id: string): Promise<void>;
+
+	// Calls `onChange` whenever the board may have changed, by this page or
+	// any other client, so the page can read it again; the call carries no
+	// data. Gives a function that stops watching.
+	watch(onChange: () => void): () => void;
 }

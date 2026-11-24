@@ -11,7 +11,13 @@ import { onTestFinished } from 'vitest';
 import type { Api } from './api';
 import type { BoardStorage } from './fake-api';
 import { MalformedRequest, createFakeApi, storageKey } from './fake-api';
+import type { EventStream } from './http-api';
 import { createHttpApi, idNotText } from './http-api';
+
+// An event stream that never opens, for an `Api` whose watching is not tested.
+export function noEvents(): EventStream {
+	return { readyState: 0, addEventListener: () => {}, close: () => {} };
+}
 
 export interface StartedBoard {
 	api: Api;
@@ -89,7 +95,10 @@ export const serverTarget: ContractTarget = {
 			await listening(started, address);
 		}
 		await launch();
-		const open = () => createHttpApi((path, options) => fetch(`${address}${path}`, options));
+		// The contract does not watch the board here; the test of the server's
+		// event stream does, with a stream reader of its own.
+		const open = () =>
+			createHttpApi((path, options) => fetch(`${address}${path}`, options), noEvents);
 		return {
 			api: open(),
 			async reload() {

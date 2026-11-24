@@ -198,6 +198,12 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			if (!isCommentId(id)) throw new ApiError('invalid_id');
 			if (!board.comments.some((comment) => comment.id === id)) throw new ApiError('not_found');
 			keep({ ...board, comments: board.comments.filter((comment) => comment.id !== id) });
+		},
+
+		// The fake keeps the board in this page alone, so nothing changes it
+		// elsewhere and there is never a change to report.
+		watch() {
+			return () => {};
 		}
 	};
 }

@@ -7,6 +7,26 @@ import { ApiError, apiErrorCodes, isComment, isTicket } from './types';
 // answers.
 export type HttpFetch = (path: string, options: RequestInit) => Promise<Response>;
 
+// What `watch` needs of an event stream: the browser's `EventSource` has it,
+// and tests pass a stand-in, as Node has no `EventSource`.
+export interface EventStream {
+	readonly readyState: number;
+	addEventListener(type: string, listener: () => void): void;
+	close(): void;
+}
+
+// The `readyState` of a stream the browser has given up for good, after an
+// answer other than the stream (such as a proxy's 502 while the server
+// restarts, or the server's 503 while it stops).
+const streamClosed = 2;
+
+// How long `watch` waits before it opens a new stream in place of one the
+// browser gave up.
+const reopenDelayMs = 3000;
+
+// `createHttpApi` opens the event stream at `path` through this function.
+export type OpenEvents = (path: string) => EventStream;
+
 // A refused request has one of these statuses and carries `{ code }`.
 const refusalStatuses = [404, 409, 422];
 
@@ -14,7 +34,7 @@ const refusalStatuses = [404, 409, 422];
 // request for each method. A refusal with a known code rejects with an
 // `ApiError`; any other failure (another status, an answer that is not the
 // shape asked for, a lost connection) rejects with another error.
-export function createHttpApi(fetch: HttpFetch): Api {
+export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 	// Sends one request, with `body` as JSON when given, and gives the
 	// answer's JSON body, or null for a 204.
 	async function send(method: string, path: string, body?: object): Promise<unknown> {
@@ -73,6 +93,36 @@ export function createHttpApi(fetch: HttpFetch): Api {
 		},
 		async removeComment(id) {
 			await send('DELETE', `/api/comments/${pathPart(id)}`);
+		},
+
+		// The server sends `changed` after each change it commits. The stream
+		// also reports each time it opens, the first time included: a change
+		// may come between the page's first read and the stream joining, or
+		// while the stream was away, so an open counts as a change too. The
+		// browser reconnects by itself after a lost connection, but gives a
+		// stream up for good after an answer that is not one; then a new one
+		// opens after a pause, until watching stops.
+		watch(onChange) {
+			let stopped = false;
+			let reopening: ReturnType<typeof setTimeout> | undefined;
+			const open = (): EventStream => {
+				const stream = openEvents('/api/events');
+				stream.addEventListener('changed', () => onChange());
+				stream.addEventListener('open', () => onChange());
+				stream.addEventListener('error', () => {
+					if (stopped || stream.readyState !== streamClosed) return;
+					reopening = setTimeout(() => {
+						current = open();
+					}, reopenDelayMs);
+				});
+				return stream;
+			};
+			let current = open();
+			return () => {
+				stopped = true;
+				clearTimeout(reopening);
+				current.close();
+			};
 		}
 	};
 }

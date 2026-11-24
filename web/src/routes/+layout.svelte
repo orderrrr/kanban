@@ -17,7 +17,12 @@
 	// server cannot be reached.
 	setToday(localToday(new Date()));
 	// Called through a function, so `fetch` is never called apart from `window`.
-	setApi(createHttpApi((path, options) => fetch(path, options)));
+	setApi(
+		createHttpApi(
+			(path, options) => fetch(path, options),
+			(path) => new EventSource(path)
+		)
+	);
 </script>
 
 <!-- Gives every component's CSS transitions the same timing as `motion.ts`. -->
