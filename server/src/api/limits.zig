@@ -36,6 +36,23 @@ pub const socket_timeout_ms: u32 = 10_000;
 /// The accepted connections that may wait for a request thread. One more is
 /// answered `503` at once.
 pub const connection_queue_count: u32 = 64;
+/// The event streams (`GET /api/events`) open at once, each in its own slot
+/// of the stream pool. One more is answered `503` (design section 5).
+pub const stream_count_max: u32 = 64;
+/// How often the stream thread writes the comment line `:` to every stream,
+/// and checks for streams whose client has left: often enough that a closed
+/// tab frees its slot soon, and that a proxy keeps an idle stream open.
+pub const stream_heartbeat_ms: u32 = 15_000;
+/// How long one write to an event stream may wait. Each write is a few bytes,
+/// which a reading client's socket buffer takes at once, so only a stuck
+/// client waits this long; it is short because the one stream thread writes
+/// every stream, and a stuck one holds the others back.
+pub const stream_write_timeout_ms: u32 = 1_000;
+/// The stream pool's fixed memory, at most: its slots, made once with the
+/// server. Each slot holds a socket and a few numbers, never a buffer, as
+/// each write is a short text sent straight to the socket. `Streams` checks
+/// it.
+pub const streams_kib_max: u32 = 16;
 /// The port when `--port` is not given.
 pub const port_default: u16 = 4180;
 /// The lowest port the server listens on: a browser leaves port 80 out of
@@ -62,6 +79,19 @@ comptime {
         "{\"description\":\"\"}".len + board.limits.description_chars_max * escape_bytes_max;
     std.debug.assert(description_body_bytes_max <= body_bytes_max);
     std.debug.assert(socket_timeout_ms >= 1_000);
+    // A write timeout of 0 would mean none: one stuck client would stop
+    // every stream.
+    std.debug.assert(stream_write_timeout_ms >= 1);
+    // One stuck write ends before the next heartbeat is due. If every stream
+    // is stuck at once, one pass of the stream thread takes up to
+    // `stream_count_max` × `stream_write_timeout_ms` (64 s), but each stuck
+    // stream is closed after its first timeout, so that happens once.
+    std.debug.assert(stream_write_timeout_ms < stream_heartbeat_ms);
+    // A stream waits on a stuck client less than a request does.
+    std.debug.assert(stream_write_timeout_ms < socket_timeout_ms);
+    std.debug.assert(stream_count_max >= 1);
+    // The stream pool is part of the memory beyond the request threads.
+    std.debug.assert(streams_kib_max <= other_kib_reserve);
     // Every request thread can have a connection waiting for it.
     std.debug.assert(connection_queue_count >= store.Store.reader_count_max);
     std.debug.assert(port_default >= port_min);
