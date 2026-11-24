@@ -25,7 +25,7 @@ pub fn get_level(
     const result = &result_slot.level;
     try store.levels.get_level(reader, parent, result);
     if (parent) |number| {
-        std.debug.assert(result.parent.?.number == number);
+        std.debug.assert(result.parent.?.ticket.number == number);
     } else {
         std.debug.assert(result.parent == null);
     }

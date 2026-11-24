@@ -357,6 +357,35 @@ test "fill gives list_comments on TL-1 two ticket names" {
     }
 }
 
+// get_level gives the parent's comment total, null at the top: TL-1 counts
+// its own comment and the one on TL-2 below it, and TL-2 its own.
+test "fill gives get_level the parent's comment count" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+    try fill(board_test);
+
+    const LevelCase = struct { arguments: []const u8, count: ?i64 };
+    const cases = [_]LevelCase{
+        .{ .arguments = "{}", .count = null },
+        .{ .arguments = "{\"parent\":\"TL-1\"}", .count = 2 },
+        .{ .arguments = "{\"parent\":\"TL-2\"}", .count = 1 },
+    };
+    for (cases) |case| {
+        var level = try board_test.call("get_level", case.arguments);
+        defer level.deinit();
+        const structured = try level.structured();
+        const given = structured.object.get("parentCommentCount") orelse {
+            return error.TestNoParentCommentCount;
+        };
+        if (case.count) |count| {
+            try std.testing.expect(given == .integer);
+            try std.testing.expectEqual(count, given.integer);
+        } else {
+            try std.testing.expect(given == .null);
+        }
+    }
+}
+
 // One success per tool: the route's JSON answer and the tool's structured
 // content are the same, and both count one change for a write, none for a
 // read.

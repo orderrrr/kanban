@@ -287,11 +287,15 @@ pub const LevelColumn = struct {
 /// One level of the board: the tickets under one parent, or the top.
 pub const Level = struct {
     /// Null at the top level.
-    parent: ?Ticket,
+    parent: ?LevelParent,
     /// Down to and including the parent; empty at the top.
     trail: Trail,
     columns: std.enums.EnumArray(board.Stage, LevelColumn),
 };
+
+/// The ticket a level is under, and its comment total: the comments on it and
+/// on every ticket below it.
+pub const LevelParent = struct { ticket: Ticket, comment_total: u32 };
 
 /// Reads the level under `parent` (null for the top) into `level`, on
 /// `reader`: the parent and its trail, then for each stage its count and its
@@ -300,7 +304,8 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
     if (parent) |number| std.debug.assert(number >= 1);
     try reader.read(get_level_snapshot, .{ parent, level });
     if (parent) |number| {
-        std.debug.assert(level.parent.?.number == number);
+        std.debug.assert(level.parent.?.ticket.number == number);
+        std.debug.assert(level.parent.?.comment_total <= board.limits.comment_count_max);
         std.debug.assert(level.trail.last().?.number == number);
     } else {
         std.debug.assert(level.parent == null);
@@ -315,8 +320,13 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
 fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadError!void {
     std.debug.assert(reader.database.in_transaction());
     if (parent) |number| {
-        level.parent = @as(Ticket, undefined);
-        if (level.parent) |*ticket| try ticket_read(reader, number, ticket);
+        level.parent = @as(LevelParent, undefined);
+        const level_parent = &level.parent.?;
+        try ticket_read(reader, number, &level_parent.ticket);
+        level_parent.comment_total = try reader.count(.ticket_comment_total, &.{
+            .{ .integer = number },
+        });
+        if (level_parent.comment_total > board.limits.comment_count_max) return error.Corrupt;
     } else {
         level.parent = null;
     }
@@ -789,6 +799,49 @@ test "a level gives each column's count, first page and cursor" {
     try std.testing.expectEqual(0, backlog.page.cards[1].progress.get(.backlog));
 }
 
+// A level under a ticket gives the parent's comment total: the comments on
+// it and on every ticket below it. Comments on 2 and on 3 give 2 under 1, 2
+// under 2 and 1 under 3. A comment added on 1 shows in the next read (3
+// under 1), and so does the one on 3 removed (2 under 1, 0 under 3). A total past the board's limit
+// is `Corrupt`, and the reader still serves the next read.
+test "a level under a ticket gives its parent's comment total" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    var comment: Comment = undefined;
+    try comments.add(&store, 2, "On the form", &testing.now, &comment);
+    var on_field: Comment = undefined;
+    try comments.add(&store, 3, "On the field", &testing.now, &on_field);
+
+    var level: Level = undefined;
+    const reader = &store.readers[0];
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(2, level.parent.?.comment_total);
+    try get_level(reader, 2, &level);
+    try std.testing.expectEqual(2, level.parent.?.comment_total);
+    try get_level(reader, 3, &level);
+    try std.testing.expectEqual(1, level.parent.?.comment_total);
+    try comments.add(&store, 1, "On the login", &testing.now, &comment);
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(3, level.parent.?.comment_total);
+    try comments.remove(&store, on_field.number);
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(2, level.parent.?.comment_total);
+    try get_level(reader, 3, &level);
+    try std.testing.expectEqual(0, level.parent.?.comment_total);
+    try testing.expect_counts(&store);
+
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 10000001 WHERE number = 1");
+    try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 2 WHERE number = 1");
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(2, level.parent.?.comment_total);
+}
+
 // The level under a sub-ticket: the parent ticket itself, a trail down to and
 // including it, and its sub-tickets' columns. A parent not on the board is
 // `NotFound`.
@@ -809,7 +862,7 @@ test "a level under a ticket gives the parent and its trail" {
 
     var level: Level = undefined;
     try get_level(&store.readers[0], 2, &level);
-    try std.testing.expectEqualStrings("Form", level.parent.?.name());
+    try std.testing.expectEqualStrings("Form", level.parent.?.ticket.name());
     try std.testing.expectEqual(2, level.trail.step_count);
     try std.testing.expectEqual(2, level.trail.last().?.number);
     const backlog = level.columns.getPtr(.backlog);

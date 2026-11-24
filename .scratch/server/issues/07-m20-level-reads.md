@@ -98,7 +98,7 @@ Test seams: the store tests on a temporary file (exact rows and counts, `testing
 - [ ] 16b.3. **Adding a comment.** Each roll-up row `add` writes also adds 1 to that ticket's total, in the same transaction. Tests: add at depth 1 and 32, then the counts check.
 - [ ] 16b.4. **Removing a comment.** The totals of the tickets on the comment's roll-up rows go down by 1 before the cascade takes the rows. Tests: remove at depth 1 and 32, then the counts check.
 - [ ] 16b.5. **Removing a ticket with comments.** Each ticket above it loses the removed ticket's own comment count (it has no sub-tickets, so that is all its comments). Tests: remove a ticket with comments at depth 1 and 32, then the counts check.
-- [ ] 16b.6. **The level gives it.** `levels.Level.parent_comment_count`, read in the level's snapshot (null at the top); `answer.level` writes `parentCommentCount` after `parent`. MCP's `get_level` uses the same writer. Tests: the store level at the top and under a ticket with comments below it; the exact JSON; the MCP contract case for `get_level`.
+- [ ] 16b.6. **The level gives it.** `levels.Level.parent` is a `?LevelParent { ticket, comment_total }` (one optional, so the count is null exactly at the top; built so in place of a separate `parent_comment_count`), read in the level's snapshot; `answer.level` writes `parentCommentCount` after `parent`. MCP's `get_level` uses the same writer. Tests: the store level at the top and under a ticket with comments below it; the exact JSON; the MCP contract case for `get_level`.
 - [ ] 16c. **Docs.** Design sections 3 (schema: migration 4) and 6 (the shapes: `Level.parentCommentCount`, a comment page's `ticketName`); `server/BRIEF.md`.
 
 ## Out of M20
@@ -274,3 +274,7 @@ Decided here (the operator can change them):
   - mr-review: every path 16b.3 to 16b.5 changed has a test that ends with `expect_counts`; a move keeps the parent, so no total changes there. STYLE.md: no findings.
   - TIGER_STYLE.md (nit, applied): the seventh check had lost the case it alone finds. A second comment (on ticket 3) gives one: a roll-up row moved to the other comment on the same ticket (2, the seventh alone).
   - Seen once in each of two runs: an `unexpected errno: 107` print from the api tests; the step and all tests passed, and three reruns did not show it. Not from this item; watched in the gate.
+- **M20.16b.6** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - getLevel gives `parentCommentCount` right after `parent`: the parent's `comment_total`, null at the top. In the store it is `Level.parent: ?LevelParent { ticket, comment_total }`, one optional (STYLE.md 3.4), read in the level's snapshot; a total past `comment_count_max` is `Corrupt`. The route and MCP `get_level` share `answer.level`. STYLE.md: no findings.
+  - TIGER_STYLE.md (must-fix): a test of the `Corrupt` branch (a total set past the limit by SQL; the reader then serves the next read), and `answer.level` asserts the bound too (paired assertion).
+  - TIGER_STYLE.md and mr-review (nits): the test keeps the comment on 3 in its own variable, reads after the add (3) as well as after the remove, and its description gives every expected total; the contract test checks the value is an integer first; the `get_level` tool description names the parent's comment count (tools/list snapshot updated); the plan line says the shape built.

@@ -84,7 +84,8 @@ fn comment_fields_tail(json: *Json, given: *const Comment) Json.Error!void {
 pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
     // The trail runs down to and including the parent, and is empty at the top.
     if (given.parent) |*parent| {
-        std.debug.assert(given.trail.last().?.number == parent.number);
+        std.debug.assert(given.trail.last().?.number == parent.ticket.number);
+        std.debug.assert(parent.comment_total <= board.limits.comment_count_max);
     } else {
         std.debug.assert(given.trail.step_count == 0);
     }
@@ -92,7 +93,10 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
     try json.objectField("trail");
     try trail_steps(json, &given.trail);
     try json.objectField("parent");
-    if (given.parent) |*parent| try ticket(json, parent) else try json.write(null);
+    if (given.parent) |*parent| try ticket(json, &parent.ticket) else try json.write(null);
+    // The comments on the parent and on every ticket below it; null at the top.
+    try json.objectField("parentCommentCount");
+    if (given.parent) |*parent| try json.write(parent.comment_total) else try json.write(null);
     try json.objectField("columns");
     try json.beginObject();
     for (std.enums.values(board.Stage)) |stage| {
@@ -467,19 +471,21 @@ test "a level gives its trail, its parent and each column in stage order" {
         given.columns.set(stage, page);
     }
     const empty = "{\"count\":0,\"cards\":[],\"next\":null}";
-    const top_json = "{\"trail\":[],\"parent\":null,\"columns\":{\"backlog\":" ++ empty ++
+    const top_json = "{\"trail\":[],\"parent\":null,\"parentCommentCount\":null," ++
+        "\"columns\":{\"backlog\":" ++ empty ++
         ",\"todo\":" ++ empty ++ ",\"in_progress\":" ++ empty ++ ",\"done\":" ++ empty ++ "}}";
     try testing.expect_json(top_json, &given, level);
 
     // A non-null parent, filled in place.
-    given.parent = @as(Ticket, undefined);
-    testing.ticket_make(&given.parent.?, 4, null, "Page", "");
+    given.parent = .{ .ticket = undefined, .comment_total = 7 };
+    testing.ticket_make(&given.parent.?.ticket, 4, null, "Page", "");
     testing.trail_make(&given.trail, &.{.{ 4, "Page" }});
     given.columns.getPtr(.done).count = 120;
     const parent_json = "{\"id\":\"TL-4\",\"name\":\"Page\",\"column\":\"todo\"," ++
         "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
     const sub_json = "{\"trail\":[{\"id\":\"TL-4\",\"name\":\"Page\"}],\"parent\":" ++
-        parent_json ++ ",\"columns\":{\"backlog\":" ++ empty ++ ",\"todo\":" ++ empty ++
+        parent_json ++ ",\"parentCommentCount\":7,\"columns\":{\"backlog\":" ++ empty ++
+        ",\"todo\":" ++ empty ++
         ",\"in_progress\":" ++ empty ++ ",\"done\":{\"count\":120,\"cards\":[],\"next\":null}}}";
     try testing.expect_json(sub_json, &given, level);
 }
