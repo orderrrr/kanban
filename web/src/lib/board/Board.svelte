@@ -70,8 +70,8 @@
 
 	let board = $state<HTMLDivElement | null>(null);
 
-	// The selected tickets' IDs. Dragging any of them carries them all, and
-	// Alt with Left or Right on one moves them all a stage.
+	// These are the selected tickets' IDs. Dragging any of them carries them
+	// all, and Alt with Left or Right on one moves them all a stage.
 	let selected = $state<string[]>([]);
 
 	// The box being drawn on empty space to select cards, in window coordinates.
@@ -81,16 +81,17 @@
 	// is held, and put back if Escape gives up on the box.
 	let selectedBefore: string[] = [];
 
-	// Where a carried card would land: a place in a column, or a stage tab on a
-	// narrow screen, which means the end of that stage whatever it holds by the
-	// time of the drop, so it has no index.
+	// A `Target` is where a carried card would land: a place in a column (an
+	// index among the tickets there that are not carried), or a stage tab on a
+	// narrow screen. A tab means the end of that stage, whatever it holds at
+	// the time of the drop, so it has no index.
 	type Target =
 		{ onTab: false; column: ColumnName; index: number } | { onTab: true; column: ColumnName };
 
-	// The ticket being carried, where the pointer is, and where it would land
-	// (a `Target`), or null when it would go back. `tilt` sways it, in degrees,
-	// with how far the pointer moved sideways since its last move; `landing` is
-	// where it glides to once dropped, until it is placed.
+	// This holds the ticket being carried, where the pointer is, and where it
+	// would land (a `Target`, or null when it would go back). `tilt` sways it,
+	// in degrees, with how far the pointer moved sideways since its last move;
+	// `landing` is where it glides to once dropped, until it is placed.
 	// `group` is everything carried, in board order: the grabbed card alone, or
 	// every selected card when it was one of them.
 	let carried = $state<{
@@ -104,8 +105,8 @@
 		landing: { left: number; top: number } | null;
 	} | null>(null);
 
-	// The sway: degrees per pixel moved sideways, up to a few degrees either way,
-	// and how soon it straightens once the pointer rests.
+	// These set the sway: degrees per pixel moved sideways, up to a few degrees
+	// either way, and how soon it straightens once the pointer rests.
 	const tiltPerPixel = 0.4;
 	const tiltMax = 5;
 	const tiltRestMilliseconds = 90;
