@@ -13,12 +13,15 @@ import {
 	descriptionCharsMax,
 	generatedNumber,
 	generatedNumberMax,
-	isSchedule,
+	isComment,
 	isCommentId,
+	isSchedule,
+	isTicket,
 	isTicketId,
 	subTicketsMax,
 	textCharsMax,
-	ticketsMax
+	ticketsMax,
+	trimText
 } from './types';
 
 // Where the board is kept between visits. Only `getItem` and `setItem` are
@@ -284,44 +287,8 @@ function hasComments(value: object, tickets: Ticket[]): boolean {
 	return comments.every((comment) => tickets.some((ticket) => ticket.id === comment.ticketId));
 }
 
-function isComment(value: unknown): value is TicketComment {
-	if (typeof value !== 'object' || value === null) return false;
-	if (!('id' in value) || typeof value.id !== 'string' || !isCommentId(value.id)) return false;
-	if (!('ticketId' in value) || typeof value.ticketId !== 'string') return false;
-	if (!('text' in value) || typeof value.text !== 'string') return false;
-	const text = value.text;
-	if (trimText(text) !== text || text === '' || charCount(text) > commentCharsMax) return false;
-	if (!('at' in value) || typeof value.at !== 'string') return false;
-	const at = new Date(value.at);
-	return !Number.isNaN(at.getTime()) && at.toISOString() === value.at;
-}
-
 function commentNumberHighest(comments: TicketComment[]): number {
 	return Math.max(0, ...comments.map((comment) => commentNumber(comment.id)));
-}
-
-function isTicket(value: unknown): value is Ticket {
-	if (typeof value !== 'object' || value === null) return false;
-	if (!('id' in value) || typeof value.id !== 'string' || !isTicketId(value.id)) return false;
-	if (!('name' in value) || typeof value.name !== 'string' || !isCleanText(value.name))
-		return false;
-	if (!('column' in value) || !columns.some((column) => column === value.column)) return false;
-	if (!('schedule' in value) || !isSavedSchedule(value.schedule)) return false;
-	if (!('parent' in value)) return false;
-	if (value.parent !== null && (typeof value.parent !== 'string' || !isTicketId(value.parent))) {
-		return false;
-	}
-	if (!('description' in value) || typeof value.description !== 'string') return false;
-	const description = value.description;
-	return trimText(description) === description && charCount(description) <= descriptionCharsMax;
-}
-
-function isSavedSchedule(value: unknown): value is Schedule {
-	if (value === null) return true;
-	if (typeof value !== 'object') return false;
-	if (!('start' in value) || typeof value.start !== 'string') return false;
-	if (!('due' in value) || typeof value.due !== 'string') return false;
-	return isSchedule({ start: value.start, due: value.due });
 }
 
 function generatedNumberHighest(tickets: Ticket[]): number {
@@ -336,22 +303,12 @@ function findTicket(board: Board, id: string): Ticket {
 	return ticket;
 }
 
-// Trims ASCII space, tab, carriage return and line feed, never other Unicode
-// spaces, then refuses blank or over-long text.
+// Trims the text as the API does, then refuses blank or over-long text.
 function cleanText(text: string): string {
 	const trimmed = trimText(text);
 	if (trimmed === '') throw new ApiError('blank');
 	if (charCount(trimmed) > textCharsMax) throw new ApiError('too_long');
 	return trimmed;
-}
-
-function trimText(text: string): string {
-	return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
-}
-
-// Text as `cleanText` would store it: already trimmed, not blank, not too long.
-function isCleanText(text: string): boolean {
-	return trimText(text) === text && text !== '' && charCount(text) <= textCharsMax;
 }
 
 function requireString(value: unknown, name: string): void {

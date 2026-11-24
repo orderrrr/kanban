@@ -40,6 +40,7 @@ Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
 - [x] 2. **Route bodies take `Text`.** `Create.name`, `Create.parent`, `Name.name`, `Description.description`, `Comment.text`, and the schedule's `start` and `due` (an `api.body.Dates` of `Text`, given to the store as `board.Schedule.DateTexts`). Tests through `api.request.handle`: `[65]` in each of these fields gets `400` and changes nothing.
 
 `http-api.ts`:
+- [x] 3a. **One check for tickets and comments.** (Added 24/11/2026: `http-api.ts` must check the server's JSON answers without `any` or `as`, Web 2.3, with the same checks as the fake, Web 2.1.) Move `isTicket` and `isComment`, with `trimText` and their helpers, from `fake-api.ts` to `types.ts`. No change in behaviour; the fake's tests cover them.
 - [ ] 3. **`createHttpApi` and its answer reader.** `createHttpApi(fetch): Api`, with one private `send` that reads an answer: `2xx` gives the parsed body; `204` gives nothing; `404`, `409` or `422` with a known `ApiErrorCode` throws `ApiError(code)`; anything else throws a plain `Error` with the method, path and status. Tests with a stub `fetch`: each case above, an unknown code, a body that is not JSON, and a rejected `fetch`.
 - [ ] 4. **The ticket methods.** `listTickets` (`GET /api/board`), `createTicket`, `renameTicket`, `setSchedule`, `setDescription`, `moveTicket` and `removeTicket`, each one `fetch` with the route, `Content-Type: application/json` and the body in section 6. IDs go into the path through `encodeURIComponent`. A schedule is sent as only its two dates. Tests: each method's request and its result.
 - [ ] 5. **The comment methods.** `listComments` (`GET /api/comments`), `addComment` and `removeComment`. Tests: each method's request and its result.
@@ -106,6 +107,10 @@ Risks:
   - mr-review: the test asserts `200` on both reads of TL-1 and that the copy fits its buffer; `Dates.texts` renamed `store_dates`, as it gives the store's dates.
   - Not applied: `ticket_number` taking `?body.Text` (STYLE.md pass and mr-review, as a judgement call). The path routes also call it with a path ID, which is not `Text`.
   - mr-review checked every other `std.json` string field in `api` and `mcp`: none is left as `[]const u8`; queries do not go through `std.json`.
+- **M18.3a** (mr-review, WEB_STYLE.md):
+  - WEB_STYLE.md: no findings.
+  - mr-review: pass. Applied: the import list back in order; item 3a written on this ticket; `isCleanText` renamed `isCleanName` (it checks names only); a comment on `isWellFormedSchedule`; `isComment` checks `ticketId` with `isTicketId`, since `http-api.ts` has no `hasComments` to check it.
+  - Deferred (there before): `seed.test.ts` has its own `isCleanText` with `String.trim()`, stricter than the API, so the worst case is a false failure.
 
 ## Comments
 

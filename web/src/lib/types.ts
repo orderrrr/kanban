@@ -155,3 +155,55 @@ function isIsoDate(date: string): boolean {
 	if (Number.isNaN(parsed.getTime())) return false;
 	return parsed.toISOString().startsWith(date);
 }
+
+// The checks below say whether a value from outside the page (a saved board,
+// a server's answer) is a ticket or a comment as the API would give it.
+
+export function isTicket(value: unknown): value is Ticket {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('id' in value) || typeof value.id !== 'string' || !isTicketId(value.id)) return false;
+	if (!('name' in value) || typeof value.name !== 'string' || !isCleanName(value.name))
+		return false;
+	if (!('column' in value) || !columns.some((column) => column === value.column)) return false;
+	if (!('schedule' in value) || !isWellFormedSchedule(value.schedule)) return false;
+	if (!('parent' in value)) return false;
+	if (value.parent !== null && (typeof value.parent !== 'string' || !isTicketId(value.parent))) {
+		return false;
+	}
+	if (!('description' in value) || typeof value.description !== 'string') return false;
+	const description = value.description;
+	return trimText(description) === description && charCount(description) <= descriptionCharsMax;
+}
+
+export function isComment(value: unknown): value is TicketComment {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('id' in value) || typeof value.id !== 'string' || !isCommentId(value.id)) return false;
+	if (!('ticketId' in value) || typeof value.ticketId !== 'string' || !isTicketId(value.ticketId))
+		return false;
+	if (!('text' in value) || typeof value.text !== 'string') return false;
+	const text = value.text;
+	if (trimText(text) !== text || text === '' || charCount(text) > commentCharsMax) return false;
+	if (!('at' in value) || typeof value.at !== 'string') return false;
+	const at = new Date(value.at);
+	return !Number.isNaN(at.getTime()) && at.toISOString() === value.at;
+}
+
+// Trims ASCII space, tab, carriage return and line feed, never other Unicode
+// spaces, as the API trims text.
+export function trimText(text: string): string {
+	return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+}
+
+// A name as the API stores it: already trimmed, not blank, not too long.
+function isCleanName(text: string): boolean {
+	return trimText(text) === text && text !== '' && charCount(text) <= textCharsMax;
+}
+
+// A schedule given as an unknown value: null, or two dates `isSchedule` takes.
+function isWellFormedSchedule(value: unknown): value is Schedule {
+	if (value === null) return true;
+	if (typeof value !== 'object') return false;
+	if (!('start' in value) || typeof value.start !== 'string') return false;
+	if (!('due' in value) || typeof value.due !== 'string') return false;
+	return isSchedule({ start: value.start, due: value.due });
+}
