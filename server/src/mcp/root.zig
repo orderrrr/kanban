@@ -4,6 +4,7 @@
 //! keeps no session.
 
 pub const Envelope = @import("Envelope.zig");
+pub const headers = @import("headers.zig");
 pub const protocol = @import("protocol.zig");
 
 // Pulls the tests of every declaration in this module into its test step.
