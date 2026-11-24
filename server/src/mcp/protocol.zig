@@ -62,6 +62,39 @@ pub const ErrorCode = enum(i32) {
     }
 };
 
+/// Writes the members of `server/discover`'s result, inside the open result:
+/// the one version spoken, the tools capability (no options: the tool list
+/// never changes while the server runs), and how long the client may keep it.
+pub fn discover_write(json: *std.json.Stringify) std.json.Stringify.Error!void {
+    // Inside the result, inside the message.
+    std.debug.assert(json.indent_level >= 2);
+    const indent_level = json.indent_level;
+    try json.objectField("supportedVersions");
+    try json.write([_][]const u8{version});
+    try json.objectField("capabilities");
+    try json.beginObject();
+    try json.objectField("tools");
+    try json.beginObject();
+    try json.endObject();
+    try json.endObject();
+    try cache_write(json);
+    std.debug.assert(json.indent_level == indent_level);
+}
+
+/// Writes how long a client may keep a `server/discover` or `tools/list`
+/// result: not at all (`ttlMs: 0`), so a new binary's tools show at once, and
+/// the same for every client (`public`), as there is no login.
+pub fn cache_write(json: *std.json.Stringify) std.json.Stringify.Error!void {
+    // Inside the result, inside the message.
+    std.debug.assert(json.indent_level >= 2);
+    const indent_level = json.indent_level;
+    try json.objectField("ttlMs");
+    try json.write(@as(u32, 0));
+    try json.objectField("cacheScope");
+    try json.write("public");
+    std.debug.assert(json.indent_level == indent_level);
+}
+
 comptime {
     // The revision is a date, `YYYY-MM-DD`, as the spec names revisions.
     std.debug.assert(version.len == "YYYY-MM-DD".len);
@@ -124,4 +157,38 @@ test "each error has its message" {
     };
     try std.testing.expectEqual(std.enums.values(ErrorCode).len, cases.len);
     for (cases) |case| try std.testing.expectEqualStrings(case.message, case.code.message());
+}
+
+/// The discover members, inside a result inside a message, as they are
+/// written.
+fn test_discover_json(json: *std.json.Stringify) std.json.Stringify.Error!void {
+    try json.beginObject();
+    try json.objectField("result");
+    try json.beginObject();
+    try discover_write(json);
+    try json.endObject();
+    try json.endObject();
+}
+
+// The members of `server/discover`'s result, from the spec: the one version,
+// the tools capability with no options, and a cache time of 0, the same for
+// every client.
+test "server/discover gives the version, the tools and no cache time" {
+    var buffer: [256]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&buffer);
+    // The answers' options (`api.answer.options`), written out, as this file
+    // does not import the API.
+    var json: std.json.Stringify = .{ .writer = &writer, .options = .{
+        .whitespace = .minified,
+        .emit_null_optional_fields = true,
+        .emit_strings_as_arrays = false,
+        .escape_unicode = false,
+        .emit_nonportable_numbers_as_strings = false,
+    } };
+    try test_discover_json(&json);
+    try std.testing.expectEqualStrings(
+        "{\"result\":{\"supportedVersions\":[\"2026-07-28\"]," ++
+            "\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"public\"}}",
+        writer.buffered(),
+    );
 }
