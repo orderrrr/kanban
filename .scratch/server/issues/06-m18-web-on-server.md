@@ -201,6 +201,17 @@ Risks:
   - **Zen** (headless, `-no-remote`, its own scratch profile, WebDriver BiDi on 9334; the operator's own Zen was not touched): passed. The headless Zen window has no focus, so `blur()` fires no event, and the description, which saves on blur, did not save. Only there, the script sent the `blur` event a focused window sends. Chromium had focus and needed none.
   - **Through `vite preview`** (4173, restarted on the new build): in Chromium, a ticket made on the page at `http://localhost:4173/` reached the server on 4180.
 
+## M18 gate
+
+**Round 1** (web: mr-review and WEB_STYLE.md of `998fddb..b3e87a3 -- web docs/WEB_STYLE.md`; server: mr-review, STYLE.md and TIGER_STYLE.md of `5ec4e45` and `fdecac8`; `npm run check`, `npm test` and `zig build test` pass):
+- Server, STYLE.md 6.4: `Text.value` says it is borrowed (in the JSON or the parse buffer).
+- Server, mr-review: an MCP test through `handle` for `[65]` in `rename_ticket` and `set_schedule`; one name for the type (`api.body.Text`; the alias in `mcp.arguments` is private); `DatesGiven.of` builds a `body.Dates` and uses `store_dates`, so the date check is in one place; `Envelope.assert_options` is private, as only `Envelope` uses it.
+- Server, TIGER_STYLE.md: no findings; two comments on `Column` and `Index` now name both callers.
+- Web, WEB_STYLE.md 1.4: the fake no longer upgrades boards saved by older pages (`withComments`, `withDescriptions`, the `ticket-board` note), as the page no longer reads a browser's save; their three tests go, and the test fixtures write whole boards. `ApiErrorBody` is now the shape the HTTP `Api` checks a refusal against.
+- Web, mr-review: each contract target says how it fails a malformed request (the fake's `MalformedRequest`, the server's `400`), so a crash or a server fault no longer passes as "malformed" (checked: with the fake's type check made a `TypeError`, three cases fail). The HTTP `Api` refuses an ID that is not text by name, not by a side effect. The changelog's older lines speak of the fake, not the page, and the proxy and the contract suite are under Added.
+- Decided (operator can change): Node's types reach the page's type check through the test helpers, so `process` or `Buffer` in a component would pass `npm run check`. Accepted as part of the `@types/node` approval; a separate test tsconfig is more setup than the risk needs now.
+- Not applied (mr-review nit): the HTTP `Api` does not check that a refusal's status matches its code; design section 6 asks only for the code, and the page acts on the code.
+
 ## Comments
 
 - 24/11/2026: M18 claimed. The plan is waiting for approval.

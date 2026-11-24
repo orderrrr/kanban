@@ -28,8 +28,7 @@ import {
 // needed, so tests can pass a plain in-memory stand-in for `localStorage`.
 export type BoardStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-// Boards saved before IDs were only generated used `ticket-board`; they are
-// left there unread and never overwritten, so the page starts with the seed.
+// The key the fake keeps its board under.
 export const storageKey = 'kanban-board';
 
 // What is saved: every ticket in board order, every comment oldest first, and
@@ -223,32 +222,8 @@ function load(storage: BoardStorage, today: IsoDate): Board {
 	} catch {
 		throw new UnreadableBoard('not JSON');
 	}
-	const upgraded = withComments(withDescriptions(parsed));
-	if (!isBoard(upgraded)) throw new UnreadableBoard('not a board this code writes');
-	return upgraded;
-}
-
-// Boards saved before comments existed get none; everything else is left for
-// `isBoard` to judge.
-function withComments(value: unknown): unknown {
-	if (typeof value !== 'object' || value === null || 'comments' in value) return value;
-	return { ...value, comments: [], commentNumberNext: 1 };
-}
-
-// Boards saved before tickets had descriptions get empty ones; everything else
-// is left for `isBoard` to judge.
-function withDescriptions(value: unknown): unknown {
-	if (typeof value !== 'object' || value === null) return value;
-	if (!('tickets' in value) || !Array.isArray(value.tickets)) return value;
-	const tickets: unknown[] = value.tickets;
-	return {
-		...value,
-		tickets: tickets.map((ticket) =>
-			typeof ticket === 'object' && ticket !== null && !('description' in ticket)
-				? { ...ticket, description: '' }
-				: ticket
-		)
-	};
+	if (!isBoard(parsed)) throw new UnreadableBoard('not a board this code writes');
+	return parsed;
 }
 
 // Checks every ticket and how they nest against the contract, so a damaged save

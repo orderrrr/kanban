@@ -13,9 +13,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   positions), and the synthetic seed data in `seed.ts`, one ticket per case the board must show.
 - The SvelteKit 3 project: static adapter with SSR off, strict TypeScript, Prettier, and Vitest
   tests for the contract's rules and the seed data. Style rules in `docs/WEB_STYLE.md`.
-- The fake `Api`: the board kept in the browser's `localStorage`, seeded on the first visit, and
-  following every rule of the contract. A saved board that can't be read is reported and kept,
-  never replaced.
+- The fake `Api`: the board kept in `localStorage`, seeded on the first visit, and following
+  every rule of the contract. A saved board that can't be read is refused and kept, never
+  replaced. Since the page moved to the server, only the component tests use it.
 - The board: Backlog, To do, In progress and Done columns reaching the bottom of the window, each
   headed by its stage's box, its name and a count. Cards show the ID, name, dates as DD/MM/YYYY,
   an Overdue label (and a red border; no other card has one) and a progress bar of its sub-tickets
@@ -53,6 +53,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   carried card lifts, sways as it moves and glides into place when dropped, hover controls fade,
   and each view slides in; all short (120 to 200 ms) and off when the system asks for reduced
   motion.
+- `npm run dev` and `npm run preview` pass `/api` and `/mcp` to the server on `127.0.0.1:4180`.
+- A contract suite runs the same tests against the fake `Api` and the server binary, so
+  `npm test` builds the server with Zig first.
 
 ### Changed
 
@@ -70,14 +73,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   sits on their own edge, lined up with the description's, and their text sits 8px inside, the
   same while reading and editing. Cards keep their fields as before.
 - No typed IDs: every ticket, the seed tickets too, gets a generated `TL-` ID, and the "+ New
-  ticket" line takes all of its text as the name. The board is kept under the `kanban-board` key;
-  a board saved before (under `ticket-board`) is left there unread, so the page starts with the
-  seed.
+  ticket" line takes all of its text as the name.
 - The page reads and changes the board through the kanban server (`http-api.ts`), not this
   browser's `localStorage`. A new server starts with an empty board, and a board kept in the
   browser before is left there unread. When the server cannot be reached, the page says
   "Something went wrong loading the board." The fake `Api` stays for the component tests.
-- `npm run dev` and `npm run preview` pass `/api` and `/mcp` to the server on `127.0.0.1:4180`.
-- A contract suite runs the same tests against the fake `Api` and the server binary, so
-  `npm test` builds the server with Zig first.
 - Node 22.22.2, 24.15 or 26 and later, which jsdom needs for component tests.

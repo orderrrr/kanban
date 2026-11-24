@@ -24,27 +24,23 @@ describe('the board page', () => {
 	it('shows the board the fake Api saved on a later visit', async () => {
 		const board = {
 			tickets: [
-				{ id: 'TL-7', name: 'Saved earlier', column: 'done', schedule: null, parent: null }
+				{
+					id: 'TL-7',
+					name: 'Saved earlier',
+					column: 'done',
+					schedule: null,
+					parent: null,
+					description: ''
+				}
 			],
-			generatedNumberNext: 8
+			generatedNumberNext: 8,
+			comments: [],
+			commentNumberNext: 1
 		};
 		localStorage.setItem(storageKey, JSON.stringify(board));
 		renderBoard();
 		expect(await screen.findByRole('article', { name: 'TL-7 Saved earlier' })).toBeTruthy();
 		expect(screen.queryByRole('article', { name: /^TL-1 / })).toBeNull();
-	});
-
-	it('starts with the seed board when only a board with typed IDs is saved, and leaves that board alone', async () => {
-		// Boards saved with typed DEV- IDs were kept under this key.
-		const boardBefore = JSON.stringify({
-			tickets: [{ id: 'DEV-1234', name: 'Typed', column: 'todo', schedule: null, parent: null }],
-			generatedNumberNext: 1
-		});
-		localStorage.setItem('ticket-board', boardBefore);
-		renderBoard();
-		expect(await screen.findByRole('article', { name: 'TL-1 Login page' })).toBeTruthy();
-		expect(screen.queryByRole('alert')).toBeNull();
-		expect(localStorage.getItem('ticket-board')).toBe(boardBefore);
 	});
 
 	it('reads the board from the server through the root layout, not from this browser', async () => {

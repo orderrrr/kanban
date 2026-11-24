@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Api } from './api';
+import type { ContractTarget } from './contract-targets';
 import { fakeTarget, serverTarget } from './contract-targets';
 import { childrenOf } from './tickets';
 import type { ApiErrorCode, Column, Schedule } from './types';
@@ -16,18 +17,15 @@ async function expectRefused(request: Promise<unknown>, code: ApiErrorCode): Pro
 	if (error instanceof ApiError) expect(error.code).toBe(code);
 }
 
-// A malformed request fails as a fault in the page, not as a refusal: the
-// fake rejects with its own error, and the server's 400 becomes a plain one.
-// An ID that is not text never reaches the server: a path has no types, so
-// the server would read it as an ID and refuse it as `invalid_id`, and the
-// HTTP Api fails it before it sends anything.
-async function expectMalformed(request: Promise<unknown>): Promise<void> {
+// A malformed request fails as a fault in the page, not as a refusal, and in
+// the way `target` fails one: a crash or a server fault does not pass.
+async function expectMalformed(target: ContractTarget, request: Promise<unknown>): Promise<void> {
 	const error = await request.then(
 		() => null,
 		(reason: unknown) => reason
 	);
-	expect(error).toBeInstanceOf(Error);
 	expect(error).not.toBeInstanceOf(ApiError);
+	expect(target.isMalformed(error), String(error)).toBe(true);
 }
 
 // Returns the IDs under `parent` in `column`, in board order.
@@ -487,29 +485,29 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			const { api } = await target.start();
 			await topLevelTickets(api, 1);
 			// @ts-expect-error A name that is not text.
-			await expectMalformed(api.createTicket(42, backwards, 'TL-5555'));
+			await expectMalformed(target, api.createTicket(42, backwards, 'TL-5555'));
 			// @ts-expect-error A name that is missing.
-			await expectMalformed(api.createTicket(undefined, backwards, 'TL-5555'));
+			await expectMalformed(target, api.createTicket(undefined, backwards, 'TL-5555'));
 			// @ts-expect-error A schedule with one date.
-			await expectMalformed(api.createTicket('', { start: '2026-11-03' }, 'TL-5555'));
+			await expectMalformed(target, api.createTicket('', { start: '2026-11-03' }, 'TL-5555'));
 			// @ts-expect-error A schedule that is not an object (sent with no dates).
-			await expectMalformed(api.createTicket('', 7, 'TL-5555'));
+			await expectMalformed(target, api.createTicket('', 7, 'TL-5555'));
 			// @ts-expect-error A parent that is not text.
-			await expectMalformed(api.createTicket('', backwards, 42));
+			await expectMalformed(target, api.createTicket('', backwards, 42));
 			// @ts-expect-error A parent that is missing.
-			await expectMalformed(api.createTicket('', backwards, undefined));
+			await expectMalformed(target, api.createTicket('', backwards, undefined));
 			// @ts-expect-error A name that is not text.
-			await expectMalformed(api.renameTicket('nope', 42));
+			await expectMalformed(target, api.renameTicket('nope', 42));
 			// @ts-expect-error An ID that is not text.
-			await expectMalformed(api.renameTicket(42, ''));
+			await expectMalformed(target, api.renameTicket(42, ''));
 			// @ts-expect-error A date that is not text.
-			await expectMalformed(api.setSchedule('nope', { start: 1, due: '2026-11-04' }));
+			await expectMalformed(target, api.setSchedule('nope', { start: 1, due: '2026-11-04' }));
 			// @ts-expect-error An ID that is not text.
-			await expectMalformed(api.setSchedule(1, null));
+			await expectMalformed(target, api.setSchedule(1, null));
 			// @ts-expect-error A description that is not text.
-			await expectMalformed(api.setDescription('nope', 7));
+			await expectMalformed(target, api.setDescription('nope', 7));
 			// @ts-expect-error An ID that is not text.
-			await expectMalformed(api.removeTicket(1));
+			await expectMalformed(target, api.removeTicket(1));
 			// The board is still there, and none of these changed it.
 			expect(await api.listTickets()).toEqual([
 				{
@@ -526,14 +524,14 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 		it('are refused before any rule in a move: an index that is not a safe whole number, or an unknown column', async () => {
 			const { api } = await target.start();
 			await topLevelTickets(api, 1);
-			await expectMalformed(api.moveTicket('nope', 'done', 1.5));
-			await expectMalformed(api.moveTicket('TL-1', 'done', 1e300));
-			await expectMalformed(api.moveTicket('TL-1', 'done', Number.MAX_SAFE_INTEGER + 1));
-			await expectMalformed(api.moveTicket('TL-1', 'done', Number.NaN));
+			await expectMalformed(target, api.moveTicket('nope', 'done', 1.5));
+			await expectMalformed(target, api.moveTicket('TL-1', 'done', 1e300));
+			await expectMalformed(target, api.moveTicket('TL-1', 'done', Number.MAX_SAFE_INTEGER + 1));
+			await expectMalformed(target, api.moveTicket('TL-1', 'done', Number.NaN));
 			// @ts-expect-error A column that is not one of the four.
-			await expectMalformed(api.moveTicket('TL-5555', 'blocked', 0));
+			await expectMalformed(target, api.moveTicket('TL-5555', 'blocked', 0));
 			// @ts-expect-error An ID that is not text.
-			await expectMalformed(api.moveTicket(1, 'done', 0));
+			await expectMalformed(target, api.moveTicket(1, 'done', 0));
 			expect((await api.listTickets())[0]?.column).toBe('backlog');
 		});
 
@@ -541,11 +539,11 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			const { api } = await target.start();
 			await topLevelTickets(api, 1);
 			// @ts-expect-error A comment text that is not a string.
-			await expectMalformed(api.addComment('nope', 7));
+			await expectMalformed(target, api.addComment('nope', 7));
 			// @ts-expect-error An ID that is not text.
-			await expectMalformed(api.addComment(1, ' '));
+			await expectMalformed(target, api.addComment(1, ' '));
 			// @ts-expect-error An ID that is not text.
-			await expectMalformed(api.removeComment(1));
+			await expectMalformed(target, api.removeComment(1));
 			expect(await api.listComments()).toEqual([]);
 		});
 	});

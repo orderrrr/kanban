@@ -48,7 +48,8 @@ function freshApi(): { api: Api; storage: MemoryStorage } {
 // An `Api` over a saved board holding exactly `tickets`.
 function savedApi(tickets: Ticket[], generatedNumberNext: number): Api {
 	const storage = new MemoryStorage();
-	storage.items.set(storageKey, JSON.stringify({ tickets, generatedNumberNext }));
+	const board = { tickets, generatedNumberNext, comments: [], commentNumberNext: 1 };
+	storage.items.set(storageKey, JSON.stringify(board));
 	return createFakeApi(storage, today, clock);
 }
 
@@ -253,21 +254,7 @@ describe('createTicket', () => {
 	});
 });
 
-describe('loading a board saved before descriptions', () => {
-	it('gives its tickets empty descriptions instead of calling it unreadable', async () => {
-		const storage = new MemoryStorage();
-		const old = {
-			id: 'TL-7',
-			name: 'Saved earlier',
-			column: 'done',
-			schedule: null,
-			parent: null
-		};
-		storage.items.set(storageKey, JSON.stringify({ tickets: [old], generatedNumberNext: 8 }));
-		const tickets = await createFakeApi(storage, today, clock).listTickets();
-		expect(tickets).toEqual([{ ...old, description: '' }]);
-	});
-
+describe("loading a saved board's descriptions", () => {
 	it.each([
 		['not text', 7],
 		['with spaces at an end', ' padded'],
@@ -282,7 +269,8 @@ describe('loading a board saved before descriptions', () => {
 			parent: null,
 			description
 		};
-		storage.items.set(storageKey, JSON.stringify({ tickets: [bad], generatedNumberNext: 8 }));
+		const board = { tickets: [bad], generatedNumberNext: 8, comments: [], commentNumberNext: 1 };
+		storage.items.set(storageKey, JSON.stringify(board));
 		expect(() => createFakeApi(storage, today, clock)).toThrow(UnreadableBoard);
 	});
 });
@@ -299,22 +287,6 @@ describe('comments', () => {
 		});
 		const again = createFakeApi(storage, today, clock);
 		expect((await again.listComments()).at(-1)).toEqual(added);
-	});
-
-	it('loads a board saved before comments with none, numbering from C-1', async () => {
-		const storage = new MemoryStorage();
-		const old = {
-			id: 'TL-7',
-			name: 'Saved earlier',
-			column: 'done',
-			schedule: null,
-			parent: null,
-			description: ''
-		};
-		storage.items.set(storageKey, JSON.stringify({ tickets: [old], generatedNumberNext: 8 }));
-		const api = createFakeApi(storage, today, clock);
-		expect(await api.listComments()).toEqual([]);
-		expect((await api.addComment('TL-7', 'First')).id).toBe('C-1');
 	});
 
 	it.each([

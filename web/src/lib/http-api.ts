@@ -1,5 +1,5 @@
 import type { Api } from './api';
-import type { ApiErrorCode, Schedule, Ticket } from './types';
+import type { ApiErrorBody, ApiErrorCode, Schedule, Ticket } from './types';
 import { ApiError, apiErrorCodes, isComment, isTicket } from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
@@ -86,6 +86,9 @@ function ticketPath(id: string): string {
 // reads it as an ID and refuses a bad one as `invalid_id`. A lone half of a
 // surrogate pair, which `encodeURIComponent` cannot encode, goes as U+FFFD.
 function pathPart(id: string): string {
+	// A path has no types, so the server would read an ID that is not text as
+	// one and refuse it as `invalid_id`; it is a fault in the page instead.
+	if (typeof id !== 'string') throw new TypeError('the ID is not text');
 	return encodeURIComponent(id.toWellFormed());
 }
 
@@ -100,8 +103,12 @@ function datesOnly(schedule: Schedule): Schedule {
 async function refusalCode(response: Response): Promise<ApiErrorCode | null> {
 	// A body that is not JSON has no code; the caller reports the status.
 	const body: unknown = await response.json().catch(() => null);
-	if (typeof body !== 'object' || body === null || !('code' in body)) return null;
-	return apiErrorCodes.find((code) => code === body.code) ?? null;
+	return isApiErrorBody(body) ? body.code : null;
+}
+
+function isApiErrorBody(value: unknown): value is ApiErrorBody {
+	if (typeof value !== 'object' || value === null || !('code' in value)) return false;
+	return apiErrorCodes.some((code) => code === value.code);
 }
 
 // Gives the answer to `request` when `is` takes it, or fails.
