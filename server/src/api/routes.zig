@@ -11,6 +11,7 @@ const Query = @import("Query.zig");
 const Route = @import("route.zig").Route;
 const Worker = @import("Worker.zig");
 const Changes = @import("Changes.zig");
+const operations = @import("operations.zig");
 const body = @import("body.zig");
 const status = @import("status.zig");
 const test_http = @import("test_http.zig");
@@ -36,14 +37,7 @@ pub fn level(
 ) RouteError!void {
     try query.expect_empty();
     const parent = try ticket_number(parent_id);
-    worker.result = .{ .level = undefined };
-    const result = &worker.result.level;
-    try store.levels.get_level(reader, parent, result);
-    if (parent) |number| {
-        std.debug.assert(result.parent.?.number == number);
-    } else {
-        std.debug.assert(result.parent == null);
-    }
+    const result = try operations.get_level(reader, &worker.result, parent);
     try respond_json(request, .ok, result, answer.level);
 }
 
@@ -60,14 +54,8 @@ pub fn column(
     const cursor_text = try query.required(.after, &cursor_buffer);
     const after = try column_cursor.parse(cursor_text);
     const parent = try ticket_number(given.parent);
-    worker.result = .{ .column_page = undefined };
-    const result = &worker.result.column_page;
     const read_column: store.levels.Column = .{ .parent = parent, .stage = given.stage };
-    try store.levels.list_column(reader, read_column, &after, result);
-    std.debug.assert(result.card_count <= board.limits.column_page_card_count);
-    if (result.next != null) {
-        std.debug.assert(result.card_count == board.limits.column_page_card_count);
-    }
+    const result = try operations.list_column(reader, &worker.result, read_column, &after);
     try respond_json(request, .ok, result, answer.column_page);
 }
 
@@ -81,11 +69,7 @@ pub fn ticket_get(
 ) RouteError!void {
     try query.expect_empty();
     const number = try board.ticket_id.parse(id);
-    std.debug.assert(number >= 1);
-    worker.result = .{ .ticket_trail = undefined };
-    const result = &worker.result.ticket_trail;
-    try store.levels.get_ticket(reader, number, &result.ticket, &result.trail);
-    std.debug.assert(result.ticket.number == number);
+    const result = try operations.get_ticket(reader, &worker.result, number);
     try respond_json(request, .ok, result, ticket_get_write);
 }
 
@@ -117,17 +101,7 @@ pub fn ticket_create(
         .name = given.name,
         .dates = given.schedule,
     };
-    worker.result = .{ .ticket = undefined };
-    const result = &worker.result.ticket;
-    {
-        const now = changes.begin();
-        defer changes.end();
-
-        try store.tickets.create(changes.store, &new, &now, result);
-    }
-    std.debug.assert(result.number >= 1);
-    std.debug.assert(result.parent == new.parent);
-    std.debug.assert(result.stage == .backlog);
+    const result = try operations.create_ticket(changes, &worker.result, &new);
     try respond_json(request, .created, result, answer.ticket);
 }
 
@@ -142,16 +116,7 @@ pub fn ticket_name(
     try query.expect_empty();
     const given = try body.parse(body.Name, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
-    worker.result = .{ .ticket = undefined };
-    const result = &worker.result.ticket;
-    {
-        const now = changes.begin();
-        defer changes.end();
-
-        try store.tickets.rename(changes.store, number, given.name, &now, result);
-    }
-    std.debug.assert(result.number == number);
-    std.debug.assert(result.name().len >= 1);
+    const result = try operations.rename_ticket(changes, &worker.result, number, given.name);
     try respond_json(request, .ok, result, answer.ticket);
 }
 
@@ -167,16 +132,7 @@ pub fn ticket_schedule(
     const given = try body.parse(body.Schedule, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
     const dates: ?*const body.Dates = if (given.schedule) |*schedule| schedule else null;
-    worker.result = .{ .ticket = undefined };
-    const result = &worker.result.ticket;
-    {
-        const now = changes.begin();
-        defer changes.end();
-
-        try store.tickets.set_schedule(changes.store, number, dates, &now, result);
-    }
-    std.debug.assert(result.number == number);
-    std.debug.assert((dates == null) == (result.schedule == .none));
+    const result = try operations.set_schedule(changes, &worker.result, number, dates);
     try respond_json(request, .ok, result, answer.ticket);
 }
 
@@ -191,23 +147,12 @@ pub fn ticket_description(
     try query.expect_empty();
     const given = try body.parse(body.Description, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
-    worker.result = .{ .ticket = undefined };
-    const result = &worker.result.ticket;
-    {
-        const now = changes.begin();
-        defer changes.end();
-
-        try store.tickets.set_description(
-            changes.store,
-            number,
-            given.description,
-            &now,
-            result,
-        );
-    }
-    std.debug.assert(result.number == number);
-    // The store keeps the description trimmed.
-    std.debug.assert(result.description().len <= given.description.len);
+    const result = try operations.set_description(
+        changes,
+        &worker.result,
+        number,
+        given.description,
+    );
     try respond_json(request, .ok, result, answer.ticket);
 }
 
@@ -235,16 +180,7 @@ pub fn ticket_place(
         .stage = given.column.stage,
         .index = .{ .at = std.math.cast(u32, given.index.value) orelse index_beyond },
     };
-    worker.result = .{ .ticket = undefined };
-    const result = &worker.result.ticket;
-    {
-        const now = changes.begin();
-        defer changes.end();
-
-        try store.tickets.move(changes.store, number, position, &now, result);
-    }
-    std.debug.assert(result.number == number);
-    std.debug.assert(result.stage == position.stage);
+    const result = try operations.move_ticket(changes, &worker.result, number, position);
     try respond_json(request, .ok, result, answer.ticket);
 }
 
@@ -257,14 +193,7 @@ pub fn ticket_remove(
 ) RouteError!void {
     try query.expect_empty();
     const number = try board.ticket_id.parse(id);
-    std.debug.assert(number >= 1);
-    {
-        // A removal stamps no time; it only takes its turn at the writer.
-        _ = changes.begin();
-        defer changes.end();
-
-        try store.tickets.remove(changes.store, number);
-    }
+    try operations.remove_ticket(changes, number);
     try respond_empty(request);
 }
 
@@ -290,21 +219,7 @@ pub fn comment_list(
         .ticket = try board.ticket_id.parse(id),
         .before = before,
     };
-    worker.result = .{ .comment_page = undefined };
-    const result = &worker.result.comment_page;
-    try store.levels.list_comments(reader, &cursor, result);
-    std.debug.assert(result.comment_count <= board.limits.comment_page_comment_count);
-    // A page with more after it is full, and `next` is its last comment; the
-    // page is newest first, all before the cursor.
-    if (result.next) |next| {
-        std.debug.assert(result.comment_count == board.limits.comment_page_comment_count);
-        std.debug.assert(next == result.slice()[result.comment_count - 1].number);
-    }
-    var newer: ?u32 = cursor.before;
-    for (result.slice()) |*comment| {
-        if (newer) |number| std.debug.assert(comment.number < number);
-        newer = comment.number;
-    }
+    const result = try operations.list_comments(reader, &worker.result, &cursor);
     try respond_json(request, .ok, result, answer.comment_page);
 }
 
@@ -319,19 +234,7 @@ pub fn comment_add(
     try query.expect_empty();
     const given = try body.parse(body.Comment, change.body_text, &worker.parse_buffer);
     const number = try board.ticket_id.parse(change.id);
-    worker.result = .{ .comment = undefined };
-    const result = &worker.result.comment;
-    {
-        const now = changes.begin();
-        defer changes.end();
-
-        try store.comments.add(changes.store, number, given.text, &now, result);
-    }
-    std.debug.assert(result.number >= 1);
-    std.debug.assert(result.ticket == number);
-    // The store keeps the text trimmed, and refuses it blank.
-    std.debug.assert(result.text().len >= 1);
-    std.debug.assert(result.text().len <= given.text.len);
+    const result = try operations.add_comment(changes, &worker.result, number, given.text);
     try respond_json(request, .created, result, answer.comment);
 }
 
@@ -344,14 +247,7 @@ pub fn comment_remove(
 ) RouteError!void {
     try query.expect_empty();
     const number = try board.comment_id.parse(id);
-    std.debug.assert(number >= 1);
-    {
-        // A removal stamps no time; it only takes its turn at the writer.
-        _ = changes.begin();
-        defer changes.end();
-
-        try store.comments.remove(changes.store, number);
-    }
+    try operations.remove_comment(changes, number);
     try respond_empty(request);
 }
 
