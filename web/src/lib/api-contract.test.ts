@@ -146,4 +146,68 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(api.createTicket('x', null, deepest), 'depth_limit');
 		});
 	});
+
+	describe('renameTicket and setSchedule', () => {
+		it('renames and reschedules a ticket at any level', async () => {
+			const { api } = await target.start();
+			await chain(api, depthMax);
+			const deepest = `TL-${depthMax}`;
+			expect((await api.renameTicket('TL-1', '  Renamed ')).name).toBe('Renamed');
+			const before = (await api.listTickets()).find((ticket) => ticket.id === deepest);
+			expect(await api.renameTicket(deepest, 'Deepest')).toEqual({ ...before, name: 'Deepest' });
+			const schedule = { start: '2026-12-01', due: '2026-12-01' };
+			expect((await api.setSchedule(deepest, schedule)).schedule).toEqual(schedule);
+			expect((await api.setSchedule(deepest, null)).schedule).toBeNull();
+		});
+
+		it('takes exactly textCharsMax characters and refuses one more', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Name', null, null);
+			const longest = 'é'.repeat(textCharsMax);
+			expect((await api.renameTicket('TL-1', longest)).name).toBe(longest);
+			await expectRefused(api.renameTicket('TL-1', longest + 'é'), 'too_long');
+		});
+
+		it('refuses a malformed ID before an unknown one, and an unknown one before bad text', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Name', null, null);
+			await expectRefused(api.renameTicket('TL-01', ''), 'invalid_id');
+			await expectRefused(api.renameTicket('TL-0', ''), 'invalid_id');
+			await expectRefused(api.renameTicket('TL-5555', ''), 'not_found');
+			const long = 'é'.repeat(textCharsMax + 1);
+			await expectRefused(api.renameTicket('TL-5555', long), 'not_found');
+			await expectRefused(api.renameTicket('TL-1', ' '), 'blank');
+			await expectRefused(api.setSchedule('TL-01', backwards), 'invalid_id');
+			await expectRefused(api.setSchedule('TL-5555', backwards), 'not_found');
+			await expectRefused(api.setSchedule('TL-1', backwards), 'bad_schedule');
+			const notADate = { start: '2026-02-30', due: '2026-03-01' };
+			await expectRefused(api.setSchedule('TL-1', notADate), 'bad_schedule');
+		});
+
+		it("stores a copy of the schedule, so changing the caller's object later changes nothing", async () => {
+			const { api } = await target.start();
+			await api.createTicket('Name', null, null);
+			const schedule = { start: '2026-11-03', due: '2026-11-04' };
+			await api.setSchedule('TL-1', schedule);
+			schedule.due = '2000-01-01';
+			const [stored] = await api.listTickets();
+			expect(stored?.schedule).toEqual({ start: '2026-11-03', due: '2026-11-04' });
+		});
+
+		it('accepts a proxy, as Svelte state passes one', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Name', null, null);
+			const schedule = new Proxy({ start: '2026-11-03', due: '2026-11-04' }, {});
+			const changed = await api.setSchedule('TL-1', schedule);
+			expect(changed.schedule).toEqual({ start: '2026-11-03', due: '2026-11-04' });
+		});
+
+		it("keeps only a schedule's two dates", async () => {
+			const { api } = await target.start();
+			await api.createTicket('Name', null, null);
+			const schedule = { start: '2026-11-03', due: '2026-11-04', note: 'extra' };
+			const changed = await api.setSchedule('TL-1', schedule);
+			expect(changed.schedule).toEqual({ start: '2026-11-03', due: '2026-11-04' });
+		});
+	});
 });

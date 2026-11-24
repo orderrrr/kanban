@@ -48,7 +48,7 @@ Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
 Contract suite:
 - [x] 6. **The two targets.** A test helper with `start(): Promise<{ api, reload }>` for each target. The server target spawns `server/zig-out/bin/server --db <temp file> --port <free port>`, waits for its start-up line, and kills it after the test. A Vitest `globalSetup` runs `zig build` in `server/` once. Test: on each target, a new board lists no tickets and no comments.
 - [x] 7. **Contract: `createTicket`.** The rules from `fake-api.test.ts` that are not limits: trimmed name, next ID, end of Backlog, sub-tickets, numbers never reused after removal and reload, ASCII-only trim, `textCharsMax` and one past it, blank, bad schedule, the error order.
-- [ ] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order, and a schedule's extra fields dropped. (Changed 24/11/2026 at the M18.4 review: both `Api`s keep only the two dates, so extra fields are not malformed; item 13 no longer lists them.)
+- [x] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order, and a schedule's extra fields dropped. (Changed 24/11/2026 at the M18.4 review: both `Api`s keep only the two dates, so extra fields are not malformed; item 13 no longer lists them.)
 - [ ] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
 - [ ] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
 - [ ] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
@@ -141,6 +141,10 @@ Risks:
   - `depth_limit` is in the contract (32 on both); `sub_ticket_limit`, `ticket_limit` and the last number stay fake-only (decision 1).
   - WEB_STYLE.md: a helper's comment is a full sentence (Web 6.2); the case "a typed parent ID" renamed "a parent ID with another prefix" (Web 7.1).
   - mr-review: pass; the U+00A0 spaces are written as escapes, so the test does not look like an ASCII case.
+- **M18.8** (mr-review, WEB_STYLE.md):
+  - No difference between the fake and the server. The fake's "schedules passed in" cases (a copy, a proxy, only the two dates) are in too.
+  - WEB_STYLE.md: the proxy case went through `createTicket` under the `setSchedule` heading; it now calls `setSchedule` (Web 7.1).
+  - mr-review: the order test also shows `not_found` before `too_long` (trimming makes `blank` and `too_long` exclusive, so `too_long` was the text rule left unordered against the IDs).
 
 ## Comments
 
