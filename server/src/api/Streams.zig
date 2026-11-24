@@ -960,9 +960,10 @@ test "a stop ends a pass under way at its next stream" {
     // Both are offered before the thread runs, so its first pass holds both.
     try test_stuck_offer(&streams, &stuck);
     defer for (stuck) |pair| pair.client_close();
-    const thread = test_start(&streams) catch |cause| {
-        test_close_unrun(&streams);
-        return cause;
+    const thread = thread: {
+        // Until the thread runs, the test closes the pool's streams.
+        errdefer test_close_unrun(&streams);
+        break :thread try test_start(&streams);
     };
     {
         errdefer test_stop(&streams, thread);
