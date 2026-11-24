@@ -2,8 +2,11 @@
 import { fireEvent, isInaccessible, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
-import { columns, columnTitles } from '../types';
+import { columns, columnTitles, levelPageCards } from '../types';
+import { levelOf } from '../tickets';
+import type { Ticket, TicketComment } from '../types';
 import Board from './Board.svelte';
+import { levelFrom, type LevelState } from './level';
 
 const today = '2026-11-03';
 
@@ -13,13 +16,21 @@ afterEach(() => {
 
 function renderBoard() {
 	render(Board, {
-		tickets: seedTickets(today),
-		comments: seedComments(today),
-		parent: null,
+		level: levelUnder(seedTickets(today), seedComments(today), null),
 		today,
 		onEdit: async () => true,
 		onOpen: () => {}
 	});
+}
+
+// The level under `parent` (null for the top level), as the page gives it.
+function levelUnder(
+	tickets: Ticket[],
+	comments: TicketComment[],
+	parent: string | null
+): LevelState {
+	const ticket = parent === null ? null : (tickets.find((each) => each.id === parent) ?? null);
+	return levelFrom(levelOf(tickets, comments, ticket));
 }
 
 // Matches the innermost element whose whole text is `text`, read as a screen
@@ -74,9 +85,7 @@ describe('Board', () => {
 
 	it("shows a ticket's sub-tickets when the board is under it", () => {
 		render(Board, {
-			tickets: seedTickets(today),
-			comments: [],
-			parent: 'TL-4',
+			level: levelUnder(seedTickets(today), [], 'TL-4'),
 			today,
 			onEdit: async () => true,
 			onOpen: () => {}
@@ -155,9 +164,7 @@ describe('Board', () => {
 	it("names each card's pencil and trash for their ticket, and each acts once", async () => {
 		const onEdit = vi.fn(async () => true);
 		render(Board, {
-			tickets: seedTickets(today),
-			comments: [],
-			parent: null,
+			level: levelUnder(seedTickets(today), [], null),
 			today,
 			onEdit,
 			onOpen: () => {}
@@ -191,9 +198,7 @@ describe('Board', () => {
 			at: `${today}T09:00:00.000Z`
 		});
 		render(Board, {
-			tickets: seedTickets(today),
-			comments: [comment('C-1'), comment('C-2')],
-			parent: null,
+			level: levelUnder(seedTickets(today), [comment('C-1'), comment('C-2')], null),
 			today,
 			onEdit: async () => true,
 			onOpen: () => {}
@@ -205,9 +210,7 @@ describe('Board', () => {
 		// Under TL-4, one sub-ticket is to do and one done: Backlog and In
 		// progress are empty.
 		render(Board, {
-			tickets: seedTickets(today),
-			comments: [],
-			parent: 'TL-4',
+			level: levelUnder(seedTickets(today), [], 'TL-4'),
 			today,
 			onEdit: async () => true,
 			onOpen: () => {}
@@ -267,9 +270,7 @@ describe('Board', () => {
 		it('counts the tickets of the level shown in each tab', () => {
 			window.innerWidth = 699;
 			render(Board, {
-				tickets: seedTickets(today),
-				comments: [],
-				parent: 'TL-4',
+				level: levelUnder(seedTickets(today), [], 'TL-4'),
 				today,
 				onEdit: async () => true,
 				onOpen: () => {}
@@ -282,9 +283,7 @@ describe('Board', () => {
 		it('keeps the tab, and focus on the card, when a move to the next stage is refused', async () => {
 			window.innerWidth = 699;
 			render(Board, {
-				tickets: seedTickets(today),
-				comments: [],
-				parent: null,
+				level: levelUnder(seedTickets(today), [], null),
 				today,
 				onEdit: async () => false,
 				onOpen: () => {}
@@ -321,9 +320,7 @@ describe('Board', () => {
 			const onEdit = vi.fn(async () => true);
 			let tickets = seedTickets(today);
 			const { rerender } = render(Board, {
-				tickets,
-				comments: [],
-				parent: null,
+				level: levelUnder(tickets, [], null),
 				today,
 				onEdit,
 				onOpen: () => {}
@@ -344,7 +341,7 @@ describe('Board', () => {
 					id: 'TL-500'
 				}
 			];
-			await rerender({ tickets });
+			await rerender({ level: levelUnder(tickets, [], null) });
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 			await vi.waitFor(() => expect(onEdit).toHaveBeenCalled());
 			const doneCount = tickets.filter(
@@ -363,9 +360,7 @@ describe('Board', () => {
 			useNarrowLayout();
 			let tickets = seedTickets(today);
 			const { rerender } = render(Board, {
-				tickets,
-				comments: [],
-				parent: null,
+				level: levelUnder(tickets, [], null),
 				today,
 				onEdit: async () => true,
 				onOpen: () => {}
@@ -383,7 +378,7 @@ describe('Board', () => {
 				...tickets,
 				{ ...tickets.find((ticket) => ticket.id === 'TL-1')!, id: 'TL-500', name: 'Joined' }
 			];
-			await rerender({ tickets });
+			await rerender({ level: levelUnder(tickets, [], null) });
 			const rows = within(screen.getByRole('region', { name: 'In progress' })).getAllByRole(
 				'listitem'
 			);
@@ -404,5 +399,146 @@ describe('Board', () => {
 		const limit = card(/^TL-24 /);
 		expect(limit.getByRole('heading', { level: 3 }).textContent).toBe('é'.repeat(32));
 		expect(limit.getByRole('progressbar', { name: '64 to do' })).toBeTruthy();
+	});
+});
+
+describe('a level with more tickets than it has loaded', () => {
+	// TL-1 in In progress and TL-2 in Done at the top, and 120 tickets in To
+	// do, of which the level loads the first page.
+	function wideLevel(): LevelState {
+		const inProgress: Ticket = {
+			id: 'TL-1',
+			name: 'Moving',
+			column: 'in_progress',
+			schedule: null,
+			parent: null,
+			description: ''
+		};
+		const wide = Array.from({ length: 120 }, (_unused, index): Ticket => ({
+			...inProgress,
+			id: `TL-${index + 10}`,
+			name: `Wide ${index + 1}`,
+			column: 'todo'
+		}));
+		const done: Ticket = { ...inProgress, id: 'TL-2', name: 'Finished', column: 'done' };
+		return levelUnder([inProgress, done, ...wide], [], null);
+	}
+
+	afterEach(() => {
+		window.innerWidth = 1024;
+	});
+
+	it("counts every ticket in a column's header, and shows the cards loaded", () => {
+		render(Board, { level: wideLevel(), today, onEdit: async () => true, onOpen: () => {} });
+		const todo = within(screen.getByRole('region', { name: 'To do' }));
+		expect(todo.getByText('120 tickets')).toBeTruthy();
+		expect(todo.getAllByRole('article')).toHaveLength(levelPageCards);
+		expect(todo.queryByText('No tickets')).toBeNull();
+	});
+
+	it('moves a card with Alt and an arrow to the true bottom of the next column', async () => {
+		const onEdit = vi.fn(async () => true);
+		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {} });
+		const grip = screen.getByRole('button', { name: 'Move TL-1' });
+		grip.focus();
+		await fireEvent.keyDown(grip, { key: 'ArrowLeft', altKey: true });
+		expect(onEdit).toHaveBeenCalledWith({
+			kind: 'moveTicket',
+			ticketId: 'TL-1',
+			column: 'todo',
+			index: 120
+		});
+	});
+
+	// jsdom has no layout: each column is 300px wide, side by side, its cards
+	// all at one place near its top; on a narrow screen the tabs sit in a row
+	// below, 100px each.
+	function useLayout(): void {
+		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+			this: Element
+		) {
+			const tab = this.closest('[role="tab"]');
+			if (tab !== null) {
+				const at = columns.findIndex((column) =>
+					tab.textContent?.trim().startsWith(columnTitles[column])
+				);
+				return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
+			}
+			const area = this.closest('[data-column]');
+			const at = columns.findIndex((column) => area?.getAttribute('data-column') === column);
+			if (this.closest('[data-ticket]') !== null) {
+				return DOMRect.fromRect({ x: at * 300 + 10, y: 100, width: 270, height: 200 });
+			}
+			if (area !== null) return DOMRect.fromRect({ x: at * 300, y: 0, width: 290, height: 2000 });
+			return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+		});
+	}
+
+	async function carry(name: string, toX: number, toY: number): Promise<void> {
+		const card = screen.getByRole('heading', { name });
+		await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 700, clientY: 150 });
+		const moveTo = (x: number, y: number) =>
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
+			);
+		moveTo(700, 170);
+		moveTo(toX, toY);
+		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+	}
+
+	it('drops a card below the last loaded card just after it, in sight', async () => {
+		useLayout();
+		const onEdit = vi.fn(async () => true);
+		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {} });
+		await carry('Moving', 450, 1500);
+		await vi.waitFor(() =>
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-1',
+				column: 'todo',
+				index: levelPageCards
+			})
+		);
+	});
+
+	it('drops a card on a stage tab at the true bottom, without itself in its own stage', async () => {
+		window.innerWidth = 699;
+		useLayout();
+		const onEdit = vi.fn(async () => true);
+		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {} });
+		await fireEvent.click(screen.getByRole('tab', { name: /^To do/ }));
+		await carry('Wide 1', 150, 2120);
+		await vi.waitFor(() =>
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-10',
+				column: 'todo',
+				index: 119
+			})
+		);
+	});
+
+	it('says nothing of "No tickets" in a column with none loaded but some to load', () => {
+		const level = wideLevel();
+		const unloaded = { ...level.columns.todo, cards: [], next: '0' };
+		render(Board, {
+			level: { ...level, columns: { ...level.columns, todo: unloaded } },
+			today,
+			onEdit: async () => true,
+			onOpen: () => {}
+		});
+		const todo = within(screen.getByRole('region', { name: 'To do' }));
+		expect(todo.queryByText('No tickets')).toBeNull();
+		expect(
+			within(screen.getByRole('region', { name: 'Backlog' })).getByText('No tickets')
+		).toBeTruthy();
+	});
+
+	it('counts every ticket of each stage on its tab', () => {
+		window.innerWidth = 699;
+		render(Board, { level: wideLevel(), today, onEdit: async () => true, onOpen: () => {} });
+		expect(
+			screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim())
+		).toEqual(['Backlog 0', 'To do 120', 'In progress 1', 'Done 1']);
 	});
 });

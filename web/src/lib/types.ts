@@ -146,7 +146,7 @@ export function isSchedule(schedule: Schedule): boolean {
 // `today` is the viewer's local calendar date as `YYYY-MM-DD`: never a
 // timestamp (which sorts after the bare date) and never the UTC date (a day
 // behind in UTC+2 between midnight and 02:00).
-export function isOverdue(ticket: Ticket, today: IsoDate): boolean {
+export function isOverdue(ticket: Pick<Ticket, 'column' | 'schedule'>, today: IsoDate): boolean {
 	if (ticket.column === 'done') return false;
 	if (ticket.schedule === null) return false;
 	return ticket.schedule.due < today;

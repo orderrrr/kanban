@@ -1,20 +1,18 @@
 <script lang="ts">
-	import type { IsoDate, Ticket } from '../types';
+	import type { IsoDate } from '../types';
 	import { isOverdue } from '../types';
-	import { childrenOf } from '../tickets';
+	import { stageTotal } from './stages';
+	import type { ShownCard } from './level';
 	import DateRange from './DateRange.svelte';
 	import type { OnEdit } from './edits';
 	import ProgressBar from './ProgressBar.svelte';
 	import TicketEditor from './TicketEditor.svelte';
 
 	interface Props {
-		ticket: Ticket;
+		// The card, with its sub-tickets by stage and its own comment count.
+		ticket: ShownCard;
 		// Whether the card is selected, to move with the others.
 		selected: boolean;
-		// The whole board, at every level, to count the sub-tickets.
-		board: Ticket[];
-		// How many comments the ticket has of its own, not counting its sub-tickets'.
-		commentCount: number;
 		today: IsoDate;
 		onEdit: OnEdit;
 		// Alt and an arrow key on the grip asks to move the card.
@@ -23,12 +21,12 @@
 		onOpen: (id: string) => void;
 	}
 
-	let { ticket, selected, board, commentCount, today, onEdit, onMoveKey, onOpen }: Props = $props();
+	let { ticket, selected, today, onEdit, onMoveKey, onOpen }: Props = $props();
 
-	const subTickets = $derived(childrenOf(board, ticket.id));
+	const subTicketCount = $derived(stageTotal(ticket.progress));
 
 	const overdue = $derived(isOverdue(ticket, today));
-	const commentWord = $derived(commentCount === 1 ? 'comment' : 'comments');
+	const commentWord = $derived(ticket.commentCount === 1 ? 'comment' : 'comments');
 
 	let editing = $state(false);
 </script>
@@ -100,13 +98,13 @@
 			</p>
 		{/if}
 	{/if}
-	{#if subTickets.length > 0 || commentCount > 0}
+	{#if subTicketCount > 0 || ticket.commentCount > 0}
 		<div class="meta">
-			{#if subTickets.length > 0}
-				<ProgressBar {subTickets} />
+			{#if subTicketCount > 0}
+				<ProgressBar progress={ticket.progress} />
 			{/if}
-			{#if commentCount > 0}
-				<span class="comment-count" title="{commentCount} {commentWord}">
+			{#if ticket.commentCount > 0}
+				<span class="comment-count" title="{ticket.commentCount} {commentWord}">
 					<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
 						<path
 							d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"
@@ -116,7 +114,7 @@
 							stroke-linejoin="round"
 						/>
 					</svg>
-					{commentCount}<span class="visually-hidden">{` ${commentWord}`}</span>
+					{ticket.commentCount}<span class="visually-hidden">{` ${commentWord}`}</span>
 				</span>
 			{/if}
 		</div>

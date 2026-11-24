@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { flip } from 'svelte/animate';
 	import { fade } from 'svelte/transition';
-	import type { Column as ColumnName, IsoDate, Ticket } from '../types';
+	import type { Column as ColumnName, IsoDate } from '../types';
+	import type { ShownCard } from './level';
 	import type { OnEdit } from './edits';
 	import { durationLong, easing, motion } from '../motion';
 	import { grabbable } from './lift';
@@ -12,14 +13,14 @@
 	interface Props {
 		column: ColumnName;
 		title: string;
-		// The tickets shown here; a ticket being carried is left out.
-		tickets: Ticket[];
+		// The cards shown here: every loaded card except one being carried.
+		tickets: ShownCard[];
+		// How many tickets the column holds, loaded or not, and whether some
+		// are still to load.
+		count: number;
+		more: boolean;
 		// The ticket this board is under, or null at the top level.
 		parent: string | null;
-		// The whole board as it is now, for each card's sub-tickets.
-		board: Ticket[];
-		// This gives the number of comments each ticket has of its own, by ticket ID.
-		commentCounts: ReadonlyMap<string, number>;
 		// Where a gap opens for the carried ticket, and how tall, or null when
 		// nothing is carried here.
 		gap: { index: number; height: number } | null;
@@ -28,11 +29,11 @@
 		landed: string[];
 		// The selected tickets' IDs, and a way to add a card or take it out.
 		selected: string[];
-		onToggle: (ticket: Ticket) => void;
+		onToggle: (ticket: ShownCard) => void;
 		today: IsoDate;
 		onEdit: OnEdit;
-		onPress: (event: PointerEvent, ticket: Ticket) => void;
-		onMoveKey: (event: KeyboardEvent, ticket: Ticket) => void;
+		onPress: (event: PointerEvent, ticket: ShownCard) => void;
+		onMoveKey: (event: KeyboardEvent, ticket: ShownCard) => void;
 		onOpen: (id: string) => void;
 		// On a narrow screen the stage tab names the column, so its own heading
 		// is kept for a screen reader only.
@@ -43,9 +44,9 @@
 		column,
 		title,
 		tickets,
+		count,
+		more,
 		parent,
-		board,
-		commentCounts,
 		gap,
 		landed,
 		selected,
@@ -67,16 +68,16 @@
 
 	// The cards, with the gap. Card rows are the tickets themselves, so a card
 	// only renders again when its ticket changes, not on every pointer move.
-	const rows = $derived.by((): (Ticket | Gap)[] => {
+	const rows = $derived.by((): (ShownCard | Gap)[] => {
 		if (gap === null) return tickets;
 		return [...tickets.slice(0, gap.index), { gapHeight: gap.height }, ...tickets.slice(gap.index)];
 	});
 
-	function isGap(row: Ticket | Gap): row is Gap {
+	function isGap(row: ShownCard | Gap): row is Gap {
 		return 'gapHeight' in row;
 	}
 
-	function grabbableFor(ticket: Ticket): (element: HTMLElement) => () => void {
+	function grabbableFor(ticket: ShownCard): (element: HTMLElement) => () => void {
 		return grabbable((event) => onPress(event, ticket));
 	}
 </script>
@@ -86,14 +87,13 @@
 		<h2><StatusBox status={column} />{title}</h2>
 		<!-- Seen as a bare number; read out with its noun. -->
 		<p class="count">
-			<span aria-hidden="true">{tickets.length}</span>
-			<span class="visually-hidden"
-				>{tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}</span
-			>
+			<span aria-hidden="true">{count}</span>
+			<span class="visually-hidden">{count} {count === 1 ? 'ticket' : 'tickets'}</span>
 		</p>
 	</div>
-	<!-- A column with no cards says so; a carried card's gap counts as one. -->
-	{#if rows.length === 0}
+	<!-- A column with no cards to show and none to load says so; a carried
+	     card's gap counts as one. -->
+	{#if rows.length === 0 && !more}
 		<p class="empty" in:fade={{ duration: motion(durationLong), easing }}>No tickets</p>
 	{/if}
 	<ul>
@@ -134,8 +134,6 @@
 					<TicketCard
 						{ticket}
 						selected={selected.includes(ticket.id)}
-						{board}
-						commentCount={commentCounts.get(ticket.id) ?? 0}
 						{today}
 						{onEdit}
 						onMoveKey={(event) => onMoveKey(event, ticket)}

@@ -1,4 +1,4 @@
-import type { Column, Ticket } from '../types';
+import type { Column } from '../types';
 import { columns } from '../types';
 
 // Each stage's colour, for the status boxes and the progress bars. Each reaches
@@ -29,12 +29,17 @@ interface StageCount {
 	count: number;
 }
 
-// How many of `tickets` are in each stage, in bar order, leaving out the
-// stages that have none.
-export function stageCounts(tickets: Ticket[]): StageCount[] {
+// The tickets in each stage, from `counts` by stage, in bar order, leaving
+// out the stages that have none.
+export function stageCounts(counts: Record<Column, number>): StageCount[] {
 	return barOrder
-		.map((stage) => ({ stage, count: tickets.filter((ticket) => ticket.column === stage).length }))
+		.map((stage) => ({ stage, count: counts[stage] }))
 		.filter(({ count }) => count > 0);
+}
+
+// Gives how many tickets `counts` holds in all.
+export function stageTotal(counts: Record<Column, number>): number {
+	return columns.reduce((sum, stage) => sum + counts[stage], 0);
 }
 
 // The counts in words, such as "2 done, 1 in progress, 1 to do".

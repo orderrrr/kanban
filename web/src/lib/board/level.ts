@@ -20,6 +20,16 @@ export type ShownColumn = Omit<LevelColumn, 'cards'> & { cards: ShownCard[] };
 
 export type LevelState = LevelHead & { columns: Record<Column, ShownColumn> };
 
+// Gives how many tickets each column holds, loaded or not.
+export function columnCounts(state: LevelState): Record<Column, number> {
+	return {
+		backlog: state.columns.backlog.count,
+		todo: state.columns.todo.count,
+		in_progress: state.columns.in_progress.count,
+		done: state.columns.done.count
+	};
+}
+
 // Each function below gives a new state for one change, leaving `state` as
 // it was.
 

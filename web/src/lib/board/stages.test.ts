@@ -1,25 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { Column, Ticket } from '../types';
 import { countsText, stageCounts } from './stages';
 
-function ticket(id: string, column: Column): Ticket {
-	return { id, name: id, column, schedule: null, parent: null, description: '' };
-}
+const none = { backlog: 0, todo: 0, in_progress: 0, done: 0 };
 
 describe('stageCounts', () => {
 	it('gives nothing for no tickets', () => {
-		expect(stageCounts([])).toEqual([]);
+		expect(stageCounts(none)).toEqual([]);
 	});
 
-	it('counts each stage, Done first and Backlog last, whatever order the tickets come in', () => {
-		const tickets = [
-			ticket('TL-1', 'backlog'),
-			ticket('TL-2', 'todo'),
-			ticket('TL-3', 'done'),
-			ticket('TL-4', 'in_progress'),
-			ticket('TL-5', 'done')
-		];
-		expect(stageCounts(tickets)).toEqual([
+	it('gives each stage, Done first and Backlog last', () => {
+		expect(stageCounts({ backlog: 1, todo: 1, in_progress: 1, done: 2 })).toEqual([
 			{ stage: 'done', count: 2 },
 			{ stage: 'in_progress', count: 1 },
 			{ stage: 'todo', count: 1 },
@@ -28,7 +18,7 @@ describe('stageCounts', () => {
 	});
 
 	it('leaves out the stages with none', () => {
-		expect(stageCounts([ticket('TL-1', 'todo')])).toEqual([{ stage: 'todo', count: 1 }]);
+		expect(stageCounts({ ...none, todo: 1 })).toEqual([{ stage: 'todo', count: 1 }]);
 	});
 });
 

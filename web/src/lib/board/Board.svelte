@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import type { Column as ColumnName, IsoDate, Ticket, TicketComment } from '../types';
+	import type { Column as ColumnName, IsoDate } from '../types';
 	import { columnTitles } from '../types';
 	import { columns } from '../types';
 	import { durationLong, motionAllowed } from '../motion';
-	import { childrenOf, inStageOrder } from '../tickets';
+	import type { LevelState, ShownCard } from './level';
+	import { columnCounts } from './level';
 	import Column from './Column.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery } from './layout';
@@ -17,29 +18,28 @@
 	import TicketCard from './TicketCard.svelte';
 
 	interface Props {
-		// The whole board, at every level.
-		tickets: Ticket[];
-		// Every comment on the board, to count each card's own.
-		comments: TicketComment[];
-		// Shows the tickets directly under this one, or the top level when null.
-		parent: string | null;
+		// The level shown: the tickets directly under its parent, or the top
+		// level, as far as each column is loaded.
+		level: LevelState;
 		today: IsoDate;
 		onEdit: OnEdit;
 		onOpen: (id: string) => void;
 	}
 
-	let { tickets, comments, parent, today, onEdit, onOpen }: Props = $props();
+	let { level, today, onEdit, onOpen }: Props = $props();
 
-	// This counts the comments each ticket has of its own, by ticket ID.
-	const commentCounts = $derived.by(() => {
-		const counts = new Map<string, number>();
-		for (const comment of comments) {
-			counts.set(comment.ticketId, (counts.get(comment.ticketId) ?? 0) + 1);
-		}
-		return counts;
-	});
+	const parent = $derived(level.parent === null ? null : level.parent.id);
 
-	const siblings = $derived(childrenOf(tickets, parent));
+	// This gives the cards loaded in `column`, in board order.
+	function loaded(column: ColumnName): ShownCard[] {
+		return level.columns[column].cards;
+	}
+
+	// This gives the loaded cards that pass `keep`, column by column, top to
+	// bottom.
+	function inStageOrder(keep: (card: ShownCard) => boolean): ShownCard[] {
+		return columns.flatMap((column) => loaded(column).filter(keep));
+	}
 
 	// On a narrow screen the board shows only the chosen stage, which the stage
 	// tabs choose; In progress first, the stage most worked on.
@@ -54,17 +54,8 @@
 		chosen = stage;
 	}
 
-	// This counts the tickets in each stage, for the stage tabs.
-	const counts = $derived.by((): Record<ColumnName, number> => {
-		const count = (column: ColumnName) =>
-			siblings.filter((ticket) => ticket.column === column).length;
-		return {
-			backlog: count('backlog'),
-			todo: count('todo'),
-			in_progress: count('in_progress'),
-			done: count('done')
-		};
-	});
+	// The tickets each stage holds, loaded or not, for the stage tabs.
+	const counts = $derived(columnCounts(level));
 
 	const columnSteps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
 
@@ -95,8 +86,8 @@
 	// `group` is everything carried, in board order: the grabbed card alone, or
 	// every selected card when it was one of them.
 	let carried = $state<{
-		ticket: Ticket;
-		group: Ticket[];
+		ticket: ShownCard;
+		group: ShownCard[];
 		lifted: Lifted;
 		x: number;
 		y: number;
@@ -124,12 +115,12 @@
 		return Math.max(-tiltMax, Math.min(tiltMax, sideways * tiltPerPixel));
 	}
 
-	function isCarried(ticket: Ticket): boolean {
+	function isCarried(ticket: ShownCard): boolean {
 		return carried?.group.some((member) => member.id === ticket.id) ?? false;
 	}
 
-	function shownIn(column: ColumnName): Ticket[] {
-		return siblings.filter((ticket) => ticket.column === column && !isCarried(ticket));
+	function shownIn(column: ColumnName): ShownCard[] {
+		return loaded(column).filter((ticket) => !isCarried(ticket));
 	}
 
 	function gapIn(column: ColumnName): { index: number; height: number } | null {
@@ -143,7 +134,7 @@
 	// a carried card.
 	let stages = $state<HTMLElement | null>(null);
 
-	function targetAt(x: number, y: number, group: Ticket[]): Target | null {
+	function targetAt(x: number, y: number, group: ShownCard[]): Target | null {
 		if (board === null) return null;
 		// A tab takes the card to the bottom of its stage, whichever is shown.
 		for (const tab of stages?.querySelectorAll('[role="tab"]') ?? []) {
@@ -163,22 +154,23 @@
 	}
 
 	// Where the ticket sits now, in the same terms as a target.
-	function placeOf(ticket: Ticket): { column: ColumnName; index: number } {
-		const column = siblings.filter((other) => other.column === ticket.column);
-		return { column: ticket.column, index: column.findIndex((other) => other.id === ticket.id) };
+	function placeOf(ticket: ShownCard): { column: ColumnName; index: number } {
+		const index = loaded(ticket.column).findIndex((other) => other.id === ticket.id);
+		return { column: ticket.column, index };
 	}
 
 	// Grabbing a selected card carries every selected card the board shows, in
 	// the order they are seen: column by column, top to bottom. On a narrow
 	// screen this keeps a card selected in another stage from moving out of
 	// sight. Any other card goes alone.
-	function groupFor(ticket: Ticket): Ticket[] {
+	function groupFor(ticket: ShownCard): ShownCard[] {
 		if (!selected.includes(ticket.id)) return [ticket];
-		const shown = (other: Ticket) => shownColumns.includes(other.column);
-		return inStageOrder(siblings.filter((other) => selected.includes(other.id) && shown(other)));
+		return inStageOrder(
+			(other) => selected.includes(other.id) && shownColumns.includes(other.column)
+		);
 	}
 
-	function press(event: PointerEvent, ticket: Ticket): void {
+	function press(event: PointerEvent, ticket: ShownCard): void {
 		if (!(event.currentTarget instanceof HTMLElement)) return;
 		pressToLift(event, event.currentTarget, {
 			onLift: (lifted, x, y) => {
@@ -221,10 +213,15 @@
 		const lift = lifts;
 		// The drop keeps its own cards and place, since another card may be picked
 		// up while they glide. They land just before the card now shown after the
-		// gap, or last.
+		// gap, or after the loaded cards when none is. A tab drop goes to the true
+		// bottom, as Alt and an arrow key do.
 		const { group, target } = released;
-		// A tab drop goes last, as Alt and an arrow key do.
-		const before = target.onTab ? null : (shownIn(target.column)[target.index] ?? null);
+		const after = target.onTab ? undefined : shownIn(target.column)[target.index];
+		const place: Place = target.onTab
+			? { kind: 'bottom' }
+			: after === undefined
+				? { kind: 'after loaded' }
+				: { kind: 'before', card: after };
 		// A gap leaving the page may still be inert for a moment; it lands in the live one.
 		const gap = board?.querySelector('[data-gap]:not([inert])');
 		if (gap !== null && gap !== undefined && motionAllowed()) {
@@ -232,7 +229,7 @@
 			carried = { ...released, tilt: 0, landing: { left: box.left, top: box.top } };
 			await new Promise((resolve) => setTimeout(resolve, durationLong));
 		}
-		landed = await moveAll(group, target.column, before);
+		landed = await moveAll(group, target.column, place);
 		// Dropped on a tab, the tabs follow the card to its stage and keep the
 		// selection, as they do for Alt and an arrow key; a refused move leaves
 		// them.
@@ -241,21 +238,20 @@
 		if (lifts === lift) carried = null;
 	}
 
-	// Moves `group` into `column`, in order, each just before `before` (or last
-	// when null), so they end up together there. One move each, as the `Api`
-	// has no move for many; it stops at the first refused one. Each index is
-	// worked out on the board as it is after the moves before it. Gives the IDs
-	// of the cards now in place there.
-	async function moveAll(
-		group: Ticket[],
-		column: ColumnName,
-		before: Ticket | null
-	): Promise<string[]> {
+	// Where `moveAll` puts cards in a column: just before a loaded card, just
+	// after the loaded cards (where a drop below them lands, in sight), or at
+	// the true bottom, below every ticket the column holds, loaded or not.
+	type Place = { kind: 'before'; card: ShownCard } | { kind: 'after loaded' } | { kind: 'bottom' };
+
+	// Moves `group` into `column` at `place`, in order, so they end up together
+	// there. One move each, as the `Api` has no move for many; it stops at the
+	// first refused one. Each index is worked out on the level as it is after
+	// the moves before it. Gives the IDs of the cards now in place there.
+	async function moveAll(group: ShownCard[], column: ColumnName, place: Place): Promise<string[]> {
 		const placed: string[] = [];
 		for (const member of group) {
-			const others = siblings.filter((other) => other.column === column && other.id !== member.id);
-			const at = before === null ? -1 : others.findIndex((other) => other.id === before.id);
-			const index = at === -1 ? others.length : at;
+			const others = loaded(column).filter((other) => other.id !== member.id);
+			const index = indexFor(member, column, others, place);
 			const from = placeOf(member);
 			const already = from.column === column && from.index === index;
 			if (!already && !(await onEdit({ kind: 'moveTicket', ticketId: member.id, column, index }))) {
@@ -266,7 +262,24 @@
 		return placed;
 	}
 
-	function toggle(ticket: Ticket): void {
+	// The index `moveTicket` takes for `member` at `place` in `column`, among
+	// the `others` loaded there. A card that is no longer loaded, as the one a
+	// group goes before can be, sends the rest after the loaded cards.
+	function indexFor(
+		member: ShownCard,
+		column: ColumnName,
+		others: ShownCard[],
+		place: Place
+	): number {
+		if (place.kind === 'bottom') {
+			return level.columns[column].count - (member.column === column ? 1 : 0);
+		}
+		const at =
+			place.kind === 'before' ? others.findIndex((other) => other.id === place.card.id) : -1;
+		return at === -1 ? others.length : at;
+	}
+
+	function toggle(ticket: ShownCard): void {
 		selected = selected.includes(ticket.id)
 			? selected.filter((id) => id !== ticket.id)
 			: [...selected, ticket.id];
@@ -276,7 +289,7 @@
 	// Alt with Up or Down moves it within its column. Alt with Left or Right
 	// moves it, or every selected card when it is one of them, to the end of
 	// the next column. The grip keeps focus.
-	async function moveByKey(event: KeyboardEvent, ticket: Ticket): Promise<void> {
+	async function moveByKey(event: KeyboardEvent, ticket: ShownCard): Promise<void> {
 		if (event.key === ' ' && !event.altKey) {
 			event.preventDefault();
 			toggle(ticket);
@@ -291,7 +304,7 @@
 		landed = [];
 		const sideways = columnSteps[event.key] !== undefined;
 		const moved = sideways
-			? (await moveAll(groupFor(ticket), target.column, null)).includes(ticket.id)
+			? (await moveAll(groupFor(ticket), target.column, { kind: 'bottom' })).includes(ticket.id)
 			: await onEdit({ kind: 'moveTicket', ticketId: ticket.id, ...target });
 		// On a narrow screen the tabs follow the card to its stage, so it stays
 		// in sight and keeps focus; a refused move leaves them.
@@ -351,9 +364,9 @@
 				return seen !== null && overlaps(box, seen);
 			})
 			.map((row) => row.getAttribute('data-ticket'));
-		return inStageOrder(
-			siblings.filter((ticket) => kept.includes(ticket.id) || hit.includes(ticket.id))
-		).map((ticket) => ticket.id);
+		return inStageOrder((ticket) => kept.includes(ticket.id) || hit.includes(ticket.id)).map(
+			(ticket) => ticket.id
+		);
 	}
 
 	// Escape clears the selection, unless it is giving up on a carry or a box,
@@ -367,16 +380,18 @@
 		selected = [];
 	}
 
-	function keyTarget(key: string, ticket: Ticket): { column: ColumnName; index: number } | null {
+	// Up and Down move among the loaded cards, so the card stays in sight;
+	// Left and Right go to the true bottom of the next column.
+	function keyTarget(key: string, ticket: ShownCard): { column: ColumnName; index: number } | null {
 		const { column, index } = placeOf(ticket);
-		const count = siblings.filter((other) => other.column === column).length;
+		const count = loaded(column).length;
 		if (key === 'ArrowUp') return index > 0 ? { column, index: index - 1 } : null;
 		if (key === 'ArrowDown') return index < count - 1 ? { column, index: index + 1 } : null;
 		const step = columnSteps[key];
 		if (step === undefined) return null;
 		const next = columns[columns.indexOf(column) + step];
 		if (next === undefined) return null;
-		return { column: next, index: siblings.filter((other) => other.column === next).length };
+		return { column: next, index: level.columns[next].count };
 	}
 </script>
 
@@ -409,9 +424,9 @@
 				{column}
 				title={columnTitles[column]}
 				tickets={shownIn(column)}
+				count={level.columns[column].count}
+				more={level.columns[column].next !== null}
 				{parent}
-				board={tickets}
-				{commentCounts}
 				gap={gapIn(column)}
 				{landed}
 				{selected}
@@ -439,8 +454,6 @@
 	>
 		<TicketCard
 			ticket={carried.ticket}
-			board={tickets}
-			commentCount={commentCounts.get(carried.ticket.id) ?? 0}
 			selected={false}
 			{today}
 			onEdit={async () => false}

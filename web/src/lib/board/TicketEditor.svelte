@@ -6,7 +6,7 @@
 	import type { OnEdit } from './edits';
 
 	interface Props {
-		ticket: Ticket;
+		ticket: Pick<Ticket, 'id' | 'name' | 'schedule'>;
 		onEdit: OnEdit;
 		onClose: () => void;
 		// The name field takes the size of the heading it stands in for: a

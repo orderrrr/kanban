@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { fly, slide } from 'svelte/transition';
 	import Board from '../lib/board/Board.svelte';
+	import { levelFrom } from '../lib/board/level';
+	import { levelOf } from '../lib/tickets';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { BoardData, Edit } from '../lib/board/edits';
@@ -153,9 +155,7 @@
 				<PageHeader steps={[]} current={null} actions={null} />
 				<div class="board-area">
 					<Board
-						tickets={load.board.tickets}
-						comments={load.board.comments}
-						parent={null}
+						level={levelFrom(levelOf(load.board.tickets, load.board.comments, null))}
 						{today}
 						onEdit={edit}
 						onOpen={open}

@@ -1,19 +1,21 @@
 <!-- How far a ticket's sub-tickets have come: one part per stage that has
 	sub-tickets, sized by its count, then how many are done out of all. -->
 <script lang="ts">
-	import type { Ticket } from '../types';
-	import { countsText, stageColours, stageCounts } from './stages';
+	import type { Column } from '../types';
+	import { countsText, stageColours, stageCounts, stageTotal } from './stages';
 
 	interface Props {
-		// The ticket's direct sub-tickets; the caller shows no bar when none.
-		subTickets: Ticket[];
+		// How many of the ticket's direct sub-tickets are in each stage; the
+		// caller shows no bar when there are none.
+		progress: Record<Column, number>;
 	}
 
-	let { subTickets }: Props = $props();
+	let { progress }: Props = $props();
 
-	const counts = $derived(stageCounts(subTickets));
+	const counts = $derived(stageCounts(progress));
 	const countsLabel = $derived(countsText(counts));
-	const doneCount = $derived(subTickets.filter((subTicket) => subTicket.column === 'done').length);
+	const total = $derived(stageTotal(progress));
+	const doneCount = $derived(progress.done);
 </script>
 
 <div class="progress">
@@ -25,7 +27,7 @@
 		aria-label={countsLabel}
 		aria-valuetext={countsLabel}
 		aria-valuemin={0}
-		aria-valuemax={subTickets.length}
+		aria-valuemax={total}
 		aria-valuenow={doneCount}
 		title={countsLabel}
 	>
@@ -36,7 +38,7 @@
 		</div>
 	</div>
 	<!-- The bar's name already says this, so a screen reader skips it. -->
-	<span class="done" aria-hidden="true">{doneCount}/{subTickets.length} done</span>
+	<span class="done" aria-hidden="true">{doneCount}/{total} done</span>
 </div>
 
 <style>

@@ -2,9 +2,11 @@
 	import { tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
-	import { childrenOf, familyOf, trailTo } from '../tickets';
+	import { familyOf, levelOf, trailTo } from '../tickets';
 	import type { IsoDate, Ticket, TicketComment } from '../types';
 	import { isOverdue } from '../types';
+	import { columnCounts, levelFrom } from './level';
+	import { stageTotal } from './stages';
 	import Board from './Board.svelte';
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
@@ -38,9 +40,12 @@
 	let { ticket, tickets, comments, today, onEdit, onOpen, commentsOpen, onComments }: Props =
 		$props();
 
-	// This counts only the tickets directly under this one, not those further down.
-	const subTickets = $derived(childrenOf(tickets, ticket.id));
-	const subTicketCount = $derived(subTickets.length);
+	// This is the level under this ticket: its sub-tickets, which its board shows.
+	const level = $derived(levelFrom(levelOf(tickets, comments, ticket)));
+	// These count the sub-tickets in each stage, and in all: only the tickets
+	// directly under this one, not those further down.
+	const progress = $derived(columnCounts(level));
+	const subTicketCount = $derived(stageTotal(progress));
 
 	// This is the window's width, which bounds the details panel.
 	let windowWidth = $state(window.innerWidth);
@@ -186,7 +191,7 @@
 			{#if !narrow && subTicketCount > 0}
 				<!-- Named for its ticket, as the cards' bars are named by their cards. -->
 				<div class="header-progress" role="group" aria-label="Progress of {ticket.name}">
-					<ProgressBar {subTickets} />
+					<ProgressBar {progress} />
 				</div>
 			{/if}
 			{#if !narrow}{@render commentsToggle()}{/if}
@@ -229,7 +234,7 @@
 							</button>
 						</div>
 						{#if narrow && subTicketCount > 0}
-							<div class="details-progress"><ProgressBar {subTickets} /></div>
+							<div class="details-progress"><ProgressBar {progress} /></div>
 						{/if}
 					{/if}
 				</div>
@@ -264,7 +269,7 @@
 			/>
 		{/if}
 		<div class="board-area">
-			<Board {tickets} {comments} parent={ticket.id} {today} {onEdit} {onOpen} />
+			<Board {level} {today} {onEdit} {onOpen} />
 		</div>
 		{#if commentsOpen}
 			<!-- The comments open in a sidebar over the board's right side, below

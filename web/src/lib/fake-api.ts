@@ -1,18 +1,7 @@
 import type { Api } from './api';
 import { seedComments, seedTickets } from './seed';
-import { childrenOf, familyOf, placeAt, trailTo } from './tickets';
-import type {
-	Column,
-	ColumnPage,
-	CommentPage,
-	IsoDate,
-	Level,
-	LevelColumn,
-	Schedule,
-	Ticket,
-	TicketCard,
-	TicketComment
-} from './types';
+import { childrenOf, columnPage, familyOf, levelOf, placeAt, trailTo } from './tickets';
+import type { CommentPage, IsoDate, Schedule, Ticket, TicketComment } from './types';
 import {
 	ApiError,
 	charCount,
@@ -31,7 +20,6 @@ import {
 	isSchedule,
 	isTicket,
 	isTicketId,
-	levelPageCards,
 	textCharsMax,
 	ticketCommentsMax,
 	ticketsMax,
@@ -100,25 +88,9 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 		},
 
 		async getLevel(parent) {
-			const levelColumns = (under: string | null): Record<Column, LevelColumn> => ({
-				backlog: levelColumn(board, under, 'backlog'),
-				todo: levelColumn(board, under, 'todo'),
-				in_progress: levelColumn(board, under, 'in_progress'),
-				done: levelColumn(board, under, 'done')
-			});
-			if (parent === null) {
-				return { trail: [], parent: null, parentCommentCount: null, columns: levelColumns(null) };
-			}
+			if (parent === null) return levelOf(board.tickets, board.comments, null);
 			requireString(parent, 'parent');
-			const ticket = findTicket(board, parent);
-			const family = familyOf(board.tickets, parent);
-			const level: Level = {
-				trail: trailTo(board.tickets, parent).map(({ id, name }) => ({ id, name })),
-				parent: structuredClone(ticket),
-				parentCommentCount: board.comments.filter((comment) => family.has(comment.ticketId)).length,
-				columns: levelColumns(parent)
-			};
-			return level;
+			return levelOf(board.tickets, board.comments, findTicket(board, parent));
 		},
 
 		async listColumn(parent, column, after) {
@@ -128,7 +100,14 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			if (!/^(0|[1-9][0-9]*)$/.test(after))
 				throw new MalformedRequest('not in the form of a cursor the fake gives');
 			if (parent !== null) findTicket(board, parent);
-			return columnPage(board, parent, column, Number(after), columnPageCards);
+			return columnPage(
+				board.tickets,
+				board.comments,
+				parent,
+				column,
+				Number(after),
+				columnPageCards
+			);
 		},
 
 		async createTicket(name, schedule, parent) {
@@ -271,49 +250,6 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 		watch() {
 			return () => {};
 		}
-	};
-}
-
-// One column of the level under `parent`: its count and its first page.
-function levelColumn(board: Board, parent: string | null, column: Column): LevelColumn {
-	const count = childrenOf(board.tickets, parent).filter(
-		(ticket) => ticket.column === column
-	).length;
-	return { count, ...columnPage(board, parent, column, 0, levelPageCards) };
-}
-
-// Gives up to `size` cards of one column of the level under `parent`, from
-// the `start`th on. The fake's cursor is the count of cards before the next page.
-function columnPage(
-	board: Board,
-	parent: string | null,
-	column: Column,
-	start: number,
-	size: number
-): ColumnPage {
-	const inColumn = childrenOf(board.tickets, parent).filter((ticket) => ticket.column === column);
-	const cards = inColumn
-		.slice(start, start + size)
-		.map((ticket, index) => cardOf(board, ticket, start + index));
-	const end = start + cards.length;
-	return { cards, next: end < inColumn.length ? String(end) : null };
-}
-
-// The card of `ticket`, at `index` in its column. The fake's rank is that
-// index as fixed-width digits, so ranks sort as the column does.
-function cardOf(board: Board, ticket: Ticket, index: number): TicketCard {
-	const under = childrenOf(board.tickets, ticket.id);
-	const progress = { backlog: 0, todo: 0, in_progress: 0, done: 0 };
-	for (const child of under) progress[child.column] += 1;
-	return {
-		id: ticket.id,
-		name: ticket.name,
-		column: ticket.column,
-		schedule: structuredClone(ticket.schedule),
-		parent: ticket.parent,
-		progress,
-		commentCount: board.comments.filter((comment) => comment.ticketId === ticket.id).length,
-		rank: String(index).padStart(8, '0')
 	};
 }
 

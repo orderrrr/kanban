@@ -1,5 +1,14 @@
-import type { Column, Ticket } from './types';
-import { columns, depthMax } from './types';
+import type {
+	Column,
+	ColumnPage,
+	Schedule,
+	Level,
+	LevelColumn,
+	Ticket,
+	TicketCard,
+	TicketComment
+} from './types';
+import { columns, depthMax, levelPageCards } from './types';
 
 // Questions about the flat board that the API and the page both ask, so both
 // answer them by the same rules.
@@ -7,12 +16,6 @@ import { columns, depthMax } from './types';
 // The tickets directly under `parent` (null for the top level), in board order.
 export function childrenOf(tickets: Ticket[], parent: string | null): Ticket[] {
 	return tickets.filter((ticket) => ticket.parent === parent);
-}
-
-// The same tickets in stage order, Backlog first and Done last, keeping board
-// order within each stage. A card lists its sub-tickets this way.
-export function inStageOrder(tickets: Ticket[]): Ticket[] {
-	return columns.flatMap((column) => tickets.filter((ticket) => ticket.column === column));
 }
 
 // The ticket and the ones above it, from the top level down to it. Empty when
@@ -60,4 +63,81 @@ export function placeAt(
 	];
 	const at = before === undefined ? others.length : others.indexOf(before);
 	return [...others.slice(0, at), moved, ...others.slice(at)];
+}
+
+// The level under `parent` (null for the top level) as `getLevel` gives it,
+// worked out from the whole board. Each column's cursor is the count of
+// cards before its next page, and a card's rank is its index there as
+// fixed-width digits, so ranks sort as the column does.
+export function levelOf(
+	tickets: Ticket[],
+	comments: TicketComment[],
+	parent: Ticket | null
+): Level {
+	const levelColumn = (column: Column): LevelColumn => {
+		const under = parent === null ? null : parent.id;
+		const count = childrenOf(tickets, under).filter((ticket) => ticket.column === column).length;
+		return { count, ...columnPage(tickets, comments, under, column, 0, levelPageCards) };
+	};
+	const levelColumns = {
+		backlog: levelColumn('backlog'),
+		todo: levelColumn('todo'),
+		in_progress: levelColumn('in_progress'),
+		done: levelColumn('done')
+	};
+	if (parent === null) {
+		return { trail: [], parent: null, parentCommentCount: null, columns: levelColumns };
+	}
+	const family = familyOf(tickets, parent.id);
+	return {
+		trail: trailTo(tickets, parent.id).map(({ id, name }) => ({ id, name })),
+		parent: { ...parent, schedule: copySchedule(parent.schedule) },
+		parentCommentCount: comments.filter((comment) => family.has(comment.ticketId)).length,
+		columns: levelColumns
+	};
+}
+
+// Gives up to `size` cards of one column of the level under `parent`, from
+// the `start`th on, and the cursor for the page after it.
+export function columnPage(
+	tickets: Ticket[],
+	comments: TicketComment[],
+	parent: string | null,
+	column: Column,
+	start: number,
+	size: number
+): ColumnPage {
+	const inColumn = childrenOf(tickets, parent).filter((ticket) => ticket.column === column);
+	const cards = inColumn
+		.slice(start, start + size)
+		.map((ticket, index) => cardOf(tickets, comments, ticket, start + index));
+	const end = start + cards.length;
+	return { cards, next: end < inColumn.length ? String(end) : null };
+}
+
+// The card of `ticket`, at `index` in its column.
+function cardOf(
+	tickets: Ticket[],
+	comments: TicketComment[],
+	ticket: Ticket,
+	index: number
+): TicketCard {
+	const progress = { backlog: 0, todo: 0, in_progress: 0, done: 0 };
+	for (const child of childrenOf(tickets, ticket.id)) progress[child.column] += 1;
+	return {
+		id: ticket.id,
+		name: ticket.name,
+		column: ticket.column,
+		schedule: copySchedule(ticket.schedule),
+		parent: ticket.parent,
+		progress,
+		commentCount: comments.filter((comment) => comment.ticketId === ticket.id).length,
+		rank: String(index).padStart(8, '0')
+	};
+}
+
+// A copy of the two dates, so a level never shares them with the board. The
+// page's board is Svelte state, which `structuredClone` cannot copy.
+function copySchedule(schedule: Schedule): Schedule {
+	return schedule === null ? null : { start: schedule.start, due: schedule.due };
 }

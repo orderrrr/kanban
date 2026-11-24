@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { childrenOf, familyOf, inStageOrder, placeAt, trailTo } from './tickets';
+import { childrenOf, familyOf, placeAt, trailTo } from './tickets';
 import type { Column, Ticket } from './types';
 import { depthMax } from './types';
 
@@ -33,23 +33,6 @@ describe('childrenOf', () => {
 	it('gives none for a ticket without sub-tickets or not on the board', () => {
 		expect(childrenOf(board, 'TL-4')).toEqual([]);
 		expect(childrenOf(board, 'TL-99')).toEqual([]);
-	});
-});
-
-describe('inStageOrder', () => {
-	it('puts Backlog first and Done last, keeping board order within a stage', () => {
-		const tickets = [
-			ticket('TL-1', 'done', null),
-			ticket('TL-2', 'todo', null),
-			ticket('TL-3', 'backlog', null),
-			ticket('TL-4', 'in_progress', null),
-			ticket('TL-5', 'todo', null)
-		];
-		expect(ids(inStageOrder(tickets))).toEqual(['TL-3', 'TL-2', 'TL-5', 'TL-4', 'TL-1']);
-	});
-
-	it('gives none for none', () => {
-		expect(inStageOrder([])).toEqual([]);
 	});
 });
 
