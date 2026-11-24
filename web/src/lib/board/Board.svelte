@@ -81,19 +81,18 @@
 	// is held, and put back if Escape gives up on the box.
 	let selectedBefore: string[] = [];
 
-	// The ticket being carried, where the pointer is, and where it would land:
-	// a column and an index among that column's other tickets, or null when it
-	// would go back. `tilt` sways it, in degrees, with how far the pointer
-	// moved sideways since its last move; `landing` is where it glides to once
-	// dropped, until it is placed.
-	// `group` is everything carried, in board order: the grabbed card alone, or
-	// every selected card when it was one of them.
 	// Where a carried card would land: a place in a column, or a stage tab on a
 	// narrow screen, which means the end of that stage whatever it holds by the
 	// time of the drop, so it has no index.
 	type Target =
 		{ onTab: false; column: ColumnName; index: number } | { onTab: true; column: ColumnName };
 
+	// The ticket being carried, where the pointer is, and where it would land
+	// (a `Target`), or null when it would go back. `tilt` sways it, in degrees,
+	// with how far the pointer moved sideways since its last move; `landing` is
+	// where it glides to once dropped, until it is placed.
+	// `group` is everything carried, in board order: the grabbed card alone, or
+	// every selected card when it was one of them.
 	let carried = $state<{
 		ticket: Ticket;
 		group: Ticket[];
