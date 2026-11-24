@@ -280,6 +280,11 @@ Decided here (the operator can change them):
 - mr-review: a change that works took away every message, "Could not refresh" too; now it takes away only an edit's refusal or a notice. A failed column page repeating its cursor had no test, and the edit-refusal test passed without its fix; both are real now. The fault text names a repeated cursor; `readComments`' comment says what it reads; held reads are awaited, not slept on; `showReadFailure` logs and shows a failed read in one place; `MessageSource` for `Said`.
 - Decided (mr-review's design question, option b): a level read that works also takes away a failed column page, as it replaces every column; a failed read of comments shows only while the sidebar is open (`shownMessage`). "Could not refresh" stays as round 2 decided.
 
+**Round 4** (mr-review and WEB_STYLE.md reviews of `cebb233..c97b381`):
+- WEB_STYLE.md: no findings against a written rule; the two test catches say why they are harmless (4.4, borderline), and a comment is rewrapped.
+- mr-review: the edit-refusal test now waits for its read to land (it passed without its fix); a page failure from before a newer read says nothing (a column page after the level was read again, an older comment page after the sidebar was read again); a failed comment read is taken away when the sidebar closes or its ticket changes, at those actions (no effect writes state), instead of being hidden; `readFailure` is one helper again; two wide comments rewrapped. Tests for each.
+- Decided (mr-review's design question, no change for the operator to see): a failed level read is held apart from the message (`levelFailure`) and shows whenever no other message does. Only a level read that works, or Dismiss, takes it away, so a later failure, refusal or notice can no longer lose "Could not refresh", as round 2 decided.
+
 ## Comments
 
 - 24/11/2026: M20 claimed after the operator signed off M18. The plan is waiting for approval.

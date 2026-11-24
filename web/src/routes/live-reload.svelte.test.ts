@@ -417,6 +417,7 @@ describe('the page, reading again what it has loaded', () => {
 		await screen.findByRole('button', { name: 'Wide' });
 		fail();
 		// The page hears the failure first, then this test, then the view updates.
+		// The page has handled the rejection; the test only waits for it.
 		await pages.mock.results[0]?.value.catch(() => {});
 		await tick();
 		expect(screen.queryByRole('alert')).toBeNull();
@@ -481,6 +482,33 @@ describe('the page, reading again what it has loaded', () => {
 		expect((await screen.findByRole('alert')).textContent).toContain('loading more tickets');
 		changed();
 		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+	});
+
+	it('says nothing when a column page fails after the level was read again', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, reads, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		let fail = () => {};
+		const pages = vi
+			.spyOn(watched, 'listColumn')
+			.mockImplementationOnce(
+				() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+			);
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		const readsBefore = reads.mock.calls.length;
+		changed();
+		await vi.waitFor(() => expect(reads.mock.calls.length).toBe(readsBefore + 1));
+		await reads.mock.results.at(-1)?.value;
+		await tick();
+		fail();
+		// The page has handled the rejection; the test only waits for it.
+		await pages.mock.results[0]?.value.catch(() => {});
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });
 
@@ -626,8 +654,10 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await fireEvent.click(remove);
 		const refusal = 'That ticket or comment is no longer on the board.';
 		expect((await screen.findByRole('alert')).textContent).toContain(refusal);
+		// A comment added elsewhere shows once the read lands.
+		await api.addComment('TL-1', 'After the refusal');
 		changed();
-		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
+		await vi.waitFor(() => expect(shown().at(-1)).toContain('After the refusal'));
 		expect(screen.getByRole('alert').textContent).toContain(refusal);
 	});
 
@@ -656,6 +686,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		oldest.observer.show(oldest.element);
 		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
 		fail();
+		// The page has handled the rejection; the test only waits for it.
 		await reads.mock.results[0]?.value.catch(() => {});
 		await tick();
 		expect(screen.queryByRole('alert')).toBeNull();
@@ -683,5 +714,61 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		expect((await screen.findByRole('alert')).textContent).toContain('loading the comments');
 		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
 		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says nothing when an older page fails after the sidebar was read again', async () => {
+		const { api, changed, observers, watched } = await openSidebar();
+		let fail = () => {};
+		const reads = vi
+			.spyOn(watched, 'listComments')
+			.mockImplementationOnce(
+				() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+			);
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await api.addComment('TL-1', 'Read again');
+		changed();
+		await vi.waitFor(() => expect(shown().at(-1)).toContain('Read again'));
+		fail();
+		// The page has handled the rejection; the test only waits for it.
+		await reads.mock.results[0]?.value.catch(() => {});
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('keeps "Could not refresh" when a failed read of comments goes with its sidebar', async () => {
+		const { changed, reads, watched } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		reads.mockRejectedValueOnce(new Error('server down'));
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh');
+		vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new Error('server down'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		expect((await screen.findByRole('alert')).textContent).toContain('loading the comments');
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
+	});
+
+	it('keeps "Could not refresh" under an edit that was refused, then one that works', async () => {
+		const { api, changed, reads } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		reads.mockRejectedValueOnce(new Error('server down'));
+		changed();
+		await screen.findByRole('alert');
+		await api.removeComment('C-120');
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		await fireEvent.click(sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!);
+		await vi.waitFor(() =>
+			expect(screen.getByRole('alert').textContent).toContain('no longer on the board')
+		);
+		// A description saved works and reads nothing again, so the level stays
+		// out of date.
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a description' }));
+		const box = screen.getByLabelText('Description');
+		await fireEvent.input(box, { target: { value: 'Saved here' } });
+		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+		await screen.findByText('Saved here');
+		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
 	});
 });
