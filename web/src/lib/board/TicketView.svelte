@@ -42,6 +42,7 @@
 	// The window's width, which bounds the details panel and decides whether
 	// it sits beside the board (and can be resized) or above it.
 	let windowWidth = $state(window.innerWidth);
+	const narrow = $derived(windowWidth < phoneWidth);
 	// The width the operator chose for the details panel, kept in this browser.
 	let widthChosen = $state(readPanelWidth());
 	const panelWidth = $derived(panelWidthWithin(widthChosen, windowWidth));
@@ -150,27 +151,36 @@
 />
 
 <section class="ticket-view" aria-label={ticket.id}>
+	<!-- The Comments button sits in the header with its word. On a phone it sits
+	     beside the name as an icon and the count, and its label names it in
+	     full for a screen reader. -->
+	{#snippet commentsToggle()}
+		<button
+			type="button"
+			class="comments-toggle"
+			class:narrow
+			aria-label={narrow ? `Comments, ${shown.length}` : undefined}
+			aria-expanded={commentsOpen}
+			aria-controls="comments-panel"
+			bind:this={toggle}
+			onclick={() => (commentsOpen ? closeComments() : onComments(true))}
+		>
+			<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+				<path
+					d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.5"
+					stroke-linejoin="round"
+				/>
+			</svg>
+			{#if !narrow}Comments{/if}
+			<span class="count">{shown.length}</span>
+		</button>
+	{/snippet}
 	<PageHeader steps={above} current={ticket}>
 		{#snippet actions()}
-			<button
-				type="button"
-				class="comments-toggle"
-				aria-expanded={commentsOpen}
-				aria-controls="comments-panel"
-				bind:this={toggle}
-				onclick={() => (commentsOpen ? closeComments() : onComments(true))}
-			>
-				<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-					<path
-						d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.5"
-						stroke-linejoin="round"
-					/>
-				</svg>
-				Comments <span class="count">{shown.length}</span>
-			</button>
+			{#if !narrow}{@render commentsToggle()}{/if}
 		{/snippet}
 	</PageHeader>
 	<div class="panes">
@@ -178,7 +188,13 @@
 			{#if editing}
 				<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
 				<h1 class="visually-hidden">{ticket.name}</h1>
-				<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
+				<!-- On a phone the Comments button stays beside the editor. -->
+				<div class="editor-row">
+					<div class="editor-room">
+						<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
+					</div>
+					{#if narrow}{@render commentsToggle()}{/if}
+				</div>
 			{:else}
 				<div class="heading">
 					<h1
@@ -202,6 +218,8 @@
 							/>
 						</svg>
 					</button>
+					<!-- On a phone the Comments button follows the pencil, in reading order. -->
+					{#if narrow}{@render commentsToggle()}{/if}
 				</div>
 				{#if hasMeta}
 					<!-- The heading points here with aria-describedby, so a screen reader reads this line with the name. -->
@@ -217,9 +235,9 @@
 					</p>
 				{/if}
 			{/if}
-			<Description {ticket} {onEdit} folds={windowWidth < phoneWidth} />
+			<Description {ticket} {onEdit} folds={narrow} />
 		</section>
-		{#if windowWidth >= phoneWidth}
+		{#if !narrow}
 			<PanelResizer
 				width={panelWidth}
 				min={panelWidthMin}
@@ -340,6 +358,16 @@
 		cursor: pointer;
 	}
 
+	/* On a phone it is a 44px icon button beside the name. */
+	.comments-toggle.narrow {
+		min-width: 44px;
+		min-height: 44px;
+		justify-content: center;
+		gap: 4px;
+		padding: 0 8px;
+		margin-left: auto;
+	}
+
 	.comments-toggle:hover,
 	.comments-toggle[aria-expanded='true'] {
 		background: #eaeef2;
@@ -408,6 +436,18 @@
 			background-color var(--duration-short) var(--easing);
 	}
 
+	/* The editor takes the row; the Comments button keeps its size. */
+	.editor-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+	}
+
+	.editor-room {
+		flex: 1;
+		min-width: 0;
+	}
+
 	.details:hover .edit,
 	.edit:focus-visible {
 		opacity: 1;
@@ -417,6 +457,16 @@
 	@media (hover: none) {
 		.edit {
 			opacity: 1;
+		}
+	}
+
+	/* On a phone the pencil is a 44px target, like the button beside it. */
+	@media (max-width: 699px) {
+		.edit {
+			min-width: 44px;
+			min-height: 44px;
+			align-items: center;
+			justify-content: center;
 		}
 	}
 

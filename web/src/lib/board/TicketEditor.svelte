@@ -225,6 +225,18 @@
 		flex: 0 1 8.5em;
 	}
 
+	/* On a phone a card is narrow: its dates row wraps, each date taking the
+	   room it needs, so neither is cut off. The open ticket's row has room. */
+	@media (max-width: 699px) {
+		.editor:not(.view) .dates {
+			flex-wrap: wrap;
+		}
+
+		.editor:not(.view) .dates label {
+			flex: 1 0 8.5em;
+		}
+	}
+
 	/* The label is wider by the padding, so a date still fits. */
 	.view .dates label {
 		flex-basis: calc(8.5em + 16px);

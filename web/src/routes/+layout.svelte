@@ -59,6 +59,8 @@
 		user-select: none;
 	}
 
+	/* Text for a screen reader only; the second kind is hidden only on a
+	   phone, where the page shortens what it shows. */
 	:global(.visually-hidden) {
 		position: absolute;
 		width: 1px;
@@ -66,5 +68,16 @@
 		overflow: hidden;
 		clip-path: inset(50%);
 		white-space: nowrap;
+	}
+
+	@media (max-width: 699px) {
+		:global(.visually-hidden-on-phone) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
 	}
 </style>

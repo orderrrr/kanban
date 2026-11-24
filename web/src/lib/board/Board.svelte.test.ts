@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { fireEvent, isInaccessible, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
 import Board from './Board.svelte';
@@ -126,11 +126,7 @@ describe('Board', () => {
 	it('says beside the bar how many sub-tickets are done out of all', () => {
 		renderBoard();
 		// The bar's name gives the counts, so a screen reader skips this text.
-		expect(
-			card(/^TL-1 /)
-				.getByText('2/5 done')
-				.closest('[aria-hidden="true"]')
-		).not.toBeNull();
+		expect(isInaccessible(card(/^TL-1 /).getByText('2/5 done'))).toBe(true);
 		expect(card(/^TL-18 /).getByText('2/2 done')).toBeTruthy();
 		expect(card(/^TL-21 /).getByText('0/2 done')).toBeTruthy();
 		expect(card(/^TL-17 /).queryByText(/done$/)).toBeNull();

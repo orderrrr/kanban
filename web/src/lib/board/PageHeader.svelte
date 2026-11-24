@@ -30,14 +30,18 @@
 			<!-- An empty address after the `#` is the board's top level, so `#` is the
 				right link here, not a placeholder. -->
 			<!-- svelte-ignore a11y_invalid_attribute -->
-			<a href="#">All tickets</a>
+			<a href="#">All{' '}<span class="visually-hidden-on-phone">tickets</span></a>
 			{#each steps as step (step.id)}
 				<span class="between" aria-hidden="true">›</span>
-				<a href="#{step.id}">{step.name} <span class="id">{step.id}</span></a>
+				<a href="#{step.id}"
+					>{step.name} <span class="id visually-hidden-on-phone">{step.id}</span></a
+				>
 			{/each}
 			<span class="between" aria-hidden="true">›</span>
 			<span class="here" aria-current="page"
-				>{current.name} <span class="id">{current.id}</span></span
+				><span class="visually-hidden-on-phone">{current.name}</span>{' '}<span class="id"
+					>{current.id}</span
+				></span
 			>
 		{/if}
 	</nav>
@@ -90,5 +94,20 @@
 	.id {
 		color: #59636e;
 		font-weight: 400;
+	}
+
+	/* On a phone the trail is short: the steps above by name, the open ticket
+	   by ID, and "All" for all tickets. The words it leaves out are hidden only
+	   from sight, so every link keeps its full name for a screen reader. */
+	@media (max-width: 699px) {
+		.page-header {
+			padding: 12px 16px 10px;
+			min-height: auto;
+		}
+
+		.trail {
+			font-size: 13px;
+			gap: 6px;
+		}
 	}
 </style>

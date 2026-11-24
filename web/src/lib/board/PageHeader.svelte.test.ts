@@ -4,6 +4,14 @@ import { createRawSnippet } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import PageHeader from './PageHeader.svelte';
 
+// The step marked as the current page, read as a whole.
+function currentStep(): string | undefined {
+	return trail()
+		.getByText((_content, element) => element?.getAttribute('aria-current') === 'page')
+		.textContent?.replace(/\s+/g, ' ')
+		.trim();
+}
+
 function trail() {
 	return within(screen.getByRole('navigation', { name: 'Where you are' }));
 }
@@ -30,8 +38,7 @@ describe('PageHeader', () => {
 			['Kanban TL-2', '#TL-2'],
 			['Login page TL-3', '#TL-3']
 		]);
-		const here = trail().getByText('Develop with tests', { exact: false });
-		expect(here.getAttribute('aria-current')).toBe('page');
+		expect(currentStep()).toBe('Develop with tests TL-6');
 		expect(trail().queryByRole('link', { name: /Develop with tests/ })).toBeNull();
 		// The ticket's own heading is the view's, not the header's.
 		expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
@@ -44,7 +51,7 @@ describe('PageHeader', () => {
 				.getAllByRole('link')
 				.map((link) => [link.textContent, link.getAttribute('href')])
 		).toEqual([['All tickets', '#']]);
-		expect(trail().getByText('Kanban', { exact: false }).getAttribute('aria-current')).toBe('page');
+		expect(currentStep()).toBe('Kanban TL-2');
 		expect(trail().queryByRole('link', { name: /Kanban/ })).toBeNull();
 	});
 

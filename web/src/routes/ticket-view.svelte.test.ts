@@ -599,6 +599,38 @@ describe('a ticket view', () => {
 		]);
 	});
 
+	describe('on a phone', () => {
+		afterEach(() => {
+			window.innerWidth = 1024;
+		});
+
+		it('puts the Comments button beside the name, as an icon with the count', async () => {
+			window.innerWidth = 699;
+			await openTicket('Login page');
+			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+			const toggle = details.getByRole('button', { name: 'Comments, 4' });
+			expect(within(screen.getByRole('banner')).queryByRole('button')).toBeNull();
+			await fireEvent.click(toggle);
+			expect(await screen.findByRole('region', { name: /^Comments/ })).toBeTruthy();
+		});
+
+		it('keeps it while the name and dates are edited', async () => {
+			window.innerWidth = 699;
+			await openTicket('Login page');
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-1' }));
+			expect(screen.getByRole('form', { name: 'Edit TL-1' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Comments, 4' })).toBeTruthy();
+		});
+
+		it('keeps it in the header from 700px', async () => {
+			window.innerWidth = 700;
+			await openTicket('Login page');
+			expect(
+				within(screen.getByRole('banner')).getByRole('button', { name: 'Comments 4' })
+			).toBeTruthy();
+		});
+	});
+
 	it('draws a comment as Markdown', async () => {
 		await openTicket('Disk space alert');
 		const panel = await openComments();
