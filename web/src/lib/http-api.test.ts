@@ -118,3 +118,79 @@ describe('reading an answer', () => {
 		expect(await rejection(api.listTickets())).toBe(lost);
 	});
 });
+
+// Gives the options of a request with a JSON body.
+function jsonOptions(method: string, body: unknown): RequestInit {
+	return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+describe('the ticket requests', () => {
+	const form: Ticket = { ...login, id: 'TL-2', name: 'Form', parent: 'TL-1' };
+	const week = { start: '2026-11-23', due: '2026-11-30' };
+
+	it('creates a ticket with its name, schedule and parent', async () => {
+		const { api, sent } = stubFetch(json(201, form));
+		expect(await api.createTicket('Form', week, 'TL-1')).toEqual(form);
+		const body = { name: 'Form', schedule: week, parent: 'TL-1' };
+		expect(sent).toEqual([{ path: '/api/tickets', options: jsonOptions('POST', body) }]);
+	});
+
+	it('sends only the two dates of a schedule', async () => {
+		const { api, sent } = stubFetch(json(201, form));
+		const schedule = { ...week, note: 'extra' };
+		await api.createTicket('Form', schedule, null);
+		const body = { name: 'Form', schedule: week, parent: null };
+		expect(sent[0]?.options).toEqual(jsonOptions('POST', body));
+	});
+
+	it('renames, reschedules, describes and moves a ticket with one PUT each', async () => {
+		const { api, sent } = stubFetch(json(200, form));
+		expect(await api.renameTicket('TL-2', 'Form')).toEqual(form);
+		expect(await api.setSchedule('TL-2', null)).toEqual(form);
+		expect(await api.setDescription('TL-2', 'Line\nnext')).toEqual(form);
+		expect(await api.moveTicket('TL-2', 'done', 3)).toEqual(form);
+		expect(sent).toEqual([
+			{ path: '/api/tickets/TL-2/name', options: jsonOptions('PUT', { name: 'Form' }) },
+			{ path: '/api/tickets/TL-2/schedule', options: jsonOptions('PUT', { schedule: null }) },
+			{
+				path: '/api/tickets/TL-2/description',
+				options: jsonOptions('PUT', { description: 'Line\nnext' })
+			},
+			{
+				path: '/api/tickets/TL-2/place',
+				options: jsonOptions('PUT', { column: 'done', index: 3 })
+			}
+		]);
+	});
+
+	it('reschedules a ticket with only the two dates', async () => {
+		const { api, sent } = stubFetch(json(200, form));
+		const schedule = { ...week, note: 'extra' };
+		await api.setSchedule('TL-2', schedule);
+		expect(sent[0]?.options).toEqual(jsonOptions('PUT', { schedule: week }));
+	});
+
+	it('removes a ticket with a DELETE answered 204', async () => {
+		const { api, sent } = stubFetch(empty(204));
+		expect(await api.removeTicket('TL-2')).toBeUndefined();
+		expect(sent).toEqual([{ path: '/api/tickets/TL-2', options: { method: 'DELETE' } }]);
+	});
+
+	it('puts an ID in the path as one part, however malformed', async () => {
+		const { api, sent } = stubFetch(json(422, { code: 'invalid_id' }));
+		await rejection(api.renameTicket('TL-1/x?y', 'Form'));
+		expect(sent[0]?.path).toBe('/api/tickets/TL-1%2Fx%3Fy/name');
+	});
+
+	it('rejects, rather than throws, for an ID that cannot be encoded as it is', async () => {
+		const { api, sent } = stubFetch(json(422, { code: 'invalid_id' }));
+		const renamed = api.renameTicket('\uD800', 'Form');
+		expect(await rejection(renamed)).toBeInstanceOf(ApiError);
+		expect(sent[0]?.path).toBe('/api/tickets/%EF%BF%BD/name');
+	});
+
+	it('fails a change answered with something other than a ticket as a fault', async () => {
+		const { api } = stubFetch(json(200, { id: 'TL-2' }));
+		await expectFault(api.renameTicket('TL-2', 'Form'), 'PUT /api/tickets/TL-2/name: the answer');
+	});
+});
