@@ -266,6 +266,8 @@ Decided here (the operator can change them):
 - WEB_STYLE.md 4.2: the comment reads, a later level read and a failed first read showed a refusal as a generic failure; each now shows a refusal in its own words, and a read that works clears whatever a failed read said.
 - WEB_STYLE.md 2.1: `TicketCard` derives its ticket fields from `Ticket`.
 - mr-review: a sidebar re-read no longer drops an older page loaded by scrolling meanwhile (it reads again to it), and it reads back to the oldest comment shown, by comment number, so a comment added elsewhere never pushes one out; a page that adds nothing but gives a cursor stops the read as a fault; a failure for a sidebar or level no longer open says nothing; tests for re-reads with two pages and with all pages loaded, and for a page loaded during a re-read (`+page.svelte`).
+- mr-review: `getLevel` answers must be the level asked for, each column a first page at most, and comment pages at most 50, as `listColumn`'s are checked; shared helpers for the scroll observer (`when-shown.ts`), a card that fits its column (`cardFits`) and empty progress (`noProgress`); the design's limits table names its old column "Before M20".
+- Decided, not changed: `readsComments` beside `send` stays (one question per edit, read by the page); `levelFrom` and `levelOf` stay apart (one shapes a read for the page, the other builds a level for the fake); `+page.svelte` keeps its readers together, as each needs the page's state.
 
 ## Comments
 

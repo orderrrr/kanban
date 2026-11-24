@@ -321,7 +321,17 @@ function isLevelColumn(value: unknown, column: Column, parentId: string | null):
 	if (!isColumnPage(value)) return false;
 	if (!('count' in value) || !isCount(value.count)) return false;
 	if (value.cards.length > value.count) return false;
-	return value.cards.every((card) => card.column === column && card.parent === parentId);
+	return value.cards.every((card) => cardFits(card, column, parentId));
+}
+
+// Gives the progress of a ticket with no sub-tickets: none in any stage.
+export function noProgress(): Record<Column, number> {
+	return { backlog: 0, todo: 0, in_progress: 0, done: 0 };
+}
+
+// Whether `card` belongs in `column` of the level under `parentId`.
+export function cardFits(card: TicketCard, column: Column, parentId: string | null): boolean {
+	return card.column === column && card.parent === parentId;
 }
 
 function isProgress(value: unknown): value is Record<Column, number> {

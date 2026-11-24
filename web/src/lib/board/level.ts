@@ -7,7 +7,7 @@ import type {
 	Ticket,
 	TicketCard
 } from '../types';
-import { columns } from '../types';
+import { columns, noProgress } from '../types';
 
 // What the page holds of the level it shows: the trail, the parent, and for
 // each column its count, the cards loaded so far and the cursor for more. The
@@ -154,7 +154,7 @@ function cardFields(ticket: Ticket): Omit<Ticket, 'description'> {
 function newCard(ticket: Ticket): ShownCard {
 	return {
 		...cardFields(ticket),
-		progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
+		progress: noProgress(),
 		commentCount: 0
 	};
 }

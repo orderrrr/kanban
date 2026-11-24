@@ -3,12 +3,16 @@ import type { ApiErrorBody, ApiErrorCode, Schedule, Ticket, TicketCard } from '.
 import {
 	ApiError,
 	apiErrorCodes,
+	cardFits,
+	columns,
+	commentPageComments,
 	columnPageCards,
 	isColumnPage,
 	isCommentPage,
 	isComment,
 	isLevel,
-	isTicket
+	isTicket,
+	levelPageCards
 } from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
@@ -77,13 +81,22 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 	return {
 		async getLevel(parent) {
 			const path = levelPath(parent);
-			return answerOf(await send('GET', path), isLevel, `GET ${path}`);
+			const level = answerOf(await send('GET', path), isLevel, `GET ${path}`);
+			// The level must be the one asked for, each column a first page.
+			const parentGiven = level.parent === null ? null : level.parent.id;
+			const firstPages = columns.every(
+				(column) => level.columns[column].cards.length <= levelPageCards
+			);
+			if (parentGiven !== parent || !firstPages) {
+				throw new Error(`GET ${path}: the answer is not the shape asked for`);
+			}
+			return level;
 		},
 		async listColumn(parent, column, after) {
 			const path = `${levelPath(parent)}/columns/${column}?after=${encodeURIComponent(after)}`;
 			const page = answerOf(await send('GET', path), isColumnPage, `GET ${path}`);
 			// The page must be of the column asked for, as a level's columns are.
-			const fits = (card: TicketCard) => card.column === column && card.parent === parent;
+			const fits = (card: TicketCard) => cardFits(card, column, parent);
 			if (page.cards.length > columnPageCards || !page.cards.every(fits)) {
 				throw new Error(`GET ${path}: the answer is not the shape asked for`);
 			}
@@ -110,7 +123,11 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 		async listComments(ticketId, before) {
 			const query = before === null ? '' : `?before=${encodeURIComponent(before)}`;
 			const path = `${ticketPath(ticketId)}/comments${query}`;
-			return answerOf(await send('GET', path), isCommentPage, `GET ${path}`);
+			const page = answerOf(await send('GET', path), isCommentPage, `GET ${path}`);
+			if (page.comments.length > commentPageComments) {
+				throw new Error(`GET ${path}: the answer is not the shape asked for`);
+			}
+			return page;
 		},
 		async addComment(ticketId, text) {
 			const path = `${ticketPath(ticketId)}/comments`;

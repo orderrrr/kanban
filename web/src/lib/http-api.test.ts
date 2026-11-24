@@ -3,7 +3,7 @@ import type { EventStream, HttpFetch } from './http-api';
 import { noEvents } from './contract-targets';
 import { createHttpApi, streamClosed, streamConnecting } from './http-api';
 import type { Ticket, TicketComment } from './types';
-import { ApiError } from './types';
+import { ApiError, commentPageComments, levelPageCards } from './types';
 
 interface SentRequest {
 	path: string;
@@ -263,6 +263,48 @@ describe('the level request', () => {
 		const { api } = stubFetch(json(200, { ...top, parentCommentCount: 3 }));
 		await expectFault(api.getLevel(null), 'GET /api/levels/top: the answer is not the shape');
 	});
+
+	it('fails a level of another ticket, or a column of more than a first page, as a fault', async () => {
+		const ticket = {
+			id: 'TL-7',
+			name: 'Asked for',
+			column: 'todo',
+			schedule: null,
+			parent: null,
+			description: ''
+		};
+		const level = {
+			...top,
+			trail: [{ id: 'TL-7', name: 'Asked for' }],
+			parent: ticket,
+			parentCommentCount: 0
+		};
+		const other = stubFetch(json(200, level));
+		await expectFault(
+			other.api.getLevel('TL-8'),
+			'GET /api/levels/TL-8: the answer is not the shape'
+		);
+		const card = {
+			id: 'TL-9',
+			name: 'Card',
+			column: 'backlog',
+			schedule: null,
+			parent: null,
+			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
+			commentCount: 0,
+			rank: 'V'
+		};
+		const cards = Array.from({ length: levelPageCards + 1 }, () => card);
+		const long = {
+			...top,
+			columns: { ...top.columns, backlog: { count: cards.length, cards, next: 'x' } }
+		};
+		const tooMany = stubFetch(json(200, long));
+		await expectFault(
+			tooMany.api.getLevel(null),
+			'GET /api/levels/top: the answer is not the shape'
+		);
+	});
 });
 
 describe('the column request', () => {
@@ -337,6 +379,15 @@ describe('the comment page request', () => {
 		const { api } = stubFetch(
 			json(200, { comments: [{ ...comment, ticketName: undefined }], next: null })
 		);
+		await expectFault(api.listComments('TL-7', null), 'the answer is not the shape');
+	});
+
+	it('fails a page of more comments than a page holds as a fault', async () => {
+		const comments = Array.from({ length: commentPageComments + 1 }, (_unused, index) => ({
+			...comment,
+			id: `C-${100 - index}`
+		}));
+		const { api } = stubFetch(json(200, { comments, next: comments.at(-1)?.id }));
 		await expectFault(api.listComments('TL-7', null), 'the answer is not the shape');
 	});
 });

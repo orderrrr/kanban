@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { whenShown } from './when-shown';
 	import { tick, untrack } from 'svelte';
 	import type { Ticket } from '../types';
 	import { commentCharsMax } from '../types';
@@ -57,14 +58,7 @@
 		if (pages === null || pages.next === null || list === null || oldest === undefined) return;
 		const watched = list.querySelector(`[data-comment="${oldest.id}"]`);
 		if (watched === null) return;
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) onMore();
-			},
-			{ root: list }
-		);
-		observer.observe(watched);
-		return () => observer.disconnect();
+		return whenShown(watched, list, onMore);
 	});
 	// It is true while a comment is being added, so a second press can't add it twice.
 	let sending = $state(false);

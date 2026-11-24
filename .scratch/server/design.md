@@ -212,7 +212,9 @@ A new file starts as an empty board. The seed in `web/src/lib/seed.ts` stays onl
 
 These targets assume one machine (the operator's laptop or a small server) and one SQLite file.
 
-| What | Target | Today (`types.ts`) |
+Since M20, `types.ts` holds the targets' limits; the last column gives the limits before then.
+
+| What | Target | Before M20 (`types.ts`) |
 |---|---|---|
 | Tickets on the board, at every level | 1,000,000 | 1,024 |
 | Tickets in one level (the top level, or under one ticket) | 1,000,000 (the board total; no limit of its own) | 64 under one ticket |

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { whenShown } from './when-shown';
 	import { flip } from 'svelte/animate';
 	import { fade } from 'svelte/transition';
 	import type { Column as ColumnName, IsoDate } from '../types';
@@ -92,14 +93,7 @@
 		if (card === undefined) return;
 		const watched = list.querySelector(`:scope > [data-ticket="${card.id}"]:not([inert])`);
 		if (watched === null) return;
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) onMore();
-			},
-			{ root: list }
-		);
-		observer.observe(watched);
-		return () => observer.disconnect();
+		return whenShown(watched, list, onMore);
 	});
 
 	function grabbableFor(ticket: ShownCard): (element: HTMLElement) => () => void {

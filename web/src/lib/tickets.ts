@@ -8,7 +8,7 @@ import type {
 	TicketCard,
 	TicketComment
 } from './types';
-import { columns, depthMax, levelPageCards } from './types';
+import { columns, depthMax, levelPageCards, noProgress } from './types';
 
 // Questions about the flat board that the fake API answers, kept here so its
 // tests can ask them by the same rules.
@@ -122,7 +122,7 @@ function cardOf(
 	ticket: Ticket,
 	index: number
 ): TicketCard {
-	const progress = { backlog: 0, todo: 0, in_progress: 0, done: 0 };
+	const progress = noProgress();
 	for (const child of childrenOf(tickets, ticket.id)) progress[child.column] += 1;
 	return {
 		id: ticket.id,
