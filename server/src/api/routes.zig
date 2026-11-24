@@ -344,7 +344,7 @@ const BoardStream = struct {
     /// The answer, beginning it with its head and `[` the first time.
     fn begin(stream: *BoardStream) Error!*Begun {
         if (stream.begun) |*begun| return begun;
-        const body_writer = try respond_json_start(stream.request, .ok);
+        const body_writer = try respond.json_start(stream.request, .ok);
         stream.begun = .{ .body_writer = body_writer, .json = undefined };
         const begun = &stream.begun.?;
         begun.json = .{ .writer = &begun.body_writer.writer, .options = answer.options };
@@ -381,20 +381,12 @@ fn respond_json(
     value: anytype,
     comptime write: fn (*answer.Json, @TypeOf(value)) answer.Json.Error!void,
 ) RouteError!void {
-    var body_writer = try respond_json_start(request, answer_status);
+    // A route's JSON answer is a success; a failure has its own answer.
+    std.debug.assert(@backingInt(answer_status) < 300);
+    var body_writer = try respond.json_start(request, answer_status);
     var json: answer.Json = .{ .writer = &body_writer.writer, .options = answer.options };
     try write(&json, value);
     try body_writer.end();
-}
-
-/// Writes the head of a JSON answer with `answer_status` and gives its body's
-/// writer: no length or chunks, as the connection closes after it.
-fn respond_json_start(
-    request: *Request,
-    answer_status: std.http.Status,
-) error{WriteFailed}!std.http.BodyWriter {
-    std.debug.assert(@backingInt(answer_status) < 300);
-    return respond.streaming(request, &.{}, answer_status, &respond.headers_json, null);
 }
 
 const test_routes = struct {

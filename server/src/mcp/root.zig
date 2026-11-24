@@ -6,6 +6,7 @@
 pub const Envelope = @import("Envelope.zig");
 pub const headers = @import("headers.zig");
 pub const protocol = @import("protocol.zig");
+pub const reply = @import("reply.zig");
 
 // Pulls the tests of every declaration in this module into its test step.
 test {

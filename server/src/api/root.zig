@@ -13,6 +13,7 @@ pub const McpCall = @import("McpCall.zig");
 pub const operations = @import("operations.zig");
 pub const Query = @import("Query.zig");
 pub const request = @import("request.zig");
+pub const respond = @import("respond.zig");
 pub const Route = @import("route.zig").Route;
 pub const routes = @import("routes.zig");
 pub const Server = @import("Server.zig");

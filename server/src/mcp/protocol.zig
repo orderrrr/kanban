@@ -32,6 +32,21 @@ pub const ErrorCode = enum(i32) {
     /// A protocol version the server does not speak.
     unsupported_version = -32022,
 
+    /// The error's message: JSON-RPC 2.0's own words for its codes.
+    pub fn message(code: ErrorCode) []const u8 {
+        const text = switch (code) {
+            .parse_error => "Parse error",
+            .invalid_request => "Invalid Request",
+            .method_not_found => "Method not found",
+            .invalid_params => "Invalid params",
+            .internal_error => "Internal error",
+            .header_mismatch => "Header mismatch",
+            .unsupported_version => "Unsupported protocol version",
+        };
+        std.debug.assert(text.len >= 1);
+        return text;
+    }
+
     /// The HTTP status an answer with this error has.
     pub fn status(code: ErrorCode) std.http.Status {
         return switch (code) {
@@ -93,4 +108,20 @@ test "each JSON-RPC error has its code and its HTTP status" {
 test "the server is kanban at the pinned revision" {
     try std.testing.expectEqualStrings("2026-07-28", version);
     try std.testing.expectEqualStrings("kanban", server_name);
+}
+
+// Each code's message, from JSON-RPC 2.0 and the MCP spec.
+test "each error has its message" {
+    const Case = struct { code: ErrorCode, message: []const u8 };
+    const cases = [_]Case{
+        .{ .code = .parse_error, .message = "Parse error" },
+        .{ .code = .invalid_request, .message = "Invalid Request" },
+        .{ .code = .method_not_found, .message = "Method not found" },
+        .{ .code = .invalid_params, .message = "Invalid params" },
+        .{ .code = .internal_error, .message = "Internal error" },
+        .{ .code = .header_mismatch, .message = "Header mismatch" },
+        .{ .code = .unsupported_version, .message = "Unsupported protocol version" },
+    };
+    try std.testing.expectEqual(std.enums.values(ErrorCode).len, cases.len);
+    for (cases) |case| try std.testing.expectEqualStrings(case.message, case.code.message());
 }

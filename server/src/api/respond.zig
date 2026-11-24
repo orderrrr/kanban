@@ -102,6 +102,17 @@ pub fn streaming(
     };
 }
 
+/// Writes the head of a JSON answer with `status` and gives its body's
+/// writer: no length or chunks, as the connection closes after it.
+pub fn json_start(
+    request: *Request,
+    status: std.http.Status,
+) error{WriteFailed}!std.http.BodyWriter {
+    std.debug.assert(@backingInt(status) >= 200);
+    std.debug.assert(@backingInt(status) != 204);
+    return streaming(request, &.{}, status, &headers_json, null);
+}
+
 comptime {
     // Searching the two heads takes more steps than comptime's default.
     @setEvalBranchQuota(10_000);

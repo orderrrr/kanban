@@ -17,7 +17,21 @@ protocol_version: []const u8,
 tool_name: ?[]const u8,
 
 /// A request's ID: a JSON integer or string (JSON-RPC 2.0; MCP allows no null).
-pub const Id = union(enum) { integer: i64, string: []const u8 };
+pub const Id = union(enum) {
+    integer: i64,
+    string: []const u8,
+
+    /// Writes the ID as the request gave it: an integer or a string.
+    pub fn jsonStringify(id: Id, json: anytype) !void {
+        switch (id) {
+            .integer => |integer| try json.write(integer),
+            .string => |string| {
+                std.debug.assert(string.len <= api.limits.body_bytes_max);
+                try json.write(string);
+            },
+        }
+    }
+};
 
 /// A body refused before its method is served, with the JSON-RPC error and
 /// the request's ID, or null when none could be read.
