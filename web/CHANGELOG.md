@@ -8,8 +8,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 
 - The board contract: `types.ts` (tickets that nest as sub-tickets under a parent, four stages,
   schedules, limits in characters, generated IDs, schedule and overdue rules, error
-  codes and the server's error body), `tickets.ts` (the queries and the one move rule the API and
-  the page share), `api.ts` (the async `Api` every component uses, including drag-and-drop
+  codes and the server's error body), `tickets.ts` (the queries and the one move rule the fake
+  `Api` answers by), `api.ts` (the async `Api` every component uses, including drag-and-drop
   positions), and the synthetic seed data in `seed.ts`, one ticket per case the board must show.
 - The SvelteKit 3 project: static adapter with SSR off, strict TypeScript, Prettier, and Vitest
   tests for the contract's rules and the seed data. Style rules in `docs/WEB_STYLE.md`.
@@ -21,9 +21,10 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   an Overdue label (and a red border; no other card has one) and a progress bar of its sub-tickets
   split by stage ("2 done, 1 in progress, 1 to do" on hover); dates and progress show only when
   there are any.
-- Tickets nest: a sub-ticket is a whole ticket under a parent, up to 32 levels deep and 64 under
-  one ticket. Every ticket gets a generated `TL-` ID that is never reused; there are no typed
-  IDs. New tickets start in Backlog, at whichever level is open.
+- Tickets nest: a sub-ticket is a whole ticket under a parent, up to 32 levels deep, with no
+  limit of its own on how many sit under one ticket (64 before M20). Every ticket gets a
+  generated `TL-` ID that is never reused; there are no typed IDs. New tickets start in Backlog,
+  at whichever level is open.
 - Editing in place: a "+ New ticket" line ends Backlog (type a name, then
   Enter); the pencil turns a ticket's name and dates into fields where they sit (Enter or leaving
   saves, Escape undoes; the pencil shows on hover). Drag tickets to any column and position, or
@@ -56,8 +57,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - `npm run dev` and `npm run preview` pass `/api` and `/mcp` to the server on `127.0.0.1:4180`.
 - A contract suite runs the same tests against the fake `Api` and the server binary, so
   `npm test` builds the server with Zig first.
-- Live updates: the page reads the board again whenever the server reports a change (from any
-  tab, client or MCP), without remounting, so open editors, the sidebar and the scroll stay.
+- Live updates: the page reads again whenever the server reports a change (from any tab, client
+  or MCP): since M20, the open level with the column pages and comment pages it has loaded,
+  without remounting, so open editors, the sidebar and the scroll stay.
   When the open ticket is removed elsewhere, the page says "TL-n was removed elsewhere." and
   goes to all tickets.
   `Api.watch` listens to `/api/events`; when the browser closes the stream for good, the page
@@ -75,6 +77,18 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 
 ### Changed
 
+- Level reads (M20): the page reads one level at a time and never the whole board.
+  - Each column shows its first 50 cards and its total count; scrolling near a column's end
+    loads 100 more. Headers and stage tabs give the total count, and Alt with Left or Right, or a
+    drop on a stage tab, moves a card to the true bottom of the column.
+  - The comments sidebar reads 50 comments at a time, older ones as it is scrolled up, each
+    named by the ticket it was written on; "Comments N" counts the ticket's comments and those
+    below it, from the server.
+  - Limits: 1,000,000 tickets, any number under one ticket, 10,000,000 comments on the board and
+    10,000 on one ticket itself.
+  - `listTickets` and the whole-board comment read are gone from the `Api`; `getLevel`,
+    `listColumn` and paged `listComments` replace them. The page keeps each column's count in
+    step after a change; it reads comments and their counts again.
 - The UI pass (M19), from the operator's approved mockup:
   - A header bar on every view: a trail of names with their IDs, back to all tickets, in place
     of the "Ticket Board" heading; the browser tab is named after the open ticket.

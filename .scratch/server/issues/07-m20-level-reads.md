@@ -76,7 +76,7 @@ The server (server reviews):
 - [ ] 17. **The whole-board reads go from the store.** `store.levels.list_all_tickets` and `list_all_comments`, their statements, `BoardTooLarge`, `whole_board_count_max`, and the query-plan test's two allowed full scans. Tests follow; the query-plan test then allows no full scan of `tickets` or `comments`.
 
 Docs, live check and gate:
-- [ ] 18. **Docs.** Design section 6 (the routes table, the temporary routes, the swap notes) and section 4's note on M20; `web/BRIEF.md`, `README.md`, `MILESTONES.md` and `CHANGELOG.md`; `server/BRIEF.md` and `MILESTONES.md`. No style guide changes without the operator.
+- [x] 18. **Docs.** Design section 6 (the routes table, the temporary routes, the swap notes) and section 4's note on M20; `web/BRIEF.md`, `README.md`, `MILESTONES.md` and `CHANGELOG.md`; `server/BRIEF.md` and `MILESTONES.md`. No style guide changes without the operator.
   - *Changed for M19:* also the live reload notes (design section 5 and `web/BRIEF.md`: a change re-reads the open level and its loaded pages, not the whole board), and the Web 4.1 amendment the operator approved (decision 1), written in `WEB_STYLE.md` with its date.
 - [ ] 19. **The board in two browsers.** *Changed for M19:* at 1440×900 and 390×844 in both browsers, as M19 checks; the browser checks in `.scratch/web/checks` run again (`scenario.mjs` reads the server's state through `GET /api/board`, which goes, so it reads levels instead); `tab-drop.mjs` drops on a tab of a stage with more cards than are loaded and checks the card is at the true bottom; a change from a second client shows on the open level within about a second, with a column scrolled to its third page kept. The built server on a new file, filled through the API: a top level with 5,000 tickets in Backlog, a ticket with 120 comments over it and its sub-tickets. In Chromium (CDP 9333) and a separate headless Zen (own profile, `-no-remote`, BiDi 9334): the level opens with 50 cards and the count 5,000; scrolling loads pages to the end; a card dragged between two loaded cards lands there and stays after a reload; the sidebar loads all 120 comments when scrolled; one change in each of create, edit, move, comment and remove still works. `GET /api/board` gets `404`. Recorded on this ticket.
 - [ ] 20. **The gate.** As in `CLAUDE.md`, until a round finds nothing new. Stop at "gate passed" for the operator's sign-off.
@@ -253,6 +253,9 @@ Decided here (the operator can change them):
   - WEB_STYLE.md: two comments made sentences (6.2); `emptyColumn` (6.1).
   - mr-review: the removal test proves the comments go, with the rolled-up count (and the fake keeps none in its storage); the `tickets.ts` header says what uses it now; an unused import, a seed check and a duplicate fixture.
   - work-server told it can start items 16 and 17.
+- **M20.18** (mr-review; WEB_STYLE.md does not cover prose): design section 4 (the limits as made, the page sizes), section 5 (live reload re-reads the open level and its loaded pages), section 6 (the routes table, the swap note: `getTicket` not needed), section 10's M20 row; `web/BRIEF.md`, `MILESTONES.md` (the limits, an M20 row) and `CHANGELOG.md` (M20 under Changed). The Web 4.1 amendment went in with item 12.
+  - Decided: `server/BRIEF.md` and `server/MILESTONES.md` change with work-server's items 16 and 17, which remove what they describe (agreed with work-server); the design's whole-board route row, its "temporary" bullets and the query-plan note on the two full scans are rewritten with items 16 and 17 too.
+  - mr-review: `getTicket` in the routes table; no speed claim before M21's bench; item numbers; a long sentence split; line wrapping; plainer limits; no style-guide name in the changelog.
 
 ## Comments
 

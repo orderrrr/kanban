@@ -16,8 +16,8 @@ The MVP0 ticket board front end, built first with no backend; see [BRIEF.md](BRI
 
 - None left open. Settled in M0 and changed since (see `src/lib/types.ts` and `src/lib/api.ts`): dates optional, both or neither; Done is never overdue. The limits now in force:
   - Ticket IDs: generated only, `TL-` and 1 to 8 digits, never reused (M12; before, typed `DEV-` IDs too).
-  - Tickets: 1024 on the board at every level, 64 directly under one ticket, nesting 32 levels deep (M6; tasks are gone).
-  - Text, counted in characters after trimming: names 32, descriptions 4000 (M9), comments 2000 (M11), and 10,000 comments on the board.
+  - Tickets: 1,000,000 on the board, with no limit on one level (M20); nesting 32 levels deep (M6; tasks are gone).
+  - Text, counted in characters after trimming: names 32, descriptions 4000 (M9), comments 2000 (M11); 10,000,000 comments on the board and 10,000 on one ticket itself (M20).
 
 ## Milestones
 
@@ -38,6 +38,7 @@ The MVP0 ticket board front end, built first with no backend; see [BRIEF.md](BRI
 | M12 | **Generated IDs only.** No typed IDs: every ticket, the seed too, gets a `TL-` ID; boards saved with `DEV-` IDs are left unread. | Tested, checked in Chromium and Zen, and gate passed. |
 | M18 | **The page on the server.** `http-api.ts` in the layout; the fake `Api` kept for component tests; one contract suite against both; the Vite proxy. Planned with the server, on [`../.scratch/server/issues/06-m18-web-on-server.md`](../.scratch/server/issues/06-m18-web-on-server.md). | `npm run check` and `npm test` pass against both `Api`s; works in Chromium and Zen from an empty board; changes survive a server restart; gate passed. |
 | M19 | **UI pass.** The page as in the approved mockup: the trail by name in a header, a details panel beside the board, folded descriptions with Markdown shown, richer cards, "No tickets", the sidebar over the board, stage tabs on a phone. Plan: [`../.scratch/server/issues/08-m19-ui.md`](../.scratch/server/issues/08-m19-ui.md). | `npm run check` and `npm test` pass; matches the mockup in Chromium and Zen at desktop and phone sizes; gate passed. |
+| M20 | **Level reads.** The page reads one level at a time: `getLevel`, `listColumn` and paged `listComments` in the `Api`, the fake and over HTTP; columns load more on scroll; the sidebar pages its comments; live reload keeps the loaded pages; the new limits; the whole-board reads gone. Plan: [`../.scratch/server/issues/07-m20-level-reads.md`](../.scratch/server/issues/07-m20-level-reads.md). | `npm run check` and `npm test` pass against both `Api`s; a level of 5,000 scrolls and loads in pages in Chromium and Zen; gate passed. |
 
 Order (decided 03/11/2026): M0, M1, then **M3 before M2**, so the board can be seen sooner; M3 renders the seed tickets directly and M2 puts the fake `Api` behind them. Then M4, M5, then M6 and M7 (added 03/11/2026 at the user's request; sub-tickets before motion). M8 to M11 were added at the user's request on 03/11/2026 and 04/11/2026, and M12 on 20/11/2026, when the board moved to its own repo.
 

@@ -231,12 +231,13 @@ These targets assume one machine (the operator's laptop or a small server) and o
 | Start-up on a full-size file | ≤ 1 s | n/a |
 | Memory of the server process | ≤ 256 MiB at full size | n/a |
 
-Changes to `types.ts` (in M20, when the page switches to level reads):
-- `ticketsMax` changes from 1,024 to 1,000,000.
-- `subTicketsMax` is removed, and so is the error code `sub_ticket_limit`. A level holds up to the board total.
-- `commentsMax` changes from 10,000 to 10,000,000.
-- `ticketCommentsMax` (10,000) and `rankBytesMax` (64) are new.
+Changes to `types.ts` (made in M20, items 1 and 4 to 6, when the page switched to level reads):
+- `ticketsMax` changed from 1,024 to 1,000,000.
+- `subTicketsMax` was removed, and so was the error code `sub_ticket_limit`. A level holds up to the board total.
+- `commentsMax` changed from 10,000 to 10,000,000.
+- `ticketCommentsMax` (10,000) is new; a comment past it is `comment_limit`, as on the server. `rankBytesMax` (64) waits for M22, as the page does not use ranks before then.
 - `depthMax`, `generatedNumberMax` and the text limits stay.
+- The page sizes are in `types.ts` too: `levelPageCards` (50), `columnPageCards` (100) and `commentPageComments` (50).
 
 The server enforces the new limits from M14.
 
@@ -300,6 +301,10 @@ Why 50 and 100:
 - M19 builds the stream with one event only, so the page re-reads what it shows after any change. The plan is on the M19 ticket ("Server: live reload", S1 to S14; the page's side is R1 to R5).
 - After each committed change (a refused one sends nothing), every open stream gets `id: <n>`, `event: changed`, `data: {}` and a blank line. The data is not empty, as `EventSource` drops an event with empty data. It carries no board data.
 - The ID counts up from 1 at each start-up. A burst of changes may come out as fewer events, each with the newest ID. `Last-Event-ID` is ignored: the page re-reads on each reconnect.
+- From M20 (item 12a), the page re-reads its open level and the pages it has loaded.
+  - It calls `getLevel`, then reads each column's further pages as far as it had loaded them. A column loaded to its end is read to its end again.
+  - Then it re-reads the open sidebar's comment pages the same way.
+  - This happens within the page's one-under-way, one-queued rule. So a change elsewhere never shortens a column the operator scrolled. The cost is one request per loaded page per change; M22's event kinds can replace it.
 - The stream answers `200` with `Content-Type: text/event-stream`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and no length. Host and Origin are checked as on every route; a query is `400`; another method is `400`, as on every `/api` route.
 - The limits, the heartbeat and the hand-off below apply from M19. The event kinds, `rank` and the gaps below stay for M22.
 - Built in M19 (`api.Streams`, S1 to S13): a change counts when it commits (`Changes.end_committed`; a refused change ends with `end_refused` and counts nothing), from an HTTP route and from MCP alike, as both go through `api.operations`. The pool lives in the `Server`. Its thread starts first in `start`, as it is easy to end if a later spawn fails. It stops after the accept thread and before the request threads in `stop`, so a request that hands over a stream late gets `503`, not a slot that nobody writes.
@@ -356,7 +361,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 |---|---|---|---|
 | `GET /api/levels/top`, `GET /api/levels/{id}` | `getLevel` | | `Level` |
 | `GET /api/levels/{top or id}/columns/{column}?after=<cursor>` | `listColumn` | | `ColumnPage` |
-| `GET /api/tickets/{id}` | `getTicket` | | `Ticket` with trail |
+| `GET /api/tickets/{id}` | none (the server's route; MCP's `get_ticket`) | | `Ticket` with trail |
 | `POST /api/tickets` | `createTicket` | `{ name, schedule, parent }` | `201`, `Ticket` |
 | `PUT /api/tickets/{id}/name` | `renameTicket` | `{ name }` | `Ticket` |
 | `PUT /api/tickets/{id}/schedule` | `setSchedule` | `{ schedule }` | `Ticket` |
@@ -366,7 +371,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `GET /api/tickets/{id}/comments?before=C-n` | `listComments` | | `CommentPage` |
 | `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
-| `GET /api/board`, `GET /api/comments` | `listTickets`, `listAllComments` (named `listComments` until M20) | | `Ticket[]`, `TicketComment[]` |
+| `GET /api/board`, `GET /api/comments` | none since M20.15 (were `listTickets`, `listAllComments`); the routes go in M20.16 | | `Ticket[]`, `TicketComment[]` |
 | `GET /api/events` | (section 5: `changed` in M19, the event kinds in M22) | | SSE stream |
 | `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
 | `GET /*` | the web build | | files |
@@ -431,7 +436,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
    - The page keeps the browser's default referrer policy. With `no-referrer`, a browser sends `Origin: null` on the page's own changes, and the server refuses them.
 6. `localStorage` is then used only by the tests.
 
-In M20, `getLevel`, `listColumn`, `getTicket` and the paged `listComments` are added to `Api`, `http-api.ts` and `fake-api.ts`. `listTickets` and the full read, renamed `listAllComments` in M20.6, are removed.
+In M20, `getLevel`, `listColumn` and the paged `listComments` were added to `Api`, `http-api.ts` and `fake-api.ts` (items 4 to 6). `getTicket` was not needed: a ticket's own level gives the ticket whole as its parent, with its trail. `listTickets` and the full comment read, renamed `listAllComments` in M20.6, were removed in M20.15, after the page stopped using them; the two routes go after them (M20.16).
 
 ## 7. The MCP tools
 
@@ -529,7 +534,7 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M17 | **MCP.** `/mcp` with the transport and the tools in section 7, at the pinned revision 2026-07-28 (`server/discover`, `tools/list`, `tools/call`); the `mcp` module, reached through a hook in `api.Site`; each tool through its route's operation (`api.operations`). | Every tool passes a contract test through `/mcp` that matches its route, for a success and a refusal. The transport tests cover each JSON-RPC error, each header check, notifications, `GET /mcp` and the Host and Origin checks. Claude Code connects with `claude mcp add --transport http` (or a `.mcp.json`), and an agent reads a level, pages a column and makes each change. Gate passed. |
 | M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |
 | M19 | **UI pass.** The page as in the approved mockup (24/11/2026): a header with the trail by name; on a ticket, a details panel beside its board; the description folded, with Markdown shown; cards with the ID beside the name, progress as text and a comment count; "No tickets"; the comments sidebar over the board; on a phone, stage tabs with one column at a time. Live reload (added 24/11/2026): `GET /api/events` sends `changed` after each committed change, and the page re-reads (section 5). Plan: `.scratch/server/issues/08-m19-ui.md`. | `npm run check` and `npm test` pass; the page matches the mockup in Chromium and Zen at 1440×900 and 390×844, side by side; the server items S1 to S14 pass `zig build test`, the TCP tests of `/api/events` included, with the three Zig reviews in the gate; gate passed. |
-| M20 | **The page reads one level at a time.** `getLevel`, `listColumn`, `getTicket` and paged comments in `Api`, the fake and the page; columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
+| M20 | **The page reads one level at a time.** `getLevel`, `listColumn` and paged comments in `Api`, the fake and the page (`getTicket` was not needed); columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
 | M21 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
 | M22 | **Live updates.** The event kinds on `/api/events` (M19 sends only `changed`); the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. M22's scope is decided after M21's bench (the operator, 24/11/2026): M19's `changed` and a re-read may be enough. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
 
