@@ -416,6 +416,23 @@ describe('the page, reading again what it has loaded', () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
+
+	it('keeps saying a refresh failed after a column page loads', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, reads } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		reads.mockRejectedValueOnce(new Error('server down'));
+		changed();
+		await screen.findByRole('alert');
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
+	});
 });
 
 describe('the open sidebar, reading again what it has loaded', () => {
@@ -498,8 +515,65 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await vi.waitFor(() => expect(reads).toHaveBeenCalled());
 		await older(2 * commentPageComments);
 		release();
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		// The held read has landed once its answer is in.
+		await reads.mock.results[0]?.value;
 		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
+	});
+
+	it('keeps the oldest comment scrolled to, though comments were added elsewhere meanwhile', async () => {
+		const { api, changed, older, watched } = await openSidebar();
+		const reads = vi.spyOn(watched, 'listComments');
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let release = () => {};
+		reads.mockImplementationOnce(async (ticketId, before) => {
+			await new Promise<void>((resolve) => (release = resolve));
+			return working.listComments(ticketId, before);
+		});
+		changed();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+		await older(2 * commentPageComments);
+		for (let added = 0; added < 60; added += 1) await api.addComment('TL-1', `Later ${added}`);
+		release();
+		await reads.mock.results[0]?.value;
+		const oldestShown = `Note ${120 - 2 * commentPageComments + 1}`;
+		await vi.waitFor(() => expect(shown().at(-1)).toContain('Later 59'));
+		expect(shown().some((text) => text.endsWith(oldestShown))).toBe(true);
+	});
+
+	it('reads only the first page when the sidebar opens again', async () => {
+		const { older, watched } = await openSidebar();
+		await older(2 * commentPageComments);
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		const reads = vi.spyOn(watched, 'listComments');
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+		await reads.mock.results[0]?.value;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(reads).toHaveBeenCalledTimes(1);
+		expect(reads).toHaveBeenCalledWith('TL-1', null);
+	});
+
+	it('says so when the sidebar cannot be read again after a change elsewhere', async () => {
+		const { changed, watched } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new Error('server down'));
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'Something went wrong loading the comments.'
+		);
+	});
+
+	it("keeps an edit's refusal shown through a read that works", async () => {
+		const { api, changed } = await openSidebar();
+		await api.removeComment('C-120');
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const remove = sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!;
+		await fireEvent.click(remove);
+		const refusal = 'That ticket or comment is no longer on the board.';
+		expect((await screen.findByRole('alert')).textContent).toContain(refusal);
+		changed();
+		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
+		expect(screen.getByRole('alert').textContent).toContain(refusal);
 	});
 
 	it('stops reading again, and says so, when a comment page adds nothing but gives a cursor', async () => {

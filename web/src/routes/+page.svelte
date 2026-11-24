@@ -29,7 +29,10 @@
 	let load = $state<Load>({ status: 'loading' });
 	// It holds the last refusal, failure or notice, until a change works or it is
 	// dismissed.
-	let message = $state<string | null>(null);
+	// Where the message came from: a kind of read that failed, which a later
+	// read of the same kind takes away, or anything else, which stays.
+	type Said = 'level read' | 'comments read' | 'column read' | 'other';
+	let message = $state<{ text: string; from: Said } | null>(null);
 	// Whether a ticket's comments sidebar is open; kept here, so it stays open
 	// when a tagged comment's ticket is opened from it.
 	let commentsOpen = $state(false);
@@ -62,16 +65,15 @@
 	const loadFailed = 'Something went wrong loading the board.';
 
 	// Gives what a failed read says: a refusal in its own words (Web 4.2), or
-	// `otherwise`. It is kept, so a read that works later takes it away.
-	let readFailureShown: string | null = null;
+	// `otherwise`.
 	function readFailure(error: unknown, otherwise: string): string {
-		readFailureShown = error instanceof ApiError ? failureMessage(error) : otherwise;
-		return readFailureShown;
+		return error instanceof ApiError ? failureMessage(error) : otherwise;
 	}
 
-	// A read that works takes away what a failed read said.
-	function clearReadFailure(): void {
-		if (message !== null && message === readFailureShown) message = null;
+	// A read that works takes away what a failed read of its kind said, and
+	// nothing else.
+	function clearReadFailure(from: Said): void {
+		if (message?.from === from) message = null;
 	}
 
 	// This is what a later read that fails says. It goes once a read works again.
@@ -118,18 +120,18 @@
 			const comments = load.status === 'loaded' ? load.data.comments : null;
 			load = { status: 'loaded', data: { level, comments } };
 			levelReads += 1;
+			clearReadFailure('level read');
 			// The sidebar's pages are read again after a change elsewhere, within
 			// this queue, so a burst costs two reads of them too.
 			if (commentsStale) {
 				commentsStale = false;
 				if (sidebarTicket !== null) await readComments(sidebarTicket, sidebarPages);
 			}
-			clearReadFailure();
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
 			// Its address leaves the history, so the back button never returns to it.
 			if (wasOpen !== undefined && wasOpen.id === id && level.parent === null) {
-				message = `${wasOpen.id} was removed elsewhere.`;
+				message = { text: `${wasOpen.id} was removed elsewhere.`, from: 'other' };
 				location.replace('#');
 			}
 		} catch (error) {
@@ -142,7 +144,7 @@
 				return false;
 			}
 			if (isPageFault(error)) console.error(error);
-			message = readFailure(error, refreshFailed);
+			message = { text: readFailure(error, refreshFailed), from: 'level read' };
 		}
 		return false;
 	}
@@ -190,7 +192,8 @@
 		let after = level.columns[column].next;
 		while (after !== null && loaded < wanted) {
 			const page = await api.listColumn(parentOf(level), column, after);
-			if (page.cards.length === 0 && page.next !== null) throw new Error(noProgressFault);
+			const stuck = page.next !== null && (page.cards.length === 0 || page.next === after);
+			if (stuck) throw new Error(noProgressFault);
 			pages.push(page);
 			loaded += page.cards.length;
 			after = page.next;
@@ -247,7 +250,8 @@
 			: null
 	);
 
-	// The sidebar reads its first page each time it opens.
+	// The sidebar reads its first page each time it opens; the pages it shows
+	// from an earlier opening stay until that read lands.
 	$effect(() => {
 		const ticketId = sidebarTicket;
 		if (ticketId === null) return;
@@ -265,38 +269,40 @@
 	async function readComments(ticketId: string, loaded: CommentPages | null): Promise<void> {
 		const read = ++commentReads;
 		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
+		// The pages shown as this read starts, to tell a page loaded meanwhile.
+		const shownAtStart = sidebarPages;
 		try {
 			let pages = commentPagesFrom(ticketId, await api.listComments(ticketId, null));
-			// Comment numbers only grow, so the read goes on until it reaches the
-			// oldest comment loaded before, or the end when all were loaded.
-			const oldest = loaded === null || loaded.next === null ? null : loaded.comments.at(-1);
-			const reached = () =>
-				loaded === null ||
-				(oldest !== undefined &&
-					oldest !== null &&
-					commentNumber(pages.comments.at(-1)?.id ?? 'C-0') <= commentNumber(oldest.id));
-			while (pages.next !== null && !reached()) {
+			// Whether the pages read reach as far back as `target`: to its oldest
+			// comment, as comment numbers only grow, or to the end when it was
+			// loaded to the end.
+			const covers = (target: CommentPages | null): boolean => {
+				if (target === null) return true;
+				if (target.next === null) return pages.next === null;
+				const wanted = target.comments.at(-1);
+				const oldest = pages.comments.at(-1);
+				if (wanted === undefined) return true;
+				return oldest !== undefined && commentNumber(oldest.id) <= commentNumber(wanted.id);
+			};
+			while (pages.next !== null && !covers(loaded)) {
 				const before = pages.comments.length;
 				pages = withOlderPage(pages, await api.listComments(ticketId, pages.next));
-				if (pages.comments.length === before && pages.next !== null)
+				if (pages.comments.length === before && pages.next !== null) {
 					throw new Error(noProgressFault);
+				}
 			}
 			if (load.status !== 'loaded' || stale()) return;
 			// An older page loaded by scrolling meanwhile is kept: read again to it.
 			const scrolled = sidebarPages;
-			if (
-				scrolled !== null &&
-				scrolled !== loaded &&
-				scrolled.comments.length > pages.comments.length
-			) {
+			if (scrolled !== null && scrolled !== shownAtStart && !covers(scrolled)) {
 				return readComments(ticketId, scrolled);
 			}
 			load = { status: 'loaded', data: { ...load.data, comments: pages } };
-			clearReadFailure();
+			clearReadFailure('comments read');
 		} catch (error) {
 			if (stale()) return;
 			if (isPageFault(error)) console.error(error);
-			message = readFailure(error, commentsFailed);
+			message = { text: readFailure(error, commentsFailed), from: 'comments read' };
 		}
 	}
 
@@ -318,12 +324,12 @@
 			if (load.status !== 'loaded' || pages === null) return;
 			if (pages.ticketId !== ticketId || pages.next !== next) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
-			clearReadFailure();
+			clearReadFailure('comments read');
 		} catch (error) {
 			// A failure for a sidebar that closed or moved on says nothing.
 			if (sidebarPages?.ticketId !== ticketId) return;
 			if (isPageFault(error)) console.error(error);
-			message = readFailure(error, commentsFailed);
+			message = { text: readFailure(error, commentsFailed), from: 'comments read' };
 		} finally {
 			if (olderUnderWay === key) olderUnderWay = null;
 		}
@@ -360,13 +366,13 @@
 			const levelNow = load.data.level;
 			if (levelReads !== readsBefore || levelNow.columns[column].next !== after) return;
 			load = { status: 'loaded', data: { ...load.data, level: withPage(levelNow, column, page) } };
-			clearReadFailure();
+			clearReadFailure('column read');
 		} catch (error) {
 			// A failure for a level no longer open says nothing.
 			if (load.status !== 'loaded' || parentOf(load.data.level) !== parent) return;
 			if (isPageFault(error)) console.error(error);
 			// A read saves nothing, so only a refusal has words of its own.
-			message = readFailure(error, moreFailed);
+			message = { text: readFailure(error, moreFailed), from: 'column read' };
 		} finally {
 			pagesUnderWay.delete(key);
 		}
@@ -392,7 +398,7 @@
 			return true;
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
-			message = failureMessage(error);
+			message = { text: failureMessage(error), from: 'other' };
 			return false;
 		}
 	}
@@ -415,7 +421,7 @@
 				role="alert"
 				transition:slide={{ duration: motion(durationShort), easing }}
 			>
-				<p>{message}</p>
+				<p>{message.text}</p>
 				<button type="button" onclick={() => (message = null)}>Dismiss</button>
 			</div>
 		{/if}

@@ -88,7 +88,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 				(column) => level.columns[column].cards.length <= levelPageCards
 			);
 			if (parentGiven !== parent || !firstPages) {
-				throw new Error(`GET ${path}: the answer is not the shape asked for`);
+				throw notTheShape(`GET ${path}`);
 			}
 			return level;
 		},
@@ -98,7 +98,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 			// The page must be of the column asked for, as a level's columns are.
 			const fits = (card: TicketCard) => cardFits(card, column, parent);
 			if (page.cards.length > columnPageCards || !page.cards.every(fits)) {
-				throw new Error(`GET ${path}: the answer is not the shape asked for`);
+				throw notTheShape(`GET ${path}`);
 			}
 			return page;
 		},
@@ -125,7 +125,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 			const path = `${ticketPath(ticketId)}/comments${query}`;
 			const page = answerOf(await send('GET', path), isCommentPage, `GET ${path}`);
 			if (page.comments.length > commentPageComments) {
-				throw new Error(`GET ${path}: the answer is not the shape asked for`);
+				throw notTheShape(`GET ${path}`);
 			}
 			return page;
 		},
@@ -220,12 +220,17 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
 	return apiErrorCodes.some((code) => code === value.code);
 }
 
+// The fault for an answer to `request` that is not the shape asked for.
+function notTheShape(request: string): Error {
+	return new Error(`${request}: the answer is not the shape asked for`);
+}
+
 // Gives the answer to `request` when `is` takes it, or fails.
 function answerOf<Value>(
 	body: unknown,
 	is: (value: unknown) => value is Value,
 	request: string
 ): Value {
-	if (!is(body)) throw new Error(`${request}: the answer is not the shape asked for`);
+	if (!is(body)) throw notTheShape(request);
 	return body;
 }

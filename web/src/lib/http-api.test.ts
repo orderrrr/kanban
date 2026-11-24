@@ -264,7 +264,7 @@ describe('the level request', () => {
 		await expectFault(api.getLevel(null), 'GET /api/levels/top: the answer is not the shape');
 	});
 
-	it('fails a level of another ticket, or a column of more than a first page, as a fault', async () => {
+	it('fails a level of another ticket than the one asked for as a fault', async () => {
 		const ticket = {
 			id: 'TL-7',
 			name: 'Asked for',
@@ -284,6 +284,9 @@ describe('the level request', () => {
 			other.api.getLevel('TL-8'),
 			'GET /api/levels/TL-8: the answer is not the shape'
 		);
+	});
+
+	it('takes a column of exactly a first page, and fails one of more as a fault', async () => {
 		const card = {
 			id: 'TL-9',
 			name: 'Card',

@@ -272,6 +272,8 @@ Decided here (the operator can change them):
 **Round 2** (mr-review and WEB_STYLE.md reviews of `54dac77..45e4503`):
 - WEB_STYLE.md 7.1: tests that a level column and a comment page of exactly a page are taken; that a column page or a comment page that adds nothing but gives a cursor stops the read again and says so; and that a failure for a closed sidebar or a level no longer open says nothing.
 - WEB_STYLE.md 6.2: two comments made sentences. Also `noProgressFault` (not the same name as `noProgress()`), `wantedAgain`'s comment says cards, and a test computes its oldest comment from the page size.
+- mr-review: a failed sidebar re-read inside a level re-read was cleared at once (round 1's fix); the level's failure now clears before the sidebar is read. Messages carry where they came from: a read clears only a failure of its own kind, so a column page no longer hides "Could not refresh", and a read never clears an edit's refusal of the same words. The sidebar's re-read compares comment numbers both to read back and to keep a page loaded meanwhile, and a reopened sidebar reads only its first page again. A column page that repeats its cursor is a fault too. One `notTheShape` fault in `http-api.ts`; no magic `C-0`. Tests for each; a held read is awaited, not slept on.
+- Decided (mr-review's design question): a read clears only a failure of its own kind; the operator keeps the "Could not refresh" warning until the level is read again.
 
 ## Comments
 
