@@ -203,16 +203,11 @@ export function isComment(value: unknown): value is TicketComment {
 // A ticket as a card on a level: the ticket without its description, with
 // how many of its sub-tickets are in each stage, how many comments it has
 // itself, and its place in its column as an opaque key.
-export interface TicketCard {
-	id: string;
-	name: string;
-	column: Column;
-	schedule: Schedule;
-	parent: string | null;
+export type TicketCard = Omit<Ticket, 'description'> & {
 	progress: Record<Column, number>;
 	commentCount: number;
 	rank: string;
-}
+};
 
 // One step of a level's trail: a ticket on the way down from the top.
 export interface TrailStep {

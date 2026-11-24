@@ -20,7 +20,7 @@ The record for item 19 of [the M20 ticket](../../server/issues/07-m20-level-read
 | A card dragged between two loaded cards lands there, and stays after a reload | pass | pass |
 | On a phone, a card dropped on a stage tab goes to the true bottom | pass | pass |
 | The sidebar loads all 120 comments when scrolled up | pass | pass |
-| `GET /api/board` and `GET /api/comments` answer `400` | waits for item 16 | waits for item 16 |
+| `GET /api/board` and `GET /api/comments` answer `400` (run again after item 16, f5744eb) | pass | pass |
 | [`scenario.mjs`](../checks/scenario.mjs): create, rename, move by keys, open, sub-ticket, dates, description, add and remove comments, remove a ticket; kept after a reload and a server restart | pass | pass |
 | [`drag-and-live.mjs`](../checks/drag-and-live.mjs): a real drag lands; a ticket made elsewhere shows; an open editor keeps its text | 3/3, 60 ms | 3/3 |
 | A comment added elsewhere shows in the open sidebar (a one-off script on 4192) | 65 ms | 68 ms |

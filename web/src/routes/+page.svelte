@@ -19,7 +19,12 @@
 	const api = getApi();
 	const today = getToday();
 
-	type Load = { status: 'loading' } | { status: 'loaded'; data: PageData } | { status: 'failed' };
+	// A failed load says why: a refusal in its own words, anything else as one
+	// plain sentence.
+	type Load =
+		| { status: 'loading' }
+		| { status: 'loaded'; data: PageData }
+		| { status: 'failed'; why: string };
 
 	let load = $state<Load>({ status: 'loading' });
 	// It holds the last refusal, failure or notice, until a change works or it is
@@ -52,6 +57,22 @@
 	const openTicket = $derived(
 		load.status === 'loaded' ? (load.data.level.parent ?? undefined) : undefined
 	);
+
+	// This is what a first read that fails says, unless it was refused.
+	const loadFailed = 'Something went wrong loading the board.';
+
+	// Gives what a failed read says: a refusal in its own words (Web 4.2), or
+	// `otherwise`. It is kept, so a read that works later takes it away.
+	let readFailureShown: string | null = null;
+	function readFailure(error: unknown, otherwise: string): string {
+		readFailureShown = error instanceof ApiError ? failureMessage(error) : otherwise;
+		return readFailureShown;
+	}
+
+	// A read that works takes away what a failed read said.
+	function clearReadFailure(): void {
+		if (message !== null && message === readFailureShown) message = null;
+	}
 
 	// This is what a later read that fails says. It goes once a read works again.
 	const refreshFailed = 'Could not refresh the board; it may be out of date.';
@@ -103,7 +124,7 @@
 				commentsStale = false;
 				if (sidebarTicket !== null) await readComments(sidebarTicket, sidebarPages);
 			}
-			if (message === refreshFailed) message = null;
+			clearReadFailure();
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
 			// Its address leaves the history, so the back button never returns to it.
@@ -117,11 +138,11 @@
 			// view to keep.
 			if (load.status !== 'loaded' || (isTicketId(id) && id !== shownId)) {
 				console.error(error);
-				load = { status: 'failed' };
+				load = { status: 'failed', why: readFailure(error, loadFailed) };
 				return false;
 			}
 			if (isPageFault(error)) console.error(error);
-			message = refreshFailed;
+			message = readFailure(error, refreshFailed);
 		}
 		return false;
 	}
@@ -241,11 +262,11 @@
 			}
 			if (load.status !== 'loaded' || stale()) return;
 			load = { status: 'loaded', data: { ...load.data, comments: pages } };
-			if (message === commentsFailed) message = null;
+			clearReadFailure();
 		} catch (error) {
 			if (stale()) return;
 			if (isPageFault(error)) console.error(error);
-			message = commentsFailed;
+			message = readFailure(error, commentsFailed);
 		}
 	}
 
@@ -267,10 +288,10 @@
 			if (load.status !== 'loaded' || pages === null) return;
 			if (pages.ticketId !== ticketId || pages.next !== next) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
-			if (message === commentsFailed) message = null;
+			clearReadFailure();
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
-			message = commentsFailed;
+			message = readFailure(error, commentsFailed);
 		} finally {
 			if (olderUnderWay === key) olderUnderWay = null;
 		}
@@ -307,11 +328,11 @@
 			const levelNow = load.data.level;
 			if (levelReads !== readsBefore || levelNow.columns[column].next !== after) return;
 			load = { status: 'loaded', data: { ...load.data, level: withPage(levelNow, column, page) } };
-			if (message === moreFailed) message = null;
+			clearReadFailure();
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
 			// A read saves nothing, so only a refusal has words of its own.
-			message = error instanceof ApiError ? failureMessage(error) : moreFailed;
+			message = readFailure(error, moreFailed);
 		} finally {
 			pagesUnderWay.delete(key);
 		}
@@ -350,7 +371,7 @@
 
 <main>
 	{#if load.status === 'failed'}
-		<p class="status" role="alert">Something went wrong loading the board.</p>
+		<p class="status" role="alert">{load.why}</p>
 	{:else if load.status === 'loading'}
 		<p class="status">Loading the board…</p>
 	{:else}

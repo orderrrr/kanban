@@ -257,8 +257,14 @@ Decided here (the operator can change them):
   - Decided: `server/BRIEF.md` and `server/MILESTONES.md` change with work-server's items 16 and 17, which remove what they describe (agreed with work-server); the design's whole-board route row, its "temporary" bullets and the query-plan note on the two full scans are rewritten with items 16 and 17 too.
   - mr-review: `getTicket` in the routes table; no speed claim before M21's bench; item numbers; a long sentence split; line wrapping; plainer limits; no style-guide name in the changelog.
 - **M20.19**: recorded in [`../../web/m20-browsers/README.md`](../../web/m20-browsers/README.md). In Chromium and Zen, on a board of 5,000 tickets: 50 cards and the count open in about 1.6 s; a change from another client shows in 55 ms with a third page kept; scrolling loads all 5,000 in order; a drag between loaded cards lands and stays; a phone tab drop goes to the true bottom; the sidebar loads all 120 comments. Every other browser check passes in both. `scenario.mjs` reads levels; `tab-drop.mjs` places its probe by count.
-  - Open: "the removed routes answer 400" waits for work-server's item 16; it is run again then, and at the gate.
+  - "The removed routes answer 400" passes in both browsers, run again after item 16 (f5744eb) on 25/11/2026.
   - Done when changed (24/11/2026, decided by the communication agent): the removed routes answer `400`, as any unknown `/api` route does, not `404`.
+
+## M20 gate (web half)
+
+**Round 1** (mr-review and WEB_STYLE.md reviews of `11e62ff..54dac77 -- web docs`):
+- WEB_STYLE.md 4.2: the comment reads, a later level read and a failed first read showed a refusal as a generic failure; each now shows a refusal in its own words, and a read that works clears whatever a failed read said.
+- WEB_STYLE.md 2.1: `TicketCard` derives its ticket fields from `Ticket`.
 
 ## Comments
 

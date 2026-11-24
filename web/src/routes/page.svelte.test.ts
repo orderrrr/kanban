@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
 import { createFakeApi, storageKey } from '../lib/fake-api';
 import { stubObservers } from '../lib/stub-observer';
-import { columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
+import { ApiError, columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
 import LayoutWithPage from './LayoutWithPage.test.svelte';
 import PageWithApi from './PageWithApi.test.svelte';
 import { renderBoard } from './render-board';
@@ -565,5 +565,37 @@ describe('the comments sidebar, a page at a time', () => {
 		await screen.findByRole('heading', { level: 1, name: 'Part of it' });
 		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
 		expect(sidebar.queryAllByRole('listitem')).toEqual([]);
+	});
+});
+
+describe('a read refused by the Api', () => {
+	afterEach(() => {
+		location.hash = '';
+	});
+
+	it('says why in plain words when the first read is refused, and logs it', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		const api: Api = { ...working, getLevel: () => Promise.reject(new ApiError('invalid_id')) };
+		render(PageWithApi, { api });
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'That ticket ID is not one the board gives.'
+		);
+		expect(logged).toHaveBeenCalledOnce();
+	});
+
+	it("says why in plain words when the sidebar's comments are refused", async () => {
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		const api: Api = {
+			...working,
+			listComments: () => Promise.reject(new ApiError('not_found'))
+		};
+		location.hash = '#TL-1';
+		render(PageWithApi, { api });
+		await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'That ticket or comment is no longer on the board.'
+		);
 	});
 });
