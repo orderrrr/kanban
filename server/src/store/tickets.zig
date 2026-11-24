@@ -245,9 +245,15 @@ fn set_description_locked(
 /// What `move` can refuse, and its failures.
 pub const MoveError = error{ NotFound, BadPosition } || Connection.Error;
 
-/// Where a ticket goes: a stage, and an index among the other tickets with
-/// the same parent in that stage (0 is the top, their count the bottom).
-pub const Position = struct { stage: board.Stage, index: u32 };
+/// Where a ticket goes: a stage, and its index among the other tickets with
+/// the same parent in that stage.
+pub const Position = struct { stage: board.Stage, index: Index };
+
+/// An index among the other tickets of a place: `at` an index (0 is the top,
+/// their count the bottom), or the `bottom`. The bottom is counted inside the
+/// move's transaction, so no other change can come between the count and the
+/// move.
+pub const Index = union(enum) { at: u32, bottom };
 
 /// Moves ticket `number` to `position` at time `now`, and gives it back in
 /// `ticket`. Refused, in order: a ticket not on the board (`NotFound`), then
@@ -286,7 +292,11 @@ fn move_locked(
         if (stage_count == 0) return error.Corrupt;
         others_count = stage_count - 1;
     }
-    if (position.index > others_count) return error.BadPosition;
+    const index = switch (position.index) {
+        .at => |at| at,
+        .bottom => others_count,
+    };
+    if (index > others_count) return error.BadPosition;
 
     var key_buffers: KeyBuffers = undefined;
     const rank = try key_at(writer, &.{
@@ -295,7 +305,7 @@ fn move_locked(
             .stage = position.stage,
             .number_left_out = number,
         },
-        .index = position.index,
+        .index = index,
         .others_count = others_count,
     }, .{ .rank = from.rank }, &key_buffers);
 
@@ -1014,22 +1024,63 @@ test "a ticket moves to the top, the bottom, within a column and to another" {
     }
     try expect_column(&store, null, .backlog, &.{ 1, 2, 3, 4 });
 
-    try move(&store, 3, .{ .stage = .backlog, .index = 0 }, &testing.now, &ticket);
+    try move(&store, 3, .{ .stage = .backlog, .index = .{ .at = 0 } }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 3, 1, 2, 4 });
-    try move(&store, 3, .{ .stage = .backlog, .index = 3 }, &testing.now, &ticket);
+    try move(&store, 3, .{ .stage = .backlog, .index = .{ .at = 3 } }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 1, 2, 4, 3 });
-    try move(&store, 1, .{ .stage = .backlog, .index = 2 }, &testing.now, &ticket);
+    try move(&store, 1, .{ .stage = .backlog, .index = .{ .at = 2 } }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 2, 4, 1, 3 });
 
-    try move(&store, 4, .{ .stage = .done, .index = 0 }, &testing.now, &ticket);
+    try move(&store, 4, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &ticket);
     try std.testing.expectEqual(board.Stage.done, ticket.stage);
     try expect_column(&store, null, .backlog, &.{ 2, 1, 3 });
     try expect_column(&store, null, .done, &.{4});
     // The counts moved with ticket 4: Backlog has 2 others for ticket 2, and
     // Done has 1.
-    const past_bottom = move(&store, 2, .{ .stage = .backlog, .index = 3 }, &testing.now, &ticket);
+    const past_bottom = move(&store, 2, .{ .stage = .backlog, .index = .{ .at = 3 } }, &testing.now, &ticket);
     try std.testing.expectError(error.BadPosition, past_bottom);
-    try move(&store, 2, .{ .stage = .done, .index = 1 }, &testing.now, &ticket);
+    try move(&store, 2, .{ .stage = .done, .index = .{ .at = 1 } }, &testing.now, &ticket);
+    try expect_column(&store, null, .done, &.{ 4, 2 });
+    try testing.expect_counts(&store);
+}
+
+// Moves to the bottom, counted inside the move: to an empty column, to the
+// bottom of another column, to the bottom of the ticket's own column, and a
+// sub-ticket to the bottom among its siblings only. The column order and the
+// counts are checked after each.
+test "a ticket moves to the bottom of a column" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    for (0..4) |_| {
+        const card: New = .{ .parent = null, .name = "Card", .dates = null };
+        try create(&store, &card, &testing.now, &ticket);
+    }
+
+    try move(&store, 2, .{ .stage = .done, .index = .bottom }, &testing.now, &ticket);
+    try expect_column(&store, null, .done, &.{2});
+    try expect_column(&store, null, .backlog, &.{ 1, 3, 4 });
+    try testing.expect_counts(&store);
+
+    try move(&store, 4, .{ .stage = .done, .index = .bottom }, &testing.now, &ticket);
+    try expect_column(&store, null, .done, &.{ 2, 4 });
+    try expect_column(&store, null, .backlog, &.{ 1, 3 });
+    try testing.expect_counts(&store);
+
+    try move(&store, 2, .{ .stage = .done, .index = .bottom }, &testing.now, &ticket);
+    try std.testing.expectEqual(board.Stage.done, ticket.stage);
+    try expect_column(&store, null, .done, &.{ 4, 2 });
+    try testing.expect_counts(&store);
+
+    // Ticket 5 is a sub-ticket of ticket 1; the top-level tickets in Done do
+    // not count among its siblings.
+    try create(&store, &.{ .parent = 1, .name = "Step", .dates = null }, &testing.now, &ticket);
+    try move(&store, 5, .{ .stage = .done, .index = .bottom }, &testing.now, &ticket);
+    try expect_column(&store, 1, .done, &.{5});
     try expect_column(&store, null, .done, &.{ 4, 2 });
     try testing.expect_counts(&store);
 }
@@ -1054,14 +1105,14 @@ test "a sub-ticket moves among its siblings, and a repeated move changes nothing
 
     // Index 2 is the bottom among the 2 other siblings; the top-level
     // tickets do not count.
-    try move(&store, 2, .{ .stage = .backlog, .index = 2 }, &testing.now, &ticket);
+    try move(&store, 2, .{ .stage = .backlog, .index = .{ .at = 2 } }, &testing.now, &ticket);
     try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
     try expect_column(&store, null, .backlog, &.{ 1, 5 });
 
     var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const before = try test_rank_in(&store, 1, 4, &before_buffer);
     for (0..2) |_| {
-        try move(&store, 4, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
+        try move(&store, 4, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
         var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         try std.testing.expectEqualStrings(before, try test_rank_in(&store, 1, 4, &after_buffer));
         try expect_column(&store, 1, .backlog, &.{ 3, 4, 2 });
@@ -1088,10 +1139,10 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
     const missing = error.NotFound;
     const past = error.BadPosition;
     const cases = [_]Case{
-        .{ .number = 3, .position = .{ .stage = .backlog, .index = 0 }, .broken = &.{missing} },
-        .{ .number = 1, .position = .{ .stage = .backlog, .index = 2 }, .broken = &.{past} },
-        .{ .number = 1, .position = .{ .stage = .todo, .index = 1 }, .broken = &.{past} },
-        .{ .number = 3, .position = .{ .stage = .todo, .index = 9 }, .broken = &.{
+        .{ .number = 3, .position = .{ .stage = .backlog, .index = .{ .at = 0 } }, .broken = &.{missing} },
+        .{ .number = 1, .position = .{ .stage = .backlog, .index = .{ .at = 2 } }, .broken = &.{past} },
+        .{ .number = 1, .position = .{ .stage = .todo, .index = .{ .at = 1 } }, .broken = &.{past} },
+        .{ .number = 3, .position = .{ .stage = .todo, .index = .{ .at = 9 } }, .broken = &.{
             past, missing,
         } },
     };
@@ -1100,8 +1151,8 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
         const moved = move(&store, case.number, case.position, &testing.now, &ticket);
         try std.testing.expectError(refusal, moved);
     }
-    try move(&store, 1, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
-    try move(&store, 1, .{ .stage = .todo, .index = 0 }, &testing.now, &ticket);
+    try move(&store, 1, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
+    try move(&store, 1, .{ .stage = .todo, .index = .{ .at = 0 } }, &testing.now, &ticket);
     try testing.expect_counts(&store);
 }
 
@@ -1130,7 +1181,7 @@ test "500 moves into one spot re-key the column and keep the order" {
         // The top ticket never moves, so its key changes only in a re-key.
         var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         const before = try test_rank(&store, expected[0], &before_buffer);
-        try move(&store, bottom, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
+        try move(&store, bottom, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
         std.mem.copyBackwards(u32, expected[2..], expected[1 .. count - 1]);
         expected[1] = bottom;
         var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -1181,12 +1232,12 @@ test "a move into another stage re-keys that stage when no key fits" {
         const card: New = .{ .parent = null, .name = "Card", .dates = null };
         try create(&store, &card, &testing.now, &ticket);
     }
-    try move(&store, 3, .{ .stage = .todo, .index = 0 }, &testing.now, &ticket);
+    try move(&store, 3, .{ .stage = .todo, .index = .{ .at = 0 } }, &testing.now, &ticket);
     try store.writer.database.exec("UPDATE ticket SET rank = printf('%.63c', 'V') || '1' " ++
         "WHERE number = 1");
     try store.writer.database.exec("UPDATE ticket SET rank = printf('%.63c', 'V') || '2' " ++
         "WHERE number = 2");
-    try move(&store, 3, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
+    try move(&store, 3, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
     try expect_column(&store, null, .backlog, &.{ 1, 3, 2 });
     try expect_column(&store, null, .todo, &.{});
     var buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -1240,7 +1291,7 @@ test "a leaf is removed, a parent once its sub-tickets go, and no number is reus
     try remove(&store, 1);
     try expect_column(&store, null, .backlog, &.{3});
     // The count went down with it: ticket 3 has no others to move past.
-    const past = move(&store, 3, .{ .stage = .backlog, .index = 1 }, &testing.now, &ticket);
+    const past = move(&store, 3, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
     try std.testing.expectError(error.BadPosition, past);
     try create(&store, &.{ .parent = null, .name = "Board", .dates = null }, &testing.now, &ticket);
     try std.testing.expectEqual(4, ticket.number);

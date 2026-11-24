@@ -379,7 +379,7 @@ test "the deepest paths fit a request thread's stack" {
             if (stage == .backlog) {
                 // A new card is in Backlog already.
             } else {
-                const position: store.tickets.Position = .{ .stage = stage, .index = 0 };
+                const position: store.tickets.Position = .{ .stage = stage, .index = .{ .at = 0 } };
                 try store.tickets.move(
                     &test_server.store,
                     made.number,

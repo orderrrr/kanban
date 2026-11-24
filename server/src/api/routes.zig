@@ -233,7 +233,7 @@ pub fn ticket_place(
     const number = try board.ticket_id.parse(change.id);
     const position: store.tickets.Position = .{
         .stage = given.column.stage,
-        .index = std.math.cast(u32, given.index.value) orelse index_beyond,
+        .index = .{ .at = std.math.cast(u32, given.index.value) orelse index_beyond },
     };
     worker.result = .{ .ticket = undefined };
     const result = &worker.result.ticket;

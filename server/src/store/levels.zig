@@ -650,7 +650,7 @@ test "a refused change leaves the ticket as it was" {
     const too_long = comptime testing.repeated("x", board.limits.description_chars_max + 1);
     const described = tickets.set_description(&store, 1, too_long, &testing.now, &made);
     try std.testing.expectError(error.TooLong, described);
-    const moved = tickets.move(&store, 1, .{ .stage = .done, .index = 1 }, &testing.now, &made);
+    const moved = tickets.move(&store, 1, .{ .stage = .done, .index = .{ .at = 1 } }, &testing.now, &made);
     try std.testing.expectError(error.BadPosition, moved);
 
     var ticket: Ticket = undefined;
@@ -738,7 +738,7 @@ test "a level gives each column's count, first page and cursor" {
             const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
             try tickets.create(&store, &new, &testing.now, &made);
             if (stage == .backlog) continue;
-            const position: tickets.Position = .{ .stage = stage, .index = @intCast(index) };
+            const position: tickets.Position = .{ .stage = stage, .index = .{ .at = @intCast(index) } };
             try tickets.move(&store, made.number, position, &testing.now, &made);
         }
     }
@@ -746,7 +746,7 @@ test "a level gives each column's count, first page and cursor" {
         const sub: tickets.New = .{ .parent = 1, .name = "Step", .dates = null };
         try tickets.create(&store, &sub, &testing.now, &made);
     }
-    try tickets.move(&store, made.number, .{ .stage = .done, .index = 0 }, &testing.now, &made);
+    try tickets.move(&store, made.number, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
 
     var level: Level = undefined;
     const level_top: ?u32 = null;
@@ -969,7 +969,7 @@ test "dragging the cursor's ticket between two pages skips and repeats nothing" 
         try std.testing.expectEqual(50, cursor.number);
 
         var made: Ticket = undefined;
-        const position: tickets.Position = .{ .stage = .backlog, .index = index };
+        const position: tickets.Position = .{ .stage = .backlog, .index = .{ .at = index } };
         try tickets.move(&store, 50, position, &testing.now, &made);
         try test_page_rest(&store.readers[0], column, &cursor, &seen);
         for (seen[1..], 1..) |times, number| {
@@ -1005,7 +1005,7 @@ test "a re-key between two pages skips and repeats nothing while the cursor's ti
     for (0..500) |_| {
         var numbers: [300]u32 = undefined;
         const order = try test_page_all(&store, column, &numbers);
-        const position: tickets.Position = .{ .stage = .backlog, .index = 150 };
+        const position: tickets.Position = .{ .stage = .backlog, .index = .{ .at = 150 } };
         try tickets.move(&store, order[order.len - 1], position, &testing.now, &made);
     }
     var after: Level = undefined;
@@ -1048,7 +1048,7 @@ test "a cursor from before a re-key starts the page in the right place on every 
     try list_column(reader, column, &ahead, &page);
     try std.testing.expectEqual(51, page.slice()[0].number);
     var made: Ticket = undefined;
-    try tickets.move(&store, 50, .{ .stage = .done, .index = 0 }, &testing.now, &made);
+    try tickets.move(&store, 50, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
     try list_column(reader, column, &cursor, &page);
     try std.testing.expectEqual(51, page.slice()[0].number);
     try tickets.remove(&store, 50);
@@ -1092,7 +1092,7 @@ test "changes last after the store is closed and opened again" {
 
         var made: Ticket = undefined;
         try test_backlog(&store, 3);
-        try tickets.move(&store, 2, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
+        try tickets.move(&store, 2, .{ .stage = .backlog, .index = .{ .at = 0 } }, &testing.now, &made);
         try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
         try tickets.remove(&store, 3);
         // Comments on ticket 1 and on its sub-ticket 4; the first one goes.
@@ -1386,8 +1386,8 @@ test "the whole-board reads give every ticket in board order and every comment o
     for (&board_tickets) |*new| try tickets.create(&store, new, &testing.now, &made);
     // Ticket 1 takes Done's middle key, which sorts after the Backlog keys of
     // 2 and 4, so only the stage puts it after them.
-    try tickets.move(&store, 4, .{ .stage = .backlog, .index = 0 }, &testing.now, &made);
-    try tickets.move(&store, 1, .{ .stage = .done, .index = 0 }, &testing.now, &made);
+    try tickets.move(&store, 4, .{ .stage = .backlog, .index = .{ .at = 0 } }, &testing.now, &made);
+    try tickets.move(&store, 1, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
     var comment: Comment = undefined;
     try comments.add(&store, 3, "First", &testing.now, &comment);
     try comments.add(&store, 1, "Second", &testing.now, &comment);
