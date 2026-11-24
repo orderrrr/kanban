@@ -309,6 +309,9 @@ Decided here (the operator can change them):
 - WEB_STYLE.md: no findings; the comment at the level read's re-read says the sidebar is read when it was marked.
 - mr-review: an older page that failed after its cursor moved (a reopened sidebar's first read landed first) still showed a failure; its success and its failure now share one `stale()` check, cursor included. A test, failing without its fix (checked). The `wasOpen?.id` guard was confirmed never to skip a wanted read.
 
+**Round 11** (mr-review and WEB_STYLE.md reviews of `21f1b8b..4c8c725`): mr-review PASS, WEB_STYLE.md no findings. Two nits applied (comments only): the older-page reader lists its stale conditions once, and its narrowing check says why it is there. Decided: the repeated "hold a call" test setup stays as it is; a helper is a test-only tidy-up with no behaviour behind it.
+
+
 
 
 

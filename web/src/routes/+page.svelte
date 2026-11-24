@@ -360,9 +360,8 @@
 	// cursor, so the page asks for it once.
 	let olderUnderWay: string | null = null;
 
-	// Reads the sidebar's next older page and adds it, unless the sidebar
-	// closed, shows another ticket, or was read again or moved its cursor
-	// meanwhile.
+	// Reads the sidebar's next older page and adds it, unless the answer is
+	// stale (see `stale` below).
 	async function loadOlderComments(): Promise<void> {
 		if (sidebarPages === null) return;
 		const { ticketId, next } = sidebarPages;
@@ -382,6 +381,7 @@
 		try {
 			const page = await api.listComments(ticketId, next);
 			const pages = sidebarPages;
+			// `stale()` checks these too; they are here so TypeScript knows them.
 			if (load.status !== 'loaded' || pages === null || stale()) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure('comments read');
