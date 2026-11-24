@@ -143,12 +143,15 @@ describe('the page, when the board changes elsewhere', () => {
 		const { api, reads, changed } = renderWatched();
 		await screen.findByRole('heading', { level: 1, name: 'Disk space alert' });
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		const pages = history.length;
 		await api.removeTicket('TL-17');
 		changed();
 		expect((await screen.findByRole('alert')).textContent).toContain(
 			'TL-17 was removed elsewhere.'
 		);
 		await vi.waitFor(() => expect(location.hash).toBe(''));
+		// The removed ticket's address is replaced, not added to: Back skips it.
+		expect(history.length).toBe(pages);
 		expect(screen.queryByRole('heading', { level: 1, name: 'Disk space alert' })).toBeNull();
 		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
 		// Unlike a failed refresh, the notice stays through a later working read.

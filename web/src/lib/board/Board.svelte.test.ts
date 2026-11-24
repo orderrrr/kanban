@@ -291,6 +291,67 @@ describe('Board', () => {
 			expect(columnNames()).toEqual(['In progress']);
 		});
 
+		it('drops on a tab at the very bottom, though a card joined that stage during the carry', async () => {
+			window.innerWidth = 699;
+			// jsdom has no layout: the column fills the top, the tabs sit in a row
+			// below it, 100px each, in board order.
+			const stages = ['Backlog', 'To do', 'In progress', 'Done'];
+			vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+				this: Element
+			) {
+				const tab = this.closest('[role="tab"]');
+				if (tab !== null) {
+					const at = stages.findIndex((stage) => tab.textContent?.trim().startsWith(stage));
+					return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
+				}
+				if (this.matches('[data-column], [data-column] > ul')) {
+					return DOMRect.fromRect({ x: 0, y: 0, width: 290, height: 2000 });
+				}
+				if (this.closest('[data-ticket]') !== null) {
+					return DOMRect.fromRect({ x: 10, y: 100, width: 270, height: 200 });
+				}
+				return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+			});
+			const onEdit = vi.fn(async () => true);
+			let tickets = seedTickets(today);
+			const { rerender } = render(Board, {
+				tickets,
+				comments: [],
+				parent: null,
+				today,
+				onEdit,
+				onOpen: () => {}
+			});
+			const card = screen.getByRole('heading', { name: 'Login page' });
+			await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 150, clientY: 150 });
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: 150, clientY: 170, isPrimary: true })
+			);
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: 350, clientY: 2120, isPrimary: true })
+			);
+			// Done gains a card from elsewhere while the carried card waits over its tab.
+			tickets = [
+				...tickets,
+				{
+					...tickets.find((ticket) => ticket.column === 'done' && ticket.parent === null)!,
+					id: 'TL-500'
+				}
+			];
+			await rerender({ tickets });
+			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+			await vi.waitFor(() => expect(onEdit).toHaveBeenCalled());
+			const doneCount = tickets.filter(
+				(ticket) => ticket.parent === null && ticket.column === 'done'
+			).length;
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-1',
+				column: 'done',
+				index: doneCount
+			});
+		});
+
 		it('shows all four columns and no tabs from 700px', () => {
 			window.innerWidth = 700;
 			renderBoard();

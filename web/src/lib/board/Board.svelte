@@ -223,7 +223,9 @@
 		// up while they glide. They land just before the card now shown after the
 		// gap, or last.
 		const { group, target } = released;
-		const before = shownIn(target.column)[target.index] ?? null;
+		// A tab drop goes last, as Alt and an arrow key do: the stage may have
+		// gained a card since the count was taken.
+		const before = target.onTab ? null : (shownIn(target.column)[target.index] ?? null);
 		// A gap leaving the page may still be inert for a moment; it lands in the live one.
 		const gap = board?.querySelector('[data-gap]:not([inert])');
 		if (gap !== null && gap !== undefined && motionAllowed()) {
