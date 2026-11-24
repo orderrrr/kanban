@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
 import Board from './Board.svelte';
 
@@ -149,6 +149,24 @@ describe('Board', () => {
 		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Edit TL-17' }));
 		expect(card(/^TL-17 /).getByRole('form', { name: 'Edit TL-17' })).toBeTruthy();
 		expect(card(/^TL-17 /).getByRole('button', { name: 'Move TL-17' })).toBeTruthy();
+	});
+
+	it("names each card's pencil and trash for their ticket, and each acts once", async () => {
+		const onEdit = vi.fn(async () => true);
+		render(Board, {
+			tickets: seedTickets(today),
+			comments: [],
+			parent: null,
+			today,
+			onEdit,
+			onOpen: () => {}
+		});
+		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Remove TL-17' }));
+		expect(onEdit).toHaveBeenCalledTimes(1);
+		expect(onEdit).toHaveBeenCalledWith({ kind: 'removeTicket', ticketId: 'TL-17' });
+		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Edit TL-17' }));
+		expect(card(/^TL-17 /).getAllByRole('form', { name: 'Edit TL-17' })).toHaveLength(1);
+		expect(onEdit).toHaveBeenCalledTimes(1);
 	});
 
 	it('counts more than one comment in the plural', () => {

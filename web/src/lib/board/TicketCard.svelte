@@ -39,10 +39,10 @@
 	class:selected
 	aria-label="{ticket.id} {ticket.name}{selected ? ', selected' : ''}"
 >
-	<div class="actions">
+	<!-- A press anywhere on the controls, gaps included, never lifts the card. -->
+	<div class="actions" data-no-lift>
 		<button
 			type="button"
-			data-no-lift
 			aria-label="Edit {ticket.id}"
 			title="Edit name and dates"
 			onclick={() => (editing = true)}
@@ -57,7 +57,6 @@
 		<button
 			type="button"
 			class="remove"
-			data-no-lift
 			aria-label="Remove {ticket.id}"
 			title="Remove this ticket"
 			onclick={() => onEdit({ kind: 'removeTicket', ticketId: ticket.id })}
@@ -88,12 +87,7 @@
 	{:else}
 		<div class="heading">
 			<h3>
-				<button
-					type="button"
-					class="name"
-					title="Open this ticket's sub-tickets"
-					onclick={() => onOpen(ticket.id)}>{ticket.name}</button
-				>
+				<button type="button" class="name" onclick={() => onOpen(ticket.id)}>{ticket.name}</button>
 			</h3>
 			{@render idGrip()}
 		</div>
@@ -143,10 +137,13 @@
 		border-color: #cf222e;
 	}
 
-	/* A selected card is outlined, so it can be told apart from an overdue one. */
+	/* A selected card is outlined, so it can be told apart from an overdue one.
+	   The outline is drawn inside the card, just within its border: the column
+	   scrolls on its own and clips what reaches past a card, and the next card
+	   would cover the outline's bottom. An overdue card's red border stays. */
 	.ticket.selected {
 		outline: 2px solid #0969da;
-		outline-offset: 1px;
+		outline-offset: -3px;
 	}
 
 	.id {
@@ -164,7 +161,7 @@
 	/* The ID sits beside the name, at its first line. */
 	.heading {
 		display: flex;
-		align-items: baseline;
+		align-items: first baseline;
 		gap: 8px;
 		margin: 0 0 6px;
 	}
@@ -177,7 +174,10 @@
 		overflow-wrap: anywhere;
 	}
 
+	/* A block, so its baseline is its first line, not its last as an inline
+	   button's is, and a long name keeps the ID beside its first line. */
 	.name {
+		display: block;
 		padding: 0;
 		background: none;
 		border: none;
@@ -224,15 +224,20 @@
 	/* The pencil and the trash icon show at the top right only while the card
 	   is hovered or one of them has focus. They sit where the ID is, so the ID
 	   steps aside while they show (unless the ID itself has keyboard focus),
-	   and their white covers the end of a long name; the card still drags
-	   from anywhere. */
+	   and their white covers what is under them; the card still drags from
+	   anywhere. They sit above the ID: a faded ID is a layer of its own, which
+	   would otherwise lie on top of them and take their clicks. They keep clear
+	   of the card's right edge, where a scrolling column's scrollbar lies over
+	   the card and takes the pointer. */
 	.actions {
 		position: absolute;
-		top: 4px;
-		right: 6px;
+		z-index: 1;
+		top: 0;
+		right: 14px;
 		display: flex;
 		gap: 2px;
 		padding-left: 4px;
+		border-radius: 6px;
 		background: #fff;
 		opacity: 0;
 		transition: opacity var(--duration-short) var(--easing);
@@ -249,37 +254,63 @@
 		}
 	}
 
-	/* A touch screen has no hover, so the controls always show there. */
+	/* Each is a square 32px target with its icon in the middle. It stays
+	   square, as a browser leaves a rounded corner out of what the pointer can
+	   reach; the rounded background is drawn behind the icon instead. */
+	.actions button {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: #59636e;
+		cursor: pointer;
+		transition: color var(--duration-short) var(--easing);
+	}
+
+	.actions button::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: 6px;
+		transition: background-color var(--duration-short) var(--easing);
+	}
+
+	/* The one under the pointer or with focus shows it: grey for the pencil,
+	   red for the trash. */
+	.actions button:is(:hover, :focus-visible)::before {
+		background: #eceef1;
+	}
+
+	.remove:is(:hover, :focus-visible) {
+		color: #cf222e;
+	}
+
+	.remove:is(:hover, :focus-visible)::before {
+		background: #ffebe9;
+	}
+
+	/* A touch screen has no hover, so the controls always show there, as 44px
+	   targets, and the ID and the name make room for them. */
 	@media (hover: none) {
 		.actions {
 			opacity: 1;
 			background: none;
 		}
 
-		/* As they always show there, the ID makes room for them instead. */
-		.heading {
-			padding-right: 46px;
+		.actions button {
+			width: 44px;
+			height: 44px;
 		}
-	}
 
-	.actions button {
-		display: flex;
-		padding: 3px;
-		border: none;
-		border-radius: 4px;
-		background: none;
-		color: #59636e;
-		cursor: pointer;
-		transition:
-			background-color var(--duration-short) var(--easing),
-			color var(--duration-short) var(--easing);
-	}
-
-	.actions button:hover {
-		background: #eceef1;
-	}
-
-	.remove:hover {
-		color: #cf222e;
+		.heading {
+			min-height: 40px;
+			padding-right: 96px;
+		}
 	}
 </style>
