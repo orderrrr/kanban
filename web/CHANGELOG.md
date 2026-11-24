@@ -56,9 +56,35 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - `npm run dev` and `npm run preview` pass `/api` and `/mcp` to the server on `127.0.0.1:4180`.
 - A contract suite runs the same tests against the fake `Api` and the server binary, so
   `npm test` builds the server with Zig first.
+- Live updates: the page reads the board again whenever the server reports a change (from any
+  tab, client or MCP), without remounting, so open editors, the sidebar and the scroll stay.
+  `Api.watch` listens to `/api/events`; when the browser closes the stream for good, the page
+  opens a new one after 3 s.
+- Markdown in descriptions and comments: bold, italic, inline code, code blocks, headings,
+  lists (two levels) and links (http, https and mailto only), drawn as elements, never as HTML.
+- An open ticket's details sit in a panel beside its board, 400px by default; a handle between
+  them sets its width (280px to half the window, by drag or arrow keys), kept in this browser.
+- Below the name, a line with the dates, Overdue and how many sub-tickets; the header shows the
+  open ticket's progress bar with "d/t done".
+- Below 700px wide: the board shows one stage at a time, chosen by tabs; the trail is short;
+  the Comments button sits beside the name; a long description folds to 3 lines.
+- An empty column says "No tickets".
 
 ### Changed
 
+- The UI pass (M19), from the operator's approved mockup:
+  - A header bar on every view: a trail of names with their IDs, back to all tickets, in place
+    of the "Ticket Board" heading; the browser tab is named after the open ticket.
+  - Cards show the ID beside the name, "d/t done" beside the progress bar, and a comment count.
+    The pencil and trash are 32px targets (44px on touch); the trash turns red under the pointer.
+    A selected card's outline is drawn inside it.
+  - The description shows in full beside the board; an Edit button and a click on the text open
+    the editor, which grows to about 60% of the window, with the hint "Click the text to edit ·
+    Cmd+Enter saves · Esc cancels".
+  - The comments sidebar is 360px, below the header, with its own header and close button; a
+    sub-ticket's comment says "on <name> <ID>". A press outside closes it and does nothing else;
+    an unsent comment is kept.
+  - "Not scheduled" no longer shows.
 - Each column heading's stage box has its stage's colour: grey for Backlog, yellow for To
   do, orange for In progress, green for Done. Columns and cards keep their colours.
 - A card's progress bar has one part per stage, sized by how many of its sub-tickets are in it:

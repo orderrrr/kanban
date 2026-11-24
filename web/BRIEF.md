@@ -5,7 +5,11 @@ The front end of the MVP0 ticket board: a SvelteKit static site. In the [module 
 ## What it shows
 
 - One board with four columns: Backlog, To do, In progress, Done. Changed on 03/11/2026 from three columns.
-- Each **ticket** is one card in one column: its ID (generated, `TL-` and a number; there are no typed IDs), name, start and due dates, overdue mark and progress (a bar split by its sub-tickets' stages, "3 done, 1 in progress, 2 to do"); its sub-tickets show when it is opened. The whole ticket moves between columns.
+- Each **ticket** is one card in one column: its name with its ID beside it (generated, `TL-` and a number; there are no typed IDs), start and due dates, overdue mark, progress (a bar split by its sub-tickets' stages, "3 done, 1 in progress, 2 to do", with "3/6 done" beside it) and how many comments it has; its sub-tickets show when it is opened. The whole ticket moves between columns.
+- An open ticket shows its details in a panel beside its board. The operator sets the panel's width. The description shows as a small, safe subset of Markdown, the comments open in a sidebar, and a trail of names leads back to all tickets.
+- Below 700px wide the page is laid out for a phone: the details above, and the board one stage at a time, chosen by tabs.
+- Changed in [M19](../.scratch/server/issues/08-m19-ui.md) (the UI pass), from the operator's [approved mockup](https://claude.ai/artifact/GqEw5T3kMDta7cMytzVj7q).
+- The page **updates itself** when the board changes elsewhere (another tab, another client, MCP), through the server's event stream. Added in M19.
 - Tickets **nest**: a sub-ticket is a whole ticket under another, as deep as wanted, so a main ticket carries its workstreams. Opening a ticket shows its sub-tickets on the same board. This replaced tasks (checklist items) on 03/11/2026.
 - No users and no done notes yet (a later release).
 - The [ticket board prototype](../.scratch/kanban/prototypes/ticket-board-PROTOTYPE.html) shows the model; its look is not kept.
@@ -14,10 +18,10 @@ The front end of the MVP0 ticket board: a SvelteKit static site. In the [module 
 
 - **SvelteKit 3 with `@sveltejs/adapter-static`, Svelte 5 (runes), TypeScript, Vite 8.** Versions pinned exactly in `package.json` with a committed lockfile. Prerendered, SSR off: `npm run build` writes plain files to `build/`, which `server` serves later. No Node at runtime.
 - **Small composable components**, each with one job (for example `Board`, `Column`, `TicketCard`, `TicketView`, `DateRange`).
-- **One `api.ts` is the only door to data.** Its types (`types.ts`) are the API contract the Zig `api` module implements. Since M18 the page uses `http-api.ts`, one `fetch` per call to the kanban server; no component changed. The fake `Api` (`fake-api.ts`), in memory, saved to `localStorage` and seeded with synthetic tickets, stays for the component tests.
+- **One `api.ts` is the only door to data.** Its types (`types.ts`) are the API contract the Zig `api` module implements. Since M18 the page uses `http-api.ts`, one `fetch` per call to the kanban server; no component changed. Since M19 `watch` tells the page when to read the board again, from the server's `/api/events`. The fake `Api` (`fake-api.ts`), in memory, saved to `localStorage` and seeded with synthetic tickets, stays for the component tests.
 - **Tests:** Vitest for the `Api`s and pure logic (dates, overdue, progress); `@testing-library/svelte` for components. Both run in Node. A contract suite runs the same tests against the fake `Api` and the server binary, so the two keep the same rules. Browser checks are by hand, in Chromium and Zen.
 - **Style:** [`docs/WEB_STYLE.md`](../docs/WEB_STYLE.md), written in M1.
-- **Look:** neutral, no branding.
+- **Look:** neutral, no branding; since M19 it follows the operator's approved mockup.
 
 ## Rules
 

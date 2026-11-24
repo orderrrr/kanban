@@ -2,7 +2,8 @@
 
 The front end of the MVP0 ticket board: a SvelteKit 3 static site (Svelte 5, TypeScript) that
 shows tickets in Backlog, To do, In progress and Done, each with its dates and its sub-tickets
-(tickets nest to any depth), all editable, with drag and drop. What it is and why: [`BRIEF.md`](BRIEF.md). The plan:
+(tickets nest to any depth), all editable, with drag and drop, and keeps itself up to date when
+the board changes elsewhere. What it is and why: [`BRIEF.md`](BRIEF.md). The plan:
 [`MILESTONES.md`](MILESTONES.md). Style: [`../docs/WEB_STYLE.md`](../docs/WEB_STYLE.md).
 
 ```
