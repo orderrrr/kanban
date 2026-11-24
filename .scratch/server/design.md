@@ -375,7 +375,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
   - `409` for `has_sub_tickets`;
   - `422` for every other code.
 - The error order in `api.ts` stays.
-- A malformed request gets `400` with no body, before any rule. Examples: bad JSON, a missing, unknown or repeated field, a wrong type, an index that is not a safe whole number, an unknown route, method or query name, a bad cursor (`before=C-0` included), a `POST` or `PUT` without `Content-Type: application/json` or without a length, a request target over 1 KiB, a head over 16 KiB, a repeated Host or Origin, or an `Expect` other than `100-continue`.
+- A malformed request gets `400` with no body, before any rule. Examples: bad JSON, a missing, unknown or repeated field, a wrong type (a text field that is not a JSON string included, such as `{"name":[65]}`), an index that is not a safe whole number, an unknown route, method or query name, a bad cursor (`before=C-0` included), a `POST` or `PUT` without `Content-Type: application/json` or without a length, a request target over 1 KiB, a head over 16 KiB, a repeated Host or Origin, or an `Expect` other than `100-continue`.
 - A body over 64 KiB gets `413`, from its `Content-Length` before a byte is read, or once a chunked body passes the limit.
 - A refused Host or Origin gets `403` (section 8).
 - A safe index that no column can hold (below 0, or very large) is `bad_position`, after `not_found`, as an index past the end is.
@@ -405,10 +405,10 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
    - a `2xx` answer gives the parsed body;
    - a `404`, `409` or `422` answer with a known code throws `ApiError(code)`;
    - every other answer throws a plain `Error`.
-2. Change `+layout.svelte` to call `createHttpApi(fetch)` instead of `createFakeApi(localStorage, …)`. No component changes, because `Api` is the only door to data (`WEB_STYLE.md` 1.3).
+2. Change `+layout.svelte` to call `createHttpApi((path, options) => fetch(path, options))` instead of `createFakeApi(localStorage, …)`; the function keeps `fetch` called on `window`. No component changes, because `Api` is the only door to data (`WEB_STYLE.md` 1.3).
 3. Keep `fake-api.ts` for the component tests, so they stay fast and need no server.
 4. Turn `fake-api.test.ts` into a contract suite: one test body, run against `createFakeApi` and against `createHttpApi` on a server started on a fresh temporary file.
-5. For `npm run dev`, Vite sends `/api` and `/mcp` to the local server (`server.proxy`). `npm run build` still writes static files, and the server serves them.
+5. For `npm run dev` and `npm run preview`, Vite sends `/api` and `/mcp` to the local server (`server.proxy`, `preview.proxy`). `npm run build` still writes static files, and the server serves them.
    - The server's Host and Origin checks (section 8) refuse Vite's own `localhost:5173`. So the proxy sets `changeOrigin: true` (Host) and, in its `proxyReq` hook, rewrites `Origin` to the server's own only when it is the page's own (`http://` and the Host). Any other Origin goes through, and the server refuses it; rewriting every Origin would let any site in the browser reach the server through Vite (changed at M18.17). This is safe only because Vite refuses an unknown Host before the proxy runs, so the config never sets `allowedHosts`. The server stays strict, with no setting for a dev origin.
    - The page keeps the browser's default referrer policy. With `no-referrer`, a browser sends `Origin: null` on the page's own changes, and the server refuses them.
 6. `localStorage` is then used only by the tests.

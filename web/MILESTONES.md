@@ -6,7 +6,7 @@ The MVP0 ticket board front end, built first with no backend; see [BRIEF.md](BRI
 
 - **Model:** tickets move as a whole between To do, In progress and Done; scheduled by ticket start and due dates; tasks are a checklist (title, done). No users.
 - **Stack:** SvelteKit 3, adapter-static, Svelte 5, TypeScript, Vite 8, latest stable versions pinned exactly.
-- **Data:** one `api.ts` over `types.ts` (the API contract); in memory plus `localStorage`, seeded, until the Zig `api` exists.
+- **Data:** one `api.ts` over `types.ts` (the API contract); in memory plus `localStorage`, seeded, until the Zig `api` exists; since M18 the page uses the server, and the fake stays for tests.
 - **Tests:** Vitest and `@testing-library/svelte`; no browser tests yet.
 - **Review:** the milestone gate for web runs `mr-review` and a [`docs/WEB_STYLE.md`](../docs/WEB_STYLE.md) pass in separate subagents, with `npm run check` and `npm test` passing.
 - **Look:** neutral, no branding.
@@ -36,6 +36,7 @@ The MVP0 ticket board front end, built first with no backend; see [BRIEF.md](BRI
 | M10 | **Edit in place.** A "+ New ticket" line and in-place name and date fields replace the forms. | Tested, checked in Chromium and Zen, gate passed, and the user is happy with it. |
 | M11 | **Comments.** Comments per ticket, rolled up the hierarchy, in a sidebar on the ticket's view. | Tested, checked in Chromium and Zen, gate passed, and the user is happy with it. |
 | M12 | **Generated IDs only.** No typed IDs: every ticket, the seed too, gets a `TL-` ID; boards saved with `DEV-` IDs are left unread. | Tested, checked in Chromium and Zen, and gate passed. |
+| M18 | **The page on the server.** `http-api.ts` in the layout; the fake `Api` kept for component tests; one contract suite against both; the Vite proxy. Planned with the server, on [`../.scratch/server/issues/06-m18-web-on-server.md`](../.scratch/server/issues/06-m18-web-on-server.md). | `npm run check` and `npm test` pass against both `Api`s; works in Chromium and Zen from an empty board; changes survive a server restart; gate passed. |
 
 Order (decided 03/11/2026): M0, M1, then **M3 before M2**, so the board can be seen sooner; M3 renders the seed tickets directly and M2 puts the fake `Api` behind them. Then M4, M5, then M6 and M7 (added 03/11/2026 at the user's request; sub-tickets before motion). M8 to M11 were added at the user's request on 03/11/2026 and 04/11/2026, and M12 on 20/11/2026, when the board moved to its own repo.
 

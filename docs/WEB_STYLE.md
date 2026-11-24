@@ -90,7 +90,7 @@ Compare dates as `YYYY-MM-DD` strings. "Today" comes from one helper that gives 
 
 ### 4.4 Handle it or pass it on
 
-Only the page and the root layout log (the layout because creating the `Api` can fail before any page exists); the `Api` implementation rejects and doesn't log. No empty `catch`: a catch that swallows a failure says in one line why it is harmless.
+Only the page logs; the `Api` implementation rejects and doesn't log. No empty `catch`: a catch that swallows a failure says in one line why it is harmless.
 
 ### 4.5 Guard clauses first
 

@@ -7,20 +7,31 @@ shows tickets in Backlog, To do, In progress and Done, each with its dates and i
 
 ```
 npm ci             # exact versions from package-lock.json; also runs svelte-kit sync
-npm run dev        # development server
-npm run build      # prerendered site in build/, which the Zig server will serve
-npm run preview    # serve build/ locally
+npm run dev        # development server; /api and /mcp go to the server on 127.0.0.1:4180
+npm run build      # prerendered site in build/, which the Zig server serves
+npm run preview    # serve build/ locally, with the same proxy
 npm run check      # type check, zero errors and zero warnings
-npm test           # Vitest
+npm test           # builds ../server with zig, then Vitest
 npm run lint       # Prettier format check (there is no ESLint)
 npm run format     # rewrite the code in Prettier's style
 ```
 
 All board data goes through one `Api` (`src/lib/api.ts`), whose types (`src/lib/types.ts`) are
-the contract the Zig `api` module implements. Until that exists, the page uses a fake `Api`
-(`src/lib/fake-api.ts`) that keeps the board in this browser's `localStorage` under
-`kanban-board`, seeded with the synthetic tickets in `src/lib/seed.ts` on the first visit. To start
-again from the seed, clear the site's data in the browser.
+the contract the Zig `api` module implements. The page uses `src/lib/http-api.ts`, which sends
+each call to the kanban server. A new server starts with an empty board; a board this browser
+kept in `localStorage` before is no longer read.
+
+To run the page against a server:
+
+1. Build the page: `npm run build`.
+2. Build the server: `cd ../server && zig build`.
+3. Start the server on a board file: `zig-out/bin/server --db <file> --web ../web/build` (port 4180).
+4. Open `http://127.0.0.1:4180/`, or run `npm run dev` in `web/` and open the address it prints.
+
+The component tests use a fake `Api` (`src/lib/fake-api.ts`) that keeps the board in
+`localStorage`, seeded with the synthetic tickets in `src/lib/seed.ts`. The contract suite
+(`src/lib/api-contract.test.ts`) runs the same tests against the fake and against the server
+binary, each on an empty board, so `npm test` needs Zig.
 
 Versions are pinned exactly, and `.npmrc` refuses packages published in the last two days
 (`min-release-age=2`), so a new release waits before it can be pinned. Node 22.22.2, 24.15 or 26 and later (what jsdom

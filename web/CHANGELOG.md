@@ -73,4 +73,11 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   ticket" line takes all of its text as the name. The board is kept under the `kanban-board` key;
   a board saved before (under `ticket-board`) is left there unread, so the page starts with the
   seed.
+- The page reads and changes the board through the kanban server (`http-api.ts`), not this
+  browser's `localStorage`. A new server starts with an empty board, and a board kept in the
+  browser before is left there unread. When the server cannot be reached, the page says
+  "Something went wrong loading the board." The fake `Api` stays for the component tests.
+- `npm run dev` and `npm run preview` pass `/api` and `/mcp` to the server on `127.0.0.1:4180`.
+- A contract suite runs the same tests against the fake `Api` and the server binary, so
+  `npm test` builds the server with Zig first.
 - Node 22.22.2, 24.15 or 26 and later, which jsdom needs for component tests.

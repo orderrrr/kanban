@@ -14,8 +14,8 @@ The front end of the MVP0 ticket board: a SvelteKit static site. In the [module 
 
 - **SvelteKit 3 with `@sveltejs/adapter-static`, Svelte 5 (runes), TypeScript, Vite 8.** Versions pinned exactly in `package.json` with a committed lockfile. Prerendered, SSR off: `npm run build` writes plain files to `build/`, which `server` serves later. No Node at runtime.
 - **Small composable components**, each with one job (for example `Board`, `Column`, `TicketCard`, `TicketView`, `DateRange`).
-- **One `api.ts` is the only door to data.** Its types (`types.ts`) are the API contract the Zig `api` module implements later. Until then `api.ts` keeps data in memory, saved to `localStorage` and seeded with synthetic tickets; later only its insides change to `fetch` calls, and no component changes.
-- **Tests:** Vitest for `api.ts` and pure logic (dates, overdue, progress); `@testing-library/svelte` for components. Both run in Node. Browser end-to-end tests wait for the real backend.
+- **One `api.ts` is the only door to data.** Its types (`types.ts`) are the API contract the Zig `api` module implements. Since M18 the page uses `http-api.ts`, one `fetch` per call to the kanban server; no component changed. The fake `Api` (`fake-api.ts`), in memory, saved to `localStorage` and seeded with synthetic tickets, stays for the component tests.
+- **Tests:** Vitest for the `Api`s and pure logic (dates, overdue, progress); `@testing-library/svelte` for components. Both run in Node. A contract suite runs the same tests against the fake `Api` and the server binary, so the two keep the same rules. Browser checks are by hand, in Chromium and Zen.
 - **Style:** [`docs/WEB_STYLE.md`](../docs/WEB_STYLE.md), written in M1.
 - **Look:** neutral, no branding.
 
@@ -23,4 +23,4 @@ The front end of the MVP0 ticket board: a SvelteKit static site. In the [module 
 
 - Synthetic data only: fictional customers and names. Never content copied from a real tracker.
 - No secrets or personal data in the code, seed data or `localStorage`.
-- `localStorage` is only the stand-in for the backend; nothing else depends on it.
+- `localStorage` is only the fake `Api`'s store, for tests; the page does not use it.

@@ -60,7 +60,7 @@ The page:
 - [x] 15. **Component tests use the fake through `PageWithApi`.** (Done 24/11/2026: the two layout storage-alert tests stay until item 16, as the layout keeps that behaviour until then.) The tests that render `LayoutWithPage` for the board (in `page.svelte.test.ts`, `editing.svelte.test.ts` and `ticket-view.svelte.test.ts`) render `PageWithApi` with a fake `Api` on `localStorage`. The layout's storage tests (unreadable board, failing storage) are removed; the fake's own tests keep those cases. No test changes what it proves about the page.
 - [x] 16. **The layout uses `createHttpApi`.** `+layout.svelte` calls `setApi(createHttpApi(fetch))`. The storage failure alerts go, as nothing in the layout can fail now; a failed first load shows the page's "Something went wrong loading the board." Test: the layout with the page and a stubbed global `fetch` asks `/api/board` and `/api/comments` and shows the tickets they return.
 - [x] 17. **The Vite proxy.** (Changed 24/11/2026: the hook rewrites `Origin` only when it is the page's own; see the review below.) In `vite.config.ts`, `server.proxy` and `preview.proxy` send `/api` and `/mcp` to `http://127.0.0.1:4180`, with `changeOrigin: true`, and the `proxyReq` hook rewrites `Origin` to `http://127.0.0.1:4180`. Checked by hand: a `POST /api/tickets` through `vite preview` gets `201`.
-- [ ] 18. **Docs.** `docs/WEB_STYLE.md` 4.4 (added at M18.16: only the page logs now), `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
+- [x] 18. **Docs.** `docs/WEB_STYLE.md` 4.4 (added at M18.16: only the page logs now), `web/BRIEF.md` ("How it is built": `api.ts` over HTTP, `localStorage` only in tests), `web/MILESTONES.md`, `web/README.md` (how to start the server and the page), and design section 6 and the M18 row if the work changed them.
 
 Live check and gate:
 - [ ] 19. **The board in two browsers.** Build `web/` and `server/`. Start `server --db <temp file> --web web/build` on port 4180. In Chromium (CDP on 9333) and in a separate headless Zen (its own profile, `-no-remote`, BiDi on 9334), from an empty board: create a ticket and a sub-ticket; rename it; set its dates and description; move it to another column and within a column; add and remove a comment; remove a ticket. Reload the page, restart the server, reload again: every change is still there. Also open the page through `vite preview` (4173) and make one change through the proxy. Record the steps and results on this ticket.
@@ -190,6 +190,10 @@ Risks:
   - mr-review checked: a page at `[::1]:4173` works (201); edge cases fail closed (no Host, or `https`).
   - WEB_STYLE.md: a comment made a full sentence (Web 6.2).
   - mr-review (deferred to item 18): `web/CHANGELOG.md` has no entry for the HTTP `Api` or the proxy.
+- **M18.18** (mr-review, WEB_STYLE.md):
+  - Changed: `web/README.md` (how to run the page against a server; `npm test` needs Zig), `web/BRIEF.md` (the page over HTTP; `localStorage` only for the fake in tests), `web/MILESTONES.md` (an M18 row; the old data note marked), `web/CHANGELOG.md`, `docs/WEB_STYLE.md` 4.4 ("Only the page logs"), design section 6 (the `400` list, the layout's `fetch` function, the proxy for dev and preview), `server/MILESTONES.md` (the M18 "done when", as in the design).
+  - WEB_STYLE.md: no findings; the 4.4 wording keeps the rule and matches the code.
+  - mr-review: the README steps build the page first (`web/build` is not in Git, and the server will not start without it) and say where to run `npm run dev`; the design shows the layout's `fetch` function and the proxy for preview too; the old data note in `MILESTONES.md` is marked; history notes taken out of the 4.4 rule and the `400` list; one name for the preview command; the server's M18 row matches the design's.
 
 ## Comments
 
