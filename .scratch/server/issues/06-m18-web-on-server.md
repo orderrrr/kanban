@@ -51,7 +51,7 @@ Contract suite:
 - [x] 8. **Contract: `renameTicket` and `setSchedule`.** At any level, `textCharsMax` and one past it, the error order, and a schedule's extra fields dropped. (Changed 24/11/2026 at the M18.4 review: both `Api`s keep only the two dates, so extra fields are not malformed; item 13 no longer lists them.)
 - [x] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
 - [x] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
-- [ ] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
+- [x] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
 - [ ] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
 - [ ] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
 - [ ] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
@@ -153,6 +153,10 @@ Risks:
   - No difference between the fake and the server.
   - WEB_STYLE.md: a test name says what its last steps prove (Web 7.1).
   - mr-review: `removeTicket('TL-01')` is refused while TL-1 is on the board, so a target that read it as TL-1 would fail before it lost data.
+- **M18.11** (mr-review, WEB_STYLE.md):
+  - No difference between the fake and the server. 4,000 × "𝄞" is also exactly the server's byte cap for a description.
+  - WEB_STYLE.md: a comment made a full sentence (Web 6.2); "clears it when only spaces are left" renamed "clears the description when only whitespace is left" (Web 7.1).
+  - mr-review: pass; `TL-01` added to the order test, as in the other sections.
 
 ## Comments
 

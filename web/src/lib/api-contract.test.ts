@@ -3,7 +3,7 @@ import type { Api } from './api';
 import { fakeTarget, serverTarget } from './contract-targets';
 import { childrenOf } from './tickets';
 import type { ApiErrorCode, Column, Schedule } from './types';
-import { ApiError, depthMax, textCharsMax } from './types';
+import { ApiError, depthMax, descriptionCharsMax, textCharsMax } from './types';
 
 const backwards: Schedule = { start: '2026-11-05', due: '2026-11-04' };
 
@@ -341,6 +341,43 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(api.removeTicket('TL-5555'), 'not_found');
 			await api.removeTicket('TL-1');
 			await expectRefused(api.removeTicket('TL-1'), 'not_found');
+		});
+	});
+
+	describe('setDescription', () => {
+		it('keeps line breaks, trims the ends, and is kept after a reload', async () => {
+			const board = await target.start();
+			await topLevelTickets(board.api, 1);
+			const changed = await board.api.setDescription('TL-1', '  First line\nSecond line \n');
+			expect(changed.description).toBe('First line\nSecond line');
+			const again = await board.reload();
+			const [reloaded] = await again.listTickets();
+			expect(reloaded?.description).toBe('First line\nSecond line');
+		});
+
+		it('clears the description when only whitespace is left', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			await api.setDescription('TL-1', 'Something');
+			expect((await api.setDescription('TL-1', ' \n ')).description).toBe('');
+		});
+
+		it(`takes exactly ${descriptionCharsMax} characters and refuses one more`, async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			// Each '𝄞' is one code point but two UTF-16 units, so a count of
+			// units would refuse this text at half the limit.
+			const longest = '𝄞'.repeat(descriptionCharsMax);
+			expect((await api.setDescription('TL-1', longest)).description).toBe(longest);
+			await expectRefused(api.setDescription('TL-1', longest + 'x'), 'too_long');
+		});
+
+		it('refuses a malformed ID before an unknown one, and an unknown one before too-long text', async () => {
+			const { api } = await target.start();
+			const long = 'x'.repeat(descriptionCharsMax + 1);
+			await expectRefused(api.setDescription('TL-0', long), 'invalid_id');
+			await expectRefused(api.setDescription('TL-01', long), 'invalid_id');
+			await expectRefused(api.setDescription('TL-5555', long), 'not_found');
 		});
 	});
 });
