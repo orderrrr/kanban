@@ -650,7 +650,13 @@ test "a refused change leaves the ticket as it was" {
     const too_long = comptime testing.repeated("x", board.limits.description_chars_max + 1);
     const described = tickets.set_description(&store, 1, too_long, &testing.now, &made);
     try std.testing.expectError(error.TooLong, described);
-    const moved = tickets.move(&store, 1, .{ .stage = .done, .index = .{ .at = 1 } }, &testing.now, &made);
+    const moved = tickets.move(
+        &store,
+        1,
+        .{ .stage = .done, .index = .{ .at = 1 } },
+        &testing.now,
+        &made,
+    );
     try std.testing.expectError(error.BadPosition, moved);
 
     var ticket: Ticket = undefined;
@@ -738,7 +744,10 @@ test "a level gives each column's count, first page and cursor" {
             const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
             try tickets.create(&store, &new, &testing.now, &made);
             if (stage == .backlog) continue;
-            const position: tickets.Position = .{ .stage = stage, .index = .{ .at = @intCast(index) } };
+            const position: tickets.Position = .{
+                .stage = stage,
+                .index = .{ .at = @intCast(index) },
+            };
             try tickets.move(&store, made.number, position, &testing.now, &made);
         }
     }
@@ -746,7 +755,13 @@ test "a level gives each column's count, first page and cursor" {
         const sub: tickets.New = .{ .parent = 1, .name = "Step", .dates = null };
         try tickets.create(&store, &sub, &testing.now, &made);
     }
-    try tickets.move(&store, made.number, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
+    try tickets.move(
+        &store,
+        made.number,
+        .{ .stage = .done, .index = .{ .at = 0 } },
+        &testing.now,
+        &made,
+    );
 
     var level: Level = undefined;
     const level_top: ?u32 = null;
@@ -1092,7 +1107,13 @@ test "changes last after the store is closed and opened again" {
 
         var made: Ticket = undefined;
         try test_backlog(&store, 3);
-        try tickets.move(&store, 2, .{ .stage = .backlog, .index = .{ .at = 0 } }, &testing.now, &made);
+        try tickets.move(
+            &store,
+            2,
+            .{ .stage = .backlog, .index = .{ .at = 0 } },
+            &testing.now,
+            &made,
+        );
         try tickets.set_description(&store, 1, "Users sign in.", &testing.now, &made);
         try tickets.remove(&store, 3);
         // Comments on ticket 1 and on its sub-ticket 4; the first one goes.

@@ -1037,7 +1037,13 @@ test "a ticket moves to the top, the bottom, within a column and to another" {
     try expect_column(&store, null, .done, &.{4});
     // The counts moved with ticket 4: Backlog has 2 others for ticket 2, and
     // Done has 1.
-    const past_bottom = move(&store, 2, .{ .stage = .backlog, .index = .{ .at = 3 } }, &testing.now, &ticket);
+    const past_bottom = move(
+        &store,
+        2,
+        .{ .stage = .backlog, .index = .{ .at = 3 } },
+        &testing.now,
+        &ticket,
+    );
     try std.testing.expectError(error.BadPosition, past_bottom);
     try move(&store, 2, .{ .stage = .done, .index = .{ .at = 1 } }, &testing.now, &ticket);
     try expect_column(&store, null, .done, &.{ 4, 2 });
@@ -1139,9 +1145,21 @@ test "a move is refused for a missing ticket, then for an index past the bottom"
     const missing = error.NotFound;
     const past = error.BadPosition;
     const cases = [_]Case{
-        .{ .number = 3, .position = .{ .stage = .backlog, .index = .{ .at = 0 } }, .broken = &.{missing} },
-        .{ .number = 1, .position = .{ .stage = .backlog, .index = .{ .at = 2 } }, .broken = &.{past} },
-        .{ .number = 1, .position = .{ .stage = .todo, .index = .{ .at = 1 } }, .broken = &.{past} },
+        .{
+            .number = 3,
+            .position = .{ .stage = .backlog, .index = .{ .at = 0 } },
+            .broken = &.{missing},
+        },
+        .{
+            .number = 1,
+            .position = .{ .stage = .backlog, .index = .{ .at = 2 } },
+            .broken = &.{past},
+        },
+        .{
+            .number = 1,
+            .position = .{ .stage = .todo, .index = .{ .at = 1 } },
+            .broken = &.{past},
+        },
         .{ .number = 3, .position = .{ .stage = .todo, .index = .{ .at = 9 } }, .broken = &.{
             past, missing,
         } },
@@ -1181,7 +1199,13 @@ test "500 moves into one spot re-key the column and keep the order" {
         // The top ticket never moves, so its key changes only in a re-key.
         var before_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         const before = try test_rank(&store, expected[0], &before_buffer);
-        try move(&store, bottom, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
+        try move(
+            &store,
+            bottom,
+            .{ .stage = .backlog, .index = .{ .at = 1 } },
+            &testing.now,
+            &ticket,
+        );
         std.mem.copyBackwards(u32, expected[2..], expected[1 .. count - 1]);
         expected[1] = bottom;
         var after_buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -1291,7 +1315,13 @@ test "a leaf is removed, a parent once its sub-tickets go, and no number is reus
     try remove(&store, 1);
     try expect_column(&store, null, .backlog, &.{3});
     // The count went down with it: ticket 3 has no others to move past.
-    const past = move(&store, 3, .{ .stage = .backlog, .index = .{ .at = 1 } }, &testing.now, &ticket);
+    const past = move(
+        &store,
+        3,
+        .{ .stage = .backlog, .index = .{ .at = 1 } },
+        &testing.now,
+        &ticket,
+    );
     try std.testing.expectError(error.BadPosition, past);
     try create(&store, &.{ .parent = null, .name = "Board", .dates = null }, &testing.now, &ticket);
     try std.testing.expectEqual(4, ticket.number);
