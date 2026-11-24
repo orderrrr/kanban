@@ -52,7 +52,7 @@ Contract suite:
 - [x] 9. **Contract: `moveTicket`.** Top of another column, the bottom, reorder within a column, among siblings only, a repeated move, `bad_position` (including below 0 and a very large safe index), the error order, the order after a reload.
 - [x] 10. **Contract: `removeTicket`.** Removal kept after a reload, `has_sub_tickets` until the sub-tickets are gone, the error order.
 - [x] 11. **Contract: `setDescription`.** Line breaks kept, ends trimmed, cleared when blank, `descriptionCharsMax` and one past it, not found.
-- [ ] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
+- [x] 12. **Contract: comments.** Oldest first; next ID; trimmed; stamped with a time between the call's start and end; kept after a reload; `commentCharsMax` and one past it; blank, missing ticket and malformed ID in order; removal; numbers never reused; removed with their ticket.
 - [ ] 13. **Contract: malformed requests.** Each request no typed page could send (a wrong type, an unknown column, an index that is not a safe whole number) rejects before any rule, with an error that is not an `ApiError`. The fake's `MalformedRequest` and the HTTP `Error` both pass.
 - [ ] 14. **`fake-api.test.ts` keeps only the fake.** Remove the cases now in the contract suite. Keep loading, saving, saved-board shapes, the seed, copies and proxies, and the limits. The ticket records where each removed case went.
 
@@ -157,6 +157,10 @@ Risks:
   - No difference between the fake and the server. 4,000 × "𝄞" is also exactly the server's byte cap for a description.
   - WEB_STYLE.md: a comment made a full sentence (Web 6.2); "clears it when only spaces are left" renamed "clears the description when only whitespace is left" (Web 7.1).
   - mr-review: pass; `TL-01` added to the order test, as in the other sections.
+- **M18.12** (mr-review, WEB_STYLE.md):
+  - No difference between the fake and the server. The time is checked to fall within the call, as UTC in `toISOString` form; `commentsMax` stays fake-only (decision 1).
+  - WEB_STYLE.md: no findings.
+  - mr-review: the lower time bound is the call's start, not rounded down to its second (the server keeps milliseconds); a case shows the limit counts the trimmed text. Three runs in a row passed.
 
 ## Comments
 

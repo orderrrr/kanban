@@ -3,7 +3,7 @@ import type { Api } from './api';
 import { fakeTarget, serverTarget } from './contract-targets';
 import { childrenOf } from './tickets';
 import type { ApiErrorCode, Column, Schedule } from './types';
-import { ApiError, depthMax, descriptionCharsMax, textCharsMax } from './types';
+import { ApiError, commentCharsMax, depthMax, descriptionCharsMax, textCharsMax } from './types';
 
 const backwards: Schedule = { start: '2026-11-05', due: '2026-11-04' };
 
@@ -378,6 +378,88 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(api.setDescription('TL-0', long), 'invalid_id');
 			await expectRefused(api.setDescription('TL-01', long), 'invalid_id');
 			await expectRefused(api.setDescription('TL-5555', long), 'not_found');
+		});
+	});
+
+	describe('comments', () => {
+		it("adds one with the next ID, trimmed, stamped with the API's clock, kept after a reload", async () => {
+			const board = await target.start();
+			await topLevelTickets(board.api, 1);
+			const before = Date.now();
+			const added = await board.api.addComment('TL-1', '  Looks good\nShip it \n');
+			const after = Date.now();
+			expect(added).toMatchObject({ id: 'C-1', ticketId: 'TL-1', text: 'Looks good\nShip it' });
+			// The time is the API's own, so it falls within the call, as UTC.
+			const at = new Date(added.at).getTime();
+			expect(at).toBeGreaterThanOrEqual(before);
+			expect(at).toBeLessThanOrEqual(after);
+			expect(added.at).toBe(new Date(at).toISOString());
+			const again = await board.reload();
+			expect(await again.listComments()).toEqual([added]);
+		});
+
+		it('lists every comment on every ticket, oldest first', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 2);
+			await api.addComment('TL-2', 'First');
+			await api.addComment('TL-1', 'Second');
+			await api.addComment('TL-2', 'Third');
+			const comments = await api.listComments();
+			expect(comments.map((comment) => [comment.id, comment.ticketId])).toEqual([
+				['C-1', 'TL-2'],
+				['C-2', 'TL-1'],
+				['C-3', 'TL-2']
+			]);
+			const times = comments.map((comment) => comment.at);
+			expect(times).toEqual(times.toSorted());
+		});
+
+		it(`takes exactly ${commentCharsMax} characters and refuses one more`, async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const longest = '𝄞'.repeat(commentCharsMax);
+			expect((await api.addComment('TL-1', longest)).text).toBe(longest);
+			// The limit counts the text after trimming.
+			expect((await api.addComment('TL-1', ` ${longest} `)).text).toBe(longest);
+			await expectRefused(api.addComment('TL-1', longest + 'x'), 'too_long');
+		});
+
+		it('refuses a blank comment, a missing ticket and a malformed ID, in the contract order', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			await expectRefused(api.addComment('TL-1', ' \n '), 'blank');
+			await expectRefused(api.addComment('TL-5555', 'x'), 'not_found');
+			await expectRefused(api.addComment('dev-1', ' '), 'invalid_id');
+			await expectRefused(api.addComment('TL-5555', ' '), 'not_found');
+			const long = ' '.repeat(3) + '𝄞'.repeat(commentCharsMax + 1);
+			await expectRefused(api.addComment('TL-5555', long), 'not_found');
+			await expectRefused(api.addComment('TL-1', long), 'too_long');
+		});
+
+		it('removes one, refusing a malformed or missing ID, and never reuses its number', async () => {
+			const board = await target.start();
+			await topLevelTickets(board.api, 1);
+			await board.api.addComment('TL-1', 'First');
+			await board.api.addComment('TL-1', 'Second');
+			await board.api.removeComment('C-2');
+			await expectRefused(board.api.removeComment('C-2'), 'not_found');
+			await expectRefused(board.api.removeComment('c-2'), 'invalid_id');
+			await expectRefused(board.api.removeComment('C-0'), 'invalid_id');
+			expect((await board.api.addComment('TL-1', 'Next')).id).toBe('C-3');
+			const again = await board.reload();
+			const ids = (await again.listComments()).map((comment) => comment.id);
+			expect(ids).toEqual(['C-1', 'C-3']);
+			expect((await again.addComment('TL-1', 'After the reload')).id).toBe('C-4');
+		});
+
+		it('removes a ticket with its comments, and no other', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 2);
+			await api.addComment('TL-1', 'On the first');
+			await api.addComment('TL-2', 'On the second');
+			await api.removeTicket('TL-1');
+			const comments = await api.listComments();
+			expect(comments.map((comment) => comment.id)).toEqual(['C-2']);
 		});
 	});
 });
