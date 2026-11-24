@@ -32,6 +32,8 @@ listener: std.Io.net.Server,
 workers: []Worker,
 request_threads: [Store.reader_count_max]std.Thread,
 accept_thread: std.Thread,
+/// Writes every event stream: `Streams.run`.
+stream_thread: std.Thread,
 /// Set by `stop`, so the accept thread ends at its next connection.
 stopping: std.atomic.Value(bool),
 /// Each connection's read and write timeout.
@@ -121,6 +123,15 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .stack_size = limits.thread_stack_bytes,
         .allocator = null,
     };
+    // First, so that if a later spawn fails, the `errdefer`s end the request
+    // threads before the pool stops, as `stop` does. A stream handed over
+    // before the stream thread runs waits in its slot until it does.
+    server.stream_thread = try std.Thread.spawn(config, Streams.run, .{&server.streams});
+    errdefer {
+        server.streams.stop();
+        server.stream_thread.join();
+    }
+
     var started_count: u8 = 0;
     errdefer {
         server.connections.close(options.io);
@@ -135,8 +146,10 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     std.debug.assert(server.site.port >= 1);
 }
 
-/// Stops taking connections, lets the request threads finish the ones
-/// queued, and waits for every thread. Once only.
+/// Stops taking connections, closes the event streams, lets the request
+/// threads finish the ones queued, and waits for every thread. Once only. A
+/// pass of the stream thread under way still ends first: about 64 write
+/// timeouts if every stream is stuck (see `Streams.stop`).
 pub fn stop(server: *Server) void {
     const io = server.site.io;
 
@@ -169,6 +182,11 @@ pub fn stop(server: *Server) void {
         log.Logger.err("server stops at the next connection", .{}, @src());
     }
     server.accept_thread.join();
+    // Before the request threads end: one still serving an events request
+    // then gets `503`, not a slot that nobody writes. The stream thread
+    // closes every stream as it ends.
+    server.streams.stop();
+    server.stream_thread.join();
     server.connections.close(io);
     for (server.request_threads[0..reader_count]) |thread| thread.join();
     server.listener.deinit(io);
