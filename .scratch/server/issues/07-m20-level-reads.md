@@ -402,3 +402,9 @@ Scope: `git diff 530595f..HEAD -- server/` (items 16a, 16b, 16c, 16 and 17). Eac
 - STYLE.md: no findings; the same three as a nit outside STYLE.md.
 - TIGER_STYLE.md: no must-fix; two of the same three as nits.
 - Fixed: `add_rollup`'s doc (91 to 93 columns), `Route.parse`'s doc and `build.zig`'s check comment; also every other M20 comment line past 78 columns (the client thread doc in `test_tcp.zig`, the `RETURNING` note in `Comment.zig`, `remove_totals_above`'s doc and one line in its walk). Two one-line comments were shortened, not split, so no word stands alone on a line. A scan of the M20 lines now finds no comment line past 78 columns and no early break (except `answer.zig:84`, where the next item is a code span that cannot be split).
+
+**Round 5** (all three reports in):
+- mr-review: no correctness findings; two nits: the header comment of `0004_comment_total.sql` breaks early twice (the width scans of rounds 3 and 4 read only `.zig` files).
+- STYLE.md: the same two lines, as a nit outside STYLE.md.
+- TIGER_STYLE.md: no findings.
+- Fixed: the migration's header comment wrapped at the house width, the words unchanged. Decided: a comment-only edit to a migration that has run is safe. Migrations run by `user_version`, not by their text, the project has no rule that keeps a migration's text fixed, and the schema snapshot did not change. The width scan now reads `.sql` files too, and finds no comment line past 78 columns and no early break (except `answer.zig:84`, a code span).
