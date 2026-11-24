@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: gate passed, waiting for sign-off
+Status: resolved
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 05 (M17)
@@ -244,3 +244,4 @@ Risks:
   2. A Vitest `globalSetup` runs `zig build` in `server/` once, so `npm test` uses a fresh server.
   Run all 20 items, then the gate until a round finds nothing new; stop at "gate passed" for the sign-off.
 - 24/11/2026: all 20 items done and the gate passed (6 rounds). Waiting for the operator's sign-off.
+- 24/11/2026: the operator signed off M18 (through work-kanban) and kept the WEB_STYLE.md 4.4 wording. From now on, a change to any style guide goes to the operator first. M18 resolved.
