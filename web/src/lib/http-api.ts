@@ -1,6 +1,15 @@
 import type { Api } from './api';
-import type { ApiErrorBody, ApiErrorCode, Schedule, Ticket } from './types';
-import { ApiError, apiErrorCodes, isComment, isLevel, isTicket, isTicketId } from './types';
+import type { ApiErrorBody, ApiErrorCode, Schedule, Ticket, TicketCard } from './types';
+import {
+	ApiError,
+	apiErrorCodes,
+	columnPageCards,
+	isColumnPage,
+	isComment,
+	isLevel,
+	isTicket,
+	isTicketId
+} from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
 // `fetch`, or in tests a stub that adds the server's address or gives set
@@ -70,11 +79,18 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 			return listOf(await send('GET', '/api/board'), isTicket, 'GET /api/board');
 		},
 		async getLevel(parent) {
-			// The server reads the path part `top` as the top level, so a ticket
-			// ID that is not one is refused here, as the fake refuses it.
-			if (parent !== null && !isTicketId(parent)) throw new ApiError('invalid_id');
-			const path = `/api/levels/${parent === null ? 'top' : pathPart(parent)}`;
+			const path = levelPath(parent);
 			return answerOf(await send('GET', path), isLevel, `GET ${path}`);
+		},
+		async listColumn(parent, column, after) {
+			const path = `${levelPath(parent)}/columns/${column}?after=${encodeURIComponent(after)}`;
+			const page = answerOf(await send('GET', path), isColumnPage, `GET ${path}`);
+			// The page must be of the column asked for, as a level's columns are.
+			const fits = (card: TicketCard) => card.column === column && card.parent === parent;
+			if (page.cards.length > columnPageCards || !page.cards.every(fits)) {
+				throw new Error(`GET ${path}: the answer is not the shape asked for`);
+			}
+			return page;
 		},
 		async createTicket(name, schedule, parent) {
 			return change('POST', '/api/tickets', { name, schedule: datesOnly(schedule), parent });
@@ -140,6 +156,17 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 // Gives the ticket's path.
 function ticketPath(id: string): string {
 	return `/api/tickets/${pathPart(id)}`;
+}
+
+// Gives the path of the level under `parent`. The server reads the part `top`
+// as the top level, so a parent that is not a ticket ID is refused here, as
+// the fake refuses it, and never reaches the server.
+function levelPath(parent: string | null): string {
+	if (parent === null) return '/api/levels/top';
+	// `pathPart` first, so an ID that is not text is a fault, not `invalid_id`.
+	const part = pathPart(parent);
+	if (!isTicketId(parent)) throw new ApiError('invalid_id');
+	return `/api/levels/${part}`;
 }
 
 // This is the fault for an ID that is not text, which never reaches the server.

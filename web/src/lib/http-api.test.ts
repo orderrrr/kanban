@@ -261,6 +261,53 @@ describe('the level request', () => {
 	});
 });
 
+describe('the column request', () => {
+	const last = { cards: [], next: null };
+
+	it('reads the page after a cursor, encoded in the query', async () => {
+		const { api, sent } = stubFetch(json(200, last));
+		expect(await api.listColumn('TL-7', 'in_progress', '1.0.V a&b')).toEqual(last);
+		const path = '/api/levels/TL-7/columns/in_progress?after=1.0.V%20a%26b';
+		expect(sent).toEqual([{ path, options: { method: 'GET' } }]);
+	});
+
+	it('reads a column of the top level', async () => {
+		const { api, sent } = stubFetch(json(200, last));
+		await api.listColumn(null, 'done', '50');
+		expect(sent[0]?.path).toBe('/api/levels/top/columns/done?after=50');
+	});
+
+	it('refuses an ID that is not a ticket ID without sending it', async () => {
+		const { api, sent } = stubFetch(json(200, last));
+		const error = await rejection(api.listColumn('top', 'done', '50'));
+		expect(error).toBeInstanceOf(ApiError);
+		if (error instanceof ApiError) expect(error.code).toBe('invalid_id');
+		expect(sent).toEqual([]);
+	});
+
+	it('fails a page with a card of another column or level as a fault', async () => {
+		const card = {
+			id: 'TL-8',
+			name: 'Card',
+			column: 'done',
+			schedule: null,
+			parent: 'TL-7',
+			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
+			commentCount: 0,
+			rank: 'V'
+		};
+		const { api } = stubFetch(json(200, { cards: [card], next: null }));
+		expect((await api.listColumn('TL-7', 'done', '50')).cards).toEqual([card]);
+		await expectFault(api.listColumn('TL-7', 'todo', '50'), 'the answer is not the shape');
+		await expectFault(api.listColumn('TL-9', 'done', '50'), 'the answer is not the shape');
+	});
+
+	it('fails an answer that is not a page of cards as a fault', async () => {
+		const { api } = stubFetch(json(200, { cards: [] }));
+		await expectFault(api.listColumn(null, 'done', '50'), 'the answer is not the shape');
+	});
+});
+
 describe('the comment requests', () => {
 	const comment: TicketComment = {
 		id: 'C-1',

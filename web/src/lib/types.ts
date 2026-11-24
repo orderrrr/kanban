@@ -64,6 +64,8 @@ export const commentCharsMax = 2000;
 export const commentsMax = 10_000_000; // on the whole board
 // How many cards a level gives of each column at first.
 export const levelPageCards = 50;
+// How many cards each further page of a column gives.
+export const columnPageCards = 100;
 export const ticketCommentsMax = 10_000; // on one ticket itself, not counting its sub-tickets'
 
 // A refusal carries one of these codes; the list lets a client check an

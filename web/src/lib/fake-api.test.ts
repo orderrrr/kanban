@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Api } from './api';
 import type { BoardStorage } from './fake-api';
 import {
+	MalformedRequest,
 	UnreadableBoard,
 	boardCountsFit,
 	commentLimitReached,
@@ -19,6 +20,8 @@ import {
 	depthMax,
 	descriptionCharsMax,
 	generatedNumberMax,
+	columnPageCards,
+	isColumnPage,
 	isLevel,
 	levelPageCards,
 	textCharsMax,
@@ -520,6 +523,86 @@ describe('getLevel', () => {
 		const api = nested(0);
 		await expectRefused(api.getLevel('TL-0'), 'invalid_id');
 		await expectRefused(api.getLevel('TL-5555'), 'not_found');
+	});
+});
+
+describe('listColumn', () => {
+	// Gives an `Api` with `count` tickets in To do under TL-1, from TL-10 on.
+	function wide(count: number): Api {
+		const under = Array.from({ length: count }, (_unused, index) =>
+			ticket(`TL-${index + 10}`, 'TL-1')
+		);
+		return savedApi([ticket('TL-1', null, 'done'), ...under], count + 10);
+	}
+
+	it(`pages a column of 260 to its end, ${columnPageCards} cards at a time`, async () => {
+		const api = wide(260);
+		const first = (await api.getLevel('TL-1')).columns.todo;
+		const ids = first.cards.map((card) => card.id);
+		const sizes: number[] = [];
+		let next = first.next;
+		while (next !== null) {
+			const page = await api.listColumn('TL-1', 'todo', next);
+			expect(isColumnPage(page)).toBe(true);
+			sizes.push(page.cards.length);
+			ids.push(...page.cards.map((card) => card.id));
+			next = page.next;
+		}
+		expect(sizes).toEqual([
+			columnPageCards,
+			columnPageCards,
+			260 - levelPageCards - 2 * columnPageCards
+		]);
+		expect(ids).toEqual(Array.from({ length: 260 }, (_unused, index) => `TL-${index + 10}`));
+		const ranks = (await api.listColumn('TL-1', 'todo', first.next!)).cards.map(
+			(card) => card.rank
+		);
+		expect(ranks[0]! > first.cards.at(-1)!.rank).toBe(true);
+	});
+
+	it('pages a column of the top level', async () => {
+		const tickets = Array.from({ length: levelPageCards + 1 }, (_unused, index) =>
+			ticket(`TL-${index + 1}`, null)
+		);
+		const api = savedApi(tickets, levelPageCards + 2);
+		const page = await api.listColumn(null, 'todo', String(levelPageCards));
+		expect(page.cards.map((card) => card.id)).toEqual([`TL-${levelPageCards + 1}`]);
+		expect(page.next).toBeNull();
+	});
+
+	it('takes 0, the smallest cursor, as the start of the column', async () => {
+		const page = await wide(columnPageCards + 1).listColumn('TL-1', 'todo', '0');
+		expect(page.cards).toHaveLength(columnPageCards);
+		expect(page.cards[0]?.id).toBe('TL-10');
+		expect(page.next).toBe(String(columnPageCards));
+	});
+
+	it.each(['', '-1', '1.5', '05', 'x', '50 '])(
+		'refuses the cursor %j, not in the form the fake gives, as malformed',
+		async (cursor) => {
+			const error = await wide(60)
+				.listColumn('TL-1', 'todo', cursor)
+				.then(
+					() => null,
+					(reason: unknown) => reason
+				);
+			expect(error).toBeInstanceOf(MalformedRequest);
+		}
+	);
+
+	it('refuses a malformed cursor before a malformed ID', async () => {
+		const error = await wide(0)
+			.listColumn('TL-0', 'todo', 'x')
+			.then(
+				() => null,
+				(reason: unknown) => reason
+			);
+		expect(error).toBeInstanceOf(MalformedRequest);
+	});
+
+	it('refuses a malformed ID, then a ticket that is not there', async () => {
+		await expectRefused(wide(0).listColumn('TL-0', 'todo', '0'), 'invalid_id');
+		await expectRefused(wide(0).listColumn('TL-5555', 'todo', '0'), 'not_found');
 	});
 });
 

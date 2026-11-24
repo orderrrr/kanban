@@ -1,4 +1,4 @@
-import type { Column, Level, Schedule, Ticket, TicketComment } from './types';
+import type { Column, ColumnPage, Level, Schedule, Ticket, TicketComment } from './types';
 
 // The only way the page reads or changes board data. Every change returns the
 // whole updated ticket (removal returns nothing), so a component replaces its
@@ -25,6 +25,11 @@ export interface Api {
 	// cards in board order, with a cursor for the rest, or null when there are
 	// no more.
 	getLevel(parent: string | null): Promise<Level>;
+	// Returns the next `columnPageCards` cards of one column of a level, after
+	// the cursor a level or an earlier page gave, with the cursor for the
+	// page after it, or null at the column's end. A cursor that is not in the
+	// form the API gives is a malformed request.
+	listColumn(parent: string | null, column: Column, after: string): Promise<ColumnPage>;
 
 	// A new ticket goes to the end of Backlog under `parent` (null for the top
 	// level), with no sub-tickets and no description. It gets the next `TL-`

@@ -3,6 +3,7 @@ import { seedComments, seedTickets } from './seed';
 import { childrenOf, familyOf, placeAt, trailTo } from './tickets';
 import type {
 	Column,
+	ColumnPage,
 	IsoDate,
 	Level,
 	LevelColumn,
@@ -14,6 +15,7 @@ import type {
 import {
 	ApiError,
 	charCount,
+	columnPageCards,
 	columns,
 	commentCharsMax,
 	commentNumber,
@@ -117,6 +119,16 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			return level;
 		},
 
+		async listColumn(parent, column, after) {
+			if (parent !== null) requireString(parent, 'parent');
+			requireColumn(column);
+			requireString(after, 'after');
+			if (!/^(0|[1-9][0-9]*)$/.test(after))
+				throw new MalformedRequest('not in the form of a cursor the fake gives');
+			if (parent !== null) findTicket(board, parent);
+			return columnPage(board, parent, column, Number(after), columnPageCards);
+		},
+
 		async createTicket(name, schedule, parent) {
 			requireString(name, 'name');
 			const copy = copySchedule(schedule);
@@ -174,7 +186,7 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 
 		async moveTicket(id, column, index) {
 			requireString(id, 'id');
-			if (!columns.some((known) => known === column)) throw new MalformedRequest('unknown column');
+			requireColumn(column);
 			requireIndex(index);
 			const ticket = findTicket(board, id);
 			const others = childrenOf(board.tickets, ticket.parent).filter(
@@ -240,12 +252,27 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 
 // One column of the level under `parent`: its count and its first page.
 function levelColumn(board: Board, parent: string | null, column: Column): LevelColumn {
+	const count = childrenOf(board.tickets, parent).filter(
+		(ticket) => ticket.column === column
+	).length;
+	return { count, ...columnPage(board, parent, column, 0, levelPageCards) };
+}
+
+// Gives up to `size` cards of one column of the level under `parent`, from
+// the `start`th on. The fake's cursor is the count of cards before the next page.
+function columnPage(
+	board: Board,
+	parent: string | null,
+	column: Column,
+	start: number,
+	size: number
+): ColumnPage {
 	const inColumn = childrenOf(board.tickets, parent).filter((ticket) => ticket.column === column);
 	const cards = inColumn
-		.slice(0, levelPageCards)
-		.map((ticket, index) => cardOf(board, ticket, index));
-	const next = inColumn.length > levelPageCards ? String(levelPageCards) : null;
-	return { count: inColumn.length, cards, next };
+		.slice(start, start + size)
+		.map((ticket, index) => cardOf(board, ticket, start + index));
+	const end = start + cards.length;
+	return { cards, next: end < inColumn.length ? String(end) : null };
 }
 
 // The card of `ticket`, at `index` in its column. The fake's rank is that
@@ -354,6 +381,10 @@ function cleanText(text: string): string {
 
 function requireString(value: unknown, name: string): void {
 	if (typeof value !== 'string') throw new MalformedRequest(`${name} is not a string`);
+}
+
+function requireColumn(column: unknown): void {
+	if (!columns.some((known) => known === column)) throw new MalformedRequest('unknown column');
 }
 
 function requireIndex(index: unknown): void {

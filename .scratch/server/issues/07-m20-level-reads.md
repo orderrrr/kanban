@@ -45,7 +45,7 @@ Limits and the contract's shapes:
 
 The fake:
 - [x] 4. **`getLevel` in the `Api` and the fake.** `api.ts` gains `getLevel(parent)`. The fake builds it from its board: the trail, the parent, and for each column its count, first 50 cards (progress and comment count counted from the board, `rank` from the place in the column) and a cursor. Tests: the top level, a ticket's level, an empty column, a column of 51, `invalid_id` and `not_found`.
-- [ ] 5. **`listColumn` in the `Api` and the fake.** The next 100 cards after a cursor. The fake's cursor is how many cards came before (decision 3). Tests: paging 260 cards to the end; a cursor that is not one the fake gave is malformed.
+- [x] 5. **`listColumn` in the `Api` and the fake.** The next 100 cards after a cursor. The fake's cursor is how many cards came before (decision 3). Tests: paging 260 cards to the end; a cursor that is not one the fake gave is malformed.
 - [ ] 6. **Paged `listComments` in the `Api` and the fake.** `listComments(ticketId, before)`: the ticket's and its sub-tickets' comments, newest first, 50 at a time. Tests: 120 comments paged to the end; the roll-up from a sub-ticket; `invalid_id`, `not_found`, a `before` that is not a comment ID.
 
 The HTTP `Api`:
@@ -196,6 +196,10 @@ Decided here (the operator can change them):
   - Decided: the HTTP side of each new read is built in its own item (here, 5 and 6), as `http-api.ts` must implement the whole `Api` to compile; item 7 keeps what is left. The fake's first cursor is "50" (a count, decision 3); its rank is the card's index as 8 digits, so ranks sort as the column does.
   - WEB_STYLE.md: no findings.
   - mr-review: the HTTP side refuses an ID that is not a ticket ID (such as `top`, which the server reads as the top level) as `invalid_id` before sending, as the fake does; a test fixture the server could not give; a comment outside the family in the count test.
+- **M20.5** (mr-review, WEB_STYLE.md):
+  - `listColumn(parent, column, after)` in `api.ts`, the fake and `http-api.ts`; `columnPageCards` (100). The fake's `levelColumn` reuses its `columnPage`; the HTTP side shares `levelPath` with `getLevel`.
+  - WEB_STYLE.md: a test that `0`, the smallest cursor, starts the column (7.1); two comments made sentences (6.2).
+  - mr-review: the `api.ts` comment says a cursor not in the API's form is malformed (both sides take any well-formed cursor); the HTTP side checks each card is of the column and level asked for and that the page holds at most 100; a test that a malformed cursor comes before a malformed ID; a comment on why `pathPart` runs first.
 
 ## Comments
 
