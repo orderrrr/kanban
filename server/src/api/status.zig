@@ -24,6 +24,8 @@ pub const Fault = error{
     MethodNotAllowed,
     /// `POST /mcp` on a server that serves no MCP.
     McpNotServed,
+    /// `GET /api/events` when every slot of the stream pool is taken.
+    StreamsFull,
 };
 
 /// The failures with an answer of their own; any other error is the server's
@@ -71,6 +73,7 @@ fn of_known(cause: Known) Failure {
         error.WebNotFound => .{ .status = .not_found, .code = null },
         error.MethodNotAllowed => .{ .status = .method_not_allowed, .code = null },
         error.McpNotServed => .{ .status = .not_found, .code = null },
+        error.StreamsFull => .{ .status = .service_unavailable, .code = null },
         inline else => |refusal| .{
             .status = .unprocessable_entity,
             .code = board.refusal.code(refusal),
@@ -125,6 +128,7 @@ test "each fault in the request has its status and no body" {
         .{ .cause = error.WebNotFound, .status = .not_found },
         .{ .cause = error.MethodNotAllowed, .status = .method_not_allowed },
         .{ .cause = error.McpNotServed, .status = .not_found },
+        .{ .cause = error.StreamsFull, .status = .service_unavailable },
     };
     for (cases) |case| {
         const failure = of(case.cause);

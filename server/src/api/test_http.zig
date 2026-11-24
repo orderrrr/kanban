@@ -64,6 +64,18 @@ pub fn changes_init(changes: *Changes, board_store: *store.Store, streams: *Stre
     };
 }
 
+/// A socket that is only a number, for a test that never writes, reads or
+/// closes it.
+pub fn stream_fake(number: std.posix.fd_t) std.Io.net.Stream {
+    std.debug.assert(number >= 0);
+    return .{ .socket = .{ .handle = number, .address = undefined } };
+}
+
+/// The socket of a request these helpers serve: only a number, as the
+/// request is read from and answered into buffers, and only an events
+/// request would hand it to a pool, which these helpers never run.
+const stream_unused = stream_fake(std.math.maxInt(std.posix.fd_t));
+
 /// Serves `request_text` for `site` with `changes` and `reader`, and reads
 /// back the answer, which must close the connection.
 pub fn serve_on(
@@ -78,7 +90,8 @@ pub fn serve_on(
 
     var in: std.Io.Reader = .fixed(request_text);
     var out: std.Io.Writer = .fixed(answer_buffer);
-    request.handle(site, changes, reader, worker, &in, &out);
+    const ending = request.handle(site, changes, reader, worker, stream_unused, &in, &out);
+    try std.testing.expectEqual(request.Ending.answered, ending);
     var written = out.buffered();
     const continued = std.mem.startsWith(u8, written, continue_line);
     if (continued) written = written[continue_line.len..];

@@ -1,9 +1,10 @@
 //! The HTTP server on `127.0.0.1`: one thread accepts connections into a
 //! bounded queue, answering `503` itself when it is full, and one request
 //! thread for each of the store's readers serves them, one request each, then
-//! closes them. A request thread holds a connection for its one read and one
-//! answer (design section 5, "the hand-off"; the threading model is the
-//! operator's decision on the plan).
+//! closes them, except an events request, whose socket goes to the stream
+//! pool. A request thread holds a connection for its one read and one answer
+//! (design section 5, "the hand-off"; the threading model is the operator's
+//! decision on the plan).
 
 const std = @import("std");
 const log = @import("log");
@@ -242,7 +243,8 @@ fn accept_loop(server: *Server) void {
             return;
         }
         if (server.connections.offer(io, stream)) {
-            // The queue took it: a request thread closes it.
+            // The queue took it: a request thread, or the stream pool it
+            // hands the socket to, closes it.
         } else {
             accept_refuse(io, stream, server.socket_timeout_ms);
         }
@@ -273,8 +275,8 @@ fn request_loop(server: *Server, index: u8) void {
     const worker = &server.workers[index];
     const io = server.site.io;
     while (server.connections.take(io)) |stream| {
-        defer stream.close(io);
-
+        // This thread closes the socket, unless the request hands it to the
+        // stream pool.
         var client: Client = undefined;
         client.init(
             stream.socket.handle,
@@ -283,17 +285,27 @@ fn request_loop(server: *Server, index: u8) void {
             server.socket_timeout_ms,
         ) catch |cause| {
             log.Logger.err("cannot set a connection's options: {t}", .{cause}, @src());
+            stream.close(io);
             continue;
         };
-        request.handle(
+        const ending = request.handle(
             &server.site,
             &server.changes,
             reader,
             worker,
+            stream,
             &client.reader,
             &client.writer,
         );
-        client.finish();
+        switch (ending) {
+            .answered => {
+                client.finish();
+                stream.close(io);
+            },
+            // The stream pool owns the socket now, and closes it. Nothing was
+            // written to it here: the pool writes the stream's head.
+            .handed_off => std.debug.assert(client.writer.end == 0),
+        }
     }
 }
 

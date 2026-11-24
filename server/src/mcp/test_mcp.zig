@@ -113,6 +113,14 @@ pub const Answer = struct {
     }
 };
 
+/// The socket of a request `Board.serve` serves: only a number, as `api`'s
+/// test helper `stream_fake` makes (this module cannot reach it). The request
+/// is read from and answered into buffers, and an MCP request never hands its
+/// socket over.
+const stream_unused: std.Io.net.Stream = .{
+    .socket = .{ .handle = std.math.maxInt(std.posix.fd_t), .address = undefined },
+};
+
 /// A store on a new file, its writer's turns and a request thread's memory,
 /// served with MCP.
 pub const Board = struct {
@@ -159,7 +167,16 @@ pub const Board = struct {
         var in: std.Io.Reader = .fixed(request_text);
         var out: std.Io.Writer = .fixed(&board_test.answer_buffer);
         const reader = &board_test.store.readers[0];
-        api.request.handle(&site, &board_test.changes, reader, &board_test.worker, &in, &out);
+        const ending = api.request.handle(
+            &site,
+            &board_test.changes,
+            reader,
+            &board_test.worker,
+            stream_unused,
+            &in,
+            &out,
+        );
+        try std.testing.expectEqual(api.request.Ending.answered, ending);
         const written = out.buffered();
         const head_end = std.mem.indexOf(u8, written, "\r\n\r\n") orelse return error.TestNoAnswer;
         const status_text = written["HTTP/1.1 ".len.."HTTP/1.1 200".len];

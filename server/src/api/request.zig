@@ -1,6 +1,8 @@
 //! One request, from its head to its answer: the checks every request
 //! passes, its route, its body, and the answer, written as the request
-//! thread's only output. Every answer closes the connection.
+//! thread's only output. Every answer closes the connection. An events
+//! request is the one not answered here: after the checks, its socket goes to
+//! the stream pool, which writes the stream.
 
 const std = @import("std");
 const board = @import("board");
@@ -20,6 +22,8 @@ const Site = @import("Site.zig");
 const McpCall = @import("McpCall.zig");
 const web = @import("web.zig");
 
+const Stream = std.Io.net.Stream;
+
 /// The longest refused answer's body, `{"code":"..."}` with the longest code.
 const code_json_bytes_max: u32 = longest: {
     var code_bytes_max: u32 = 0;
@@ -29,32 +33,46 @@ const code_json_bytes_max: u32 = longest: {
     break :longest "{\"code\":\"\"}".len + code_bytes_max;
 };
 
+/// How a request ended: answered on its connection, which the caller then
+/// finishes and closes, or handed to the stream pool, which now owns the
+/// socket (`GET /api/events`).
+pub const Ending = enum { answered, handed_off };
+
 /// Serves the one request on `in`, answering on `out`, with `worker`'s
 /// memory, the thread's own `reader` and the shared `changes`, for a server
-/// on `site`. It never fails: a fault is answered, or logged when it cannot
-/// be.
+/// on `site`. `stream` is the connection's socket, which only an events
+/// request hands over. It never fails: a fault is answered, or logged when it
+/// cannot be.
 pub fn handle(
     site: *const Site,
     changes: *Changes,
     reader: *store.Connection,
     worker: *Worker,
+    stream: Stream,
     in: *std.Io.Reader,
     out: *std.Io.Writer,
-) void {
+) Ending {
     std.debug.assert(site.port >= 1);
+    std.debug.assert(stream.socket.handle >= 0);
     std.debug.assert(in.buffer.len >= 1);
     var server: std.http.Server = .init(in, out);
     var request = server.receiveHead() catch |cause| switch (cause) {
         // The client left, or its time ran out: no one to answer.
-        error.HttpConnectionClosing, error.HttpRequestTruncated, error.ReadFailed => return,
+        error.HttpConnectionClosing, error.HttpRequestTruncated, error.ReadFailed => {
+            return .answered;
+        },
         error.HttpHeadersOversize, error.HttpHeadersInvalid => {
             handle_head_refuse(out);
-            return;
+            return .answered;
         },
     };
-    handle_route(site, changes, reader, worker, &request) catch |cause| {
+    const ending = handle_route(site, changes, reader, worker, stream, &request) catch |cause| {
         handle_fail(&request, cause);
+        return .answered;
     };
+    // Only an events request, a `GET`, hands its socket over.
+    if (ending == .handed_off) std.debug.assert(request.head.method == .GET);
+    return ending;
 }
 
 const Error = routes.RouteError;
@@ -67,8 +85,9 @@ fn handle_route(
     changes: *Changes,
     reader: *store.Connection,
     worker: *Worker,
+    stream: Stream,
     request: *std.http.Server.Request,
-) Error!void {
+) Error!Ending {
     const headers = try HandleRouteHeaders.read(request);
     try checks.host(headers.host, site.port);
     try checks.origin(headers.origin, site.port);
@@ -113,8 +132,7 @@ fn handle_route(
         .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
         .board_tickets => try routes.board_tickets(reader, request, query),
         .board_comments => try routes.board_comments(reader, request, query),
-        // Not served until the hand-off to the stream pool is built.
-        .events => return error.Malformed,
+        .events => return handle_route_events(changes, request, query, stream),
         .web => |path| try web.serve(site, worker, request, path),
         .mcp => try handle_route_mcp(site, query, &.{
             .request = request,
@@ -125,6 +143,30 @@ fn handle_route(
             .worker = worker,
         }),
     }
+    return .answered;
+}
+
+/// `GET /api/events`: hands the socket to the stream pool, which writes the
+/// stream's head and every event; this thread writes nothing more. A full
+/// pool is `503`, answered here.
+fn handle_route_events(
+    changes: *Changes,
+    request: *const std.http.Server.Request,
+    query: *const Query,
+    stream: Stream,
+) Error!Ending {
+    std.debug.assert(stream.socket.handle >= 0);
+    // `Route.parse` gives the events route for a `GET` only.
+    std.debug.assert(request.head.method == .GET);
+    // The pool writes the stream's head on the bare socket: a byte buffered
+    // here would never go out.
+    std.debug.assert(request.server.out.end == 0);
+    // As on every API route, a query is malformed: no client sends one.
+    try query.expect_empty();
+    // The socket is the pool's exactly when the request says it was handed
+    // off: the caller then neither finishes nor closes it.
+    if (changes.streams.offer(stream)) return .handed_off;
+    return error.StreamsFull;
 }
 
 /// `POST /mcp`: the MCP hook's answer, or `404` on a site with none.
@@ -579,4 +621,97 @@ test "a body over 64 KiB is refused, and one of 64 KiB passes" {
 
     const passed = try test_http.expect_passes(exact);
     try std.testing.expectEqual(404, passed.status);
+}
+
+// The pool in these tests never runs, so the sockets they hand over are
+// only numbers.
+const test_events = struct {
+    /// What serving one request gave: how it ended, and what it wrote.
+    const Served = struct { ending: Ending, written: []const u8 };
+
+    /// Serves `request_text` as if it came on `stream`, with `streams` as the
+    /// pool, and writes any answer into `answer_buffer`.
+    fn serve(
+        streams: *Streams,
+        stream: Stream,
+        request_text: []const u8,
+        answer_buffer: []u8,
+    ) !Served {
+        var directory = store.testing.temporary_directory();
+        defer directory.cleanup();
+
+        var board_store: store.Store = undefined;
+        try store.testing.store_open(&board_store, &directory);
+        defer board_store.close();
+
+        const worker = try std.testing.allocator.create(Worker);
+        defer std.testing.allocator.destroy(worker);
+
+        var changes: Changes = undefined;
+        test_http.changes_init(&changes, &board_store, streams);
+        var in: std.Io.Reader = .fixed(request_text);
+        var out: std.Io.Writer = .fixed(answer_buffer);
+        const reader = &board_store.readers[0];
+        const ending = handle(&test_http.site_none, &changes, reader, worker, stream, &in, &out);
+        return .{ .ending = ending, .written = out.buffered() };
+    }
+
+    const request_head = "GET /api/events HTTP/1.1\r\n" ++ test_http.host;
+};
+
+// A request for the events passes the usual checks, then its socket goes to
+// the pool: the request thread writes nothing. The pool writes the head,
+// which the TCP tests check.
+test "an events request is handed to the pool, with nothing written" {
+    // It is never run: the stream stays a number in its slot.
+    var streams: Streams = .{ .io = std.testing.io };
+    var answer_buffer: [1024]u8 = undefined;
+    const stream = test_http.stream_fake(7);
+    const request_text = test_events.request_head ++ "\r\n";
+    const served = try test_events.serve(&streams, stream, request_text, &answer_buffer);
+    try std.testing.expectEqual(Ending.handed_off, served.ending);
+    try std.testing.expectEqualStrings("", served.written);
+    const slot = streams.slots[0] orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(stream.socket.handle, slot.stream.socket.handle);
+}
+
+// A refused request is answered, and its socket is not handed over: a foreign
+// Host or Origin (`403`), a query (`400`), a full pool (`503`).
+test "a refused events request is answered, not handed over" {
+    const Case = struct { status: u16, request: []const u8 };
+    const cases = [_]Case{
+        .{
+            .status = 403,
+            .request = "GET /api/events HTTP/1.1\r\nHost: evil.example:4180\r\n\r\n",
+        },
+        .{
+            .status = 403,
+            .request = test_events.request_head ++ "Origin: http://evil.example\r\n\r\n",
+        },
+        .{
+            .status = 400,
+            .request = "GET /api/events?since=1 HTTP/1.1\r\n" ++ test_http.host ++ "\r\n",
+        },
+    };
+    for (cases) |case| {
+        var streams: Streams = .{ .io = std.testing.io };
+        var answer_buffer: [1024]u8 = undefined;
+        const stream = test_http.stream_fake(7);
+        const served = try test_events.serve(&streams, stream, case.request, &answer_buffer);
+        try std.testing.expectEqual(Ending.answered, served.ending);
+        try std.testing.expectEqual(case.status, try test_http.status_of(served.written));
+        for (streams.slots) |slot| try std.testing.expectEqual(null, slot);
+    }
+
+    var streams: Streams = .{ .io = std.testing.io };
+    for (0..limits.stream_count_max) |index| {
+        try std.testing.expect(streams.offer(test_http.stream_fake(@intCast(100 + index))));
+    }
+    var answer_buffer: [1024]u8 = undefined;
+    const request_text = test_events.request_head ++ "\r\n";
+    const stream = test_http.stream_fake(7);
+    const served = try test_events.serve(&streams, stream, request_text, &answer_buffer);
+    try std.testing.expectEqual(Ending.answered, served.ending);
+    try std.testing.expectEqual(503, try test_http.status_of(served.written));
+    try std.testing.expect(std.mem.indexOf(u8, served.written, "connection: close") != null);
 }
