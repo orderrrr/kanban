@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
 import { createFakeApi, storageKey } from '../lib/fake-api';
 import { stubObservers } from '../lib/stub-observer';
-import { columnPageCards, levelPageCards } from '../lib/types';
+import { columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
 import PageWithApi from './PageWithApi.test.svelte';
 import { testToday } from './test-today';
 
@@ -377,5 +377,89 @@ describe('the page, reading again what it has loaded', () => {
 		await vi.waitFor(() => expect(pages.mock.calls.length).toBeGreaterThanOrEqual(2));
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(screen.getByRole('button', { name: 'Renamed here' })).toBeTruthy();
+	});
+});
+
+describe('the open sidebar, reading again what it has loaded', () => {
+	// Saves a board where TL-1 holds 120 comments, C-1 the oldest.
+	function saveCommentedBoard(): void {
+		const tickets = [
+			{
+				id: 'TL-1',
+				name: 'Talked about',
+				column: 'todo',
+				schedule: null,
+				parent: null,
+				description: ''
+			}
+		];
+		const comments = Array.from({ length: 120 }, (_unused, index) => ({
+			id: `C-${index + 1}`,
+			ticketId: 'TL-1',
+			text: `Note ${index + 1}`,
+			at: '2026-11-24T09:00:00.000Z'
+		}));
+		const board = { tickets, generatedNumberNext: 2, comments, commentNumberNext: 121 };
+		localStorage.setItem(storageKey, JSON.stringify(board));
+	}
+
+	function shown(): string[] {
+		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		return sidebar.queryAllByRole('listitem').map((item) => item.textContent ?? '');
+	}
+
+	async function openSidebar() {
+		saveCommentedBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const watchedPage = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Talked about' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(shown()).toHaveLength(commentPageComments));
+		const older = async (total: number) => {
+			const oldest = observers.watching()!;
+			oldest.observer.show(oldest.element);
+			await vi.waitFor(() => expect(shown()).toHaveLength(total));
+		};
+		return { ...watchedPage, older };
+	}
+
+	it('keeps two loaded pages, with a comment added elsewhere', async () => {
+		const { api, changed, older } = await openSidebar();
+		await older(2 * commentPageComments);
+		await api.addComment('TL-1', 'Said elsewhere');
+		changed();
+		await vi.waitFor(() => expect(shown().at(-1)).toContain('Said elsewhere'));
+		// The oldest comment that was shown, Note 21, is still shown.
+		expect(shown().some((text) => text.includes('Note 21'))).toBe(true);
+	});
+
+	it('keeps every comment when all were loaded, with one added elsewhere', async () => {
+		const { api, changed, older } = await openSidebar();
+		await older(2 * commentPageComments);
+		await older(120);
+		await api.addComment('TL-1', 'Said elsewhere');
+		changed();
+		await vi.waitFor(() => expect(shown()).toHaveLength(121));
+		expect(shown()[0]).toContain('Note 1');
+	});
+
+	it('keeps an older page loaded while a read again was under way', async () => {
+		const { changed, older, watched } = await openSidebar();
+		const reads = vi.spyOn(watched, 'listComments');
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let release = () => {};
+		reads.mockImplementationOnce(async (ticketId, before) => {
+			const page = await working.listComments(ticketId, before);
+			await new Promise<void>((resolve) => (release = resolve));
+			return page;
+		});
+		changed();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+		await older(2 * commentPageComments);
+		release();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
 	});
 });

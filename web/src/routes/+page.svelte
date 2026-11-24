@@ -14,7 +14,7 @@
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
 	import type { Column, ColumnPage, Level } from '../lib/types';
 	import { columns } from '../lib/types';
-	import { ApiError, isTicketId } from '../lib/types';
+	import { ApiError, commentNumber, isTicketId } from '../lib/types';
 
 	const api = getApi();
 	const today = getToday();
@@ -156,7 +156,7 @@
 		const pages = await Promise.all(
 			columns.map((column) => {
 				const loaded = shown.columns[column];
-				const wanted = loaded.next === null ? Infinity : loaded.cards.length;
+				const wanted = wantedAgain(loaded.cards.length, loaded.next);
 				return readColumnPages(level, column, wanted);
 			})
 		);
@@ -166,6 +166,17 @@
 		}
 		return state;
 	}
+
+	// Gives how many cards or comments a read again must reach: as many as were
+	// loaded, or all of them when they were loaded to the end, so something
+	// added at the end shows.
+	function wantedAgain(loaded: number, next: string | null): number {
+		return next === null ? Infinity : loaded;
+	}
+
+	// What a page that adds nothing but still has a cursor is: a fault in the
+	// server, which would otherwise make the page read without end.
+	const noProgress = 'a page added nothing but gave a cursor';
 
 	// Reads the pages of `column` after those `level` holds, until at least
 	// `wanted` cards are loaded or the column ends.
@@ -179,6 +190,7 @@
 		let after = level.columns[column].next;
 		while (after !== null && loaded < wanted) {
 			const page = await api.listColumn(parentOf(level), column, after);
+			if (page.cards.length === 0 && page.next !== null) throw new Error(noProgress);
 			pages.push(page);
 			loaded += page.cards.length;
 			after = page.next;
@@ -210,11 +222,11 @@
 		// The read itself looks at what is shown, which must not start another.
 		untrack(() => void requestRead());
 	});
-	// A change elsewhere reads the open level again, with the pages it has
-	// loaded, and the open sidebar's comments.
 	// Whether a change elsewhere left the sidebar's pages to read again.
 	let commentsStale = false;
 
+	// A change elsewhere reads the open level again, with the pages it has
+	// loaded, and the open sidebar's comments.
 	$effect(() =>
 		api.watch(() => {
 			commentsStale = true;
@@ -255,12 +267,29 @@
 		const stale = () => read !== commentReads || sidebarTicket !== ticketId;
 		try {
 			let pages = commentPagesFrom(ticketId, await api.listComments(ticketId, null));
-			// Pages shown to the oldest comment are read to it again.
-			const wanted = loaded === null ? 0 : loaded.next === null ? Infinity : loaded.comments.length;
-			while (pages.next !== null && pages.comments.length < wanted) {
+			// Comment numbers only grow, so the read goes on until it reaches the
+			// oldest comment loaded before, or the end when all were loaded.
+			const oldest = loaded === null || loaded.next === null ? null : loaded.comments.at(-1);
+			const reached = () =>
+				loaded === null ||
+				(oldest !== undefined &&
+					oldest !== null &&
+					commentNumber(pages.comments.at(-1)?.id ?? 'C-0') <= commentNumber(oldest.id));
+			while (pages.next !== null && !reached()) {
+				const before = pages.comments.length;
 				pages = withOlderPage(pages, await api.listComments(ticketId, pages.next));
+				if (pages.comments.length === before && pages.next !== null) throw new Error(noProgress);
 			}
 			if (load.status !== 'loaded' || stale()) return;
+			// An older page loaded by scrolling meanwhile is kept: read again to it.
+			const scrolled = sidebarPages;
+			if (
+				scrolled !== null &&
+				scrolled !== loaded &&
+				scrolled.comments.length > pages.comments.length
+			) {
+				return readComments(ticketId, scrolled);
+			}
 			load = { status: 'loaded', data: { ...load.data, comments: pages } };
 			clearReadFailure();
 		} catch (error) {
@@ -290,6 +319,8 @@
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
 			clearReadFailure();
 		} catch (error) {
+			// A failure for a sidebar that closed or moved on says nothing.
+			if (sidebarPages?.ticketId !== ticketId) return;
 			if (isPageFault(error)) console.error(error);
 			message = readFailure(error, commentsFailed);
 		} finally {
@@ -330,6 +361,8 @@
 			load = { status: 'loaded', data: { ...load.data, level: withPage(levelNow, column, page) } };
 			clearReadFailure();
 		} catch (error) {
+			// A failure for a level no longer open says nothing.
+			if (load.status !== 'loaded' || parentOf(load.data.level) !== parent) return;
 			if (isPageFault(error)) console.error(error);
 			// A read saves nothing, so only a refusal has words of its own.
 			message = readFailure(error, moreFailed);

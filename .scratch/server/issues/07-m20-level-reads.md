@@ -265,6 +265,7 @@ Decided here (the operator can change them):
 **Round 1** (mr-review and WEB_STYLE.md reviews of `11e62ff..54dac77 -- web docs`):
 - WEB_STYLE.md 4.2: the comment reads, a later level read and a failed first read showed a refusal as a generic failure; each now shows a refusal in its own words, and a read that works clears whatever a failed read said.
 - WEB_STYLE.md 2.1: `TicketCard` derives its ticket fields from `Ticket`.
+- mr-review: a sidebar re-read no longer drops an older page loaded by scrolling meanwhile (it reads again to it), and it reads back to the oldest comment shown, by comment number, so a comment added elsewhere never pushes one out; a page that adds nothing but gives a cursor stops the read as a fault; a failure for a sidebar or level no longer open says nothing; tests for re-reads with two pages and with all pages loaded, and for a page loaded during a re-read (`+page.svelte`).
 
 ## Comments
 
