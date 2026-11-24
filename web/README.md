@@ -32,8 +32,9 @@ To run the page against a server:
 the old files, so the page breaks until it is restarted. The operator's own board therefore runs
 from a stable copy of the page, not from `build/`:
 
-- `http://localhost:4180/` is the operator's board: the server on
-  `~/.local/share/kanban/board.db` with `--web ~/.local/share/kanban/web`.
+- `http://localhost:4180/` is the operator's board: `~/.local/share/kanban/bin/server`, a copy
+  of the server binary (a `zig build`, which `npm test` runs, rewrites `server/zig-out/bin/server`),
+  on `~/.local/share/kanban/board.db` with `--web ~/.local/share/kanban/web`.
 - After each committed web change, the copy is rebuilt from the committed tree (not from work in
   progress) and the server restarted. Only one agent restarts it at a time: it first takes the
   lock `mkdir ~/.local/share/kanban/restart.lock`, then checks the page and its entry script
