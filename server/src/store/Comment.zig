@@ -16,8 +16,32 @@ text_bytes: u16,
 /// When the store received it.
 at: time.Time,
 
+/// The names of the columns `read` takes, in its order.
+const column_names = [_][]const u8{ "number", "ticket", "text", "at" };
 /// The columns `read` takes, in its order, for a `SELECT` on `comment`.
-pub const columns = "number, ticket, text, at";
+pub const columns = columns_list("");
+/// The same columns named with their table, for a `SELECT` that joins
+/// `comment` to another table.
+pub const columns_qualified = columns_list("comment.");
+/// How many columns `read` takes: the next column of a row is the first one
+/// after them.
+pub const column_count: u16 = column_names.len;
+
+/// `column_names`, each after `prefix`, joined with commas.
+fn columns_list(comptime prefix: []const u8) []const u8 {
+    comptime {
+        var list: []const u8 = "";
+        for (column_names, 0..) |name, index| {
+            if (index >= 1) list = list ++ ", ";
+            list = list ++ prefix ++ name;
+        }
+        return list;
+    }
+}
+
+comptime {
+    std.debug.assert(std.mem.eql(u8, columns, "number, ticket, text, at"));
+}
 
 const Comment = @This();
 

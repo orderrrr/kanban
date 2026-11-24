@@ -7,6 +7,7 @@ const sqlite = @import("sqlite");
 const migrations = @import("migrations.zig");
 const testing = @import("testing.zig");
 const Comment = @import("Comment.zig");
+const PageComment = @import("PageComment.zig");
 const Ticket = @import("Ticket.zig");
 const TicketCard = @import("TicketCard.zig");
 
@@ -168,11 +169,13 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .ticket_comment_count = "SELECT comment_count FROM ticket WHERE number = ?1",
     .ticket_comment_count_add = "UPDATE ticket SET comment_count = comment_count + ?2 " ++
         "WHERE number = ?1",
-    .comment_page_first = "SELECT " ++ Comment.columns ++ " FROM comment_rollup " ++
+    .comment_page_first = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++
+        "JOIN ticket ON ticket.number = comment.ticket " ++
         "WHERE comment_rollup.ancestor = ?1 ORDER BY comment_rollup.comment DESC LIMIT ?2",
-    .comment_page_after = "SELECT " ++ Comment.columns ++ " FROM comment_rollup " ++
+    .comment_page_after = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++
+        "JOIN ticket ON ticket.number = comment.ticket " ++
         "WHERE comment_rollup.ancestor = ?1 AND comment_rollup.comment < ?2 " ++
         "ORDER BY comment_rollup.comment DESC LIMIT ?3",
     .totals_comments = "SELECT comments FROM totals",

@@ -202,3 +202,9 @@ Decided here (the operator can change them):
 ## Item reviews
 
 ### Server items (16a, 16b)
+- **M20.16a.1** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - mr-review: no correctness defect; the join cannot drop or repeat a row (`comment.ticket` is `NOT NULL` and references the primary key), and the query-plan test covers it.
+  - STYLE.md 3.1 and TIGER_STYLE.md (all three passes): the comment's columns were written twice. `Comment` now builds `columns` and `columns_qualified` from one list of names, with `column_count`; `PageComment.columns` is `Comment.columns_qualified` and the ticket's name, which sits at `Comment.column_count`.
+  - STYLE.md 1.4 and TIGER_STYLE.md (second reports): `PageComment` is its own type file, as `Comment` and `Ticket` are; `Statements` imports it, which ends an import loop through `levels`. Its tests read a good joined row (every field) and five ticket names the store could not have written (`Corrupt`).
+  - TIGER_STYLE.md: `read` asserts the comment and both bounds of the name; the buffer's doc says the rest is zero; the page test checks there is no next page; the loops say `page_comment`.
+  - The JSON writer and the list operation take the new element type only, so the build stays green; `ticketName` goes out in 16a.2.

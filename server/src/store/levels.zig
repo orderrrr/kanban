@@ -12,6 +12,7 @@ const Trail = @import("Trail.zig");
 const tickets = @import("tickets.zig");
 const comments = @import("comments.zig");
 const Comment = @import("Comment.zig");
+const PageComment = @import("PageComment.zig");
 const Connection = @import("Connection.zig");
 const TicketCard = @import("TicketCard.zig");
 const Statements = @import("Statements.zig");
@@ -374,12 +375,12 @@ pub const CommentCursor = struct { ticket: u32, before: ?u32 };
 /// numbers only grow, so a page's place never moves.
 pub const CommentPage = struct {
     /// The first `comment_count` are set.
-    comments: [board.limits.comment_page_comment_count]Comment,
+    comments: [board.limits.comment_page_comment_count]PageComment,
     comment_count: u32,
     next: ?u32,
 
     /// The comments given.
-    pub fn slice(page: *const CommentPage) []const Comment {
+    pub fn slice(page: *const CommentPage) []const PageComment {
         std.debug.assert(page.comment_count <= board.limits.comment_page_comment_count);
         return page.comments[0..page.comment_count];
     }
@@ -419,15 +420,16 @@ pub const CommentPage = struct {
         std.debug.assert(page.comment_count == 0);
         while (try statement.step() == .row) {
             if (page.comment_count == board.limits.comment_page_comment_count) {
-                page.next = page.comments[page.comment_count - 1].number;
+                page.next = page.comments[page.comment_count - 1].comment.number;
                 break;
             }
-            const comment = &page.comments[page.comment_count];
-            try comment.read(statement);
+            const page_comment = &page.comments[page.comment_count];
+            try page_comment.read(statement);
             // The statement orders by the roll-up's own key, so each number is
             // below the one before it.
             if (page.comment_count >= 1) {
-                std.debug.assert(comment.number < page.comments[page.comment_count - 1].number);
+                const number_before = page.comments[page.comment_count - 1].comment.number;
+                std.debug.assert(page_comment.comment.number < number_before);
             }
             page.comment_count += 1;
         }
@@ -448,12 +450,13 @@ pub fn list_comments(
     std.debug.assert(page.comment_count <= board.limits.comment_page_comment_count);
     if (page.next) |next| {
         std.debug.assert(page.comment_count == board.limits.comment_page_comment_count);
-        std.debug.assert(next == page.comments[page.comment_count - 1].number);
+        std.debug.assert(next == page.comments[page.comment_count - 1].comment.number);
     }
     // Newest first, all of them older than the cursor.
-    for (page.slice(), 0..) |*comment, index| {
-        if (cursor.before) |before| std.debug.assert(comment.number < before);
-        if (index >= 1) std.debug.assert(comment.number < page.comments[index - 1].number);
+    for (page.slice(), 0..) |*page_comment, index| {
+        const number = page_comment.comment.number;
+        if (cursor.before) |before| std.debug.assert(number < before);
+        if (index >= 1) std.debug.assert(number < page.comments[index - 1].comment.number);
     }
 }
 
@@ -1171,7 +1174,7 @@ fn test_comments_rest(reader: *Connection, cursor: *const CommentCursor, seen: [
     while (true) : (page_index += 1) {
         std.debug.assert(page_index < test_comment_page_count_max(@intCast(seen.len)));
         try list_comments(reader, &.{ .ticket = cursor.ticket, .before = before }, &page);
-        for (page.slice()) |*comment| seen[comment.number] += 1;
+        for (page.slice()) |*page_comment| seen[page_comment.comment.number] += 1;
         before = page.next orelse break;
     }
 }
@@ -1186,14 +1189,51 @@ fn test_comments_all(reader: *Connection, ticket_number: u32, numbers: []u32) ![
     while (true) : (page_index += 1) {
         std.debug.assert(page_index < test_comment_page_count_max(@intCast(numbers.len)));
         try list_comments(reader, &.{ .ticket = ticket_number, .before = before }, &page);
-        for (page.slice()) |*comment| {
+        for (page.slice()) |*page_comment| {
             std.debug.assert(count < numbers.len);
-            numbers[count] = comment.number;
+            numbers[count] = page_comment.comment.number;
             count += 1;
         }
         before = page.next orelse break;
     }
     return numbers[0..count];
+}
+
+// A page over a ticket and its two sub-tickets names, for each comment, the
+// ticket the comment is on itself, newest first.
+test "a comment page names each comment's own ticket" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    const board_tickets = [_]tickets.New{
+        .{ .parent = null, .name = "Login", .dates = null },
+        .{ .parent = 1, .name = "Form", .dates = null },
+        .{ .parent = 1, .name = "Field", .dates = null },
+    };
+    for (&board_tickets) |*new| try tickets.create(&store, new, &testing.now, &made);
+    var comment: Comment = undefined;
+    for ([_]u32{ 1, 2, 3 }) |ticket_number| {
+        try comments.add(&store, ticket_number, "Noted", &testing.now, &comment);
+    }
+
+    var page: CommentPage = undefined;
+    try list_comments(&store.readers[0], &.{ .ticket = 1, .before = null }, &page);
+    const expected = [_]struct { number: u32, ticket: u32, name: []const u8 }{
+        .{ .number = 3, .ticket = 3, .name = "Field" },
+        .{ .number = 2, .ticket = 2, .name = "Form" },
+        .{ .number = 1, .ticket = 1, .name = "Login" },
+    };
+    try std.testing.expectEqual(expected.len, page.slice().len);
+    try std.testing.expectEqual(null, page.next);
+    for (page.slice(), expected) |*page_comment, wanted| {
+        try std.testing.expectEqual(wanted.number, page_comment.comment.number);
+        try std.testing.expectEqual(wanted.ticket, page_comment.comment.ticket);
+        try std.testing.expectEqualStrings(wanted.name, page_comment.ticket_name());
+    }
 }
 
 // Makes a chain 32 deep and adds one comment at the top and one on the
@@ -1280,7 +1320,7 @@ test "paging comments while others are added and removed skips and repeats none"
     var page: CommentPage = undefined;
     try list_comments(reader, &.{ .ticket = 1, .before = null }, &page);
     var seen: [comment_count + newer_count + 1]u32 = @splat(0);
-    for (page.slice()) |*shown| seen[shown.number] += 1;
+    for (page.slice()) |*page_comment| seen[page_comment.comment.number] += 1;
     const cursor = page.next.?;
     const oldest_shown = comment_count - board.limits.comment_page_comment_count + 1;
     try std.testing.expectEqual(oldest_shown, cursor);

@@ -109,12 +109,12 @@ pub fn comment_page(json: *Json, page: *const levels.CommentPage) Json.Error!voi
     // A page with more after it is full, and `next` is its last comment.
     if (page.next) |next| {
         std.debug.assert(page.comment_count == board.limits.comment_page_comment_count);
-        std.debug.assert(next == comments[comments.len - 1].number);
+        std.debug.assert(next == comments[comments.len - 1].comment.number);
     }
     try json.beginObject();
     try json.objectField("comments");
     try json.beginArray();
-    for (comments) |*given| try comment(json, given);
+    for (comments) |*given| try comment(json, &given.comment);
     try json.endArray();
     try json.objectField("next");
     if (page.next) |next| try comment_id(json, next) else try json.write(null);
@@ -386,7 +386,7 @@ test "a column page gives its cards and the cursor past them" {
 test "a comment page gives its comments and the ID to read before" {
     var page: levels.CommentPage = .{ .comments = undefined, .comment_count = 0, .next = null };
     try testing.expect_json("{\"comments\":[],\"next\":null}", &page, comment_page);
-    testing.comment_make(&page.comments[0], 9, 4, "Hi");
+    testing.comment_make(&page.comments[0].comment, 9, 4, "Hi");
     page.comment_count = 1;
     const last_json = "{\"comments\":[{\"id\":\"C-9\",\"ticketId\":\"TL-4\",\"text\":\"Hi\"," ++
         "\"at\":\"2026-11-23T10:00:00.000Z\"}],\"next\":null}";
@@ -394,7 +394,7 @@ test "a comment page gives its comments and the ID to read before" {
 
     const full_count = board.limits.comment_page_comment_count;
     for (page.comments[0..full_count], 0..) |*given, index| {
-        testing.comment_make(given, full_count + 10 - @as(u32, @intCast(index)), 4, "Hi");
+        testing.comment_make(&given.comment, full_count + 10 - @as(u32, @intCast(index)), 4, "Hi");
     }
     page.comment_count = full_count;
     page.next = 11;

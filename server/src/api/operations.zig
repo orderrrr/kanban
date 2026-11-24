@@ -207,12 +207,12 @@ pub fn list_comments(
     // page is newest first, all before the cursor.
     if (result.next) |next| {
         std.debug.assert(result.comment_count == board.limits.comment_page_comment_count);
-        std.debug.assert(next == result.slice()[result.comment_count - 1].number);
+        std.debug.assert(next == result.slice()[result.comment_count - 1].comment.number);
     }
     var newer: ?u32 = cursor.before;
-    for (result.slice()) |*comment| {
-        if (newer) |number| std.debug.assert(comment.number < number);
-        newer = comment.number;
+    for (result.slice()) |*given| {
+        if (newer) |number| std.debug.assert(given.comment.number < number);
+        newer = given.comment.number;
     }
     return result;
 }
