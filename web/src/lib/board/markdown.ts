@@ -11,6 +11,28 @@ export type Inline =
 	| { kind: 'code'; text: string }
 	| { kind: 'link'; href: string; children: Inline[] };
 
+// Each `Block` is one part of a text, in reading order. A paragraph keeps its
+// line breaks as separate lines.
+export type Block =
+	| { kind: 'paragraph'; lines: Inline[][] }
+	| { kind: 'heading'; level: 1 | 2 | 3; children: Inline[] }
+	| ({ kind: 'list' } & List)
+	| { kind: 'code'; text: string };
+
+// A list, numbered from `start` when `ordered`. Its items may hold one list
+// below them; deeper items join that one, so a list is at most two levels.
+export interface List {
+	ordered: boolean;
+	start: number;
+	items: ListItem[];
+}
+
+// One item of a list: its lines, and the list below it, if any.
+export interface ListItem {
+	lines: Inline[][];
+	subList: List | null;
+}
+
 // Only these addresses become links; any other, such as `javascript:`, stays
 // text, so a description cannot run script when clicked.
 const linkSchemes = ['http:', 'https:', 'mailto:'];
@@ -118,4 +140,141 @@ function skippedFrom(text: string, at: number): number | null {
 
 function isWordCharacter(character: string | undefined): boolean {
 	return character !== undefined && /[\p{L}\p{N}_]/u.test(character);
+}
+
+const fencePattern = /^\s*```[^`]*$/;
+const closingFencePattern = /^\s*```\s*$/;
+const headingPattern = /^(#{1,3}) (.*\S.*)$/;
+const listItemPattern = /^(\s*)(?:([-*])|(\d+)[.)]) (.*\S.*)$/;
+
+// One list item's line, read: how far it is indented, its kind, its number
+// and its text.
+interface ItemLine {
+	indent: number;
+	ordered: boolean;
+	number: number;
+	text: string;
+}
+
+// `parseMarkdown` reads a whole text into blocks: paragraphs (split by blank
+// lines), headings of one to three `#`, lists (`-`, `*` or a number; see
+// `List`), and fenced code blocks, kept as typed.
+export function parseMarkdown(text: string): Block[] {
+	const lines = text.replace(/\r\n?/g, '\n').split('\n');
+	const blocks: Block[] = [];
+	let at = 0;
+	while (at < lines.length) {
+		const line = lines[at] ?? '';
+		if (line.trim() === '') {
+			at += 1;
+			continue;
+		}
+		if (fencePattern.test(line)) {
+			const close = lines.findIndex(
+				(other, index) => index > at && closingFencePattern.test(other)
+			);
+			const end = close === -1 ? lines.length : close;
+			blocks.push({ kind: 'code', text: lines.slice(at + 1, end).join('\n') });
+			at = end + 1;
+			continue;
+		}
+		const heading = headingPattern.exec(line);
+		if (heading !== null) {
+			const [, hashes = '', title = ''] = heading;
+			const level = headingLevel(hashes.length);
+			blocks.push({ kind: 'heading', level, children: parseInline(title.trim()) });
+			at += 1;
+			continue;
+		}
+		const first = itemLine(line);
+		if (first !== null) {
+			const list = readList(lines, at, first);
+			blocks.push({ kind: 'list', ...list.list });
+			at = list.end;
+			continue;
+		}
+		const paragraph: Inline[][] = [];
+		while (at < lines.length && continuesParagraph(lines[at] ?? '')) {
+			paragraph.push(parseInline((lines[at] ?? '').trim()));
+			at += 1;
+		}
+		blocks.push({ kind: 'paragraph', lines: paragraph });
+	}
+	return blocks;
+}
+
+// `readList` reads the list whose first item is `first`, on line `start`,
+// and gives it with the line after it. An item indented further than the
+// first goes in the list below the item before it; an indented line that
+// starts no item carries on the last item; a blank line ends the list unless
+// an item of the same list follows it.
+function readList(lines: string[], start: number, first: ItemLine): { list: List; end: number } {
+	const list: List = { ordered: first.ordered, start: first.number, items: [] };
+	let last: ListItem | null = null;
+	let at = start;
+	while (at < lines.length) {
+		const line = lines[at] ?? '';
+		if (line.trim() === '') {
+			const next = lines.findIndex((other, index) => index > at && other.trim() !== '');
+			const following = next === -1 ? null : itemLine(lines[next] ?? '');
+			if (
+				following === null ||
+				following.indent > first.indent ||
+				following.ordered !== list.ordered
+			) {
+				break;
+			}
+			at = next;
+			continue;
+		}
+		const item = itemLine(line);
+		if (item !== null && item.indent <= first.indent) {
+			if (item.ordered !== list.ordered) break;
+			const top: ListItem = { lines: [parseInline(item.text)], subList: null };
+			list.items.push(top);
+			last = top;
+		} else if (item !== null && list.items.length > 0) {
+			const owner = list.items[list.items.length - 1];
+			if (owner === undefined) break;
+			owner.subList ??= { ordered: item.ordered, start: item.number, items: [] };
+			const below: ListItem = { lines: [parseInline(item.text)], subList: null };
+			owner.subList.items.push(below);
+			last = below;
+		} else if (last !== null && /^\s/.test(line) && continuesParagraph(line)) {
+			last.lines.push(parseInline(line.trim()));
+		} else {
+			break;
+		}
+		at += 1;
+	}
+	return { list, end: at };
+}
+
+// `itemLine` reads `line` as a list item, or gives null when it is not one.
+function itemLine(line: string): ItemLine | null {
+	const match = listItemPattern.exec(line);
+	if (match === null) return null;
+	const [, indent = '', bullet, number, text = ''] = match;
+	return {
+		indent: indent.length,
+		ordered: bullet === undefined,
+		number: number === undefined ? 1 : Number(number),
+		text: text.trim()
+	};
+}
+
+// `continuesParagraph` says whether `line` carries on a paragraph: it is not
+// blank and starts no other block. As in Markdown, a numbered line breaks
+// into a paragraph only when it starts a list at 1.
+function continuesParagraph(line: string): boolean {
+	if (line.trim() === '') return false;
+	if (fencePattern.test(line) || headingPattern.test(line)) return false;
+	const item = itemLine(line);
+	return item === null || (item.ordered && item.number !== 1);
+}
+
+function headingLevel(hashes: number): 1 | 2 | 3 {
+	if (hashes === 1) return 1;
+	if (hashes === 2) return 2;
+	return 3;
 }
