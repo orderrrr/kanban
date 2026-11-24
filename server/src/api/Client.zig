@@ -67,17 +67,43 @@ pub fn init(
 ) error{SocketOption}!void {
     std.debug.assert(handle >= 0);
     std.debug.assert(read_buffer.len >= 1);
+    try options_set(handle, timeout_ms);
+    client.* = .{
+        .handle = handle,
+        .reader = .{ .vtable = &reader_vtable, .buffer = read_buffer, .seek = 0, .end = 0 },
+        .writer = .{ .vtable = &writer_vtable, .buffer = write_buffer, .end = 0 },
+    };
+}
+
+/// Sets the socket's read and write timeouts to `timeout_ms`, and on systems
+/// that have it, no `SIGPIPE` when writing to a client that has gone (else it
+/// would end the server). The stream pool calls it again on each socket it
+/// takes, with its own write timeout.
+pub fn options_set(handle: std.posix.fd_t, timeout_ms: u32) error{SocketOption}!void {
+    std.debug.assert(handle >= 0);
+    std.debug.assert(timeout_ms >= 1);
     try timeout_set(handle, std.c.SO.RCVTIMEO, timeout_ms);
     try timeout_set(handle, std.c.SO.SNDTIMEO, timeout_ms);
     if (@hasDecl(std.c.SO, "NOSIGPIPE")) {
         const on: c_int = 1;
         try option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
     }
-    client.* = .{
-        .handle = handle,
-        .reader = .{ .vtable = &reader_vtable, .buffer = read_buffer, .seek = 0, .end = 0 },
-        .writer = .{ .vtable = &writer_vtable, .buffer = write_buffer, .end = 0 },
-    };
+}
+
+/// Sends all of `bytes` on `handle` in one call, waiting at most the
+/// socket's write timeout once. A short send, a timed-out one, or a client
+/// that has gone is `WriteFailed`: for a text that fits a socket buffer
+/// whole, as the stream pool's do, only a stuck or slow client sends less,
+/// and one that reads a byte at a time cannot hold the caller for a timeout
+/// a byte.
+pub fn send_once(handle: std.posix.fd_t, bytes: []const u8) error{WriteFailed}!void {
+    std.debug.assert(handle >= 0);
+    std.debug.assert(bytes.len >= 1);
+    const result = std.c.send(handle, bytes.ptr, bytes.len, send_flags);
+    // A signal (no handler here interrupts these threads) fails it too.
+    if (result < 0) return error.WriteFailed;
+    std.debug.assert(@as(usize, @intCast(result)) <= bytes.len);
+    if (@as(usize, @intCast(result)) != bytes.len) return error.WriteFailed;
 }
 
 /// Ends the connection well after the answer: it sends what is left, says it
