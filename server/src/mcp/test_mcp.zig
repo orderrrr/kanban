@@ -64,6 +64,13 @@ pub const Answer = struct {
         return call.get("content").?.array.items[0].object.get("text").?.string;
     }
 
+    /// The JSON-RPC error's code, which must be there.
+    pub fn error_code(answer: *const Answer) !i64 {
+        const message = answer.json.?.value.object;
+        const value = message.get("error") orelse return error.TestNoError;
+        return value.object.get("code").?.integer;
+    }
+
     /// A refused call's code, from its `structuredContent`.
     pub fn refusal_code(answer: *const Answer) ![]const u8 {
         const call = try answer.result();
@@ -157,11 +164,20 @@ pub const Board = struct {
             "\"io.modelcontextprotocol/clientCapabilities\":{{}}}}}}}}";
         const body_arguments = .{ id, name, arguments };
         const body = try std.fmt.bufPrint(&board_test.body_buffer, body_format, body_arguments);
-        const request_format = "POST /mcp HTTP/1.1\r\n" ++
-            "Host: 127.0.0.1:{d}\r\nContent-Type: application/json\r\n" ++
-            "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: {s}\r\n" ++
-            "Content-Length: {d}\r\n\r\n{s}";
-        const request_arguments = .{ port, name, body.len, body };
+        var headers_buffer: [256]u8 = undefined;
+        const headers_format = "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\n" ++
+            "Mcp-Name: {s}\r\n";
+        const headers = try std.fmt.bufPrint(&headers_buffer, headers_format, .{name});
+        return board_test.post(headers, body);
+    }
+
+    /// Posts `body` to `/mcp` with the head's `headers` (each line ending in
+    /// a line break) after the Host and Content-Type.
+    pub fn post(board_test: *Board, headers: []const u8, body: []const u8) !Answer {
+        if (headers.len > 0) std.debug.assert(std.mem.endsWith(u8, headers, "\r\n"));
+        const request_format = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\n" ++
+            "Content-Type: application/json\r\n{s}Content-Length: {d}\r\n\r\n{s}";
+        const request_arguments = .{ port, headers, body.len, body };
         const request_buffer = &board_test.request_buffer;
         const request_text =
             try std.fmt.bufPrint(request_buffer, request_format, request_arguments);
