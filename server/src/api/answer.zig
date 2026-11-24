@@ -13,6 +13,7 @@ pub const Json = std.json.Stringify;
 const Ticket = store.Ticket;
 const TicketCard = store.TicketCard;
 const Comment = store.Comment;
+const PageComment = store.PageComment;
 const Trail = store.Trail;
 const levels = store.levels;
 
@@ -50,18 +51,32 @@ pub fn ticket_with_trail(json: *Json, given: *const Ticket, trail: *const Trail)
 
 /// `{ id, ticketId, text, at }`.
 pub fn comment(json: *Json, given: *const Comment) Json.Error!void {
+    try json.beginObject();
+    try comment_fields_head(json, given);
+    try comment_fields_tail(json, given);
+    try json.endObject();
+}
+
+/// The fields a comment writes before its ticket's name, if any: `id` and
+/// `ticketId`, inside its object. With `comment_fields_tail`, the one place
+/// a comment's own fields are written.
+fn comment_fields_head(json: *Json, given: *const Comment) Json.Error!void {
     std.debug.assert(given.number >= 1);
     std.debug.assert(given.ticket >= 1);
-    try json.beginObject();
     try json.objectField("id");
     try comment_id(json, given.number);
     try json.objectField("ticketId");
     try ticket_id(json, given.ticket);
+}
+
+/// The fields a comment writes after its ticket's name, if any: `text` and
+/// `at`, inside its object.
+fn comment_fields_tail(json: *Json, given: *const Comment) Json.Error!void {
+    std.debug.assert(given.text().len >= 1);
     try json.objectField("text");
     try text(json, given.text());
     try json.objectField("at");
     try json.write(&given.at);
-    try json.endObject();
 }
 
 /// `{ trail, parent, columns }`: `parent` is null at the top, and `columns`
@@ -114,10 +129,23 @@ pub fn comment_page(json: *Json, page: *const levels.CommentPage) Json.Error!voi
     try json.beginObject();
     try json.objectField("comments");
     try json.beginArray();
-    for (comments) |*given| try comment(json, &given.comment);
+    for (comments) |*given| try page_comment(json, given);
     try json.endArray();
     try json.objectField("next");
     if (page.next) |next| try comment_id(json, next) else try json.write(null);
+    try json.endObject();
+}
+
+/// A comment in a page: `{ id, ticketId, ticketName, text, at }`. The
+/// ticket's name lets the web page label a sub-ticket's comment without
+/// loading that ticket; a single comment (`comment`) has no need of it.
+fn page_comment(json: *Json, given: *const PageComment) Json.Error!void {
+    std.debug.assert(given.ticket_name().len >= 1);
+    try json.beginObject();
+    try comment_fields_head(json, &given.comment);
+    try json.objectField("ticketName");
+    try text(json, given.ticket_name());
+    try comment_fields_tail(json, &given.comment);
     try json.endObject();
 }
 
@@ -302,6 +330,20 @@ const testing = struct {
         @memcpy(made.text_buffer[0..words.len], words);
     }
 
+    /// A page comment with the text `Hi`, as the tests expect, on ticket
+    /// `ticket_number` named `ticket_name`.
+    fn page_comment_make(
+        made: *PageComment,
+        number: u32,
+        ticket_number: u32,
+        ticket_name: []const u8,
+    ) void {
+        comment_make(&made.comment, number, ticket_number, "Hi");
+        made.ticket_name_buffer = @splat(0);
+        made.ticket_name_bytes = @intCast(ticket_name.len);
+        @memcpy(made.ticket_name_buffer[0..ticket_name.len], ticket_name);
+    }
+
     fn trail_make(made: *Trail, steps: []const struct { u32, []const u8 }) void {
         made.* = .{ .steps = undefined, .step_count = @intCast(steps.len) };
         for (steps, made.steps[0..steps.len]) |given, *step| {
@@ -382,19 +424,22 @@ test "a column page gives its cards and the cursor past them" {
 }
 
 // The last page has no `next`; a full page with more after it names its last
-// comment, the oldest on the page.
+// comment, the oldest on the page. Each comment names its ticket, escaped as
+// its text is.
 test "a comment page gives its comments and the ID to read before" {
     var page: levels.CommentPage = .{ .comments = undefined, .comment_count = 0, .next = null };
     try testing.expect_json("{\"comments\":[],\"next\":null}", &page, comment_page);
-    testing.comment_make(&page.comments[0].comment, 9, 4, "Hi");
+    testing.page_comment_make(&page.comments[0], 9, 4, "Form \"A\"");
     page.comment_count = 1;
-    const last_json = "{\"comments\":[{\"id\":\"C-9\",\"ticketId\":\"TL-4\",\"text\":\"Hi\"," ++
+    const last_json = "{\"comments\":[{\"id\":\"C-9\",\"ticketId\":\"TL-4\"," ++
+        "\"ticketName\":\"Form \\\"A\\\"\",\"text\":\"Hi\"," ++
         "\"at\":\"2026-11-23T10:00:00.000Z\"}],\"next\":null}";
     try testing.expect_json(last_json, &page, comment_page);
 
     const full_count = board.limits.comment_page_comment_count;
     for (page.comments[0..full_count], 0..) |*given, index| {
-        testing.comment_make(&given.comment, full_count + 10 - @as(u32, @intCast(index)), 4, "Hi");
+        const number = full_count + 10 - @as(u32, @intCast(index));
+        testing.page_comment_make(given, number, 4, "Form");
     }
     page.comment_count = full_count;
     page.next = 11;

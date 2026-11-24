@@ -926,7 +926,11 @@ test "a comment is added, listed up its trail, and removed" {
         "\"at\":\"2026-11-23T10:00:00.000Z\"}";
     try std.testing.expectEqualStrings(comment_json, added.body);
 
-    const page_json = "{\"comments\":[" ++ comment_json ++ "],\"next\":null}";
+    // A page names the comment's own ticket, here the sub-ticket, also when
+    // it is read on the ticket above it.
+    const page_comment_json = "{\"id\":\"C-1\",\"ticketId\":\"TL-2\",\"ticketName\":\"Form\"," ++
+        "\"text\":\"Looks good\",\"at\":\"2026-11-23T10:00:00.000Z\"}";
+    const page_json = "{\"comments\":[" ++ page_comment_json ++ "],\"next\":null}";
     const on_ticket = try board_test.get("/api/tickets/TL-2/comments");
     try std.testing.expectEqual(200, on_ticket.status);
     try std.testing.expectEqualStrings(page_json, on_ticket.body);

@@ -208,3 +208,8 @@ Decided here (the operator can change them):
   - STYLE.md 1.4 and TIGER_STYLE.md (second reports): `PageComment` is its own type file, as `Comment` and `Ticket` are; `Statements` imports it, which ends an import loop through `levels`. Its tests read a good joined row (every field) and five ticket names the store could not have written (`Corrupt`).
   - TIGER_STYLE.md: `read` asserts the comment and both bounds of the name; the buffer's doc says the rest is zero; the page test checks there is no next page; the loops say `page_comment`.
   - The JSON writer and the list operation take the new element type only, so the build stays green; `ticketName` goes out in 16a.2.
+- **M20.16a.2** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - mr-review: the agreed shape and order; MCP's `list_comments` writes through the same `answer.comment_page`, so it needs no change.
+  - STYLE.md 3.1 and TIGER_STYLE.md (must-fix) and mr-review: `page_comment` repeated `comment`'s fields. Both now write them through `comment_fields_head` (`id`, `ticketId`) and `comment_fields_tail` (`text`, `at`), with `ticketName` between in a page; two writers, no flag (STYLE.md 5.5).
+  - TIGER_STYLE.md and STYLE.md (nits): `page_comment` asserts its name; the test helper says its text; a `PageComment` alias as for the other store types; "the web page" in the doc; the test's description names the `ticketName` check.
+  - The route test planned for 16a.3 is done here: a comment on TL-2 read on TL-1 is named "Form", and the `POST` answer stays without `ticketName`. 16a.3 keeps the MCP contract case, with a sub-ticket's comment (mr-review: today's case pages only a ticket's own comment).
