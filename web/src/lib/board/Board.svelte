@@ -24,9 +24,11 @@
 		today: IsoDate;
 		onEdit: OnEdit;
 		onOpen: (id: string) => void;
+		// Asks for the next page of a column that has more to load.
+		onMore: (column: ColumnName) => void;
 	}
 
-	let { level, today, onEdit, onOpen }: Props = $props();
+	let { level, today, onEdit, onOpen, onMore }: Props = $props();
 
 	const parent = $derived(level.parent === null ? null : level.parent.id);
 
@@ -426,6 +428,7 @@
 				tickets={shownIn(column)}
 				count={level.columns[column].count}
 				more={level.columns[column].next !== null}
+				onMore={() => onMore(column)}
 				{parent}
 				gap={gapIn(column)}
 				{landed}

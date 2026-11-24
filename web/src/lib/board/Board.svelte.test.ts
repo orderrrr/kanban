@@ -7,6 +7,7 @@ import { levelOf } from '../tickets';
 import type { Ticket, TicketComment } from '../types';
 import Board from './Board.svelte';
 import { levelFrom, type LevelState } from './level';
+import { stubObservers } from '../stub-observer';
 
 const today = '2026-11-03';
 
@@ -19,7 +20,8 @@ function renderBoard() {
 		level: levelUnder(seedTickets(today), seedComments(today), null),
 		today,
 		onEdit: async () => true,
-		onOpen: () => {}
+		onOpen: () => {},
+		onMore: () => {}
 	});
 }
 
@@ -88,7 +90,8 @@ describe('Board', () => {
 			level: levelUnder(seedTickets(today), [], 'TL-4'),
 			today,
 			onEdit: async () => true,
-			onOpen: () => {}
+			onOpen: () => {},
+			onMore: () => {}
 		});
 		expect(
 			screen.getAllByRole('article').map((article) => article.getAttribute('aria-label'))
@@ -167,7 +170,8 @@ describe('Board', () => {
 			level: levelUnder(seedTickets(today), [], null),
 			today,
 			onEdit,
-			onOpen: () => {}
+			onOpen: () => {},
+			onMore: () => {}
 		});
 		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Remove TL-17' }));
 		expect(onEdit).toHaveBeenCalledTimes(1);
@@ -201,7 +205,8 @@ describe('Board', () => {
 			level: levelUnder(seedTickets(today), [comment('C-1'), comment('C-2')], null),
 			today,
 			onEdit: async () => true,
-			onOpen: () => {}
+			onOpen: () => {},
+			onMore: () => {}
 		});
 		expect(card(/^TL-17 /).getByText(wholeText('2 comments'))).toBeTruthy();
 	});
@@ -213,7 +218,8 @@ describe('Board', () => {
 			level: levelUnder(seedTickets(today), [], 'TL-4'),
 			today,
 			onEdit: async () => true,
-			onOpen: () => {}
+			onOpen: () => {},
+			onMore: () => {}
 		});
 		const noTickets = (name: string) =>
 			within(screen.getByRole('region', { name })).queryByText('No tickets') !== null;
@@ -273,7 +279,8 @@ describe('Board', () => {
 				level: levelUnder(seedTickets(today), [], 'TL-4'),
 				today,
 				onEdit: async () => true,
-				onOpen: () => {}
+				onOpen: () => {},
+				onMore: () => {}
 			});
 			expect(
 				screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim())
@@ -286,7 +293,8 @@ describe('Board', () => {
 				level: levelUnder(seedTickets(today), [], null),
 				today,
 				onEdit: async () => false,
-				onOpen: () => {}
+				onOpen: () => {},
+				onMore: () => {}
 			});
 			const grip = screen.getByRole('button', { name: 'Move TL-1' });
 			grip.focus();
@@ -323,7 +331,8 @@ describe('Board', () => {
 				level: levelUnder(tickets, [], null),
 				today,
 				onEdit,
-				onOpen: () => {}
+				onOpen: () => {},
+				onMore: () => {}
 			});
 			const card = screen.getByRole('heading', { name: 'Login page' });
 			await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 150, clientY: 150 });
@@ -363,7 +372,8 @@ describe('Board', () => {
 				level: levelUnder(tickets, [], null),
 				today,
 				onEdit: async () => true,
-				onOpen: () => {}
+				onOpen: () => {},
+				onMore: () => {}
 			});
 			// TL-13 is carried over the tab of In progress, the stage shown.
 			const card = screen.getByRole('heading', { name: 'Fix session timeout' });
@@ -402,34 +412,40 @@ describe('Board', () => {
 	});
 });
 
-describe('a level with more tickets than it has loaded', () => {
-	// TL-1 in In progress and TL-2 in Done at the top, and 120 tickets in To
-	// do, of which the level loads the first page.
-	function wideLevel(): LevelState {
-		const inProgress: Ticket = {
-			id: 'TL-1',
-			name: 'Moving',
-			column: 'in_progress',
-			schedule: null,
-			parent: null,
-			description: ''
-		};
-		const wide = Array.from({ length: 120 }, (_unused, index): Ticket => ({
-			...inProgress,
-			id: `TL-${index + 10}`,
-			name: `Wide ${index + 1}`,
-			column: 'todo'
-		}));
-		const done: Ticket = { ...inProgress, id: 'TL-2', name: 'Finished', column: 'done' };
-		return levelUnder([inProgress, done, ...wide], [], null);
-	}
+// TL-1 in In progress and TL-2 in Done at the top, and 120 tickets in To
+// do, of which the level loads the first page.
+function wideLevel(): LevelState {
+	const inProgress: Ticket = {
+		id: 'TL-1',
+		name: 'Moving',
+		column: 'in_progress',
+		schedule: null,
+		parent: null,
+		description: ''
+	};
+	const wide = Array.from({ length: 120 }, (_unused, index): Ticket => ({
+		...inProgress,
+		id: `TL-${index + 10}`,
+		name: `Wide ${index + 1}`,
+		column: 'todo'
+	}));
+	const done: Ticket = { ...inProgress, id: 'TL-2', name: 'Finished', column: 'done' };
+	return levelUnder([inProgress, done, ...wide], [], null);
+}
 
+describe('a level with more tickets than it has loaded', () => {
 	afterEach(() => {
 		window.innerWidth = 1024;
 	});
 
 	it("counts every ticket in a column's header, and shows the cards loaded", () => {
-		render(Board, { level: wideLevel(), today, onEdit: async () => true, onOpen: () => {} });
+		render(Board, {
+			level: wideLevel(),
+			today,
+			onEdit: async () => true,
+			onOpen: () => {},
+			onMore: () => {}
+		});
 		const todo = within(screen.getByRole('region', { name: 'To do' }));
 		expect(todo.getByText('120 tickets')).toBeTruthy();
 		expect(todo.getAllByRole('article')).toHaveLength(levelPageCards);
@@ -438,7 +454,7 @@ describe('a level with more tickets than it has loaded', () => {
 
 	it('moves a card with Alt and an arrow to the true bottom of the next column', async () => {
 		const onEdit = vi.fn(async () => true);
-		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {} });
+		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {}, onMore: () => {} });
 		const grip = screen.getByRole('button', { name: 'Move TL-1' });
 		grip.focus();
 		await fireEvent.keyDown(grip, { key: 'ArrowLeft', altKey: true });
@@ -489,7 +505,7 @@ describe('a level with more tickets than it has loaded', () => {
 	it('drops a card below the last loaded card just after it, in sight', async () => {
 		useLayout();
 		const onEdit = vi.fn(async () => true);
-		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {} });
+		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {}, onMore: () => {} });
 		await carry('Moving', 450, 1500);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
@@ -505,7 +521,7 @@ describe('a level with more tickets than it has loaded', () => {
 		window.innerWidth = 699;
 		useLayout();
 		const onEdit = vi.fn(async () => true);
-		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {} });
+		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {}, onMore: () => {} });
 		await fireEvent.click(screen.getByRole('tab', { name: /^To do/ }));
 		await carry('Wide 1', 150, 2120);
 		await vi.waitFor(() =>
@@ -525,7 +541,8 @@ describe('a level with more tickets than it has loaded', () => {
 			level: { ...level, columns: { ...level.columns, todo: unloaded } },
 			today,
 			onEdit: async () => true,
-			onOpen: () => {}
+			onOpen: () => {},
+			onMore: () => {}
 		});
 		const todo = within(screen.getByRole('region', { name: 'To do' }));
 		expect(todo.queryByText('No tickets')).toBeNull();
@@ -536,9 +553,56 @@ describe('a level with more tickets than it has loaded', () => {
 
 	it('counts every ticket of each stage on its tab', () => {
 		window.innerWidth = 699;
-		render(Board, { level: wideLevel(), today, onEdit: async () => true, onOpen: () => {} });
+		render(Board, {
+			level: wideLevel(),
+			today,
+			onEdit: async () => true,
+			onOpen: () => {},
+			onMore: () => {}
+		});
 		expect(
 			screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim())
 		).toEqual(['Backlog 0', 'To do 120', 'In progress 1', 'Done 1']);
+	});
+});
+
+describe('loading a column on scroll', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	let observers = stubObservers();
+
+	function renderWide(onMore: (column: string) => void, level = wideLevel()) {
+		observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		render(Board, { level, today, onEdit: async () => true, onOpen: () => {}, onMore });
+	}
+
+	it('watches the tenth card from the end, within its own list, and asks for more when it shows', () => {
+		const onMore = vi.fn();
+		renderWide(onMore);
+		const found = observers.watching();
+		expect(found).not.toBeNull();
+		const cards = within(screen.getByRole('region', { name: 'To do' })).getAllByRole('article');
+		expect(found?.element.contains(cards.at(-10)!)).toBe(true);
+		const list = within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
+		expect(found?.observer.root).toBe(list);
+		found?.observer.show(found.element);
+		expect(onMore).toHaveBeenCalledExactlyOnceWith('todo');
+	});
+
+	it('watches the first card of a column with more to load but fewer than ten loaded', () => {
+		const level = wideLevel();
+		const few = { ...level.columns.todo, cards: level.columns.todo.cards.slice(0, 3) };
+		renderWide(vi.fn(), { ...level, columns: { ...level.columns, todo: few } });
+		const cards = within(screen.getByRole('region', { name: 'To do' })).getAllByRole('article');
+		expect(observers.watching()?.element.contains(cards[0]!)).toBe(true);
+	});
+
+	it('watches nothing in a column with no more to load', () => {
+		const onMore = vi.fn();
+		renderWide(onMore, levelUnder(seedTickets(today), [], null));
+		expect(observers.watching()).toBeNull();
 	});
 });

@@ -19,6 +19,8 @@
 		// are still to load.
 		count: number;
 		more: boolean;
+		// Asks for the column's next page, when it has more to load.
+		onMore: () => void;
 		// The ticket this board is under, or null at the top level.
 		parent: string | null;
 		// Where a gap opens for the carried ticket, and how tall, or null when
@@ -46,6 +48,7 @@
 		tickets,
 		count,
 		more,
+		onMore,
 		parent,
 		gap,
 		landed,
@@ -77,6 +80,28 @@
 		return 'gapHeight' in row;
 	}
 
+	let list = $state<HTMLUListElement | null>(null);
+
+	// When the tenth card from the end scrolls into view within the column's
+	// own list, the column asks for its next page; with each new page it
+	// watches the new tenth from the end.
+	$effect(() => {
+		if (!more || list === null) return;
+		// Found by ID, so a card still fading out of the list never counts.
+		const card = tickets.at(-10) ?? tickets[0];
+		if (card === undefined) return;
+		const watched = list.querySelector(`:scope > [data-ticket="${card.id}"]:not([inert])`);
+		if (watched === null) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) onMore();
+			},
+			{ root: list }
+		);
+		observer.observe(watched);
+		return () => observer.disconnect();
+	});
+
 	function grabbableFor(ticket: ShownCard): (element: HTMLElement) => () => void {
 		return grabbable((event) => onPress(event, ticket));
 	}
@@ -96,7 +121,7 @@
 	{#if rows.length === 0 && !more}
 		<p class="empty" in:fade={{ duration: motion(durationLong), easing }}>No tickets</p>
 	{/if}
-	<ul>
+	<ul bind:this={list}>
 		{#each rows as row (isGap(row) ? gapKey : row.id)}
 			{@const ticket = isGap(row) ? null : row}
 			<!-- One kind of row, so every card and the gap glide (`flip`) and fade

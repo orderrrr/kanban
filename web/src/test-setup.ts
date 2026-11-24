@@ -21,6 +21,20 @@ if (typeof window !== 'undefined' && !('ResizeObserver' in window)) {
 	});
 }
 
+// jsdom has no layout, so nothing ever scrolls into view: an observer that
+// never reports. Tests of loading on scroll put in one they trigger.
+if (typeof window !== 'undefined' && !('IntersectionObserver' in window)) {
+	Object.defineProperty(window, 'IntersectionObserver', {
+		configurable: true,
+		writable: true,
+		value: class {
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		}
+	});
+}
+
 // jsdom has no `EventSource`, which the root layout opens to watch the board:
 // a stream that never opens. Tests that watch drive an `Api` of their own.
 if (typeof window !== 'undefined' && !('EventSource' in window)) {

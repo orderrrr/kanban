@@ -3,7 +3,7 @@
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
 	import { familyOf } from '../tickets';
-	import type { IsoDate, Ticket, TicketComment } from '../types';
+	import type { Column, IsoDate, Ticket, TicketComment } from '../types';
 	import { isOverdue } from '../types';
 	import type { LevelState } from './level';
 	import { columnCounts } from './level';
@@ -37,10 +37,22 @@
 		// open when a tagged comment's ticket is opened from it.
 		commentsOpen: boolean;
 		onComments: (open: boolean) => void;
+		// Asks for the next page of a column of the board.
+		onMore: (column: Column) => void;
 	}
 
-	let { ticket, level, tickets, comments, today, onEdit, onOpen, commentsOpen, onComments }: Props =
-		$props();
+	let {
+		ticket,
+		level,
+		tickets,
+		comments,
+		today,
+		onEdit,
+		onOpen,
+		commentsOpen,
+		onComments,
+		onMore
+	}: Props = $props();
 
 	// These count the sub-tickets in each stage, and in all: only the tickets
 	// directly under this one, not those further down.
@@ -269,7 +281,7 @@
 			/>
 		{/if}
 		<div class="board-area">
-			<Board {level} {today} {onEdit} {onOpen} />
+			<Board {level} {today} {onEdit} {onOpen} {onMore} />
 		</div>
 		{#if commentsOpen}
 			<!-- The comments open in a sidebar over the board's right side, below
