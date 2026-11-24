@@ -247,6 +247,7 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
 - **`getLevel(parent: string | null)`** returns:
   - `trail`: the tickets from the top down to `parent`;
   - `parent`: the parent ticket itself, with its description (null at the top);
+  - `parentCommentCount`: the number of comments on the parent and on every ticket below it, from `ticket.comment_total` (null at the top);
   - `columns`: for each of the four stages, its total `count`, its first **50** tickets in board order, and `next`, a cursor for more (null when there are no more).
 - **`listColumn(parent, column, after)`** returns the next **100** tickets of one column after the cursor, plus a new `next`.
 - **Card data:** each ticket in a column is a `TicketCard`:
@@ -258,7 +259,7 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
   - While the count is the same, every key the page saw is still in place, so the next page starts after the cursor's key. Paging never skips or repeats a ticket that did not move, even when the cursor's own ticket moves.
   - After a re-key, the next page starts after the cursor ticket's new key while that ticket is still in the column, and after the cursor's key once it has moved away.
   - The one gap: a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed. The next page then starts at the ticket's new place, or at an arbitrary place among the new keys, so tickets that did not move can be skipped or repeated. A re-key needs about 300 moves into one spot. The operator chose this on 23/11/2026, after the first rule (the ticket's current key, without the count) missed a drag of the cursor's own ticket.
-- **`listComments(ticketId, before)`** returns the comments on the ticket and on every ticket under it, newest first, **50** at a time, from `comment_rollup`.
+- **`listComments(ticketId, before)`** returns the comments on the ticket and on every ticket under it, newest first, **50** at a time, from `comment_rollup`, each with the name of the ticket it is on (`ticketName`).
 - **Changes stay as they are:** each returns the whole updated `Ticket`.
 
 Why 50 and 100:
@@ -379,10 +380,10 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 **Answer shapes** (built in M16; M20 adds the level reads' shapes to `types.ts`):
 - `Ticket` and `TicketComment` are as in `types.ts`.
 - `TicketCard`: `{ id, name, column, schedule, parent, progress: { backlog, todo, in_progress, done }, commentCount, rank }`.
-- `Level`: `{ trail: [{ id, name }], parent: Ticket | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top.
+- `Level`: `{ trail: [{ id, name }], parent: Ticket | null, parentCommentCount: number | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top. `parentCommentCount` is the number of comments on the parent and on every ticket below it (its `comment_total`), and `null` at the top.
 - `ColumnPage`: `{ cards, next }`. `next` is the cursor text, or `null` at the column's end. The cursor is `<number>.<rekey_count>.<key>`, in `0-9`, `A-Z`, `a-z` and `.` only; clients treat it as opaque and send it back as `after=`.
 - The ticket route: the `Ticket` and `trail: [{ id, name }]`, from the top down to its parent.
-- `CommentPage`: `{ comments, next }`. `next` is the last comment's ID (`C-n`) for `before=`, or `null` at the end.
+- `CommentPage`: `{ comments, next }`. Each comment is `{ id, ticketId, ticketName, text, at }`: `ticketName` is the name of the ticket the comment is on, which can be one below the ticket asked for. `next` is the last comment's ID (`C-n`) for `before=`, or `null` at the end. A `POST` of a comment answers the `TicketComment` alone, with no `ticketName`: the comment is on the ticket posted to, whose name the client has.
 - A `PUT` answers `200` with the `Ticket`; a create `201`; a removal `204` with no body and no length.
 - A JSON answer has no length: it ends when the connection closes.
 
@@ -454,7 +455,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 
 | Tool | Input | `structuredContent` (the route's JSON) |
 |---|---|---|
-| `get_level` | `parent?` (leave it out for the top level) | The level: the trail, the parent, and each column's count, first 50 cards and `next` cursor. |
+| `get_level` | `parent?` (leave it out for the top level) | The level: the trail, the parent and its comment count (null at the top), and each column's count, first 50 cards and `next` cursor. |
 | `list_column` | `parent?`, `column`, `after` (a `next` cursor) | The next 100 cards and the next cursor. |
 | `get_ticket` | `id` | The ticket with its trail. |
 | `create_ticket` | `name`, `parent?`, `start?`, `due?` (both or neither) | The new ticket, at the bottom of Backlog. |
@@ -463,7 +464,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 | `set_description` | `id`, `description` | The ticket. |
 | `move_ticket` | `id`, `column` (`backlog`, `todo`, `in_progress` or `done`), `index?` (the bottom when left out) | The ticket. |
 | `remove_ticket` | `id` | None; the text is "Removed TL-n." |
-| `list_comments` | `ticket_id`, `before?` (a `next`) | 50 comments, newest first, rolled up, and the next cursor. |
+| `list_comments` | `ticket_id`, `before?` (a `next`) | 50 comments, newest first, rolled up, each with its ticket's name, and the next cursor. |
 | `add_comment` | `ticket_id`, `text` | The comment. |
 | `remove_comment` | `id` | None; the text is "Removed C-n." |
 

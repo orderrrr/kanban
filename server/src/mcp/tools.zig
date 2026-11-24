@@ -210,7 +210,7 @@ pub const table = [_]Tool{
         .title = "Read comments",
         .description = "Reads a page of the comments on a ticket and on every ticket under " ++
             "it, newest first, before the comment `before` (the `next` of the last page " ++
-            "read), or from the newest.",
+            "read), or from the newest. Each comment gives the name of the ticket it is on.",
         .input_schema = object(
             "\"ticket_id\":" ++ ticket_id ++ ",\"before\":" ++ comment_id,
             "\"ticket_id\"",
