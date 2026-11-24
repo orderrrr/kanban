@@ -289,6 +289,11 @@ Decided here (the operator can change them):
 - WEB_STYLE.md: no findings.
 - mr-review: no wrong code for the decided rules. Tests now prove that a failed comment read goes when the operator goes back to all tickets, that it is taken away (not hidden) when the sidebar closes, and that each Dismiss takes away one message, the failed level read last. A comment read for a ticket is stale once the address names another ticket. An older comment page now counts sidebar reads, as a column page counts level reads, so "read again meanwhile" holds even when the cursor did not move. Each page reader has one `stale()` check; `failureText` for `readFailure`; the comments say every way a message goes.
 
+**Round 6** (mr-review and WEB_STYLE.md reviews of `dbdc25a..999a258`):
+- WEB_STYLE.md: no findings.
+- mr-review: round 5 lost an older comment page when a sidebar read landed first with the same cursor (the page was dropped as stale, and its key blocked asking again); the key now names the sidebar read, as a column page's key names the level read. A test proves that a read for the old ticket says nothing once the address names another. `sidebarMovedOn` holds the shared check; two comments made exact. Both new tests fail without their fixes (checked).
+
+
 ## Comments
 
 - 24/11/2026: M20 claimed after the operator signed off M18. The plan is waiting for approval.

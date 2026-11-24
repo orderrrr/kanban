@@ -805,4 +805,56 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await screen.findByText('Saved here');
 		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
 	});
+
+	it('asks again for an older page that a read again of the sidebar overtook', async () => {
+		const { api, changed, observers, watched } = await openSidebar();
+		const reads = vi.spyOn(watched, 'listComments');
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		let release = () => {};
+		// The older page is held; the read again after the change is not.
+		reads.mockImplementationOnce(async (ticketId, before) => {
+			await new Promise<void>((resolve) => (release = resolve));
+			return working.listComments(ticketId, before);
+		});
+		const oldest = observers.watching()!;
+		oldest.observer.show(oldest.element);
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		await api.renameTicket('TL-1', 'Renamed elsewhere');
+		changed();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		await reads.mock.results[1]?.value;
+		await tick();
+		// The sidebar's list is new, so the browser reports what shows again.
+		const again = observers.watching()!;
+		again.observer.show(again.element);
+		release();
+		await vi.waitFor(() => expect(shown()).toHaveLength(2 * commentPageComments));
+	});
+
+	it('says nothing of a read for the old ticket once the address names another', async () => {
+		const { watched } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		let fail = () => {};
+		const reads = vi
+			.spyOn(watched, 'listComments')
+			.mockImplementationOnce(
+				() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+			);
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+		// The address names another ticket; its level is held, so the sidebar
+		// still names the old one.
+		vi.spyOn(watched, 'getLevel').mockImplementationOnce(() => new Promise(() => {}));
+		const moved = new Promise((resolve) =>
+			window.addEventListener('hashchange', resolve, { once: true })
+		);
+		location.hash = '#TL-5555';
+		await moved;
+		fail();
+		// The page has handled the rejection; the test only waits for it.
+		await reads.mock.results[0]?.value.catch(() => {});
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 });

@@ -300,7 +300,7 @@
 	// or another ticket opened, is dropped.
 	async function readComments(ticketId: string, loaded: CommentPages | null): Promise<void> {
 		const read = ++commentReads;
-		const stale = () => read !== commentReads || sidebarTicket !== ticketId || openId !== ticketId;
+		const stale = () => read !== commentReads || sidebarMovedOn(ticketId);
 		// It keeps the pages shown as this read starts, to tell a page loaded
 		// meanwhile.
 		const shownAtStart = sidebarPages;
@@ -338,7 +338,14 @@
 		}
 	}
 
-	// The older page being read, by its ticket and cursor, so it is asked for once.
+	// It is true when the sidebar no longer shows `ticketId`'s comments, or
+	// will not once the level the address names lands.
+	function sidebarMovedOn(ticketId: string): boolean {
+		return sidebarTicket !== ticketId || openId !== ticketId;
+	}
+
+	// The older page being read, by sidebar read, ticket and cursor, so it is
+	// asked for once.
 	let olderUnderWay: string | null = null;
 
 	// Reads the sidebar's next older page and adds it, unless the sidebar
@@ -347,14 +354,15 @@
 		if (sidebarPages === null) return;
 		const { ticketId, next } = sidebarPages;
 		if (next === null) return;
-		const key = `${ticketId} ${next}`;
+		// The key names the sidebar read, so a page read again with the same
+		// cursor can ask for its older page anew.
+		const readsBefore = commentReads;
+		const key = `${readsBefore} ${ticketId} ${next}`;
 		if (olderUnderWay === key) return;
 		olderUnderWay = key;
 		// An answer for a sidebar that closed, moved on or was read again
 		// meanwhile is not wanted, nor is its failure.
-		const readsBefore = commentReads;
-		const stale = () =>
-			commentReads !== readsBefore || sidebarTicket !== ticketId || openId !== ticketId;
+		const stale = () => commentReads !== readsBefore || sidebarMovedOn(ticketId);
 		try {
 			const page = await api.listComments(ticketId, next);
 			const pages = sidebarPages;
@@ -397,6 +405,7 @@
 		const stale = () => load.status !== 'loaded' || levelReads !== readsBefore;
 		try {
 			const page = await api.listColumn(parent, column, after);
+			// `stale()` checks this too; it is here so TypeScript knows the level.
 			if (load.status !== 'loaded' || stale()) return;
 			const levelNow = load.data.level;
 			if (levelNow.columns[column].next !== after) return;
@@ -420,7 +429,7 @@
 				load = { status: 'loaded', data: apply(load.data) };
 			}
 			changesApplied++;
-			// A failed read stays: a change does not read it again.
+			// A failed read stays, unless the change reads it again (below).
 			if (message?.from === 'other') message = null;
 			// Comments, and their counts on the level, are read again rather than
 			// changed here (Web 4.1); the sidebar's pages before this resolves, so
