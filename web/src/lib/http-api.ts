@@ -220,7 +220,7 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
 	return apiErrorCodes.some((code) => code === value.code);
 }
 
-// The fault for an answer to `request` that is not the shape asked for.
+// Gives the fault for an answer to `request` that is not the shape asked for.
 function notTheShape(request: string): Error {
 	return new Error(`${request}: the answer is not the shape asked for`);
 }

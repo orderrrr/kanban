@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
 import { createFakeApi, storageKey } from '../lib/fake-api';
 import { stubObservers } from '../lib/stub-observer';
-import { columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
+import { ApiError, columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
 import PageWithApi from './PageWithApi.test.svelte';
 import { testToday } from './test-today';
 
@@ -405,15 +406,19 @@ describe('the page, reading again what it has loaded', () => {
 		const { watched } = renderWatched();
 		await screen.findByRole('heading', { level: 1, name: 'Wide' });
 		let fail = () => {};
-		vi.spyOn(watched, 'listColumn').mockImplementationOnce(
-			() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
-		);
+		const pages = vi
+			.spyOn(watched, 'listColumn')
+			.mockImplementationOnce(
+				() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+			);
 		const watchedCard = observers.watching()!;
 		watchedCard.observer.show(watchedCard.element);
 		location.hash = '';
 		await screen.findByRole('button', { name: 'Wide' });
 		fail();
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		// The page hears the failure first, then this test, then the view updates.
+		await pages.mock.results[0]?.value.catch(() => {});
+		await tick();
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
@@ -432,6 +437,50 @@ describe('the page, reading again what it has loaded', () => {
 		watchedCard.observer.show(watchedCard.element);
 		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
 		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
+	});
+
+	it('stops reading again, and says so, when a column page gives back its own cursor', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		for (const total of [
+			levelPageCards + columnPageCards,
+			levelPageCards + 2 * columnPageCards,
+			wide
+		]) {
+			const watchedCard = observers.watching()!;
+			watchedCard.observer.show(watchedCard.element);
+			await vi.waitFor(() => expect(todoCards()).toHaveLength(total));
+		}
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		// A page with cards, but the same cursor it was asked with.
+		vi.spyOn(watched, 'listColumn').mockImplementation(async (parent, column, after) => ({
+			...(await working.listColumn(parent, column, after)),
+			next: after
+		}));
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh');
+		expect(logged).toHaveBeenCalled();
+	});
+
+	it('takes away a failed column page once the level is read again', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'listColumn').mockRejectedValueOnce(new Error('server down'));
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		expect((await screen.findByRole('alert')).textContent).toContain('loading more tickets');
+		changed();
+		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 	});
 });
 
@@ -548,7 +597,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
 		await vi.waitFor(() => expect(reads).toHaveBeenCalled());
 		await reads.mock.results[0]?.value;
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await tick();
 		expect(reads).toHaveBeenCalledTimes(1);
 		expect(reads).toHaveBeenCalledWith('TL-1', null);
 	});
@@ -563,8 +612,14 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		);
 	});
 
-	it("keeps an edit's refusal shown through a read that works", async () => {
-		const { api, changed } = await openSidebar();
+	it("keeps an edit's refusal shown through a read that works, though a read failed in the same words", async () => {
+		const { api, changed, watched } = await openSidebar();
+		// A read again of the sidebar is refused first, in the same words, then works.
+		vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new ApiError('not_found'));
+		changed();
+		await screen.findByRole('alert');
+		changed();
+		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 		await api.removeComment('C-120');
 		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
 		const remove = sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!;
@@ -592,14 +647,41 @@ describe('the open sidebar, reading again what it has loaded', () => {
 	it('says nothing when an older page fails after the sidebar closed', async () => {
 		const { observers, watched } = await openSidebar();
 		let fail = () => {};
-		vi.spyOn(watched, 'listComments').mockImplementationOnce(
-			() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
-		);
+		const reads = vi
+			.spyOn(watched, 'listComments')
+			.mockImplementationOnce(
+				() => new Promise((_resolve, reject) => (fail = () => reject(new Error('server down'))))
+			);
 		const oldest = observers.watching()!;
 		oldest.observer.show(oldest.element);
 		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
 		fail();
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		await reads.mock.results[0]?.value.catch(() => {});
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('keeps "Could not refresh" through an edit that works', async () => {
+		const { changed, reads } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		reads.mockRejectedValueOnce(new Error('server down'));
+		changed();
+		await screen.findByRole('alert');
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a description' }));
+		const box = screen.getByLabelText('Description');
+		await fireEvent.input(box, { target: { value: 'Saved here' } });
+		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+		await screen.findByText('Saved here');
+		expect(screen.getByRole('alert').textContent).toContain('Could not refresh');
+	});
+
+	it('shows a failed read of comments only while the sidebar is open', async () => {
+		const { changed, watched } = await openSidebar();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'listComments').mockRejectedValueOnce(new Error('server down'));
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain('loading the comments');
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the comments' }));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

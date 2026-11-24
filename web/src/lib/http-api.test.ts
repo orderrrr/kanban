@@ -393,7 +393,7 @@ describe('the comment page request', () => {
 		await expectFault(api.listComments('TL-7', null), 'the answer is not the shape');
 	});
 
-	it('fails a page of more comments than a page holds as a fault', async () => {
+	it('takes a page of exactly a page of comments, and fails one of more as a fault', async () => {
 		const full = Array.from({ length: commentPageComments }, (_unused, index) => ({
 			...comment,
 			id: `C-${100 - index}`

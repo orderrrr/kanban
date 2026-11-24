@@ -275,6 +275,11 @@ Decided here (the operator can change them):
 - mr-review: a failed sidebar re-read inside a level re-read was cleared at once (round 1's fix); the level's failure now clears before the sidebar is read. Messages carry where they came from: a read clears only a failure of its own kind, so a column page no longer hides "Could not refresh", and a read never clears an edit's refusal of the same words. The sidebar's re-read compares comment numbers both to read back and to keep a page loaded meanwhile, and a reopened sidebar reads only its first page again. A column page that repeats its cursor is a fault too. One `notTheShape` fault in `http-api.ts`; no magic `C-0`. Tests for each; a held read is awaited, not slept on.
 - Decided (mr-review's design question): a read clears only a failure of its own kind; the operator keeps the "Could not refresh" warning until the level is read again.
 
+**Round 3** (mr-review and WEB_STYLE.md reviews of `45e4503..cebb233`):
+- WEB_STYLE.md 6.2: four comments made sentences; the message's comment sits with it again.
+- mr-review: a change that works took away every message, "Could not refresh" too; now it takes away only an edit's refusal or a notice. A failed column page repeating its cursor had no test, and the edit-refusal test passed without its fix; both are real now. The fault text names a repeated cursor; `readComments`' comment says what it reads; held reads are awaited, not slept on; `showReadFailure` logs and shows a failed read in one place; `MessageSource` for `Said`.
+- Decided (mr-review's design question, option b): a level read that works also takes away a failed column page, as it replaces every column; a failed read of comments shows only while the sidebar is open (`shownMessage`). "Could not refresh" stays as round 2 decided.
+
 ## Comments
 
 - 24/11/2026: M20 claimed after the operator signed off M18. The plan is waiting for approval.
