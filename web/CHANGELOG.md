@@ -58,6 +58,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   `npm test` builds the server with Zig first.
 - Live updates: the page reads the board again whenever the server reports a change (from any
   tab, client or MCP), without remounting, so open editors, the sidebar and the scroll stay.
+  When the open ticket is removed elsewhere, the page says "TL-n was removed elsewhere." and
+  goes to all tickets.
   `Api.watch` listens to `/api/events`; when the browser closes the stream for good, the page
   opens a new one after 3 s.
 - Markdown in descriptions and comments: bold, italic, inline code, code blocks, headings,

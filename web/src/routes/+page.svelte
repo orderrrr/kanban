@@ -14,7 +14,8 @@
 	type Load = { status: 'loading' } | { status: 'loaded'; board: BoardData } | { status: 'failed' };
 
 	let load = $state<Load>({ status: 'loading' });
-	// It holds the last refusal or failure, until a change works or it is dismissed.
+	// It holds the last refusal, failure or notice, until a change works or it is
+	// dismissed.
 	let message = $state<string | null>(null);
 	// Whether a ticket's comments sidebar is open; kept here, so it stays open
 	// when a tagged comment's ticket is opened from it.
@@ -61,8 +62,16 @@
 		try {
 			const [tickets, comments] = await Promise.all([api.listTickets(), api.listComments()]);
 			if (changesApplied !== changesBefore) return true;
+			const wasOpen = openTicket;
 			load = { status: 'loaded', board: { tickets, comments } };
 			if (message === refreshFailed) message = null;
+			// The open ticket was removed elsewhere: the page says so and goes to all
+			// tickets, rather than showing them with no word.
+			// Its address leaves the history, so the back button never returns to it.
+			if (wasOpen !== undefined && !tickets.some((ticket) => ticket.id === wasOpen.id)) {
+				message = `${wasOpen.id} was removed elsewhere.`;
+				location.replace('#');
+			}
 		} catch (error) {
 			if (load.status !== 'loaded') {
 				console.error(error);

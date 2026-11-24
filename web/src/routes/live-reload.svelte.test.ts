@@ -137,4 +137,32 @@ describe('the page, when the board changes elsewhere', () => {
 		unmount();
 		expect(stop).toHaveBeenCalledOnce();
 	});
+
+	it('says so, and goes to all tickets, when the open ticket is removed elsewhere', async () => {
+		location.hash = '#TL-17';
+		const { api, reads, changed } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Disk space alert' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await api.removeTicket('TL-17');
+		changed();
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'TL-17 was removed elsewhere.'
+		);
+		await vi.waitFor(() => expect(location.hash).toBe(''));
+		expect(screen.queryByRole('heading', { level: 1, name: 'Disk space alert' })).toBeNull();
+		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		// Unlike a failed refresh, the notice stays through a later working read.
+		changed();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+		expect(screen.getByRole('alert').textContent).toContain('TL-17 was removed elsewhere.');
+	});
+
+	it('says nothing of an address that names no ticket', async () => {
+		location.hash = '#TL-999';
+		const { reads, changed } = renderWatched();
+		await screen.findByRole('button', { name: 'Login page' });
+		changed();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 });
