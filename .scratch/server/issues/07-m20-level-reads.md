@@ -356,3 +356,23 @@ Decided here (the operator can change them):
   - Removed: `store.levels.list_all_tickets` and `list_all_comments` with `WholeBoardError` (`BoardTooLarge`), `Place`, `WholeBoardRead`, `TestCollect` and their two tests; the `all_tickets` and `all_comments` statements; `board.limits.whole_board_count_max` and its two asserts. Test first: the query-plan test lost its exception for the two statements and was red (`all_tickets reads a whole table`) until they went; it now allows no scan of `ticket` or `comment`.
   - mr-review checked: no name left in `server/`; every import and helper still has a user; no coverage lost (column order, a count below the rows and comment order are each tested on the level reads).
   - Docs: BRIEF.md (the reads list, the `store` line), MILESTONES.md (M20), design §4 (the query-plan note in the past tense) and the design's M20 row.
+
+### Gate, server half
+
+Scope: `git diff 530595f..HEAD -- server/` (items 16a, 16b, 16c, 16 and 17). Each round: mr-review, STYLE.md and TIGER_STYLE.md in separate subagents.
+
+**Round 1** (all three reports in):
+- mr-review: the comment-total invariant holds on every path (add, comment remove, ticket remove, migration 4; a move never changes a parent); the JSON shapes match design §6 and §7 and the tool descriptions. Two must-fix doc comments, one nit.
+- STYLE.md: no rule broken; one must-fix outside the rules (the same misplaced doc comment).
+- TIGER_STYLE.md: no must-fix; six nits in M20 code, one pre-existing.
+- Fixed:
+  - `testing.zig`: `repeated`'s doc comment had landed on `chain_make` (all three).
+  - `answer.level`'s doc gives `{ trail, parent, parentCommentCount, columns }`; the writer branches on the parent once (mr-review smell).
+  - `remove_totals_above`'s doc names its real fields, and `Above` comes before it, as `Rollup` does (TIGER_STYLE.md, mr-review smell).
+  - `Statements.sql` lists the comment-total statements in the `Name` order (TIGER_STYLE.md).
+  - The level test builds the past-limit total from `comment_count_max` (TIGER_STYLE.md).
+  - `connect_small_window` sets the address family itself (TIGER_STYLE.md).
+  - Item 16's plan line says `400` (mr-review).
+- The "unexpected errno: 107" print, explained by all three: the older test "a symlink out of the web build is not followed" (`api/web.zig`, M16.18) causes it on purpose. macOS refuses the link with ENOTCAPABLE; Zig 0.17.1's `openFile` does not map that errno, so a Debug build prints it with a stack trace and returns `Unexpected`, which `serve_open` answers as `500` (`WebFileUnreadable`). The link is refused, so no security fault. Sent to the operator: the status (500 against 404) and the test's loose `!= 200` check.
+- Deferred, pre-existing (M16.18): on Linux, `RESOLVE_BENEATH` is not set, so a symlink in the web build that leads out of it is served. Only someone who controls the build directory can make one, and the board runs on macOS.
+- Not applied, as decided earlier: the same parent walk in `add_rollup` and `remove_totals_above`; the fourth name-buffer pair in `PageComment`; small repeats in the TCP test helpers.

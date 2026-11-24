@@ -154,6 +154,7 @@ const TestServer = struct {
         try socket_option_set(stream, std.c.SO.RCVBUF, std.mem.asBytes(&receive_buffer_bytes));
         const loopback: u32 = 0x7f00_0001;
         const address: std.c.sockaddr.in = .{
+            .family = std.c.AF.INET,
             .port = std.mem.nativeToBig(u16, port),
             .addr = std.mem.nativeToBig(u32, loopback),
         };

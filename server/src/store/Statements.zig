@@ -180,10 +180,10 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
         "WHERE number = ?1",
     .ticket_comment_total_add = "UPDATE ticket SET comment_total = comment_total + ?2 " ++
         "WHERE number = ?1 AND comment_total + ?2 >= 0 RETURNING number",
-    .ticket_comment_total = "SELECT comment_total FROM ticket WHERE number = ?1",
     .ticket_comment_totals_take = "UPDATE ticket SET comment_total = comment_total - 1 " ++
         "WHERE number IN (SELECT ancestor FROM comment_rollup WHERE comment = ?1) " ++
         "AND comment_total >= 1 RETURNING number",
+    .ticket_comment_total = "SELECT comment_total FROM ticket WHERE number = ?1",
     .comment_page_first = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++
         "JOIN ticket ON ticket.number = comment.ticket " ++

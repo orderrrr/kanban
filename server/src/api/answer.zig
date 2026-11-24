@@ -79,8 +79,10 @@ fn comment_fields_tail(json: *Json, given: *const Comment) Json.Error!void {
     try json.write(&given.at);
 }
 
-/// `{ trail, parent, columns }`: `parent` is null at the top, and `columns`
-/// holds each stage as `{ count, cards, next }`.
+/// `{ trail, parent, parentCommentCount, columns }`: `parent` and
+/// `parentCommentCount` (the comments on the parent and on every ticket below
+/// it) are null at the top, and `columns` holds each stage as
+/// `{ count, cards, next }`.
 pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
     // The trail runs down to and including the parent, and is empty at the top.
     if (given.parent) |*parent| {
@@ -92,11 +94,17 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
     try json.beginObject();
     try json.objectField("trail");
     try trail_steps(json, &given.trail);
-    try json.objectField("parent");
-    if (given.parent) |*parent| try ticket(json, &parent.ticket) else try json.write(null);
-    // The comments on the parent and on every ticket below it; null at the top.
-    try json.objectField("parentCommentCount");
-    if (given.parent) |*parent| try json.write(parent.comment_total) else try json.write(null);
+    if (given.parent) |*parent| {
+        try json.objectField("parent");
+        try ticket(json, &parent.ticket);
+        try json.objectField("parentCommentCount");
+        try json.write(parent.comment_total);
+    } else {
+        try json.objectField("parent");
+        try json.write(null);
+        try json.objectField("parentCommentCount");
+        try json.write(null);
+    }
     try json.objectField("columns");
     try json.beginObject();
     for (std.enums.values(board.Stage)) |stage| {

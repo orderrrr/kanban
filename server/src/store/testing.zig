@@ -31,8 +31,6 @@ pub fn store_open_readers(store: *Store, directory: *std.testing.TmpDir, reader_
     try store.open(path, reader_count, &diagnostics);
 }
 
-/// `piece` written `count` times. It fills a fixed array, so even a
-/// description's 4,001 characters build quickly.
 /// Makes a chain of `depth` tickets named "Level", each under the one before
 /// (TL-1 at the top, TL-`depth` the deepest), for a test.
 pub fn chain_make(store: *Store, depth: u32) !void {
@@ -48,6 +46,8 @@ pub fn chain_make(store: *Store, depth: u32) !void {
     std.debug.assert(made.number == depth);
 }
 
+/// `piece` written `count` times. It fills a fixed array, so even a
+/// description's 4,001 characters build quickly.
 pub fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
     @setEvalBranchQuota(10 * piece.len * count);
     var text: [piece.len * count]u8 = undefined;

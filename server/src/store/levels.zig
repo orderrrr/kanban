@@ -729,7 +729,9 @@ test "a level under a ticket gives its parent's comment total" {
     try std.testing.expectEqual(0, level.parent.?.comment_total);
     try testing.expect_counts(&store);
 
-    try store.writer.database.exec("UPDATE ticket SET comment_total = 10000001 WHERE number = 1");
+    const past_limit = board.limits.comment_count_max + 1;
+    const format = "UPDATE ticket SET comment_total = {d} WHERE number = 1";
+    try store.writer.database.exec(std.fmt.comptimePrint(format, .{past_limit}));
     try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
     try store.writer.database.exec("UPDATE ticket SET comment_total = 2 WHERE number = 1");
     try get_level(reader, 1, &level);
