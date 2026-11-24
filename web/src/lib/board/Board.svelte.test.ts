@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
 import Board from './Board.svelte';
 
@@ -204,6 +204,86 @@ describe('Board', () => {
 		expect(noTickets('To do')).toBe(false);
 		expect(noTickets('In progress')).toBe(true);
 		expect(noTickets('Done')).toBe(false);
+	});
+
+	describe('on a narrow screen', () => {
+		afterEach(() => {
+			window.innerWidth = 1024;
+		});
+
+		function columnNames(): (string | null)[] {
+			return screen.queryAllByRole('region').map((region) => region.getAttribute('aria-label'));
+		}
+
+		it('shows the stage tabs and only the chosen stage, In progress first', async () => {
+			window.innerWidth = 699;
+			renderBoard();
+			expect(screen.getByRole('tablist', { name: 'Stages' })).toBeTruthy();
+			expect(columnNames()).toEqual(['In progress']);
+			await fireEvent.click(screen.getByRole('tab', { name: /^To do/ }));
+			expect(columnNames()).toEqual(['To do']);
+			// The chosen stage's column is the tab's panel.
+			const tab = screen.getByRole('tab', { selected: true });
+			expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tab.id);
+		});
+
+		it('counts the tickets of the level shown in each tab', () => {
+			window.innerWidth = 699;
+			render(Board, {
+				tickets: seedTickets(today),
+				comments: [],
+				parent: 'TL-4',
+				today,
+				onEdit: async () => true,
+				onOpen: () => {}
+			});
+			expect(
+				screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim())
+			).toEqual(['Backlog 0', 'To do 1', 'In progress 0', 'Done 1']);
+		});
+
+		it('keeps the tab, and focus on the card, when a move to the next stage is refused', async () => {
+			window.innerWidth = 699;
+			render(Board, {
+				tickets: seedTickets(today),
+				comments: [],
+				parent: null,
+				today,
+				onEdit: async () => false,
+				onOpen: () => {}
+			});
+			const grip = screen.getByRole('button', { name: 'Move TL-1' });
+			grip.focus();
+			await fireEvent.keyDown(grip, { key: 'ArrowRight', altKey: true });
+			expect(columnNames()).toEqual(['In progress']);
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move TL-1' }));
+		});
+
+		it('clears the selection when another stage is chosen', async () => {
+			window.innerWidth = 699;
+			renderBoard();
+			const grip = screen.getByRole('button', { name: 'Move TL-1' });
+			await fireEvent.keyDown(grip, { key: ' ' });
+			expect(screen.getByRole('article', { name: /, selected$/ })).toBeTruthy();
+			await fireEvent.click(screen.getByRole('tab', { name: /^Done/ }));
+			await fireEvent.click(screen.getByRole('tab', { name: /^In progress/ }));
+			expect(screen.queryByRole('article', { name: /, selected$/ })).toBeNull();
+		});
+
+		it('switches to one stage when the window narrows', async () => {
+			renderBoard();
+			expect(columnNames()).toHaveLength(4);
+			window.innerWidth = 699;
+			await fireEvent(window, new Event('resize'));
+			expect(columnNames()).toEqual(['In progress']);
+		});
+
+		it('shows all four columns and no tabs from 700px', () => {
+			window.innerWidth = 700;
+			renderBoard();
+			expect(screen.queryByRole('tablist')).toBeNull();
+			expect(columnNames()).toEqual(['Backlog', 'To do', 'In progress', 'Done']);
+		});
 	});
 
 	it('shows the ticket at every limit in full', () => {

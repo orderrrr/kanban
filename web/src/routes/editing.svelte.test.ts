@@ -257,6 +257,25 @@ describe('removing a ticket', () => {
 	});
 });
 
+describe('on a narrow screen', () => {
+	afterEach(() => {
+		window.innerWidth = 1024;
+	});
+
+	it('follows a card moved to another stage with Alt and an arrow key', async () => {
+		window.innerWidth = 699;
+		await openBoard();
+		const grip = screen.getByRole('button', { name: 'Move TL-1' });
+		grip.focus();
+		await fireEvent.keyDown(grip, { key: 'ArrowRight', altKey: true });
+		await vi.waitFor(() =>
+			expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Done')
+		);
+		expect(columnIds('Done')).toContain('TL-1');
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move TL-1' }));
+	});
+});
+
 describe('carrying cards', () => {
 	// jsdom has no layout, so each test gives the board one: four columns side
 	// by side, cards stacked down each column.

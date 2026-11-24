@@ -1,15 +1,18 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type { Column as ColumnName, IsoDate, Ticket, TicketComment } from '../types';
 	import { columnTitles } from '../types';
 	import { columns } from '../types';
 	import { durationLong, motionAllowed } from '../motion';
 	import { childrenOf, inStageOrder } from '../tickets';
 	import Column from './Column.svelte';
+	import { phoneWidth } from './layout';
 	import type { OnEdit } from './edits';
 	import type { Lifted } from './lift';
 	import { contains, landingIndex, middlesOf, pressToLift } from './lift';
 	import type { Box } from './select';
 	import { overlaps, visiblePart, pressToSelect } from './select';
+	import StageTabs from './StageTabs.svelte';
 	import TicketCard from './TicketCard.svelte';
 
 	interface Props {
@@ -36,6 +39,31 @@
 	});
 
 	const siblings = $derived(childrenOf(tickets, parent));
+
+	// On a narrow screen the board shows only the chosen stage, which the stage
+	// tabs choose; In progress first, the stage most worked on.
+	let windowWidth = $state(window.innerWidth);
+	const narrow = $derived(windowWidth < phoneWidth);
+	let chosen = $state<ColumnName>('in_progress');
+	const shownColumns = $derived(narrow ? [chosen] : columns);
+	// Choosing another stage clears the selection, so no card the operator
+	// cannot see moves with the ones they can.
+	function choose(stage: ColumnName): void {
+		if (stage !== chosen) selected = [];
+		chosen = stage;
+	}
+
+	// How many tickets each stage has, for the stage tabs.
+	const counts = $derived.by((): Record<ColumnName, number> => {
+		const count = (column: ColumnName) =>
+			siblings.filter((ticket) => ticket.column === column).length;
+		return {
+			backlog: count('backlog'),
+			todo: count('todo'),
+			in_progress: count('in_progress'),
+			done: count('done')
+		};
+	});
 
 	const columnSteps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
 
@@ -239,8 +267,15 @@
 		// the last dropped.
 		landed = [];
 		const sideways = columnSteps[event.key] !== undefined;
-		if (sideways) await moveAll(groupFor(ticket), target.column, null);
-		else await onEdit({ kind: 'moveTicket', ticketId: ticket.id, ...target });
+		const moved = sideways
+			? (await moveAll(groupFor(ticket), target.column, null)).includes(ticket.id)
+			: await onEdit({ kind: 'moveTicket', ticketId: ticket.id, ...target });
+		// On a narrow screen the tabs follow the card to its stage, so it stays
+		// in sight and keeps focus; a refused move leaves them.
+		if (sideways && moved && narrow) {
+			chosen = target.column;
+			await tick();
+		}
 		// The row it left may still be fading out (Svelte makes it inert), so
 		// only a live row's grip takes focus.
 		board
@@ -322,35 +357,45 @@
 	}
 </script>
 
-<svelte:window onkeydown={clearOnEscape} />
+<svelte:window onkeydown={clearOnEscape} bind:innerWidth={windowWidth} />
 
-<!-- Box selection is for a mouse or pen; the keyboard way is Space on a card's ID. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-	class="board"
-	style:--column-count={columns.length}
-	bind:this={board}
-	onpointerdown={pressBoard}
->
-	{#each columns as column (column)}
-		<Column
-			{column}
-			title={columnTitles[column]}
-			tickets={shownIn(column)}
-			{parent}
-			board={tickets}
-			{commentCounts}
-			gap={gapIn(column)}
-			{landed}
-			{selected}
-			onToggle={toggle}
-			{today}
-			{onEdit}
-			onPress={press}
-			onMoveKey={moveByKey}
-			{onOpen}
-		/>
-	{/each}
+<!-- The tabs sit above the board, both filling the space the board is given. -->
+<div class="stages">
+	{#if narrow}
+		<StageTabs {counts} {chosen} onChoose={choose} />
+	{/if}
+	<!-- Box selection is for a mouse or pen; the keyboard way is Space on a card's ID.
+     On a narrow screen the board is the chosen tab's panel. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="board"
+		id={narrow ? 'stage-panel' : undefined}
+		role={narrow ? 'tabpanel' : undefined}
+		aria-labelledby={narrow ? `stage-tab-${chosen}` : undefined}
+		style:--column-count={shownColumns.length}
+		bind:this={board}
+		onpointerdown={pressBoard}
+	>
+		{#each shownColumns as column (column)}
+			<Column
+				{column}
+				title={columnTitles[column]}
+				tickets={shownIn(column)}
+				{parent}
+				board={tickets}
+				{commentCounts}
+				gap={gapIn(column)}
+				{landed}
+				{selected}
+				onToggle={toggle}
+				{today}
+				{onEdit}
+				onPress={press}
+				onMoveKey={moveByKey}
+				{onOpen}
+			/>
+		{/each}
+	</div>
 </div>
 
 {#if carried !== null}
@@ -391,6 +436,14 @@
 {/if}
 
 <style>
+	.stages {
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
 	.board {
 		display: grid;
 		/* Fills the rest of the window, so each column's colour reaches the bottom. */
