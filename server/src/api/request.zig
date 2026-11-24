@@ -38,22 +38,24 @@ const code_json_bytes_max: u32 = longest: {
 /// socket (`GET /api/events`).
 pub const Ending = enum { answered, handed_off };
 
-/// Serves the one request on `in`, answering on `out`, with `worker`'s
-/// memory, the thread's own `reader` and the shared `changes`, for a server
-/// on `site`. `stream` is the connection's socket, which only an events
-/// request hands over. It never fails: a fault is answered, or logged when it
-/// cannot be.
-pub fn handle(
+/// What one request is served with: the server's site and shared changes,
+/// and the request thread's own reader, memory and connection.
+pub const Served = struct {
     site: *const Site,
     changes: *Changes,
+    /// The request thread's own reader.
     reader: *store.Connection,
+    /// The request thread's fixed memory.
     worker: *Worker,
+    /// The connection's socket, which only an events request hands over.
     stream: Stream,
-    in: *std.Io.Reader,
-    out: *std.Io.Writer,
-) Ending {
-    std.debug.assert(site.port >= 1);
-    std.debug.assert(stream.socket.handle >= 0);
+};
+
+/// Serves the one request on `in`, answering on `out`, with what `served`
+/// gives. It never fails: a fault is answered, or logged when it cannot be.
+pub fn handle(served: *const Served, in: *std.Io.Reader, out: *std.Io.Writer) Ending {
+    std.debug.assert(served.site.port >= 1);
+    std.debug.assert(served.stream.socket.handle >= 0);
     std.debug.assert(in.buffer.len >= 1);
     var server: std.http.Server = .init(in, out);
     var request = server.receiveHead() catch |cause| switch (cause) {
@@ -66,7 +68,7 @@ pub fn handle(
             return .answered;
         },
     };
-    const ending = handle_route(site, changes, reader, worker, stream, &request) catch |cause| {
+    const ending = handle_route(served, &request) catch |cause| {
         handle_fail(&request, cause);
         return .answered;
     };
@@ -80,14 +82,11 @@ const Error = routes.RouteError;
 /// The checks every request passes, in order, then its body and its route.
 /// Strings in the head are valid only until the body is read, so everything
 /// that reads them comes first.
-fn handle_route(
-    site: *const Site,
-    changes: *Changes,
-    reader: *store.Connection,
-    worker: *Worker,
-    stream: Stream,
-    request: *std.http.Server.Request,
-) Error!Ending {
+fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!Ending {
+    const site = served.site;
+    const changes = served.changes;
+    const reader = served.reader;
+    const worker = served.worker;
     const headers = try HandleRouteHeaders.read(request);
     try checks.host(headers.host, site.port);
     try checks.origin(headers.origin, site.port);
@@ -132,7 +131,7 @@ fn handle_route(
         .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
         .board_tickets => try routes.board_tickets(reader, request, query),
         .board_comments => try routes.board_comments(reader, request, query),
-        .events => return handle_route_events(changes, request, query, stream),
+        .events => return handle_route_events(changes, request, query, served.stream),
         .web => |path| try web.serve(site, worker, request, path),
         .mcp => try handle_route_mcp(site, query, &.{
             .request = request,
@@ -624,7 +623,7 @@ test "a body over 64 KiB is refused, and one of 64 KiB passes" {
 // only numbers.
 const test_events = struct {
     /// What serving one request gave: how it ended, and what it wrote.
-    const Served = struct { ending: Ending, written: []const u8 };
+    const Outcome = struct { ending: Ending, written: []const u8 };
 
     /// Serves `request_text` as if it came on `stream`, with `streams` as the
     /// pool, and writes any answer into `answer_buffer`.
@@ -633,7 +632,7 @@ const test_events = struct {
         stream: Stream,
         request_text: []const u8,
         answer_buffer: []u8,
-    ) !Served {
+    ) !Outcome {
         var directory = store.testing.temporary_directory();
         defer directory.cleanup();
 
@@ -648,8 +647,14 @@ const test_events = struct {
         test_http.changes_init(&changes, &board_store, streams);
         var in: std.Io.Reader = .fixed(request_text);
         var out: std.Io.Writer = .fixed(answer_buffer);
-        const reader = &board_store.readers[0];
-        const ending = handle(&test_http.site_none, &changes, reader, worker, stream, &in, &out);
+        const served: Served = .{
+            .site = &test_http.site_none,
+            .changes = &changes,
+            .reader = &board_store.readers[0],
+            .worker = worker,
+            .stream = stream,
+        };
+        const ending = handle(&served, &in, &out);
         return .{ .ending = ending, .written = out.buffered() };
     }
 

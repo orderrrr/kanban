@@ -144,8 +144,8 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
 
 /// Stops taking connections, closes the event streams, lets the request
 /// threads finish the ones queued, and waits for every thread. Once only. A
-/// pass of the stream thread under way still ends first: about 64 write
-/// timeouts if every stream is stuck, three times that at worst (see
+/// pass of the stream thread under way ends at its next stream, so the stop
+/// waits for one stream's writes at most: three write timeouts (see
 /// `Streams.stop`).
 pub fn stop(server: *Server) void {
     const io = server.site.io;
@@ -304,15 +304,14 @@ fn request_loop(server: *Server, index: u8) void {
             stream.close(io);
             continue;
         };
-        const ending = request.handle(
-            &server.site,
-            &server.changes,
-            reader,
-            worker,
-            stream,
-            &client.reader,
-            &client.writer,
-        );
+        const served: request.Served = .{
+            .site = &server.site,
+            .changes = &server.changes,
+            .reader = reader,
+            .worker = worker,
+            .stream = stream,
+        };
+        const ending = request.handle(&served, &client.reader, &client.writer);
         switch (ending) {
             .answered => {
                 client.finish();

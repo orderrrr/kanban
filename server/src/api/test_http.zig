@@ -90,7 +90,14 @@ pub fn serve_on(
 
     var in: std.Io.Reader = .fixed(request_text);
     var out: std.Io.Writer = .fixed(answer_buffer);
-    const ending = request.handle(site, changes, reader, worker, stream_unused, &in, &out);
+    const served: request.Served = .{
+        .site = site,
+        .changes = changes,
+        .reader = reader,
+        .worker = worker,
+        .stream = stream_unused,
+    };
+    const ending = request.handle(&served, &in, &out);
     try std.testing.expectEqual(request.Ending.answered, ending);
     var written = out.buffered();
     const continued = std.mem.startsWith(u8, written, continue_line);

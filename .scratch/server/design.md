@@ -341,7 +341,7 @@ Why 50 and 100:
   - At each heartbeat, the stream thread peeks at each socket without waiting, and frees the slot of a client that left (a closed tab), so a slot is free again within one heartbeat (about 15 s) when no stream is stuck. A client that sent bytes before it closed is found by a later write instead.
   - A change adds 1 to the pool's change count and wakes the stream thread. It never waits on a socket.
   - When the pool refuses the socket (every slot full, or the pool stopping), the request thread answers `503` itself (`StreamsFull`). A query on the route is `400`. `request.handle` gives `answered` or `handed_off`, and the request thread finishes and closes only an answered socket.
-  - On stop, the pool refuses new streams and the stream thread closes every open stream as it ends. The pool stops before the request threads, so a request still running that hands over a stream gets `503`. A pass under way still ends first: about 64 s (64 × the 1 s write timeout) if every stream is stuck, and up to about 192 s if each is a slow reader.
+  - On stop, the pool refuses new streams and the stream thread closes every open stream as it ends. The pool stops before the request threads, so a request still running that hands over a stream gets `503`. A pass under way ends at its next stream (it checks the stop before each), so the stop waits for one stream's writes at most: three 1 s write timeouts.
   - A streamed answer from `/mcp` (M17), if one is ever needed, uses the same hand-off and pool. Its own requests stay on the request threads.
   - So the request threads (M16: one for each reader, `Connection: close`) only ever hold a request for its one read and one answer.
 

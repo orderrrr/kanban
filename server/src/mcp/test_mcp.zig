@@ -167,16 +167,14 @@ pub const Board = struct {
         const site: api.Site = .{ .port = port, .web = null, .io = std.testing.io, .mcp = handle };
         var in: std.Io.Reader = .fixed(request_text);
         var out: std.Io.Writer = .fixed(&board_test.answer_buffer);
-        const reader = &board_test.store.readers[0];
-        const ending = api.request.handle(
-            &site,
-            &board_test.changes,
-            reader,
-            &board_test.worker,
-            stream_unused,
-            &in,
-            &out,
-        );
+        const served: api.request.Served = .{
+            .site = &site,
+            .changes = &board_test.changes,
+            .reader = &board_test.store.readers[0],
+            .worker = &board_test.worker,
+            .stream = stream_unused,
+        };
+        const ending = api.request.handle(&served, &in, &out);
         try std.testing.expectEqual(api.request.Ending.answered, ending);
         const written = out.buffered();
         const head_end = std.mem.indexOf(u8, written, "\r\n\r\n") orelse return error.TestNoAnswer;
