@@ -96,6 +96,9 @@ pub const Name = enum(u8) {
     ticket_comment_count,
     /// Adds ?2 (1 or -1) to the comments on ticket ?1 itself.
     ticket_comment_count_add,
+    /// Adds ?2 to the comment total of ticket ?1 (the comments on it and on
+    /// every ticket below it): 1 for a comment added.
+    ticket_comment_total_add,
     /// Reads the first ?2 comments rolled up under ticket ?1, newest first.
     comment_page_first,
     /// Reads the next ?3 comments rolled up under ticket ?1, older than
@@ -168,6 +171,8 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .comment_number_last = "SELECT seq FROM sqlite_sequence WHERE name = 'comment'",
     .ticket_comment_count = "SELECT comment_count FROM ticket WHERE number = ?1",
     .ticket_comment_count_add = "UPDATE ticket SET comment_count = comment_count + ?2 " ++
+        "WHERE number = ?1",
+    .ticket_comment_total_add = "UPDATE ticket SET comment_total = comment_total + ?2 " ++
         "WHERE number = ?1",
     .comment_page_first = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++

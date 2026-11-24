@@ -142,10 +142,11 @@ fn remove_comment_row(writer: *Connection, comment_number: u32) Connection.Error
 /// comment's number. Named, so the two numbers cannot be swapped.
 const Rollup = struct { ticket_number: u32, ticket_depth: u8, comment_number: u32 };
 
-/// Writes the roll-up rows of `rollup.comment_number`: one for its ticket and
-/// one for each ticket above it, walking up one parent at a time. The walk
-/// takes exactly as many steps as the ticket's depth; any other chain means a
-/// damaged file.
+/// Writes the roll-up rows of `rollup.comment_number`: one for its ticket and one for each
+/// ticket above it, walking up one parent at a time, and counts the comment in each of those
+/// tickets' comment totals. Each total changes with its roll-up row, in the one transaction,
+/// so a ticket's total is its count of roll-up rows. The walk takes exactly as many steps as
+/// the ticket's depth; any other chain means a damaged file.
 fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(rollup.ticket_number >= 1);
@@ -160,6 +161,10 @@ fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void 
         try writer.run(.comment_rollup_insert, &.{
             .{ .integer = ancestor },
             .{ .integer = rollup.comment_number },
+        });
+        try writer.run(.ticket_comment_total_add, &.{
+            .{ .integer = ancestor },
+            .{ .integer = 1 },
         });
         var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
         // The ticket was found above, and a parent outlives its sub-tickets.
@@ -187,6 +192,46 @@ fn test_comment_count(store: *Store, wanted: TestCard) !u32 {
     return error.TestUnexpectedResult;
 }
 
+/// Checks each ticket's comment total, read from the writer, against
+/// `expected`, by ticket number from 1, for a test: no store read gives every
+/// ticket's total. Each ticket's number is its
+/// place plus 1, so it suits a board where no ticket was removed.
+fn test_expect_comment_totals(store: *Store, expected: []const u32) !void {
+    var rows = try store.writer.database.prepare(
+        "SELECT number, comment_total FROM ticket ORDER BY number",
+    );
+    defer rows.finalize();
+
+    for (expected, 1..) |total, number| {
+        try std.testing.expectEqual(.row, try rows.step());
+        try std.testing.expectEqual(@as(i64, @intCast(number)), rows.column_integer(0));
+        try std.testing.expectEqual(@as(i64, total), rows.column_integer(1));
+    }
+    try std.testing.expectEqual(.done, try rows.step());
+}
+
+// A comment counts in the total of its ticket and of every ticket above it:
+// on a chain 32 deep, one at the top counts on ticket 1 only, and one on the
+// deepest counts on all 32.
+test "a comment added counts in the totals of its ticket and every ticket above it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    const depth = board.limits.depth_max;
+    try testing.chain_make(&store, depth);
+    var comment: Comment = undefined;
+    try add(&store, 1, "At the top", &testing.now, &comment);
+    try add(&store, depth, "At the bottom", &testing.now, &comment);
+
+    var expected: [depth]u32 = @splat(1);
+    expected[0] = 2;
+    try test_expect_comment_totals(&store, &expected);
+    try testing.expect_counts(&store);
+}
+
 // Adds a comment to a top-level ticket and one to a ticket at depth 3: each
 // comes back trimmed, numbered in order, on its ticket, at the time given,
 // and the ticket's card counts it.
@@ -197,13 +242,7 @@ test "a comment is added to a ticket at the top and at depth 3" {
     try testing.store_open(&store, &directory);
     defer store.close();
 
-    var made: Ticket = undefined;
-    var parent: ?u32 = null;
-    for (0..3) |_| {
-        const new: tickets.New = .{ .parent = parent, .name = "Level", .dates = null };
-        try tickets.create(&store, &new, &testing.now, &made);
-        parent = made.number;
-    }
+    try testing.chain_make(&store, 3);
 
     var comment: Comment = undefined;
     try add(&store, 1, "  Looks good\nShip it \n", &testing.now, &comment);

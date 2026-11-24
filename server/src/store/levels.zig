@@ -1247,13 +1247,7 @@ test "a comment rolls up to every ticket above it, at depth 1 and 32" {
     try testing.store_open(&store, &directory);
     defer store.close();
 
-    var made: Ticket = undefined;
-    var parent: ?u32 = null;
-    for (0..board.limits.depth_max) |_| {
-        const new: tickets.New = .{ .parent = parent, .name = "Level", .dates = null };
-        try tickets.create(&store, &new, &testing.now, &made);
-        parent = made.number;
-    }
+    try testing.chain_make(&store, board.limits.depth_max);
     var comment: Comment = undefined;
     try comments.add(&store, 1, "At the top", &testing.now, &comment);
     try comments.add(&store, board.limits.depth_max, "At the bottom", &testing.now, &comment);

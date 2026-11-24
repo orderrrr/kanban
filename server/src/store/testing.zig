@@ -33,6 +33,21 @@ pub fn store_open_readers(store: *Store, directory: *std.testing.TmpDir, reader_
 
 /// `piece` written `count` times. It fills a fixed array, so even a
 /// description's 4,001 characters build quickly.
+/// Makes a chain of `depth` tickets named "Level", each under the one before
+/// (TL-1 at the top, TL-`depth` the deepest), for a test.
+pub fn chain_make(store: *Store, depth: u32) !void {
+    std.debug.assert(depth >= 1);
+    std.debug.assert(depth <= board.limits.depth_max);
+    var made: Ticket = undefined;
+    var parent: ?u32 = null;
+    for (0..depth) |_| {
+        const new: tickets.New = .{ .parent = parent, .name = "Level", .dates = null };
+        try tickets.create(store, &new, &now, &made);
+        parent = made.number;
+    }
+    std.debug.assert(made.number == depth);
+}
+
 pub fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
     @setEvalBranchQuota(10 * piece.len * count);
     var text: [piece.len * count]u8 = undefined;
@@ -186,7 +201,7 @@ const count_checks = [_][:0]const u8{
 /// comment count, and each comment's roll-up rows. `rekey_count` counts no
 /// tickets, so no ticket row says what it should be, and it is not checked.
 /// It reads on the writer, so it also sees a test's own open changes. It is
-/// the one SQL read of the tests' own: no store read gives the real counts.
+/// one of the tests' own SQL reads: no store read gives the real counts.
 pub fn mismatch_count(store: *Store) !u32 {
     var mismatches: u32 = 0;
     for (count_checks) |sql| {

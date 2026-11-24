@@ -242,3 +242,8 @@ Decided here (the operator can change them):
   - Plan order: the column has no writer until 16b.3 to 16b.5; the counts check (16b.2) comes after them, as it would fail until then. 16b goes on 4180 only when all of 16b lands.
   - Late reports (follow-up commit): TIGER_STYLE.md: the test shows the CHECK refuses a total below zero; the SQL says why the CHECK is there; `version_before` names the 3; the expected rows are named fields. mr-review: the design's schema (section 3) shows migration 4 and `comment_total` now, as migration 3 updated it in its own commit.
   - Decided: the CHECK stays. A lost or doubled decrease then fails at the change that makes it (TIGER_STYLE.md: fail fast), not later at the counts check; the operator can change this.
+- **M20.16b.3** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - Each roll-up row `add` writes also adds 1 to that ticket's `comment_total`, in the same loop and transaction. mr-review checked: a refused add returns before any write; a failure part way rolls the change back; at most 32 primary-key updates per add; no other path adds comments, and a move keeps the parent.
+  - STYLE.md 3.1 (must-fix): the chain-making loop is one helper, `testing.chain_make`, used by the new test and the older depth-3 and depth-32 tests (other older copies stay).
+  - STYLE.md 5.2, mr-review and TIGER_STYLE.md: one statement, `ticket_comment_total_add`, takes the amount (`?2`), as `ticket_comment_count_add` does, for 16b.4 and 16b.5 too.
+  - TIGER_STYLE.md: the test helper checks the totals against an expected list (no buffer, no `unreachable`); `add_rollup`'s doc says why the total is its count of roll-up rows; `mismatch_count`'s doc is no longer the only SQL read.
