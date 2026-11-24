@@ -36,6 +36,8 @@ pub const Route = union(enum) {
     board_tickets,
     /// `GET /api/comments`, the temporary whole-board read of the comments.
     board_comments,
+    /// `GET /api/events`: the event stream, handed to the stream pool.
+    events,
     /// `GET` of any path outside `/api`: a file of the web build.
     web: []const u8,
     /// `POST /mcp`: one JSON-RPC message for the MCP server.
@@ -116,6 +118,11 @@ fn match(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
         if (parts.len != 1) return error.Malformed;
         if (method != .GET) return error.Malformed;
         return .board_tickets;
+    }
+    if (std.mem.eql(u8, resource, "events")) {
+        if (parts.len != 1) return error.Malformed;
+        if (method != .GET) return error.Malformed;
+        return .events;
     }
     return error.Malformed;
 }
@@ -203,6 +210,7 @@ test "each API route is read from its method and path" {
     try expect_route(.DELETE, "/api/comments/C-9", .{ .comment_remove = "C-9" });
     try expect_route(.GET, "/api/board", .board_tickets);
     try expect_route(.GET, "/api/comments", .board_comments);
+    try expect_route(.GET, "/api/events", .events);
 }
 
 // Every column name the page uses, as `Stage.name` writes it.
@@ -270,6 +278,7 @@ test "an unknown route is malformed" {
         .{ .method = .GET, .target = "/api/unknown" },
         .{ .method = .GET, .target = "/api/board/x" },
         .{ .method = .DELETE, .target = "/api/comments/C-9/x" },
+        .{ .method = .GET, .target = "/api/events/x" },
         // A trailing slash, or an empty part.
         .{ .method = .GET, .target = "/api/board/" },
         .{ .method = .GET, .target = "/api/tickets/TL-4/" },
@@ -285,6 +294,8 @@ test "an unknown route is malformed" {
         .{ .method = .PUT, .target = "/api/levels/top" },
         .{ .method = .DELETE, .target = "/api/comments" },
         .{ .method = .OPTIONS, .target = "/api/tickets" },
+        .{ .method = .POST, .target = "/api/events" },
+        .{ .method = .HEAD, .target = "/api/events" },
     };
     for (cases) |case| {
         const parsed = Route.parse(case.method, case.target);

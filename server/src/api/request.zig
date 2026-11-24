@@ -113,6 +113,8 @@ fn handle_route(
         .comment_remove => |id| try routes.comment_remove(changes, request, query, id),
         .board_tickets => try routes.board_tickets(reader, request, query),
         .board_comments => try routes.board_comments(reader, request, query),
+        // Not served until the hand-off to the stream pool is built.
+        .events => return error.Malformed,
         .web => |path| try web.serve(site, worker, request, path),
         .mcp => try handle_route_mcp(site, query, &.{
             .request = request,
