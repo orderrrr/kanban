@@ -3,14 +3,11 @@
 	import { displayDate } from './dates';
 
 	interface Props {
-		schedule: Schedule;
+		// A real schedule: a caller shows nothing for a ticket that has none.
+		schedule: NonNullable<Schedule>;
 	}
 
 	let { schedule }: Props = $props();
 </script>
 
-{#if schedule === null}
-	<span class="date-range">Not scheduled</span>
-{:else}
-	<span class="date-range">{displayDate(schedule.start)} to {displayDate(schedule.due)}</span>
-{/if}
+<span class="date-range">{displayDate(schedule.start)} to {displayDate(schedule.due)}</span>

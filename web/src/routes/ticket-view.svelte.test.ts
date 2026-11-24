@@ -82,6 +82,48 @@ describe('a ticket view', () => {
 		expect(document.activeElement).toBe(heading);
 	});
 
+	describe('the meta line under the name', () => {
+		// The line under the name is the name's description, so a screen reader
+		// reads it with the name.
+		async function expectMeta(name: string, description: string): Promise<void> {
+			await openTicket(name);
+			expect(screen.getByRole('heading', { level: 1, name, description })).toBeTruthy();
+		}
+
+		it('gives the dates and how many sub-tickets', async () => {
+			await expectMeta('Login page', '27/10/2026 to 11/11/2026 · 5 sub-tickets');
+		});
+
+		it('marks an overdue ticket, and counts one sub-ticket as one', async () => {
+			await expectMeta('Export to CSV', '30/10/2026 to 02/11/2026 Overdue · 1 sub-ticket');
+		});
+
+		it('gives only the dates when the ticket has no sub-tickets', async () => {
+			await openTicket('Disk space alert');
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-17' }));
+			const editor = within(screen.getByRole('form', { name: 'Edit TL-17' }));
+			await fireEvent.input(editor.getByLabelText('Start'), { target: { value: '2026-11-04' } });
+			await fireEvent.input(editor.getByLabelText('Due'), { target: { value: '2026-11-06' } });
+			await fireEvent.click(editor.getByRole('button', { name: 'Save' }));
+			expect(
+				await screen.findByRole('heading', {
+					level: 1,
+					name: 'Disk space alert',
+					description: '04/11/2026 to 06/11/2026'
+				})
+			).toBeTruthy();
+		});
+
+		it('says nothing of dates when the ticket has none', async () => {
+			await expectMeta('Email reminders', '2 sub-tickets');
+		});
+
+		it('is left out when there is nothing to say', async () => {
+			await expectMeta('Disk space alert', '');
+			expect(screen.queryByText('Not scheduled')).toBeNull();
+		});
+	});
+
 	it('shows the board alone at the top, with no details panel', async () => {
 		renderBoard();
 		await screen.findByRole('article', { name: /^TL-1 / });

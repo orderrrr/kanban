@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
-	import { familyOf, trailTo } from '../tickets';
+	import { childrenOf, familyOf, trailTo } from '../tickets';
 	import type { IsoDate, Ticket, TicketComment } from '../types';
 	import { isOverdue } from '../types';
 	import Board from './Board.svelte';
@@ -31,6 +31,12 @@
 
 	let { ticket, tickets, comments, today, onEdit, onOpen, commentsOpen, onComments }: Props =
 		$props();
+
+	// This counts only the tickets directly under this one, not those further down.
+	const subTicketCount = $derived(childrenOf(tickets, ticket.id).length);
+
+	// Whether the line under the name has anything to say.
+	const hasMeta = $derived(ticket.schedule !== null || subTicketCount > 0);
 
 	// The tickets above this one, from the top level down.
 	const above = $derived(trailTo(tickets, ticket.id).slice(0, -1));
@@ -136,7 +142,13 @@
 				<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
 			{:else}
 				<div class="heading">
-					<h1 tabindex="-1" {@attach focusHeadingIfLost}>{ticket.name}</h1>
+					<h1
+						tabindex="-1"
+						aria-describedby={hasMeta ? `meta-${ticket.id}` : undefined}
+						{@attach focusHeadingIfLost}
+					>
+						{ticket.name}
+					</h1>
 					<button
 						type="button"
 						class="edit"
@@ -152,10 +164,19 @@
 						</svg>
 					</button>
 				</div>
-				<p class="schedule">
-					<DateRange schedule={ticket.schedule} />
-					{#if isOverdue(ticket, today)}<strong class="overdue-label">Overdue</strong>{/if}
-				</p>
+				{#if hasMeta}
+					<!-- The heading points here with aria-describedby, so a screen reader reads this line with the name. -->
+					<p class="meta" id="meta-{ticket.id}">
+						{#if ticket.schedule !== null}
+							<DateRange schedule={ticket.schedule} />
+							{#if isOverdue(ticket, today)}<strong class="overdue-label">Overdue</strong>{/if}
+						{/if}
+						{#if ticket.schedule !== null && subTicketCount > 0}{' · '}{/if}
+						{#if subTicketCount > 0}
+							<span>{subTicketCount} {subTicketCount === 1 ? 'sub-ticket' : 'sub-tickets'}</span>
+						{/if}
+					</p>
+				{/if}
 			{/if}
 			<Description {ticket} {onEdit} />
 		</section>
@@ -265,7 +286,7 @@
 		gap: 6px;
 	}
 
-	/* The name and the line of dates sit inside the padding their fields have
+	/* The name and the meta line sit inside the padding their fields have
 	   when they are edited, so nothing moves when the pencil opens them. */
 	h1 {
 		margin: 6px 0;
@@ -274,7 +295,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	.schedule {
+	.meta {
 		display: flex;
 		gap: 8px;
 		align-items: baseline;
