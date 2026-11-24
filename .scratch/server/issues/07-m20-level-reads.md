@@ -225,3 +225,4 @@ Decided here (the operator can change them):
   - A test checks that board: `list_comments` on TL-1 names "Form", then "Login".
   - TIGER_STYLE.md and mr-review (nits): a missing field fails the test with a named error, not a panic; the test's comment says it guards the board the contract case needs.
   - STYLE.md: no findings.
+  - Second TIGER_STYLE.md report (follow-up commit): the test is named for what it guards ("fill gives list_comments on TL-1 two ticket names") and says why "Form" comes first (newest first).

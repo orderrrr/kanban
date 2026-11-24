@@ -334,12 +334,13 @@ const refusal_cases = [_]Case{
     },
 };
 
-// A comment page over a ticket names each comment's own ticket: the
-// sub-ticket's comment on TL-2 says "Form", the ticket's own says "Login".
+// A comment page over a ticket names each comment's own ticket, newest
+// first: the sub-ticket's comment on TL-2 (C-2) says "Form", then the
+// ticket's own (C-1) says "Login".
 // This guards the board `fill` makes: the `list_comments` contract case,
 // which holds the route and the tool to the same text, only checks
 // `ticketName` if its page names two tickets.
-test "list_comments names a sub-ticket's comment after that sub-ticket" {
+test "fill gives list_comments on TL-1 two ticket names" {
     const board_test = try test_mcp.Board.create();
     defer board_test.destroy();
     try fill(board_test);
