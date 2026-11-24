@@ -104,10 +104,11 @@ describe('loading', () => {
 	const good = ticket('TL-900', null);
 	const saved = (tickets: unknown[], generatedNumberNext: unknown = 902) =>
 		JSON.stringify({ tickets, generatedNumberNext, comments: [], commentNumberNext: 1 });
-	// A whole board with one field changed, so a case is refused for that field.
+	// Gives a whole board with one field changed, so the load refuses it for
+	// that field's rule.
 	const changed = (field: string, value: unknown) =>
 		JSON.stringify({ ...JSON.parse(saved([good])), [field]: value });
-	// A whole board with one field left out.
+	// Gives a whole board with one field left out.
 	const without = (field: string) => {
 		const board: Record<string, unknown> = JSON.parse(saved([good]));
 		delete board[field];
@@ -119,8 +120,10 @@ describe('loading', () => {
 		['not an object', 'null'],
 		['tickets that are not a list', changed('tickets', 3)],
 		['no generatedNumberNext', without('generatedNumberNext')],
-		['a generatedNumberNext that is not a whole number', saved([good], 902.5)],
+		['a generatedNumberNext that is not a whole number', changed('generatedNumberNext', 902.5)],
+		['a ticket that is not an object', changed('tickets', [null])],
 		['no comments', without('comments')],
+		['a comment that is not an object', changed('comments', [null])],
 		['no commentNumberNext', without('commentNumberNext')],
 		['a commentNumberNext that is not a whole number', changed('commentNumberNext', 1.5)],
 		['a commentNumberNext that is text', changed('commentNumberNext', '1')],
@@ -163,7 +166,11 @@ describe('loading', () => {
 			saved([{ id: 'TL-900', name: 'x', column: 'todo', schedule: null, description: '' }])
 		],
 		['a malformed ticket ID', saved([{ ...good, id: 'TL-0' }])],
+		['a ticket ID in a list', saved([{ ...good, id: ['TL-900'] }])],
+		['a name that is not text', saved([{ ...good, name: 5 }])],
 		['a typed DEV- ID', saved([{ ...good, id: 'DEV-7' }])],
+		// The trail rule refuses this too, as no ticket is TL-0; the HTTP `Api`
+		// tests prove the ID rule on its own.
 		['a malformed parent ID', saved([{ ...good, parent: 'TL-0' }])],
 		['a blank name', saved([{ ...good, name: '' }])],
 		['an untrimmed name', saved([{ ...good, name: ' x' }])],
@@ -304,6 +311,8 @@ describe('comments', () => {
 
 	it.each([
 		['with a malformed ID', { id: 'c-1' }],
+		['with an ID in a list', { id: ['C-1'] }],
+		['with text that is not text', { text: 5 }],
 		['on a ticket that is not there', { ticketId: 'TL-404' }],
 		['with padded text', { text: ' padded' }],
 		['with blank text', { text: '' }],
@@ -411,17 +420,12 @@ describe('comments', () => {
 		expect(() => createFakeApi(storage, today, clock)).toThrow(UnreadableBoard);
 	});
 
-	it('refuses saved comments with the same ID twice, or without a next number', () => {
+	it('refuses saved comments with the same ID twice', () => {
 		const twice = boardWithComments(2);
 		const saved = JSON.parse(twice.items.get(storageKey) ?? '{}');
 		saved.comments[1].id = 'C-1';
 		twice.items.set(storageKey, JSON.stringify(saved));
 		expect(() => createFakeApi(twice, today, clock)).toThrow(UnreadableBoard);
-		const unnumbered = boardWithComments(1);
-		const other = JSON.parse(unnumbered.items.get(storageKey) ?? '{}');
-		delete other.commentNumberNext;
-		unnumbered.items.set(storageKey, JSON.stringify(other));
-		expect(() => createFakeApi(unnumbered, today, clock)).toThrow(UnreadableBoard);
 	});
 
 	it('refuses a saved comment count that is not above every number used', () => {

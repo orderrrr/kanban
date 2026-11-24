@@ -107,7 +107,9 @@ describe('reading an answer', () => {
 			{ answer: json(200, { tickets: [] }), text: 'GET /api/board: the answer is not a list' },
 			{ answer: json(200, [{ ...login, id: 'DEV-1' }]), text: 'GET /api/board: the answer' },
 			{ answer: json(200, [{ ...login, parent: 'TL-0' }]), text: 'GET /api/board: the answer' },
-			{ answer: json(200, [withoutParent]), text: 'GET /api/board: the answer' }
+			{ answer: json(200, [withoutParent]), text: 'GET /api/board: the answer' },
+			{ answer: json(200, [{ ...login, parent: ['TL-1'] }]), text: 'GET /api/board: the answer' },
+			{ answer: json(200, [null]), text: 'GET /api/board: the answer' }
 		];
 		for (const { answer, text } of cases) {
 			const { api } = stubFetch(answer);
@@ -232,8 +234,17 @@ describe('the comment requests', () => {
 	});
 
 	it('fails an answer that is not comments as a fault', async () => {
-		const listed = stubFetch(json(200, [{ ...comment, id: 'TL-1' }]));
-		await expectFault(listed.api.listComments(), 'GET /api/comments: the answer');
+		const answers = [
+			[{ ...comment, id: 'TL-1' }],
+			[{ ...comment, id: ['C-1'] }],
+			[{ ...comment, ticketId: 'TL-0' }],
+			[{ ...comment, ticketId: ['TL-1'] }],
+			[null]
+		];
+		for (const answer of answers) {
+			const listed = stubFetch(json(200, answer));
+			await expectFault(listed.api.listComments(), 'GET /api/comments: the answer');
+		}
 		const added = stubFetch(json(201, { ...comment, at: 'today' }));
 		await expectFault(
 			added.api.addComment('TL-1', 'x'),
