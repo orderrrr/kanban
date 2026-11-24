@@ -43,7 +43,7 @@ Server fix (server gate reviews: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`):
 - [x] 3a. **One check for tickets and comments.** (Added 24/11/2026: `http-api.ts` must check the server's JSON answers without `any` or `as`, Web 2.3, with the same checks as the fake, Web 2.1.) Move `isTicket` and `isComment`, with `trimText` and their helpers, from `fake-api.ts` to `types.ts`. No change in behaviour; the fake's tests cover them.
 - [x] 3. **`createHttpApi` and its answer reader.** `createHttpApi(fetch): Api`, with one private `send` that reads an answer: `2xx` gives the parsed body; `204` gives nothing; `404`, `409` or `422` with a known `ApiErrorCode` throws `ApiError(code)`; anything else throws a plain `Error` with the method, path and status. Tests with a stub `fetch`: each case above, an unknown code, a body that is not JSON, and a rejected `fetch`.
 - [x] 4. **The ticket methods.** `listTickets` (`GET /api/board`), `createTicket`, `renameTicket`, `setSchedule`, `setDescription`, `moveTicket` and `removeTicket`, each one `fetch` with the route, `Content-Type: application/json` and the body in section 6. IDs go into the path through `encodeURIComponent`. A schedule is sent as only its two dates. Tests: each method's request and its result.
-- [ ] 5. **The comment methods.** `listComments` (`GET /api/comments`), `addComment` and `removeComment`. Tests: each method's request and its result.
+- [x] 5. **The comment methods.** `listComments` (`GET /api/comments`), `addComment` and `removeComment`. Tests: each method's request and its result.
 
 Contract suite:
 - [ ] 6. **The two targets.** A test helper with `start(): Promise<{ api, reload }>` for each target. The server target spawns `server/zig-out/bin/server --db <temp file> --port <free port>`, waits for its start-up line, and kills it after the test. A Vitest `globalSetup` runs `zig build` in `server/` once. Test: on each target, a new board lists no tickets and no comments.
@@ -121,6 +121,10 @@ Risks:
   - WEB_STYLE.md: three comments made full sentences (Web 6.2).
   - mr-review: the five change methods are `async`, so a bad argument rejects, as in the fake, and does not throw; an ID with a lone surrogate half goes as U+FFFD (`toWellFormed`), so `encodeURIComponent` cannot throw and the server answers `invalid_id`; a test for `setSchedule` with dates and an extra field.
   - mr-review: item 13 listed extra schedule fields as malformed, but both `Api`s keep only the two dates; item 13 changed, and item 8 checks that they are dropped.
+- **M18.5** (mr-review, WEB_STYLE.md):
+  - Both: the reason for the path encoding moved to `pathPart`, which holds the code (Web 6.2).
+  - Decided: the ticket-only answer checks became `answerOf` and `listOf`, each taking the guard, so tickets and comments share them.
+  - Not applied (nit): the fault text says "not the shape asked for" without naming the type; the request in the text names it.
 
 ## Comments
 

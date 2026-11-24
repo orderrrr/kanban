@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HttpFetch } from './http-api';
 import { createHttpApi } from './http-api';
-import type { Ticket } from './types';
+import type { Ticket, TicketComment } from './types';
 import { ApiError } from './types';
 
 interface SentRequest {
@@ -192,5 +192,49 @@ describe('the ticket requests', () => {
 	it('fails a change answered with something other than a ticket as a fault', async () => {
 		const { api } = stubFetch(json(200, { id: 'TL-2' }));
 		await expectFault(api.renameTicket('TL-2', 'Form'), 'PUT /api/tickets/TL-2/name: the answer');
+	});
+});
+
+describe('the comment requests', () => {
+	const comment: TicketComment = {
+		id: 'C-1',
+		ticketId: 'TL-1',
+		text: 'Looks good',
+		at: '2026-11-24T09:00:00.000Z'
+	};
+
+	it('lists every comment', async () => {
+		const { api, sent } = stubFetch(json(200, [comment]));
+		expect(await api.listComments()).toEqual([comment]);
+		expect(sent).toEqual([{ path: '/api/comments', options: { method: 'GET' } }]);
+	});
+
+	it('adds a comment to a ticket', async () => {
+		const { api, sent } = stubFetch(json(201, comment));
+		expect(await api.addComment('TL-1', 'Looks good')).toEqual(comment);
+		const options = jsonOptions('POST', { text: 'Looks good' });
+		expect(sent).toEqual([{ path: '/api/tickets/TL-1/comments', options }]);
+	});
+
+	it('removes a comment with a DELETE answered 204', async () => {
+		const { api, sent } = stubFetch(empty(204));
+		expect(await api.removeComment('C-1')).toBeUndefined();
+		expect(sent).toEqual([{ path: '/api/comments/C-1', options: { method: 'DELETE' } }]);
+	});
+
+	it('puts a comment ID in the path as one part, however malformed', async () => {
+		const { api, sent } = stubFetch(json(422, { code: 'invalid_id' }));
+		await rejection(api.removeComment('C-1/x'));
+		expect(sent[0]?.path).toBe('/api/comments/C-1%2Fx');
+	});
+
+	it('fails an answer that is not comments as a fault', async () => {
+		const listed = stubFetch(json(200, [{ ...comment, id: 'TL-1' }]));
+		await expectFault(listed.api.listComments(), 'GET /api/comments: the answer');
+		const added = stubFetch(json(201, { ...comment, at: 'today' }));
+		await expectFault(
+			added.api.addComment('TL-1', 'x'),
+			'POST /api/tickets/TL-1/comments: the answer'
+		);
 	});
 });

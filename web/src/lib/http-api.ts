@@ -1,6 +1,6 @@
 import type { Api } from './api';
 import type { ApiErrorCode, Schedule, Ticket } from './types';
-import { ApiError, apiErrorCodes, isTicket } from './types';
+import { ApiError, apiErrorCodes, isComment, isTicket } from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
 // `fetch`, or in tests a stub that adds the server's address or gives set
@@ -39,12 +39,12 @@ export function createHttpApi(fetch: HttpFetch): Api {
 
 	// Sends a change and gives the ticket the server answers with.
 	async function change(method: string, path: string, body: object): Promise<Ticket> {
-		return ticketFrom(await send(method, path, body), `${method} ${path}`);
+		return answerOf(await send(method, path, body), isTicket, `${method} ${path}`);
 	}
 
 	return {
 		async listTickets(): Promise<Ticket[]> {
-			return ticketsFrom(await send('GET', '/api/board'), 'GET /api/board');
+			return listOf(await send('GET', '/api/board'), isTicket, 'GET /api/board');
 		},
 		async createTicket(name, schedule, parent) {
 			return change('POST', '/api/tickets', { name, schedule: datesOnly(schedule), parent });
@@ -64,21 +64,29 @@ export function createHttpApi(fetch: HttpFetch): Api {
 		async removeTicket(id) {
 			await send('DELETE', ticketPath(id));
 		},
-		listComments: notYet,
-		addComment: notYet,
-		removeComment: notYet
+		async listComments() {
+			return listOf(await send('GET', '/api/comments'), isComment, 'GET /api/comments');
+		},
+		async addComment(ticketId, text) {
+			const path = `${ticketPath(ticketId)}/comments`;
+			return answerOf(await send('POST', path, { text }), isComment, `POST ${path}`);
+		},
+		async removeComment(id) {
+			await send('DELETE', `/api/comments/${pathPart(id)}`);
+		}
 	};
 }
 
-function notYet(): Promise<never> {
-	return Promise.reject(new Error('not yet'));
+// Gives the ticket's path.
+function ticketPath(id: string): string {
+	return `/api/tickets/${pathPart(id)}`;
 }
 
-// Gives the ticket's path. The ID is one part of it, however malformed, so the
-// server reads it as an ID and refuses a bad one as `invalid_id`. A lone half
-// of a surrogate pair, which `encodeURIComponent` cannot encode, goes as U+FFFD.
-function ticketPath(id: string): string {
-	return `/api/tickets/${encodeURIComponent(id.toWellFormed())}`;
+// Gives `id` encoded as one part of a path, however malformed, so the server
+// reads it as an ID and refuses a bad one as `invalid_id`. A lone half of a
+// surrogate pair, which `encodeURIComponent` cannot encode, goes as U+FFFD.
+function pathPart(id: string): string {
+	return encodeURIComponent(id.toWellFormed());
 }
 
 // Gives a copy that holds only the two dates: the server refuses any other
@@ -96,17 +104,25 @@ async function refusalCode(response: Response): Promise<ApiErrorCode | null> {
 	return apiErrorCodes.find((code) => code === body.code) ?? null;
 }
 
-// Gives the ticket in the answer to `request`, or fails when it is not one.
-function ticketFrom(body: unknown, request: string): Ticket {
-	if (!isTicket(body)) throw new Error(`${request}: the answer is not a ticket`);
+// Gives the answer to `request` when `is` takes it, or fails.
+function answerOf<Value>(
+	body: unknown,
+	is: (value: unknown) => value is Value,
+	request: string
+): Value {
+	if (!is(body)) throw new Error(`${request}: the answer is not the shape asked for`);
 	return body;
 }
 
-// Gives the tickets in the answer to `request`, or fails when it is not a
-// list of tickets.
-function ticketsFrom(body: unknown, request: string): Ticket[] {
+// Gives the answer to `request` when it is a list that `is` takes each item
+// of, or fails.
+function listOf<Value>(
+	body: unknown,
+	is: (value: unknown) => value is Value,
+	request: string
+): Value[] {
 	if (!Array.isArray(body)) throw new Error(`${request}: the answer is not a list`);
 	const list: unknown[] = body;
-	if (!list.every(isTicket)) throw new Error(`${request}: the answer is not a list of tickets`);
+	if (!list.every(is)) throw new Error(`${request}: the answer is not the shape asked for`);
 	return list;
 }
