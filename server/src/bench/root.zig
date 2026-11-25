@@ -3,6 +3,7 @@
 //! (design section 4).
 
 pub const Arguments = @import("Arguments.zig");
+pub const Histogram = @import("Histogram.zig");
 pub const main = @import("main.zig").main;
 
 // Pulls the tests of every declaration in this module into its test step.
