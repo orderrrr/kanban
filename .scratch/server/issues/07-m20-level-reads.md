@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: claimed (plan approved again for M19 on 24/11/2026)
+Status: resolved (signed off by the operator on 25/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 06 (M18, signed off), 08 (M19, signed off 24/11/2026)
@@ -462,3 +462,4 @@ Scope: `git diff 530595f..HEAD -- server/` (items 16a, 16b, 16c, 16 and 17). Eac
   - A Debug build still prints "unexpected errno: 107": Zig's library prints it before the server sees the error. The test comment says so.
   - Reviews: eight rounds of mr-review, STYLE.md and TIGER_STYLE.md; round 8 found nothing new in any of the three.
 - Deferred (pre-existing, M16.18): on Linux, a symlink in the web build that leads out of it is served (`RESOLVE_BENEATH` is not set there). The board runs on macOS.
+- 25/11/2026: the operator signed off M20 (through work-kanban). M20 is resolved.
