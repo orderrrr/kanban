@@ -147,7 +147,7 @@
 </form>
 
 <style>
-	/* The problem line keeps a little room under it, above the board. */
+	/* The problem line keeps a little room under it, wherever the editor opens. */
 	.problem {
 		margin-bottom: 6px;
 	}
