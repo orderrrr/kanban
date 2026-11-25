@@ -1,7 +1,19 @@
 import type { Api } from './api';
 import { seedComments, seedTickets } from './seed';
 import { childrenOf, columnPage, familyOf, levelOf, placeAt, trailTo } from './tickets';
-import type { CommentPage, IsoDate, Schedule, Ticket, TicketComment } from './types';
+import type {
+	Answer,
+	CommentPage,
+	Decision,
+	DecisionOption,
+	DecisionPage,
+	DecisionState,
+	IsoDate,
+	StoredDecision,
+	Schedule,
+	Ticket,
+	TicketComment
+} from './types';
 import {
 	ApiError,
 	charCount,
@@ -11,12 +23,26 @@ import {
 	commentCharsMax,
 	commentNumber,
 	commentsMax,
+	decisionNumber,
+	decisionPageDecisions,
+	decisionTabs,
+	decisionsMax,
 	depthMax,
 	descriptionCharsMax,
 	generatedNumber,
 	generatedNumberMax,
+	answerCharsMax,
+	answerRefusal,
 	isComment,
 	isCommentId,
+	isStoredDecision,
+	isDecisionId,
+	noteCharsMax,
+	optionCostCharsMax,
+	optionLabelCharsMax,
+	optionsMax,
+	optionsMin,
+	questionCharsMax,
 	isSchedule,
 	isTicket,
 	isTicketId,
@@ -33,14 +59,17 @@ export type BoardStorage = Pick<Storage, 'getItem' | 'setItem'>;
 // The key the fake keeps its board under.
 export const storageKey = 'kanban-board';
 
-// What is saved: every ticket in board order, every comment oldest first, and
-// the numbers the next generated ticket and comment IDs will get. The page
-// never sees the numbers.
+// What is saved: every ticket in board order, every comment and decision
+// oldest first, and the numbers the next generated ticket, comment and
+// decision IDs will get. The page never sees the numbers. A board saved before
+// decisions has none.
 interface Board {
 	tickets: Ticket[];
 	generatedNumberNext: number;
 	comments: TicketComment[];
 	commentNumberNext: number;
+	decisions: StoredDecision[];
+	decisionNumberNext: number;
 }
 
 // A request no typed page could send: a fault in the client, not the user's
@@ -72,6 +101,49 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 	function keep(next: Board): void {
 		storage.setItem(storageKey, JSON.stringify(next));
 		board = next;
+	}
+
+	// Gives a copy of `decision` as the API gives it, with its ticket's name.
+	function given(decision: StoredDecision): Decision {
+		return { ...structuredClone(decision), ticketName: findTicket(board, decision.ticketId).name };
+	}
+
+	// Checks the decision limit, then adds a decision on `ticketId` in `state`,
+	// asked at `askedAt`, and gives it. The caller has checked everything else,
+	// in the error order.
+	function addDecision(
+		ticketId: string,
+		texts: DecisionTexts,
+		askedAt: string,
+		state: DecisionState
+	): Decision {
+		const number = board.decisionNumberNext;
+		if (decisionLimitReached(board.decisions.length, number)) {
+			throw new ApiError('decision_limit');
+		}
+		const decision: StoredDecision = {
+			id: `D-${number}`,
+			ticketId,
+			question: texts.question,
+			options: texts.options,
+			askedBy: texts.name,
+			askedAt,
+			state
+		};
+		keep({
+			...board,
+			decisions: [...board.decisions, decision],
+			decisionNumberNext: number + 1
+		});
+		return given(decision);
+	}
+
+	// Replaces one decision's state and gives the decision.
+	function setState(decision: StoredDecision, state: DecisionState): Decision {
+		const changed: StoredDecision = { ...decision, state };
+		const decisions = board.decisions.map((each) => (each.id === decision.id ? changed : each));
+		keep({ ...board, decisions });
+		return given(changed);
 	}
 
 	// Replaces one ticket and gives back a copy of it.
@@ -182,7 +254,8 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			keep({
 				...board,
 				tickets: board.tickets.filter((ticket) => ticket.id !== id),
-				comments: board.comments.filter((comment) => comment.ticketId !== id)
+				comments: board.comments.filter((comment) => comment.ticketId !== id),
+				decisions: board.decisions.filter((decision) => decision.ticketId !== id)
 			});
 		},
 
@@ -237,6 +310,101 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			keep({ ...board, comments: board.comments.filter((comment) => comment.id !== id) });
 		},
 
+		async askDecision(ticketId, question, options, askedBy) {
+			requireDecisionRequest(ticketId, question, options, askedBy);
+			findTicket(board, ticketId);
+			const texts = cleanDecisionTexts(question, options, askedBy, '', []);
+			checkOptions(texts.options);
+			return addDecision(ticketId, texts, now().toISOString(), { open: true });
+		},
+
+		async recordDecision(ticketId, question, options, agent, answer, note) {
+			requireDecisionRequest(ticketId, question, options, agent);
+			requireAnswer(answer);
+			requireString(note, 'note');
+			findTicket(board, ticketId);
+			const texts = cleanDecisionTexts(question, options, agent, note, answerRules(answer));
+			checkOptions(texts.options);
+			// The texts above have refused a blank or long "Other" answer, so only
+			// the option can be refused here.
+			const refusal = answerRefusal(answer, texts.options.length);
+			if (refusal !== null) throw new ApiError(refusal);
+			// The server stamps a recorded decision once: asked and decided at once.
+			const at = now().toISOString();
+			return addDecision(ticketId, texts, at, {
+				open: false,
+				answer: trimmedAnswer(answer),
+				decidedBy: { agent: texts.name },
+				decidedAt: at,
+				note: texts.note
+			});
+		},
+
+		async listDecisions(scope, tab, after) {
+			if (scope !== null) requireString(scope, 'scope');
+			if (!decisionTabs.some((known) => known === tab)) throw new MalformedRequest('unknown tab');
+			if (after !== null) {
+				requireString(after, 'after');
+				if (!isDecisionId(after)) throw new MalformedRequest('after is not a decision ID');
+			}
+			const family = scope === null ? null : familyOf(board.tickets, findTicket(board, scope).id);
+			const inScope = board.decisions.filter(
+				(decision) => family === null || family.has(decision.ticketId)
+			);
+			const open = inScope.filter((decision) => decision.state.open);
+			// Decision numbers only grow, so open ones run oldest first by number
+			// and decided ones newest first.
+			const order = tab === 'open' ? 1 : -1;
+			const rest = inScope
+				.filter((decision) => decision.state.open === (tab === 'open'))
+				// A cursor's decision may have changed tab or gone, so `after` is
+				// compared by number, never looked up.
+				.filter(
+					(decision) =>
+						after === null || order * (decisionNumber(decision.id) - decisionNumber(after)) > 0
+				)
+				.toSorted(
+					(first, second) => order * (decisionNumber(first.id) - decisionNumber(second.id))
+				);
+			const decisions = rest.slice(0, decisionPageDecisions).map(given);
+			const more = rest.length > decisionPageDecisions;
+			const page: DecisionPage = {
+				decisions,
+				next: more ? (decisions.at(-1)?.id ?? null) : null,
+				counts: { open: open.length, decided: inScope.length - open.length }
+			};
+			return page;
+		},
+
+		async decide(id, answer) {
+			requireString(id, 'id');
+			requireAnswer(answer);
+			const decision = findDecision(board, id);
+			// A blank or long "Other" text comes before an option the decision
+			// does not have, as `answerRefusal` checks them.
+			const refusal = answerRefusal(answer, decision.options.length);
+			if (refusal !== null) throw new ApiError(refusal);
+			const cleaned = trimmedAnswer(answer);
+			if (!decision.state.open) {
+				if (sameAnswer(decision.state.answer, cleaned)) return given(decision);
+				throw new ApiError('already_decided');
+			}
+			return setState(decision, {
+				open: false,
+				answer: cleaned,
+				decidedBy: { operator: true },
+				decidedAt: now().toISOString(),
+				note: ''
+			});
+		},
+
+		async reopen(id) {
+			requireString(id, 'id');
+			const decision = findDecision(board, id);
+			if (decision.state.open) return given(decision);
+			return setState(decision, { open: true });
+		},
+
 		// The fake keeps the board in this page alone, so nothing changes it
 		// elsewhere and there is never a change, nor a new build, to report.
 		watch() {
@@ -254,7 +422,9 @@ function load(storage: BoardStorage, today: IsoDate): Board {
 			tickets,
 			generatedNumberNext: generatedNumberHighest(tickets) + 1,
 			comments,
-			commentNumberNext: commentNumberHighest(comments) + 1
+			commentNumberNext: commentNumberHighest(comments) + 1,
+			decisions: [],
+			decisionNumberNext: 1
 		};
 		storage.setItem(storageKey, JSON.stringify(board));
 		return board;
@@ -266,12 +436,40 @@ function load(storage: BoardStorage, today: IsoDate): Board {
 		throw new UnreadableBoard('not JSON');
 	}
 	if (!isBoard(parsed)) throw new UnreadableBoard('not a board this code writes');
-	return parsed;
+	const decisions = savedDecisions(parsed);
+	if (decisions === null) throw new UnreadableBoard('not a board this code writes');
+	return { ...parsed, ...decisions };
+}
+
+// Gives the saved decisions and the next decision number, or none for a board
+// saved before decisions, or null when they are not ones this code writes:
+// each well formed, on a ticket that is there, with unique IDs, and a next
+// number above every one used.
+function savedDecisions(
+	board: Omit<Board, 'decisions' | 'decisionNumberNext'>
+): Pick<Board, 'decisions' | 'decisionNumberNext'> | null {
+	const value: object = board;
+	if (!('decisions' in value)) return { decisions: [], decisionNumberNext: 1 };
+	if (!Array.isArray(value.decisions)) return null;
+	if (!('decisionNumberNext' in value)) return null;
+	const next = value.decisionNumberNext;
+	if (typeof next !== 'number' || !Number.isSafeInteger(next)) return null;
+	const decisions: unknown[] = value.decisions;
+	if (decisions.length > decisionsMax) return null;
+	if (!decisions.every(isStoredDecision)) return null;
+	if (new Set(decisions.map((decision) => decision.id)).size !== decisions.length) return null;
+	const highest = Math.max(0, ...decisions.map((decision) => decisionNumber(decision.id)));
+	if (next <= highest) return null;
+	if (
+		!decisions.every((decision) => board.tickets.some((ticket) => ticket.id === decision.ticketId))
+	)
+		return null;
+	return { decisions, decisionNumberNext: next };
 }
 
 // Checks every ticket and how they nest against the contract, so a damaged save
 // is reported here rather than breaking the page later.
-function isBoard(value: unknown): value is Board {
+function isBoard(value: unknown): value is Omit<Board, 'decisions' | 'decisionNumberNext'> {
 	if (typeof value !== 'object' || value === null) return false;
 	if (!('tickets' in value) || !Array.isArray(value.tickets)) return false;
 	if (!('generatedNumberNext' in value)) return false;
@@ -323,6 +521,98 @@ function findTicket(board: Board, id: string): Ticket {
 	return ticket;
 }
 
+// The decision with `id`, refusing an ID that is malformed or not on the board.
+function findDecision(board: Board, id: string): StoredDecision {
+	if (!isDecisionId(id)) throw new ApiError('invalid_id');
+	const decision = board.decisions.find((candidate) => candidate.id === id);
+	if (decision === undefined) throw new ApiError('not_found');
+	return decision;
+}
+
+// A decision's texts, trimmed as the API trims them: the question, its
+// options, the agent's name and a note (empty for an asked decision).
+interface DecisionTexts {
+	question: string;
+	options: DecisionOption[];
+	name: string;
+	note: string;
+}
+
+// One text to clean: its value, its limit and whether it may be empty.
+interface TextRule {
+	text: string;
+	charsMax: number;
+	emptyAllowed: boolean;
+}
+
+// Trims each text as the API does, then refuses the first blank one, then the
+// first over-long one: blank comes before too_long across all the texts.
+function cleanTexts(rules: TextRule[]): string[] {
+	const cleaned = rules.map((rule) => ({ ...rule, text: trimText(rule.text) }));
+	if (cleaned.some((rule) => !rule.emptyAllowed && rule.text === '')) throw new ApiError('blank');
+	if (cleaned.some((rule) => charCount(rule.text) > rule.charsMax)) throw new ApiError('too_long');
+	return cleaned.map((rule) => rule.text);
+}
+
+// Cleans a decision's texts and `more` (a recorded decision's "Other" answer)
+// in one pass, so a blank text anywhere comes before a long one anywhere.
+function cleanDecisionTexts(
+	question: string,
+	options: DecisionOption[],
+	name: string,
+	note: string,
+	more: TextRule[]
+): DecisionTexts {
+	const optionRules = options.flatMap((option) => [
+		{ text: option.label, charsMax: optionLabelCharsMax, emptyAllowed: false },
+		{ text: option.cost, charsMax: optionCostCharsMax, emptyAllowed: false }
+	]);
+	const [questionClean = '', nameClean = '', noteClean = '', ...rest] = cleanTexts([
+		{ text: question, charsMax: questionCharsMax, emptyAllowed: false },
+		{ text: name, charsMax: textCharsMax, emptyAllowed: false },
+		{ text: note, charsMax: noteCharsMax, emptyAllowed: true },
+		...optionRules,
+		...more
+	]);
+	// The cleaned texts come back in the order the rules went in: the three
+	// above, then each option's label and cost, then `more`.
+	const optionTexts = rest.slice(0, optionRules.length);
+	const optionsClean = options.map((option, index) => ({
+		label: optionTexts[index * 2] ?? '',
+		cost: optionTexts[index * 2 + 1] ?? '',
+		recommended: option.recommended
+	}));
+	return { question: questionClean, options: optionsClean, name: nameClean, note: noteClean };
+}
+
+// Gives the rule for an answer's "Other" text, or none for an option.
+function answerRules(answer: Answer): TextRule[] {
+	return 'other' in answer
+		? [{ text: answer.other, charsMax: answerCharsMax, emptyAllowed: false }]
+		: [];
+}
+
+// Refuses options that are not a choice: `optionsMin` to `optionsMax` of them, exactly one
+// recommended, no two labels the same after the trim (byte for byte).
+function checkOptions(options: DecisionOption[]): void {
+	const counted = options.length >= optionsMin && options.length <= optionsMax;
+	const recommended = options.filter((option) => option.recommended).length === 1;
+	const labels = new Set(options.map((option) => option.label)).size === options.length;
+	if (!counted || !recommended || !labels) throw new ApiError('bad_options');
+}
+
+// Gives a copy of `answer` with an "Other" text trimmed, as the API keeps it.
+function trimmedAnswer(answer: Answer): Answer {
+	return 'option' in answer ? { option: answer.option } : { other: trimText(answer.other) };
+}
+
+// Says whether two cleaned answers are the same: the same option, or the same
+// "Other" text.
+function sameAnswer(first: Answer, second: Answer): boolean {
+	if ('option' in first) return 'option' in second && first.option === second.option;
+	return 'other' in second && first.other === second.other;
+}
+
 // Trims the text as the API does, then refuses blank or over-long text.
 function cleanText(text: string): string {
 	const trimmed = trimText(text);
@@ -341,6 +631,51 @@ function requireColumn(column: unknown): void {
 
 function requireIndex(index: unknown): void {
 	if (!Number.isSafeInteger(index)) throw new MalformedRequest('index is not a safe whole number');
+}
+
+// Fails a decision request no typed page could send.
+function requireDecisionRequest(
+	ticketId: unknown,
+	question: unknown,
+	options: unknown,
+	name: unknown
+): void {
+	requireString(ticketId, 'ticketId');
+	requireString(question, 'question');
+	requireString(name, 'name');
+	if (!Array.isArray(options)) throw new MalformedRequest('options is not a list');
+	const list: unknown[] = options;
+	for (const option of list) {
+		if (typeof option !== 'object' || option === null) {
+			throw new MalformedRequest('an option is not an object');
+		}
+		if (!('label' in option) || typeof option.label !== 'string') {
+			throw new MalformedRequest('an option label is not a string');
+		}
+		if (!('cost' in option) || typeof option.cost !== 'string') {
+			throw new MalformedRequest('an option cost is not a string');
+		}
+		if (!('recommended' in option) || typeof option.recommended !== 'boolean') {
+			throw new MalformedRequest('an option recommended is not true or false');
+		}
+	}
+}
+
+// Fails an answer no typed page could send: one option by a safe whole number,
+// or one "Other" text.
+function requireAnswer(answer: unknown): void {
+	if (typeof answer !== 'object' || answer === null || Object.keys(answer).length !== 1) {
+		throw new MalformedRequest('answer is not an answer');
+	}
+	if ('option' in answer) {
+		if (!Number.isSafeInteger(answer.option)) {
+			throw new MalformedRequest('answer option is not a safe whole number');
+		}
+		return;
+	}
+	if (!('other' in answer) || typeof answer.other !== 'string') {
+		throw new MalformedRequest('answer is not an option or an "Other" text');
+	}
 }
 
 // A fresh copy holding only the two dates, so nothing the caller does to its
@@ -369,6 +704,12 @@ export function ticketLimitReached(ticketCount: number): boolean {
 // on the ticket being commented on, takes no more there.
 export function commentLimitReached(boardCount: number, ticketCount: number): boolean {
 	return boardCount >= commentsMax || ticketCount >= ticketCommentsMax;
+}
+
+// Gives whether a board holding `decisionCount` decisions, whose next decision
+// would get `number`, takes no more.
+export function decisionLimitReached(decisionCount: number, number: number): boolean {
+	return decisionCount >= decisionsMax || number > generatedNumberMax;
 }
 
 // Gives whether a saved board's counts are within the limits.

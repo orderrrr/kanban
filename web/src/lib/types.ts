@@ -50,7 +50,7 @@ export interface TicketComment {
 export const ticketsMax = 1_000_000; // on the whole board, at every level, one level included
 // How deep tickets nest: a top-level ticket is at depth 1, its sub-tickets at 2.
 export const depthMax = 32;
-export const generatedNumberMax = 99_999_999; // the largest number in a `TL-` ID
+export const generatedNumberMax = 99_999_999; // the largest number in a `TL-`, `C-` or `D-` ID
 // Ticket names: the API trims ASCII space, tab, carriage return and line feed
 // from both ends (never other Unicode spaces, so Zig trims exactly the same),
 // refuses blank text, then counts the trimmed text, which is what it stores.
@@ -246,6 +246,9 @@ export interface DecisionOption {
 	recommended: boolean;
 }
 
+// A decision as a store keeps it: its ticket's name is read when it is given.
+export type StoredDecision = Omit<Decision, 'ticketName'>;
+
 // A decision is open, or decided with one answer: who decided, when, and a
 // note, which may be empty.
 export type DecisionState =
@@ -258,6 +261,10 @@ export type Answer = { option: number } | { other: string };
 
 // The page decides as the operator; an agent records its own decisions by name.
 export type DecidedBy = { operator: true } | { agent: string };
+
+// A decision pane has two tabs: the open decisions and the decided ones.
+export const decisionTabs = ['open', 'decided'] as const;
+export type DecisionTab = (typeof decisionTabs)[number];
 
 // These counts give how many decisions are open and how many are decided, on
 // a ticket and every ticket below it, or on the whole board.
@@ -423,11 +430,17 @@ function isPagedComment(value: unknown): value is PagedComment {
 }
 
 export function isDecision(value: unknown): value is Decision {
+	if (!isStoredDecision(value)) return false;
+	return 'ticketName' in value && isCleanName(value.ticketName);
+}
+
+// Says whether `value` is a decision without its ticket's name, as a store
+// keeps it: the name is read from the ticket when the decision is given.
+export function isStoredDecision(value: unknown): value is StoredDecision {
 	if (typeof value !== 'object' || value === null) return false;
 	if (!('id' in value) || typeof value.id !== 'string' || !isDecisionId(value.id)) return false;
 	if (!('ticketId' in value) || typeof value.ticketId !== 'string' || !isTicketId(value.ticketId))
 		return false;
-	if (!('ticketName' in value) || !isCleanName(value.ticketName)) return false;
 	if (!('question' in value) || !isCleanText(value.question, questionCharsMax)) return false;
 	if (!('options' in value) || !isOptions(value.options)) return false;
 	if (!('askedBy' in value) || !isCleanName(value.askedBy)) return false;

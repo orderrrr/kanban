@@ -3,7 +3,7 @@ import type { EventStream, HttpFetch } from './http-api';
 import { noEvents } from './contract-targets';
 import { createHttpApi, streamClosed, streamConnecting } from './http-api';
 import type { Ticket, TicketComment } from './types';
-import { ApiError, commentPageComments, levelPageCards } from './types';
+import { ApiError, commentPageComments, decisionPageDecisions, levelPageCards } from './types';
 
 // The build the page runs in these tests.
 const builtVersion = '100';
@@ -604,5 +604,219 @@ describe('watching the board', () => {
 		stop();
 		vi.advanceTimersByTime(10_000);
 		expect(streams).toHaveLength(1);
+	});
+});
+
+describe('the decision requests', () => {
+	const options = [
+		{ label: 'Keep it', cost: 'No setup', recommended: true },
+		{ label: 'Move it', cost: 'An hour', recommended: false }
+	];
+	const open = {
+		id: 'D-3',
+		ticketId: 'TL-1',
+		ticketName: 'Login',
+		question: 'Where should it go?',
+		options,
+		askedBy: 'agent-a',
+		askedAt: '2026-11-25T09:12:00.000Z',
+		state: { open: true }
+	};
+	const decided = {
+		...open,
+		state: {
+			open: false,
+			answer: { option: 0 },
+			decidedBy: { operator: true },
+			decidedAt: '2026-11-25T09:30:00.000Z',
+			note: ''
+		}
+	};
+
+	it('asks a decision on a ticket, sending only the fields of each option', async () => {
+		const { api, sent } = stubFetch(json(201, open));
+		const extra = options.map((option) => ({ ...option, colour: 'green' }));
+		expect(await api.askDecision('TL-1', 'Where should it go?', extra, 'agent-a')).toEqual(open);
+		const body = { question: 'Where should it go?', options, askedBy: 'agent-a' };
+		expect(sent).toEqual([
+			{ path: '/api/tickets/TL-1/decisions', options: jsonOptions('POST', body) }
+		]);
+	});
+
+	it("records an agent's own decision", async () => {
+		const byAgent = {
+			...decided,
+			state: { ...decided.state, decidedBy: { agent: 'agent-a' }, note: 'Cheaper.' }
+		};
+		const { api, sent } = stubFetch(json(201, byAgent));
+		const answer = { option: 0 };
+		expect(
+			await api.recordDecision(
+				'TL-1',
+				'Where should it go?',
+				options,
+				'agent-a',
+				answer,
+				'Cheaper.'
+			)
+		).toEqual(byAgent);
+		const body = {
+			question: 'Where should it go?',
+			options,
+			agent: 'agent-a',
+			answer,
+			note: 'Cheaper.'
+		};
+		expect(sent).toEqual([
+			{ path: '/api/tickets/TL-1/decisions/recorded', options: jsonOptions('POST', body) }
+		]);
+	});
+
+	it('fails an answer to an ask that is not an open decision on that ticket as a fault', async () => {
+		const elsewhere = stubFetch(json(201, { ...open, ticketId: 'TL-9' }));
+		await expectFault(
+			elsewhere.api.askDecision('TL-1', 'Where?', options, 'agent-a'),
+			'the answer is not the shape'
+		);
+		const shut = stubFetch(json(201, decided));
+		await expectFault(
+			shut.api.askDecision('TL-1', 'Where?', options, 'agent-a'),
+			'the answer is not the shape'
+		);
+	});
+
+	it('fails an answer to a record that is not decided by that agent as a fault', async () => {
+		const { api } = stubFetch(json(201, decided));
+		await expectFault(
+			api.recordDecision('TL-1', 'Where?', options, 'agent-a', { option: 0 }, ''),
+			'the answer is not the shape'
+		);
+	});
+
+	it("reads a tab of the board's decisions and of a ticket's, after a decision", async () => {
+		const page = { decisions: [open], next: null, counts: { open: 1, decided: 0 } };
+		const { api, sent } = stubFetch(json(200, page));
+		expect(await api.listDecisions(null, 'open', null)).toEqual(page);
+		await api.listDecisions('TL-1', 'open', 'D-2 &');
+		expect(sent.map((request) => request.path)).toEqual([
+			'/api/levels/top/decisions/open',
+			'/api/levels/TL-1/decisions/open?after=D-2%20%26'
+		]);
+	});
+
+	it('fails a page of the wrong tab, or of more than a page, as a fault', async () => {
+		const wrongTab = { decisions: [decided], next: null, counts: { open: 0, decided: 1 } };
+		await expectFault(
+			stubFetch(json(200, wrongTab)).api.listDecisions(null, 'open', null),
+			'the answer is not the shape'
+		);
+		const full = Array.from({ length: decisionPageDecisions }, (_unused, index) => ({
+			...open,
+			id: `D-${index + 1}`
+		}));
+		const atLimit = {
+			decisions: full,
+			next: full.at(-1)?.id,
+			counts: { open: decisionPageDecisions + 10, decided: 0 }
+		};
+		expect(
+			(await stubFetch(json(200, atLimit)).api.listDecisions(null, 'open', null)).decisions
+		).toHaveLength(decisionPageDecisions);
+		const past = `D-${decisionPageDecisions + 1}`;
+		const more = [...full, { ...open, id: past }];
+		const tooMany = {
+			decisions: more,
+			next: past,
+			counts: { open: decisionPageDecisions + 10, decided: 0 }
+		};
+		await expectFault(
+			stubFetch(json(200, tooMany)).api.listDecisions(null, 'open', null),
+			'the answer is not the shape'
+		);
+	});
+
+	it('decides as the operator with a PUT of the answer, and reopens with a DELETE', async () => {
+		const { api, sent } = stubFetch(json(200, decided));
+		expect(await api.decide('D-3', { option: 0 })).toEqual(decided);
+		const reopened = stubFetch(json(200, open));
+		expect(await reopened.api.reopen('D-3')).toEqual(open);
+		expect(sent).toEqual([
+			{ path: '/api/decisions/D-3/answer', options: jsonOptions('PUT', { answer: { option: 0 } }) }
+		]);
+		expect(reopened.sent).toEqual([
+			{ path: '/api/decisions/D-3/answer', options: { method: 'DELETE' } }
+		]);
+	});
+
+	it('fails a decide answered with an open decision, or a reopen with a decided one, as a fault', async () => {
+		await expectFault(
+			stubFetch(json(200, open)).api.decide('D-3', { option: 0 }),
+			'the answer is not the shape'
+		);
+		await expectFault(
+			stubFetch(json(200, decided)).api.reopen('D-3'),
+			'the answer is not the shape'
+		);
+	});
+
+	it.each([
+		[
+			'an ask answered by another asker',
+			() =>
+				stubFetch(json(201, { ...open, askedBy: 'agent-b' })).api.askDecision(
+					'TL-1',
+					'Where?',
+					options,
+					'agent-a'
+				)
+		],
+		[
+			'an ask answered with something not a decision',
+			() => stubFetch(json(201, {})).api.askDecision('TL-1', 'Where?', options, 'agent-a')
+		],
+		[
+			'a record answered on another ticket',
+			() =>
+				stubFetch(
+					json(201, {
+						...decided,
+						ticketId: 'TL-9',
+						state: { ...decided.state, decidedBy: { agent: 'agent-a' } }
+					})
+				).api.recordDecision('TL-1', 'Where?', options, 'agent-a', { option: 0 }, '')
+		],
+		[
+			'a record answered by another agent',
+			() =>
+				stubFetch(
+					json(201, { ...decided, state: { ...decided.state, decidedBy: { agent: 'agent-b' } } })
+				).api.recordDecision('TL-1', 'Where?', options, 'agent-a', { option: 0 }, '')
+		],
+		[
+			'a decide answered with another decision',
+			() => stubFetch(json(200, { ...decided, id: 'D-4' })).api.decide('D-3', { option: 0 })
+		],
+		[
+			'a reopen answered with another decision',
+			() => stubFetch(json(200, { ...open, id: 'D-4' })).api.reopen('D-3')
+		],
+		[
+			'a page answered with something not a page',
+			() => stubFetch(json(200, { decisions: [] })).api.listDecisions(null, 'open', null)
+		]
+	])('fails %s as a fault', async (_why, request) => {
+		await expectFault(request(), 'the answer is not the shape');
+	});
+
+	it("takes an agent's decision sent back for the same answer", async () => {
+		const byAgent = { ...decided, state: { ...decided.state, decidedBy: { agent: 'agent-a' } } };
+		expect(await stubFetch(json(200, byAgent)).api.decide('D-3', { option: 0 })).toEqual(byAgent);
+	});
+
+	it('takes already_decided, answered 409, as a refusal', async () => {
+		const { api } = stubFetch(json(409, { code: 'already_decided' }));
+		expect(await rejection(api.decide('D-3', { option: 1 }))).toEqual(
+			new ApiError('already_decided')
+		);
 	});
 });

@@ -1,5 +1,14 @@
 import type { Api } from './api';
-import type { ApiErrorBody, ApiErrorCode, Schedule, Ticket, TicketCard } from './types';
+import type {
+	Answer,
+	ApiErrorBody,
+	ApiErrorCode,
+	Decision,
+	DecisionOption,
+	Schedule,
+	Ticket,
+	TicketCard
+} from './types';
 import {
 	ApiError,
 	apiErrorCodes,
@@ -7,12 +16,16 @@ import {
 	columns,
 	commentPageComments,
 	columnPageCards,
+	decisionPageDecisions,
 	isColumnPage,
 	isCommentPage,
 	isComment,
+	isDecision,
+	isDecisionPage,
 	isLevel,
 	isTicket,
-	levelPageCards
+	levelPageCards,
+	trimText
 } from './types';
 
 // `createHttpApi` makes every request through this function: the browser's
@@ -92,6 +105,21 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		}
 	}
 
+	// Sends a decision's change and gives the decision the server answers
+	// with, which `fits` must take: the server answers with the decision it
+	// changed, in the state the change leaves it.
+	async function decisionChange(
+		method: string,
+		path: string,
+		body: object | undefined,
+		fits: (decision: Decision) => boolean
+	): Promise<Decision> {
+		const request = `${method} ${path}`;
+		const decision = answerOf(await send(method, path, body), isDecision, request);
+		if (!fits(decision)) throw notTheShape(request);
+		return decision;
+	}
+
 	// Sends a change and gives the ticket the server answers with.
 	async function change(method: string, path: string, body: object): Promise<Ticket> {
 		return answerOf(await send(method, path, body), isTicket, `${method} ${path}`);
@@ -156,6 +184,55 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 			await send('DELETE', `/api/comments/${pathPart(id)}`);
 		},
 
+		async askDecision(ticketId, question, options, askedBy) {
+			const path = `${ticketPath(ticketId)}/decisions`;
+			const body = { question, options: optionFields(options), askedBy };
+			return decisionChange('POST', path, body, (decision) => {
+				const asker = decision.askedBy === trimText(askedBy);
+				return decision.ticketId === ticketId && asker && decision.state.open;
+			});
+		},
+		async recordDecision(ticketId, question, options, agent, answer, note) {
+			const path = `${ticketPath(ticketId)}/decisions/recorded`;
+			const body = {
+				question,
+				options: optionFields(options),
+				agent,
+				answer: answerFields(answer),
+				note
+			};
+			return decisionChange('POST', path, body, (decision) => {
+				if (decision.ticketId !== ticketId || decision.state.open) return false;
+				const decidedBy = decision.state.decidedBy;
+				return 'agent' in decidedBy && decidedBy.agent === trimText(agent);
+			});
+		},
+		async listDecisions(scope, tab, after) {
+			const query = after === null ? '' : `?after=${encodeURIComponent(after)}`;
+			const path = `${levelPath(scope)}/decisions/${tab}${query}`;
+			const page = answerOf(await send('GET', path), isDecisionPage, `GET ${path}`);
+			// The page must be of the tab asked for, and one page at most.
+			const inTab = page.decisions.every((decision) => decision.state.open === (tab === 'open'));
+			if (page.decisions.length > decisionPageDecisions || !inTab) {
+				throw notTheShape(`GET ${path}`);
+			}
+			return page;
+		},
+		async decide(id, answer) {
+			const path = `${decisionPath(id)}/answer`;
+			// The server sends back a decision decided already with the same
+			// answer as it is, an agent's included, so who decided is not checked.
+			return decisionChange('PUT', path, { answer: answerFields(answer) }, (decision) => {
+				return decision.id === id && !decision.state.open;
+			});
+		},
+		async reopen(id) {
+			const path = `${decisionPath(id)}/answer`;
+			return decisionChange('DELETE', path, undefined, (decision) => {
+				return decision.id === id && decision.state.open;
+			});
+		},
+
 		// The server sends `changed` after each change it commits. The stream
 		// also reports each time it opens, the first time included: a change
 		// may come between the page's first read and the stream joining, or
@@ -198,6 +275,21 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 // Gives the ticket's path.
 function ticketPath(id: string): string {
 	return `/api/tickets/${pathPart(id)}`;
+}
+
+function decisionPath(id: string): string {
+	return `/api/decisions/${pathPart(id)}`;
+}
+
+// Gives copies that hold only an option's fields: the server refuses any other
+// field, and a caller may pass a Svelte proxy or an object with more in it.
+function optionFields(options: DecisionOption[]): DecisionOption[] {
+	return options.map(({ label, cost, recommended }) => ({ label, cost, recommended }));
+}
+
+// Gives a copy that holds only the answer's one field, for the same reason.
+function answerFields(answer: Answer): Answer {
+	return 'option' in answer ? { option: answer.option } : { other: answer.other };
 }
 
 // Gives the path of the level under `parent`. The server reads the part `top`

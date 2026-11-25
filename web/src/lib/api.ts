@@ -1,4 +1,9 @@
 import type {
+	Answer,
+	Decision,
+	DecisionOption,
+	DecisionPage,
+	DecisionTab,
 	Column,
 	ColumnPage,
 	CommentPage,
@@ -69,6 +74,43 @@ export interface Api {
 	// removes its comments.
 	addComment(ticketId: string, text: string): Promise<TicketComment>;
 	removeComment(id: string): Promise<void>;
+
+	// Asks the operator a question on a ticket, as the agent `askedBy`. The
+	// decision starts open, stamped with the time the API received it, and
+	// gets the next `D-` ID. Its options are fixed from then on.
+	askDecision(
+		ticketId: string,
+		question: string,
+		options: DecisionOption[],
+		askedBy: string
+	): Promise<Decision>;
+	// Records a decision the agent `agent` made itself: a new decision that
+	// starts decided with `answer` and `note` (which may be empty).
+	recordDecision(
+		ticketId: string,
+		question: string,
+		options: DecisionOption[],
+		agent: string,
+		answer: Answer,
+		note: string
+	): Promise<Decision>;
+	// Returns the open or the decided decisions on the ticket `scope` and every
+	// ticket below it (the whole board when `scope` is null),
+	// `decisionPageDecisions` at a time, each with its ticket's name: open ones
+	// oldest first, decided ones newest first. `after` is null for the first
+	// page, or the `next` an earlier page gave. A page also gives the scope's
+	// counts. An `after` that is not a decision ID is a malformed request.
+	listDecisions(
+		scope: string | null,
+		tab: DecisionTab,
+		after: string | null
+	): Promise<DecisionPage>;
+	// Decides an open decision as the operator. The same answer again changes
+	// nothing; another answer on a decided decision is `already_decided`.
+	decide(id: string, answer: Answer): Promise<Decision>;
+	// Opens a decided decision again, whoever decided it: its answer, who and
+	// note are cleared. An open decision stays as it is.
+	reopen(id: string): Promise<Decision>;
 
 	// Calls `onChange` whenever the board may have changed, by this page or
 	// any other client, so the page can read it again; the call carries no
