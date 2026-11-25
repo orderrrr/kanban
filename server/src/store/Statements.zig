@@ -438,3 +438,49 @@ test "the cascade from a removed ticket's decisions reads no whole table" {
     const rollup_index_name = "decision_rollup_decision";
     try std.testing.expect(try testing.plan_names(&database, nested, rollup_index_name));
 }
+
+// The decision statements that change or count many rows find them through
+// the index meant for them, and no page sorts its rows: each reads the
+// roll-up's own key in order. A sort would read every row of the range
+// before the first one is given.
+test "the decision statements find their rows by index and sort none" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+    for (migrations.all) |migration| try database.exec(migration.sql);
+    try database.exec("PRAGMA foreign_keys = ON");
+
+    const Expected = struct { name: Name, index: []const u8 };
+    const expected = [_]Expected{
+        .{ .name = .decision_rollup_set_open, .index = "decision_rollup_decision" },
+        .{ .name = .decision_ticket_count, .index = "decision_ticket" },
+    };
+    for (expected) |case| {
+        const found = try testing.plan_names(&database, sql.get(case.name), case.index);
+        if (!found) {
+            std.debug.print("{t} does not use {s}\n", .{ case.name, case.index });
+            return error.TestUnexpectedResult;
+        }
+    }
+    const pages = [_]Name{
+        .decision_page_open_first,
+        .decision_page_open_after,
+        .decision_page_decided_first,
+        .decision_page_decided_after,
+    };
+    for (pages) |name| {
+        if (try testing.plan_names(&database, sql.get(name), "TEMP B-TREE")) {
+            std.debug.print("{t} sorts its rows\n", .{name});
+            return error.TestUnexpectedResult;
+        }
+        // The joins read their rows by key too, so the roll-up's own line
+        // is matched.
+        const own_key = "SEARCH decision_rollup USING PRIMARY KEY";
+        if (!try testing.plan_names(&database, sql.get(name), own_key)) {
+            std.debug.print("{t} does not read the roll-up by its key\n", .{name});
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A known sort, so the check finds one.
+    const sorted = "SELECT decision FROM decision_rollup ORDER BY open, decision";
+    try std.testing.expect(try testing.plan_names(&database, sorted, "TEMP B-TREE"));
+}

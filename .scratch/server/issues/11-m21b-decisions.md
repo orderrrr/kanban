@@ -235,7 +235,7 @@ Server (work-server):
   roll-up rows, and each decision's roll-up rows against its ticket's depth
   (depth + 1 rows, all with its state). Every change test ends with it. Test:
   each damage is found by its own check.
-- [ ] 20. **Query-plan test.** The new statements are in it. Test: a decide, a
+- [x] 20. **Query-plan test.** The new statements are in it. Test: a decide, a
   reopen and a ticket removal with decisions read no whole table.
 - [ ] 21. **The JSON.** `answer.decision` and `answer.decision_page` (with
   the scope's counts), and the level's two new fields. Tests: the exact JSON of each state and each answer
@@ -586,3 +586,10 @@ their counts without another request (items 16, 21, 33).
   test did not say why it skips the check (said). STYLE.md: no findings.
   TIGER_STYLE.md: a stale `expect_counts` doc (fixed); no damage the roll-up
   check alone finds (added: two rows swap states, totals still agree).
+- **M21b.20 query-plan test.** Every decision statement was already in the
+  no-whole-table test (item 9), with the cascade test. New: the roll-up state
+  change and the ticket's decision count use their indexes, and no page sorts
+  its rows, with a known sort as a control. mr-review and TIGER_STYLE.md: the
+  "PRIMARY KEY" check also matched the joins, so it could not fail (applied:
+  it matches the roll-up's own line, and names the statement on failure).
+  STYLE.md: no findings.
