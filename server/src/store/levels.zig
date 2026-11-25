@@ -325,7 +325,7 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
     for (&level.columns.values) |*column| {
         std.debug.assert(column.page.card_count <= column.count);
         // Every card is in the level's scope, so it counts no more open
-        // decisions than the level.
+        // decisions than the level; the read refused any other as `Corrupt`.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             std.debug.assert(card.decision_open_count <= level.decisions.open);
         }
@@ -363,7 +363,11 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             .parent = parent,
             .stage = stage,
             .count = column.count,
-        });
+        }); // A card's open decisions are on the level's ticket or below it, so
+        // a sound file never counts more on a card than on the level.
+        for (column.page.cards[0..column.page.card_count]) |*card| {
+            if (card.decision_open_count > level.decisions.open) return error.Corrupt;
+        }
     }
 }
 

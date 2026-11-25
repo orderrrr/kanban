@@ -676,3 +676,23 @@ their counts without another request (items 16, 21, 33).
   work; the design's status line). STYLE.md: no rules for docs.
   TIGER_STYLE.md: why `decision_rollup` and `decision_total` have no foreign
   key (said: ticket 0 is the board); the same "one per operation" point.
+
+## M21b gate (server half)
+
+### Round 1
+
+- mr-review (should fix): reads asserted values that come from the file, so
+  a damaged file would stop the server, where the store's rule is
+  `Corrupt` (fixed in chunk 1: `totals_read` refuses counts past the limit;
+  a page refuses a row whose state differs from its roll-up row, and a total
+  that disagrees with its rows; a level refuses a card with more open
+  decisions than the level; a test for each damage). Nits, in chunk 2: the
+  route's own state type beside the store's; the `Worker` doc comment.
+- STYLE.md (chunk 2): a `catch` that does what `try` does; `kept`'s ""
+  sentinel; `Cleaned.recommended` a second copy of the options' flags; a doc
+  comment split in `levels.zig`.
+- TIGER_STYLE.md (chunk 2): `handle_route` and three tests over 70 lines;
+  three doc comments split or moved; `row.clean_text` returns `usize`;
+  assertion density in `Decision.zig`, `Text.zig` and a few functions;
+  `Page.read`'s `scope` unchecked against the cursor; `page_count` naming;
+  an `else if`; a three-line assert `if`; ragged comment wraps.
