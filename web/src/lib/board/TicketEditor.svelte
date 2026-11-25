@@ -138,7 +138,7 @@
 		>
 	</div>
 	{#if halfDated}
-		<Problem>Give both dates, or neither.</Problem>
+		<div class="problem"><Problem>Give both dates, or neither.</Problem></div>
 	{/if}
 	<!-- This button lets Enter in any field submit, and names the action for screen readers. -->
 	<button type="submit" class="visually-hidden" disabled={saving} onkeydown={undoOnEscape}
@@ -147,6 +147,11 @@
 </form>
 
 <style>
+	/* The problem line keeps a little room under it, above the board. */
+	.problem {
+		margin-bottom: 6px;
+	}
+
 	.editor {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);

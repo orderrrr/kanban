@@ -254,6 +254,15 @@ describe('the decisions pane', () => {
 		expect(await moved.findByRole('article', { name: 'Where should it go?' })).toBeTruthy();
 	});
 
+	it('moves to its last tab with End and back to the first with Home', async () => {
+		const pane = await openPane(fakeApi());
+		await fireEvent.keyDown(pane.getByRole('tab', { name: /^Open/ }), { key: 'End' });
+		const decidedTab = pane.getByRole('tab', { name: /^Decided/ });
+		expect(decidedTab.getAttribute('aria-selected')).toBe('true');
+		await fireEvent.keyDown(decidedTab, { key: 'Home' });
+		expect(pane.getByRole('tab', { name: /^Open/ }).getAttribute('aria-selected')).toBe('true');
+	});
+
 	it('moves between its tabs with the arrow keys', async () => {
 		const pane = await openPane(fakeApi());
 		const openTab = pane.getByRole('tab', { name: /^Open/ });

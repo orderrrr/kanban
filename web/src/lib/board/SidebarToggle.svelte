@@ -13,17 +13,28 @@
 		label?: string | null;
 		// It edges the button in orange, as something waits on the operator.
 		waiting?: boolean;
+		// It draws the button tight around an icon and a count, with no word.
+		compact?: boolean;
 		onToggle: () => void;
 		children: Snippet;
 	}
 
-	let { sidebarId, expanded, label = null, waiting = false, onToggle, children }: Props = $props();
+	let {
+		sidebarId,
+		expanded,
+		label = null,
+		waiting = false,
+		compact = false,
+		onToggle,
+		children
+	}: Props = $props();
 </script>
 
 <button
 	type="button"
 	class="toggle"
 	class:waiting
+	class:compact
 	aria-label={label}
 	aria-expanded={expanded}
 	aria-controls={sidebarId}
@@ -57,6 +68,11 @@
 			min-width: 44px;
 			min-height: 44px;
 		}
+	}
+
+	.toggle.compact {
+		gap: 4px;
+		padding: 0 8px;
 	}
 
 	.toggle.waiting {

@@ -155,7 +155,7 @@
 			<SendBox
 				label="Write a comment"
 				placeholder="Write a comment"
-				maxlength={commentCharsMax}
+				charsMax={commentCharsMax}
 				action="Add"
 				{text}
 				onText={onBoxText}

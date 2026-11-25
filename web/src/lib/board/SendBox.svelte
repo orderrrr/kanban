@@ -10,7 +10,7 @@
 		// It names the box for a screen reader; the placeholder shows it.
 		label: string;
 		placeholder: string;
-		maxlength: number;
+		charsMax: number;
 		// It is the button's word.
 		action: string;
 		// The owner keeps the text, so it hears every change and can clear it.
@@ -21,7 +21,7 @@
 		onSend: () => void;
 	}
 
-	let { label, placeholder, maxlength, action, text, onText, busy, onSend }: Props = $props();
+	let { label, placeholder, charsMax, action, text, onText, busy, onSend }: Props = $props();
 
 	let box = $state<HTMLTextAreaElement | null>(null);
 
@@ -51,7 +51,7 @@
 	<textarea
 		value={text}
 		rows="1"
-		{maxlength}
+		maxlength={charsMax}
 		{placeholder}
 		title="Cmd or Ctrl and Enter sends it"
 		oninput={(event) => onText(event.currentTarget.value)}

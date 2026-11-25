@@ -122,6 +122,7 @@
 			sidebarId={commentsSidebarId}
 			expanded={commentsOpen}
 			label={narrow ? `Comments, ${commentCount}` : null}
+			compact={narrow}
 			onToggle={() =>
 				commentsOpen
 					? void closeKeepingFocus(commentsSidebarId, () => onComments(false))
@@ -339,8 +340,6 @@
 		display: flex;
 		padding: 0 8px;
 	}
-
-	/* On a phone it is a 44px icon button beside the name. */
 
 	.count {
 		color: var(--text-muted);

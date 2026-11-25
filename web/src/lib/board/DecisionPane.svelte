@@ -198,7 +198,7 @@
 						<SendBox
 							label="Other answer"
 							placeholder="Other: write an answer"
-							maxlength={answerCharsMax}
+							charsMax={answerCharsMax}
 							action="Use this answer"
 							text={others[decision.id] ?? ''}
 							onText={(typed) => (others[decision.id] = typed)}

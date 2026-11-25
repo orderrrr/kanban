@@ -16,7 +16,7 @@
 <SendBox
 	label="Write a note"
 	placeholder="Write a note"
-	maxlength={20}
+	charsMax={20}
 	action="Send"
 	{text}
 	onText={(typed) => (text = typed)}
