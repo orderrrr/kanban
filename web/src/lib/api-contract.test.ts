@@ -5,6 +5,8 @@ import { fakeTarget, serverTarget } from './contract-targets';
 import type {
 	ApiErrorCode,
 	Column,
+	DecisionOption,
+	DecisionTab,
 	Level,
 	PagedComment,
 	Schedule,
@@ -13,13 +15,20 @@ import type {
 } from './types';
 import {
 	ApiError,
+	answerCharsMax,
 	columnPageCards,
 	columns,
 	commentCharsMax,
 	commentPageComments,
+	decisionPageDecisions,
 	depthMax,
 	descriptionCharsMax,
 	levelPageCards,
+	noteCharsMax,
+	optionLabelCharsMax,
+	optionsMax,
+	optionsMin,
+	questionCharsMax,
 	textCharsMax
 } from './types';
 
@@ -92,6 +101,31 @@ async function chain(api: Api, length: number): Promise<void> {
 	for (let level = 1; level <= length; level += 1) {
 		parent = (await api.createTicket(`Level ${level}`, null, parent)).id;
 	}
+}
+
+// Two options, the first recommended: what most decision tests ask with.
+const keep: DecisionOption = { label: 'Keep it', cost: 'No setup', recommended: true };
+const move: DecisionOption = { label: 'Move it', cost: 'An hour to set up', recommended: false };
+const options = [keep, move];
+
+// Returns the IDs of a tab's decisions on `scope` and below, read a page at
+// a time to the end, with how many pages it took.
+async function decisionIds(
+	api: Api,
+	scope: string | null,
+	tab: DecisionTab
+): Promise<{ ids: string[]; pages: number }> {
+	const ids: string[] = [];
+	let pages = 0;
+	let after: string | null = null;
+	do {
+		const page = await api.listDecisions(scope, tab, after);
+		pages += 1;
+		expect(page.decisions.length).toBeLessThanOrEqual(decisionPageDecisions);
+		ids.push(...page.decisions.map((decision) => decision.id));
+		after = page.next;
+	} while (after !== null);
+	return { ids, pages };
 }
 
 // Each test runs against the fake `Api` and against the server, from an
@@ -752,6 +786,248 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectMalformed(target, api.listComments('TL-1', 'TL-1'));
 			await expectRefused(api.listComments('TL-0', null), 'invalid_id');
 			await expectRefused(api.listComments('TL-5555', 'C-1'), 'not_found');
+		});
+	});
+
+	describe('decisions', () => {
+		it('reads a decision asked at depth 3 at each level above it and at the top', async () => {
+			const { api } = await target.start();
+			await chain(api, 3);
+			await api.createTicket('Elsewhere', null, null);
+			const asked = await api.askDecision('TL-3', '  Where should it go?  ', options, 'agent-a');
+			expect(asked).toMatchObject({
+				id: 'D-1',
+				ticketId: 'TL-3',
+				ticketName: 'Level 3',
+				question: 'Where should it go?',
+				options,
+				askedBy: 'agent-a',
+				state: { open: true }
+			});
+			for (const scope of ['TL-3', 'TL-2', 'TL-1', null]) {
+				const page = await api.listDecisions(scope, 'open', null);
+				expect(page.decisions).toEqual([asked]);
+				expect(page.counts).toEqual({ open: 1, decided: 0 });
+				expect(page.next).toBeNull();
+			}
+			const elsewhere = await api.listDecisions('TL-4', 'open', null);
+			expect(elsewhere.decisions).toEqual([]);
+			expect(elsewhere.counts).toEqual({ open: 0, decided: 0 });
+		});
+
+		it('counts the open and decided decisions on each level and each card', async () => {
+			const { api } = await target.start();
+			await chain(api, 3);
+			await api.createTicket('Elsewhere', null, null);
+			const first = await api.askDecision('TL-3', 'First?', options, 'agent-a');
+			await api.askDecision('TL-2', 'Second?', options, 'agent-a');
+			await api.askDecision('TL-3', 'Third?', options, 'agent-a');
+			await api.decide(first.id, { option: 1 });
+			const top = await api.getLevel(null);
+			expect(top.decisions).toEqual({ open: 2, decided: 1 });
+			const cards = top.columns.backlog.cards.map((card) => [card.id, card.openDecisions]);
+			expect(cards).toEqual([
+				['TL-1', 2],
+				['TL-4', 0]
+			]);
+			const underOne = await api.getLevel('TL-1');
+			expect(underOne.decisions).toEqual({ open: 2, decided: 1 });
+			expect(underOne.columns.backlog.cards.map((card) => card.openDecisions)).toEqual([2]);
+			const underTwo = await api.getLevel('TL-2');
+			expect(underTwo.decisions).toEqual({ open: 2, decided: 1 });
+			expect(underTwo.columns.backlog.cards.map((card) => card.openDecisions)).toEqual([1]);
+			expect((await api.getLevel('TL-3')).decisions).toEqual({ open: 1, decided: 1 });
+		});
+
+		it('decides by an option and by an Other answer, as the operator', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const byOption = await api.askDecision('TL-1', 'Which?', options, 'agent-a');
+			const byOther = await api.askDecision('TL-1', 'How?', options, 'agent-a');
+			// The later question is decided first: Decided runs by number, newest
+			// first, not by when each was decided.
+			const othered = await api.decide(byOther.id, { other: '  Both, in turn  ' });
+			expect(othered.state).toMatchObject({ open: false, answer: { other: 'Both, in turn' } });
+			const optioned = await api.decide(byOption.id, { option: 1 });
+			expect(optioned.state).toMatchObject({
+				open: false,
+				answer: { option: 1 },
+				decidedBy: { operator: true },
+				note: ''
+			});
+			const decided = await api.listDecisions(null, 'decided', null);
+			expect(decided.decisions).toEqual([othered, optioned]);
+			expect(decided.counts).toEqual({ open: 0, decided: 2 });
+		});
+
+		it('changes nothing for the same answer again, and refuses another', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const asked = await api.askDecision('TL-1', 'Which?', options, 'agent-a');
+			const decided = await api.decide(asked.id, { option: 0 });
+			expect(await api.decide(asked.id, { option: 0 })).toEqual(decided);
+			await expectRefused(api.decide(asked.id, { option: 1 }), 'already_decided');
+			await expectRefused(api.decide(asked.id, { other: 'Keep it' }), 'already_decided');
+			const other = await api.askDecision('TL-1', 'How?', options, 'agent-a');
+			const otherDecided = await api.decide(other.id, { other: 'Both' });
+			expect(await api.decide(other.id, { other: ' Both ' })).toEqual(otherDecided);
+		});
+
+		it('reopens a decided decision, and leaves an open one as it is', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const asked = await api.askDecision('TL-1', 'Which?', options, 'agent-a');
+			expect(await api.reopen(asked.id)).toEqual(asked);
+			await api.decide(asked.id, { other: 'Both' });
+			expect(await api.reopen(asked.id)).toEqual(asked);
+			const recorded = await api.recordDecision(
+				'TL-1',
+				'Mine?',
+				options,
+				'agent-b',
+				{ option: 0 },
+				''
+			);
+			const reopened = await api.reopen(recorded.id);
+			expect(reopened.state).toEqual({ open: true });
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 2, decided: 0 });
+			expect(await api.decide(asked.id, { option: 1 })).toMatchObject({
+				state: { answer: { option: 1 } }
+			});
+		});
+
+		it("records an agent's own decision, decided by that agent with its note", async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const recorded = await api.recordDecision(
+				'TL-1',
+				'Which store?',
+				options,
+				' agent-b ',
+				{ other: ' Both ' },
+				' The disk is fast enough. '
+			);
+			expect(recorded).toMatchObject({
+				askedBy: 'agent-b',
+				state: {
+					open: false,
+					answer: { other: 'Both' },
+					decidedBy: { agent: 'agent-b' },
+					note: 'The disk is fast enough.'
+				}
+			});
+			if (!recorded.state.open) expect(recorded.state.decidedAt).toBe(recorded.askedAt);
+			expect((await api.listDecisions('TL-1', 'decided', null)).decisions).toEqual([recorded]);
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
+		});
+
+		it('pages three full pages on each tab to the end, each decision once and in order', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const perTab = 3 * decisionPageDecisions;
+			for (let number = 1; number <= 2 * perTab; number += 1) {
+				await api.askDecision('TL-1', `Question ${number}?`, options, 'agent-a');
+			}
+			for (let number = 2; number <= 2 * perTab; number += 2) {
+				await api.decide(`D-${number}`, { option: 0 });
+			}
+			const odd = Array.from({ length: perTab }, (_, index) => `D-${2 * index + 1}`);
+			const even = Array.from({ length: perTab }, (_, index) => `D-${2 * perTab - 2 * index}`);
+			expect(await decisionIds(api, null, 'open')).toEqual({ ids: odd, pages: 3 });
+			expect(await decisionIds(api, 'TL-1', 'decided')).toEqual({ ids: even, pages: 3 });
+		});
+
+		it('refuses a decision to ask in the order of the rules', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const tooFew = options.slice(0, optionsMin - 1);
+			await expectRefused(api.askDecision('TL-x', '', tooFew, ''), 'invalid_id');
+			await expectRefused(api.askDecision('TL-9', '', tooFew, ''), 'not_found');
+			await expectRefused(api.askDecision('TL-1', '  ', tooFew, 'agent-a'), 'blank');
+			await expectRefused(api.askDecision('TL-1', 'Which?', tooFew, ' '), 'blank');
+			const longQuestion = 'é'.repeat(questionCharsMax + 1);
+			await expectRefused(api.askDecision('TL-1', longQuestion, tooFew, 'agent-a'), 'too_long');
+			const longLabel = [{ ...keep, label: 'é'.repeat(optionLabelCharsMax + 1) }, move];
+			await expectRefused(api.askDecision('TL-1', 'Which?', longLabel, 'agent-a'), 'too_long');
+			const longName = 'é'.repeat(textCharsMax + 1);
+			await expectRefused(api.askDecision('TL-1', 'Which?', tooFew, longName), 'too_long');
+			await expectRefused(api.askDecision('TL-1', 'Which?', tooFew, 'agent-a'), 'bad_options');
+			const none = options.map((option) => ({ ...option, recommended: false }));
+			await expectRefused(api.askDecision('TL-1', 'Which?', none, 'agent-a'), 'bad_options');
+			const same = [keep, { ...move, label: ' Keep it ' }];
+			await expectRefused(api.askDecision('TL-1', 'Which?', same, 'agent-a'), 'bad_options');
+			const tooMany = Array.from({ length: optionsMax + 1 }, (_, index) => ({
+				label: `Option ${index}`,
+				cost: 'None',
+				recommended: index === 0
+			}));
+			await expectRefused(api.askDecision('TL-1', 'Which?', tooMany, 'agent-a'), 'bad_options');
+			const most = tooMany.slice(0, optionsMax);
+			expect((await api.askDecision('TL-1', 'Which?', most, 'agent-a')).options).toEqual(most);
+		});
+
+		it('refuses a decision to record in the order of the rules', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const tooFew = options.slice(0, optionsMin - 1);
+			const longQuestion = 'é'.repeat(questionCharsMax + 1);
+			const longNote = 'é'.repeat(noteCharsMax + 1);
+			// Each request also breaks every rule after the one it is refused for.
+			const pastLast = { option: optionsMax };
+			await expectRefused(
+				api.recordDecision('TL-x', ' ', tooFew, ' ', pastLast, longNote),
+				'invalid_id'
+			);
+			await expectRefused(
+				api.recordDecision('TL-9', ' ', tooFew, ' ', pastLast, longNote),
+				'not_found'
+			);
+			await expectRefused(
+				api.recordDecision('TL-1', longQuestion, tooFew, ' ', pastLast, ''),
+				'blank'
+			);
+			await expectRefused(
+				api.recordDecision('TL-1', 'Which?', tooFew, 'agent-b', { other: ' ' }, longNote),
+				'blank'
+			);
+			await expectRefused(
+				api.recordDecision('TL-1', 'Which?', tooFew, 'agent-b', pastLast, longNote),
+				'too_long'
+			);
+			await expectRefused(
+				api.recordDecision('TL-1', 'Which?', tooFew, 'agent-b', pastLast, ''),
+				'bad_options'
+			);
+			await expectRefused(
+				api.recordDecision('TL-1', 'Which?', options, 'agent-b', { option: options.length }, ''),
+				'bad_answer'
+			);
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 0 });
+		});
+
+		it('refuses a decide, a reopen or a list in the order of the rules', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const asked = await api.askDecision('TL-1', 'Which?', options, 'agent-a');
+			const pastLast = { option: options.length };
+			const longAnswer = { other: 'é'.repeat(answerCharsMax + 1) };
+			await expectRefused(api.decide('D-x', { other: ' ' }), 'invalid_id');
+			await expectRefused(api.decide('D-99', { other: ' ' }), 'not_found');
+			await expectRefused(api.reopen('D-x'), 'invalid_id');
+			await expectRefused(api.reopen('D-99'), 'not_found');
+			await expectRefused(api.decide(asked.id, { other: ' ' }), 'blank');
+			await expectRefused(api.decide(asked.id, longAnswer), 'too_long');
+			await expectRefused(api.decide(asked.id, pastLast), 'bad_answer');
+			await api.decide(asked.id, { option: 0 });
+			// A decided decision refuses a bad answer for the answer's own rule,
+			// before it refuses another answer.
+			await expectRefused(api.decide(asked.id, { other: ' ' }), 'blank');
+			await expectRefused(api.decide(asked.id, longAnswer), 'too_long');
+			await expectRefused(api.decide(asked.id, pastLast), 'bad_answer');
+			await expectRefused(api.listDecisions('TL-x', 'open', null), 'invalid_id');
+			await expectRefused(api.listDecisions('TL-9', 'open', null), 'not_found');
+			await expectMalformed(target, api.listDecisions(null, 'open', 'TL-1'));
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
 		});
 	});
 
