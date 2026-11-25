@@ -23,10 +23,16 @@ trap 'rmdir "$lock"' EXIT
 running=$(lsof -t -iTCP:"$port" -sTCP:LISTEN || true)
 if [ -n "$running" ]; then
 	kill $running
-	for _ in $(seq 50); do
-		lsof -t -iTCP:"$port" -sTCP:LISTEN >/dev/null || break
+	# The server frees the port before it closes the store, which folds the
+	# log into the file: wait for the process itself to end, up to 60 s.
+	for _ in $(seq 600); do
+		kill -0 $running 2>/dev/null || break
 		sleep 0.1
 	done
+	if kill -0 $running 2>/dev/null; then
+		echo "restart4180: the old server ($running) has not stopped in 60 s" >&2
+		exit 1
+	fi
 fi
 if lsof -t -iTCP:"$port" -sTCP:LISTEN >/dev/null; then
 	echo "restart4180: the old server still holds port $port" >&2
