@@ -1,5 +1,5 @@
-<!-- Test-only: a small button, and another button that gives it focus back,
-	as an owner does. -->
+<!-- This test-only component holds a small button and a second button that
+	gives it focus back, as an owner does. -->
 <script lang="ts">
 	import SmallButton from './SmallButton.svelte';
 

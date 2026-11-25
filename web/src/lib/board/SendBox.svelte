@@ -94,7 +94,8 @@
 		color: var(--text-muted);
 	}
 
-	/* The button sits under the box, at its right. */
+	/* A small button leaves where it sits to its owner: here, under the box at
+	   its right, where a chat's send button is. */
 	.send {
 		display: flex;
 		justify-content: flex-end;

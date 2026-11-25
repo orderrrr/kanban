@@ -4,16 +4,27 @@
 	touch screen. Where it sits is its owner's. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { HTMLButtonAttributes } from 'svelte/elements';
 
-	interface Props extends Omit<HTMLButtonAttributes, 'type' | 'class' | 'style' | 'children'> {
+	interface Props {
 		onclick: () => void;
 		// It is true while what the button asks for is under way.
 		disabled?: boolean;
+		// These name the button, what it controls and what describes it, when
+		// its words alone do not say.
+		'aria-label'?: string | null;
+		'aria-controls'?: string | null;
+		'aria-describedby'?: string | null;
 		children: Snippet;
 	}
 
-	let { onclick, disabled = false, children, ...named }: Props = $props();
+	let {
+		onclick,
+		disabled = false,
+		'aria-label': label = null,
+		'aria-controls': controls = null,
+		'aria-describedby': describedBy = null,
+		children
+	}: Props = $props();
 
 	let button = $state<HTMLButtonElement | null>(null);
 
@@ -23,7 +34,16 @@
 	}
 </script>
 
-<button type="button" class="small" {disabled} {onclick} bind:this={button} {...named}>
+<button
+	type="button"
+	class="small"
+	{disabled}
+	aria-label={label}
+	aria-controls={controls}
+	aria-describedby={describedBy}
+	{onclick}
+	bind:this={button}
+>
 	{@render children()}
 </button>
 
