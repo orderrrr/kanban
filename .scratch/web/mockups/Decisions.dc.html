@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Decisions · Kanban</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#eaeef2;border-radius:4px;padding:1px 4px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #f6f7f9; color: #1f2328; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+  <header style="height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid #d8dee4; background: #ffffff">
+    <nav aria-label="Trail" style="display: flex; align-items: center; gap: 8px; font-size: 14px; flex: 1; min-width: 0">
+      <a href="#" style="text-decoration: none">All tickets</a>
+      <span aria-hidden="true" style="color: #8c959f">›</span>
+      <a href="#" style="text-decoration: none">Kanban <span style="color: #59636e">TL-2</span></a>
+      <span aria-hidden="true" style="color: #8c959f">›</span>
+      <span style="font-weight: 600">M21: proof of scale <span style="color: #59636e; font-weight: 400">TL-73</span></span>
+    </nav>
+    <div style="display: flex; align-items: center; gap: 8px; width: 240px; font-size: 13px; color: #59636e">
+      <div style="flex: 1; display: flex; gap: 2px; height: 6px">
+        <span style="flex: 4 1 0; background: #1a7f37; border-radius: 3px"></span>
+        <span style="flex: 1 1 0; background: #c25100; border-radius: 3px"></span>
+        <span style="flex: 13 1 0; background: #9a7b00; border-radius: 3px"></span>
+      </div>
+      4/18 done
+    </div>
+    <button type="button" onClick="{{ togglePane }}" aria-expanded="{{ paneOpenText }}" style="display: flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; padding: 6px 12px; min-height: 36px; border: 1px solid {{ decisionsBorder }}; border-radius: 6px; background: {{ decisionsBg }}; color: #1f2328; cursor: pointer">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 2v4M8 6l-4 4M8 6l4 4M4 10v4M12 10v4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      Decisions
+      <sc-if value="{{ hasOpen }}" hint-placeholder-val="{{ true }}">
+        <span style="min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: #c25100; color: #ffffff; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center">{{ openCount }}</span>
+      </sc-if>
+    </button>
+    <button type="button" style="display: flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; padding: 6px 12px; min-height: 36px; border: 1px solid #d0d7de; border-radius: 6px; background: #ffffff; color: #1f2328; cursor: pointer">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke-linejoin="round"></path></svg>
+      Comments <span style="color: #59636e">4</span>
+    </button>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex; position: relative">
+    <main style="flex: 1; min-width: 0; padding: 16px 20px; box-sizing: border-box">
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; height: 100%">
+        <sc-for list="{{ columns }}" as="col" hint-placeholder-count="4">
+          <section style="background: #eceef1; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0">
+            <h2 style="margin: 0 0 4px; font-size: 14px; display: flex; align-items: center; gap: 8px">
+              <span style="flex: 1">{{ col.name }}</span>
+              <span style="font-weight: 400; color: #59636e">{{ col.count }}</span>
+            </h2>
+            <sc-for list="{{ col.cards }}" as="card" hint-placeholder-count="3">
+              <article style="background: #ffffff; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+                <div style="display: flex; align-items: baseline; gap: 8px">
+                  <h3 style="margin: 0; font-size: 14px; font-weight: 600; flex: 1; min-width: 0">{{ card.name }}</h3>
+                  <span style="font-size: 12px; color: #59636e; flex: none">{{ card.id }}</span>
+                </div>
+                <sc-if value="{{ card.waiting }}" hint-placeholder-val="{{ false }}">
+                  <button type="button" onClick="{{ openPane }}" style="align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid #c25100; border-radius: 10px; background: #fff1e5; color: #8a3a00; cursor: pointer">Waiting on a decision</button>
+                </sc-if>
+              </article>
+            </sc-for>
+          </section>
+        </sc-for>
+      </div>
+    </main>
+
+    <sc-if value="{{ paneOpen }}" hint-placeholder-val="{{ true }}">
+      <aside aria-label="Decisions" style="position: absolute; top: 0; right: 0; bottom: 0; width: 440px; box-sizing: border-box; border-left: 1px solid #d8dee4; background: #ffffff; box-shadow: -8px 0 24px rgba(31,35,40,0.12); display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; padding: 14px 16px 0">
+          <h2 style="margin: 0; font-size: 15px; flex: 1">Decisions</h2>
+          <button type="button" onClick="{{ togglePane }}" aria-label="Close decisions" style="width: 36px; height: 36px; border: 0; background: transparent; font-size: 18px; color: #59636e; cursor: pointer">×</button>
+        </div>
+        <div role="tablist" aria-label="Decision lists" style="display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid #d8dee4">
+          <button type="button" role="tab" aria-selected="{{ openSelectedText }}" onClick="{{ showOpen }}" style="{{ openTabStyle }}">Open <span style="color: #59636e; font-weight: 400">{{ openCount }}</span></button>
+          <button type="button" role="tab" aria-selected="{{ decidedSelectedText }}" onClick="{{ showDecided }}" style="{{ decidedTabStyle }}">Decided <span style="color: #59636e; font-weight: 400">{{ decidedCount }}</span></button>
+        </div>
+
+        <div style="flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px">
+          <sc-if value="{{ showingOpen }}" hint-placeholder-val="{{ true }}">
+            <sc-if value="{{ noOpen }}" hint-placeholder-val="{{ false }}">
+              <p style="margin: 0; font-size: 14px; color: #59636e">Nothing is waiting on you.</p>
+            </sc-if>
+            <sc-for list="{{ openList }}" as="d" hint-placeholder-count="2">
+              <article style="border: 1px solid #d8dee4; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+                <div style="display: flex; flex-direction: column; gap: 4px">
+                  <div style="font-size: 12px; color: #59636e">on <a href="#" style="text-decoration: none">{{ d.ticketName }}</a> {{ d.ticketId }} · asked by {{ d.askedBy }} · {{ d.time }}</div>
+                  <h3 style="margin: 0; font-size: 15px; line-height: 1.4">{{ d.question }}</h3>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 6px">
+                  <sc-for list="{{ d.options }}" as="o" hint-placeholder-count="3">
+                    <button type="button" onClick="{{ o.pick }}" style="{{ o.style }}">
+                      <span style="display: flex; align-items: center; gap: 8px">
+                        <span style="font-weight: 600; font-size: 14px">{{ o.label }}</span>
+                        <sc-if value="{{ o.recommended }}" hint-placeholder-val="{{ false }}">
+                          <span style="font-size: 11px; font-weight: 600; color: #1a7f37; border: 1px solid #1a7f37; border-radius: 10px; padding: 0 6px">Recommended</span>
+                        </sc-if>
+                      </span>
+                      <span style="font-size: 12px; color: #59636e; text-align: left">{{ o.cost }}</span>
+                    </button>
+                  </sc-for>
+                </div>
+                <label style="display: block">
+                  <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Other answer</span>
+                  <textarea rows="1" placeholder="Other: write an answer" style="width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px dashed #8c959f; border-radius: 6px; resize: none"></textarea>
+                </label>
+              </article>
+            </sc-for>
+          </sc-if>
+
+          <sc-if value="{{ showingDecided }}" hint-placeholder-val="{{ false }}">
+            <sc-for list="{{ decidedList }}" as="d" hint-placeholder-count="2">
+              <article style="border: 1px solid #d8dee4; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: #f6f8fa">
+                <div style="font-size: 12px; color: #59636e">on <a href="#" style="text-decoration: none">{{ d.ticketName }}</a> {{ d.ticketId }}</div>
+                <h3 style="margin: 0; font-size: 14px; line-height: 1.4; color: #59636e; font-weight: 600">{{ d.question }}</h3>
+                <div style="display: flex; align-items: center; gap: 8px; font-size: 14px">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#1a7f37" stroke-width="2" aria-hidden="true"><path d="M3 8.5l3 3 7-7"></path></svg>
+                  <span style="font-weight: 600">{{ d.chosen }}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #59636e">
+                  <span style="flex: 1">Decided by {{ d.decidedBy }} · {{ d.decidedAt }}</span>
+                  <sc-if value="{{ d.byAgent }}" hint-placeholder-val="{{ false }}">
+                    <button type="button" onClick="{{ d.reopen }}" style="font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid #d0d7de; border-radius: 6px; background: #ffffff; color: #1f2328; cursor: pointer">Reopen</button>
+                  </sc-if>
+                </div>
+              </article>
+            </sc-for>
+          </sc-if>
+        </div>
+      </aside>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      paneOpen: true,
+      tab: 'open',
+      decisions: [
+        { id: 'D-3', ticketId: 'TL-80', ticketName: 'M21.7: file cache and disk check', askedBy: 'work-server', time: '25/11 09:12', question: 'Where should the full-size test board go?', options: [
+          { label: 'Default folder on this disk', cost: 'Needs about 15 GB free; 36 GB is free now.', recommended: true },
+          { label: 'Another disk with --dir', cost: 'A slower disk makes the numbers worse than real use.' },
+          { label: 'A smaller board', cost: 'The 10,000,000-comment target stays unproven.' }
+        ], status: 'open' },
+        { id: 'D-4', ticketId: 'TL-105', ticketName: 'M21a.12: header', askedBy: 'work-3256', time: '25/11 09:30', question: 'Should "N sub-tickets" count every ticket below, like the bar?', options: [
+          { label: 'Keep the direct count', cost: 'It names the tickets on the level below.', recommended: true },
+          { label: 'Count every ticket below', cost: 'Matches the bar, but no longer matches the columns.' }
+        ], status: 'open' },
+        { id: 'D-2', ticketId: 'TL-19', ticketName: 'M20.16: remove board routes', question: 'What should the removed routes answer?', status: 'decided', chosen: '400, like any unknown route', decidedBy: 'agent (work-kanban)', decidedAt: '24/11 22:40' },
+        { id: 'D-1', ticketId: 'TL-62', ticketName: 'M19.6a: the panel width', question: 'Remember the panel width in this browser?', status: 'decided', chosen: 'Yes, remember it', decidedBy: 'operator', decidedAt: '24/11 15:58' }
+      ]
+    };
+  }
+  decide(id, label) {
+    var now = '25/11 09:41';
+    this.setState({ decisions: this.state.decisions.map(function (d) {
+      return d.id === id ? Object.assign({}, d, { status: 'decided', chosen: label, decidedBy: 'operator', decidedAt: now }) : d;
+    }) });
+  }
+  reopen(id) {
+    this.setState({ tab: 'open', decisions: this.state.decisions.map(function (d) {
+      if (d.id !== id) return d;
+      return Object.assign({}, d, { status: 'open', askedBy: 'work-kanban', time: '25/11 09:42', options: [
+        { label: d.chosen, cost: 'As decided by the agent.', recommended: true },
+        { label: 'Something else', cost: 'Write it in Other below.' }
+      ] });
+    }) });
+  }
+  renderVals() {
+    var self = this;
+    var open = this.state.decisions.filter(function (d) { return d.status === 'open'; });
+    var decided = this.state.decisions.filter(function (d) { return d.status === 'decided'; });
+    var waitingIds = open.map(function (d) { return d.ticketId; });
+    var optionStyle = 'display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; min-height: 44px; font: inherit; color: #1f2328; text-align: left; border-radius: 6px; cursor: pointer; ';
+    var openList = open.map(function (d) {
+      return Object.assign({}, d, { options: d.options.map(function (o) {
+        return { label: o.label, cost: o.cost, recommended: !!o.recommended,
+          style: optionStyle + (o.recommended ? 'border: 1px solid #1a7f37; background: #f0fff4' : 'border: 1px solid #d0d7de; background: #ffffff'),
+          pick: function () { self.decide(d.id, o.label); } };
+      }) });
+    });
+    var decidedList = decided.map(function (d) {
+      var byAgent = d.decidedBy.indexOf('agent') === 0;
+      return Object.assign({}, d, { byAgent: byAgent, reopen: function () { self.reopen(d.id); } });
+    });
+    function card(id, name) { return { id: id, name: name, waiting: waitingIds.indexOf(id) >= 0 }; }
+    var columns = [
+      { name: 'Backlog', cards: [] },
+      { name: 'To do', cards: [card('TL-78', 'M21.5: full-size seed'), card('TL-79', 'M21.6: one-level seed'), card('TL-80', 'M21.7: file cache and disk check'), card('TL-81', 'M21.8: server process')] },
+      { name: 'In progress', cards: [] },
+      { name: 'Done', cards: [card('TL-74', 'M21.1: bench step'), card('TL-75', 'M21.2: percentiles'), card('TL-76', 'M21.3: targets'), card('TL-77', 'M21.4: board shape')] }
+    ].map(function (c) { return Object.assign(c, { count: c.cards.length }); });
+    var tabBase = 'font: inherit; font-size: 14px; padding: 8px 10px; min-height: 40px; border: 0; background: transparent; color: #1f2328; cursor: pointer; border-bottom: 2px solid ';
+    var onOpen = this.state.tab === 'open';
+    var paneOpen = this.state.paneOpen;
+    return {
+      columns: columns,
+      paneOpen: paneOpen,
+      paneOpenText: paneOpen ? 'true' : 'false',
+      togglePane: function () { self.setState({ paneOpen: !paneOpen }); },
+      openPane: function () { self.setState({ paneOpen: true, tab: 'open' }); },
+      hasOpen: open.length > 0,
+      noOpen: open.length === 0,
+      openCount: open.length,
+      decidedCount: decided.length,
+      decisionsBorder: open.length > 0 ? '#c25100' : '#d0d7de',
+      decisionsBg: open.length > 0 ? '#fff8f2' : '#ffffff',
+      showingOpen: onOpen,
+      showingDecided: !onOpen,
+      openSelectedText: onOpen ? 'true' : 'false',
+      decidedSelectedText: onOpen ? 'false' : 'true',
+      openTabStyle: tabBase + (onOpen ? '#1f2328; font-weight: 600' : 'transparent'),
+      decidedTabStyle: tabBase + (onOpen ? 'transparent' : '#1f2328; font-weight: 600'),
+      showOpen: function () { self.setState({ tab: 'open' }); },
+      showDecided: function () { self.setState({ tab: 'decided' }); },
+      openList: openList,
+      decidedList: decidedList
+    };
+  }
+}
+</script>
+</body>
+</html>
