@@ -77,6 +77,23 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   a tab goes to the bottom of that stage; the trail is short;
   the Comments button sits beside the name; a long description folds to 3 lines.
 - An empty column says "No tickets".
+- Decisions (M21b): agents ask the operator questions on a ticket (MCP `ask_decision`), and the
+  operator answers them on the board.
+  - The header's "Decisions" button shows in orange how many are open on the open level and
+    every ticket below it (the whole board at the top), and opens the decisions pane over the
+    board, with an Open and a Decided tab, 20 decisions to a page.
+  - An open decision shows its ticket, who asked and when, the question and its options, the
+    recommended one in green. A click on an option decides it; an "Other" box, which grows with
+    its text as the comment box does, sends a written answer with Cmd or Ctrl and Enter or "Use
+    this answer". A refusal says why under the decision.
+  - A decided decision shows the answer with a tick, who decided it and when, its note, and
+    Reopen, which opens it again.
+  - A card with an open decision on its ticket or any ticket below it says "Waiting on a
+    decision"; a click opens the pane on that ticket, titled with its name. The pane closes when
+    that ticket is removed, and says why.
+  - The pane reads again with the level when the board changes elsewhere, one read at a time,
+    and after a decide or a reopen it waits for that read rather than moving anything itself.
+  - Open decisions do not stop a move to Done.
 
 ### Changed
 
