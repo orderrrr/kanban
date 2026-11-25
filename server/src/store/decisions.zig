@@ -13,6 +13,7 @@ const Statements = @import("Statements.zig");
 const lookup = @import("lookup.zig");
 const row = @import("row.zig");
 const time = @import("time.zig");
+const tickets = @import("tickets.zig");
 const testing = @import("testing.zig");
 
 /// What an agent gives to ask the operator a question on a ticket: the texts
@@ -244,6 +245,62 @@ fn reopen_locked(writer: *Connection, number: u32, decision: *Decision) ReopenEr
     std.debug.assert(decision.state == .open);
 }
 
+/// Takes the decisions of ticket `ticket`, which is about to be removed and
+/// has no sub-tickets, off the totals of each of its `ancestors` and of the
+/// board, in each state, and deletes its own totals: that table has no
+/// foreign key. Its decisions, their options and their roll-up rows go by
+/// the schema's cascades. Its own totals must be its decisions, and no total
+/// above may be below them, or the file is damaged.
+pub fn ticket_remove_totals(
+    writer: *Connection,
+    ticket: u32,
+    ancestors: []const u32,
+) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(ticket >= 1);
+    std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
+    for (ancestors) |ancestor| {
+        std.debug.assert(ancestor >= 1);
+        std.debug.assert(ancestor != ticket);
+    }
+    // With no sub-tickets, its totals are its own decisions.
+    const totals = try totals_read(writer, ticket);
+    const StateCount = struct { state: StateTag, count: u32 };
+    const state_counts = [_]StateCount{
+        .{ .state = .open, .count = totals.open },
+        .{ .state = .decided, .count = totals.decided },
+    };
+    for (state_counts) |state_count_own| {
+        const counted = try writer.count(.decision_ticket_count, &.{
+            .{ .integer = ticket },
+            .{ .integer = @intFromBool(state_count_own.state == .open) },
+        });
+        if (counted != state_count_own.count) return error.Corrupt;
+        if (state_count_own.count == 0) continue;
+        for (ancestors) |ancestor| {
+            try total_take(writer, ancestor, state_count_own.state, state_count_own.count);
+        }
+        const board_ticket = Statements.ticket_board;
+        try total_take(writer, board_ticket, state_count_own.state, state_count_own.count);
+    }
+    try writer.run(.decision_totals_delete, &.{.{ .integer = ticket }});
+}
+
+/// Takes `count` off the decisions in `state` of `ticket` (or
+/// `Statements.ticket_board`). Fewer than `count` there means a damaged file.
+fn total_take(writer: *Connection, ticket: i64, state: StateTag, count: u32) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(ticket >= 0);
+    std.debug.assert(count >= 1);
+    const taken = try writer.count_or_null(.decision_total_take, &.{
+        .{ .integer = ticket },
+        .{ .integer = @intFromBool(state == .open) },
+        .{ .integer = count },
+    });
+    if (taken == null) return error.Corrupt;
+    std.debug.assert(taken.? == ticket);
+}
+
 /// The state a decision's roll-up rows and totals move to.
 const StateTag = std.meta.Tag(Decision.State);
 
@@ -259,7 +316,7 @@ fn state_move(
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(decision.ticket >= 1);
     const target_open: i64 = @intFromBool(target == .open);
-    const source_open: i64 = @intFromBool(target != .open);
+    const source: StateTag = if (target == .open) .decided else .open;
     var tickets_buffer: [board.limits.depth_max + 1]i64 = undefined;
     const statement = writer.statements.get(.decision_rollup_set_open);
     defer statement.reset();
@@ -281,12 +338,7 @@ fn state_move(
     if (moved != rollup_count) return error.Corrupt;
     for (tickets_buffer[0..moved]) |ticket| {
         if (ticket < 0) return error.Corrupt;
-        const taken = try writer.count_or_null(.decision_total_take, &.{
-            .{ .integer = ticket },
-            .{ .integer = source_open },
-            .{ .integer = 1 },
-        });
-        if (taken == null) return error.Corrupt;
+        try total_take(writer, ticket, source, 1);
         try writer.run(.decision_total_add, &.{
             .{ .integer = ticket },
             .{ .integer = target_open },
@@ -1298,4 +1350,70 @@ test "reopening a decision not on the board is NotFound, and a damaged one Corru
     const totals = try test_totals(&store, 1);
     try std.testing.expectEqual(0, totals.open);
     try std.testing.expectEqual(1, totals.decided);
+}
+
+// A ticket with an open and a decided decision is removed, at depth 1 and at
+// depth 32: its decisions are gone, and so are its counts on every ticket
+// above it, on the board and of its own.
+test "a removed ticket takes its decisions and their counts with it, at depth 1 and 32" {
+    for ([_]u32{ 1, board.limits.depth_max }) |depth| {
+        var directory = testing.temporary_directory();
+        defer directory.cleanup();
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+        try testing.chain_make(&store, depth);
+
+        var decision: Decision = undefined;
+        var question = test_question;
+        question.ticket = depth;
+        try ask(&store, &question, &testing.now, &decision);
+        try ask(&store, &question, &testing.now, &decision);
+        try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);
+        try tickets.remove(&store, depth);
+
+        try std.testing.expectError(error.NotFound, get(&store.readers[0], 1, &decision));
+        try std.testing.expectError(error.NotFound, get(&store.readers[0], 2, &decision));
+        var ticket: i64 = Statements.ticket_board;
+        while (ticket <= depth) : (ticket += 1) {
+            const totals = try test_totals(&store, ticket);
+            try std.testing.expectEqual(0, totals.open);
+            try std.testing.expectEqual(0, totals.decided);
+        }
+        const rows = "SELECT count(*) FROM decision_total WHERE ticket = ?1";
+        var left = try store.writer.database.prepare(rows);
+        defer left.finalize();
+        try left.bind_all(&.{.{ .integer = depth }});
+        try std.testing.expectEqual(.row, try left.step());
+        try std.testing.expectEqual(0, left.column_integer(0));
+    }
+}
+
+// TL-2 under TL-1 has an open decision; TL-1's open total is damaged to 0, and
+// then, apart, TL-2's own total is damaged to 0. Each remove is `Corrupt` and
+// removes nothing: the ticket, its decision and every total stay.
+test "a remove under a damaged decision total is Corrupt and removes nothing" {
+    const damages = [_][:0]const u8{
+        "UPDATE decision_total SET count = 0 WHERE ticket = 1 AND open = 1",
+        "UPDATE decision_total SET count = 0 WHERE ticket = 2 AND open = 1",
+    };
+    for (damages) |damage| {
+        var directory = testing.temporary_directory();
+        defer directory.cleanup();
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+        try testing.chain_make(&store, 2);
+
+        var decision: Decision = undefined;
+        var question = test_question;
+        question.ticket = 2;
+        try ask(&store, &question, &testing.now, &decision);
+        try store.writer.database.exec(damage);
+        try std.testing.expectError(error.Corrupt, tickets.remove(&store, 2));
+        try get(&store.readers[0], 1, &decision);
+        try std.testing.expectEqual(2, decision.ticket);
+        const board_totals = try test_totals(&store, Statements.ticket_board);
+        try std.testing.expectEqual(1, board_totals.open);
+    }
 }

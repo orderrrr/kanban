@@ -12,6 +12,7 @@ const Connection = @import("Connection.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
 const lookup = @import("lookup.zig");
+const decisions = @import("decisions.zig");
 const time = @import("time.zig");
 const testing = @import("testing.zig");
 
@@ -607,6 +608,7 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     const ancestors = try lookup.ancestors_of(writer, location.parent, depth, &ancestor_buffer);
     try remove_comment_totals_above(writer, ancestors, ticket_comment_count);
     try stage_totals_take(writer, ancestors, location.stage);
+    try decisions.ticket_remove_totals(writer, number, ancestors);
     // With no sub-tickets, its own stage totals are all 0, as are its column
     // counts: their rows go with it.
     if (try writer.count(.stage_total_sum, &.{.{ .integer = number }}) != 0) {
@@ -619,7 +621,8 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     try writer.run(.stage_count_add, &(column ++ [1]sqlite.Statement.Value{.{ .integer = -1 }}));
     // Its own counts, all 0 now that it has no sub-tickets. Its comments,
     // their roll-up rows and its stage totals (all 0, kept from earlier
-    // changes) go by the schema's cascades.
+    // changes) go by the schema's cascades, as do its decisions, their
+    // options and their roll-up rows.
     try writer.run(.stage_counts_delete, &.{.{ .integer = number }});
     try writer.run(.totals_tickets_add, &.{.{ .integer = -1 }});
     try writer.run(.totals_comments_add, &.{.{ .integer = -@as(i64, ticket_comment_count) }});

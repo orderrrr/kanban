@@ -207,7 +207,7 @@ Server (work-server):
   open one changes nothing. Any decided decision may be reopened, the
   operator's own included (decision 1), so there is no new refusal. Tests: one
   decided by an agent, one by the operator, an open one, `NotFound`.
-- [ ] 15. **Remove a ticket with decisions.** `store.tickets.remove` takes the
+- [x] 15. **Remove a ticket with decisions.** `store.tickets.remove` takes the
   ticket's own totals off each ticket above it and the board, and deletes its
   own `decision_total` rows (that table has no foreign key). Its decisions,
   options and roll-up rows go by the cascades. Tests: at depth 1 and 32, then
@@ -543,3 +543,13 @@ their counts without another request (items 16, 21, 33).
   decided it"). TIGER_STYLE.md: `number` not asserted (added, in `decide`
   too); the `Corrupt` test did not show the decision's own row was rolled
   back (added: it reads D-1 back, still decided).
+- **M21b.15 remove a ticket with decisions.** Test first (failed, then
+  passed). mr-review: no test of a damaged total above (added, with one of a
+  damaged own total: each remove is `Corrupt` and removes nothing); the
+  ticket's own totals were trusted unchecked, unlike its comment total
+  (decided: checked against its decisions by state, through a new
+  `decision_ticket_count` statement, so damage shows at the remove, not only
+  in the counts check); a plural struct name (now `StateCount`). STYLE.md: no
+  findings. TIGER_STYLE.md: two `i64` arguments side by side (now a state
+  tag); the 1-or-0 unasserted (gone with the tag); the returned ticket
+  unchecked (asserted); the ancestors unasserted (asserted); the name.

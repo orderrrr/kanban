@@ -178,6 +178,9 @@ pub const Name = enum(u8) {
     decision_totals,
     /// Deletes the decision counts of ticket ?1, when that ticket is removed.
     decision_totals_delete,
+    /// Counts the decisions on ticket ?1 itself that are open when ?2 is 1,
+    /// or decided when it is 0.
+    decision_ticket_count,
     /// Reads the first ?2 open decisions rolled up under ticket ?1 (or
     /// `ticket_board`), oldest first, each with its ticket's name.
     decision_page_open_first,
@@ -293,6 +296,8 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
         "WHERE ticket = ?1 AND open = ?2 AND count >= ?3 RETURNING ticket",
     .decision_totals = "SELECT open, count FROM decision_total WHERE ticket = ?1",
     .decision_totals_delete = "DELETE FROM decision_total WHERE ticket = ?1",
+    .decision_ticket_count = "SELECT count(*) FROM decision WHERE ticket = ?1 " ++
+        "AND (decided_at IS NULL) = ?2",
     .decision_page_open_first = decision_page ++ "AND decision_rollup.open = 1 " ++
         "ORDER BY decision_rollup.decision LIMIT ?2",
     .decision_page_open_after = decision_page ++ "AND decision_rollup.open = 1 " ++
