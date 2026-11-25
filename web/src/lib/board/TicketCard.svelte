@@ -19,9 +19,12 @@
 		onMoveKey: (event: KeyboardEvent) => void;
 		// Clicking the name opens the ticket's own board of sub-tickets.
 		onOpen: (id: string) => void;
+		// "Waiting on a decision" asks the page to open the decisions pane on
+		// this card's ticket.
+		onCardDecisions: (ticket: ShownCard) => void;
 	}
 
-	let { ticket, selected, today, onEdit, onMoveKey, onOpen }: Props = $props();
+	let { ticket, selected, today, onEdit, onMoveKey, onOpen, onCardDecisions }: Props = $props();
 
 	const subTicketCount = $derived(stageTotal(ticket.progress));
 
@@ -98,6 +101,12 @@
 			</p>
 		{/if}
 	{/if}
+	<!-- It shows while an open decision waits on this ticket or any ticket below it. -->
+	{#if ticket.openDecisions > 0}
+		<button type="button" class="waiting" data-no-lift onclick={() => onCardDecisions(ticket)}
+			>Waiting on a decision</button
+		>
+	{/if}
 	{#if subTicketCount > 0 || ticket.commentCount > 0}
 		<div class="meta">
 			{#if subTicketCount > 0}
@@ -122,6 +131,26 @@
 </article>
 
 <style>
+	/* The pill uses the orange of the header's open count, so the two read as
+	   the same signal. */
+	.waiting {
+		display: inline-flex;
+		align-items: center;
+		margin-top: 6px;
+		padding: 2px 8px;
+		border: 1px solid #c25100;
+		border-radius: 10px;
+		background: #fff1e5;
+		font: inherit;
+		font-size: 12px;
+		color: #8a3a00;
+		cursor: pointer;
+	}
+
+	.waiting:hover {
+		background: #ffe2cc;
+	}
+
 	.ticket {
 		background: #fff;
 		/* Only an overdue card shows its border. */
@@ -304,6 +333,11 @@
 		.actions button {
 			width: 44px;
 			height: 44px;
+		}
+
+		/* A finger's target, as the card's other buttons have. */
+		.waiting {
+			min-height: 44px;
 		}
 
 		.heading {

@@ -39,6 +39,9 @@
 		onPress: (event: PointerEvent, ticket: ShownCard) => void;
 		onMoveKey: (event: KeyboardEvent, ticket: ShownCard) => void;
 		onOpen: (id: string) => void;
+		// A card's "Waiting on a decision" asks the page to open the decisions
+		// pane on that card's ticket.
+		onCardDecisions: (ticket: ShownCard) => void;
 		// On a narrow screen the stage tab names the column, so its own heading
 		// is kept for a screen reader only.
 		headingHidden: boolean;
@@ -61,6 +64,7 @@
 		onPress,
 		onMoveKey,
 		onOpen,
+		onCardDecisions,
 		headingHidden
 	}: Props = $props();
 
@@ -189,6 +193,7 @@
 						{onEdit}
 						onMoveKey={(event) => onMoveKey(event, ticket)}
 						{onOpen}
+						{onCardDecisions}
 					/>
 				{/if}
 			</li>

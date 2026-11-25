@@ -6,7 +6,7 @@
 	import type { Column, IsoDate, Ticket } from '../types';
 	import type { CommentPages } from './comment-pages';
 	import { isOverdue } from '../types';
-	import type { TicketLevelState } from './level';
+	import type { ShownCard, TicketLevelState } from './level';
 	import { columnCounts } from './level';
 	import { stageTotal } from './stages';
 	import Board from './Board.svelte';
@@ -42,6 +42,9 @@
 		decisionsOpen: boolean;
 		// Asks the page to open the decisions pane on this level, or close it.
 		onDecisions: () => void;
+		// A card's "Waiting on a decision" asks the page to open the decisions
+		// pane on that card's ticket.
+		onCardDecisions: (ticket: ShownCard) => void;
 		// It is the page's decisions pane, shown over the board as the comments are.
 		decisions: Snippet;
 		// Asks for the next page of a column of the board.
@@ -60,6 +63,7 @@
 		onComments,
 		decisionsOpen,
 		onDecisions,
+		onCardDecisions,
 		decisions,
 		onMore,
 		onMoreComments
@@ -292,7 +296,7 @@
 			/>
 		{/if}
 		<div class="board-area">
-			<Board {level} {today} {onEdit} {onOpen} {onMore} />
+			<Board {level} {today} {onEdit} {onOpen} {onCardDecisions} {onMore} />
 		</div>
 		{#if commentsOpen}
 			<!-- The comments open in a sidebar over the board's right side, below

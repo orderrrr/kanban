@@ -21,6 +21,7 @@ function renderBoard() {
 		today,
 		onEdit: async () => true,
 		onOpen: () => {},
+		onCardDecisions: () => {},
 		onMore: () => {}
 	});
 }
@@ -91,6 +92,7 @@ describe('Board', () => {
 			today,
 			onEdit: async () => true,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		expect(
@@ -172,6 +174,7 @@ describe('Board', () => {
 			today,
 			onEdit,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Remove TL-17' }));
@@ -207,6 +210,7 @@ describe('Board', () => {
 			today,
 			onEdit: async () => true,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		expect(card(/^TL-17 /).getByText(wholeText('2 comments'))).toBeTruthy();
@@ -220,6 +224,7 @@ describe('Board', () => {
 			today,
 			onEdit: async () => true,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		const noTickets = (name: string) =>
@@ -281,6 +286,7 @@ describe('Board', () => {
 				today,
 				onEdit: async () => true,
 				onOpen: () => {},
+				onCardDecisions: () => {},
 				onMore: () => {}
 			});
 			expect(
@@ -295,6 +301,7 @@ describe('Board', () => {
 				today,
 				onEdit: async () => false,
 				onOpen: () => {},
+				onCardDecisions: () => {},
 				onMore: () => {}
 			});
 			const grip = screen.getByRole('button', { name: 'Move TL-1' });
@@ -333,6 +340,7 @@ describe('Board', () => {
 				today,
 				onEdit,
 				onOpen: () => {},
+				onCardDecisions: () => {},
 				onMore: () => {}
 			});
 			const card = screen.getByRole('heading', { name: 'Login page' });
@@ -374,6 +382,7 @@ describe('Board', () => {
 				today,
 				onEdit: async () => true,
 				onOpen: () => {},
+				onCardDecisions: () => {},
 				onMore: () => {}
 			});
 			// TL-13 is carried over the tab of In progress, the stage shown.
@@ -446,6 +455,7 @@ describe('a level with more tickets than it has loaded', () => {
 			today,
 			onEdit: async () => true,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		const todo = within(screen.getByRole('region', { name: 'To do' }));
@@ -456,7 +466,14 @@ describe('a level with more tickets than it has loaded', () => {
 
 	it('moves a card with Alt and an arrow to the true bottom of the next column', async () => {
 		const onEdit = vi.fn(async () => true);
-		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {}, onMore: () => {} });
+		render(Board, {
+			level: wideLevel(),
+			today,
+			onEdit,
+			onOpen: () => {},
+			onCardDecisions: () => {},
+			onMore: () => {}
+		});
 		const grip = screen.getByRole('button', { name: 'Move TL-1' });
 		grip.focus();
 		await fireEvent.keyDown(grip, { key: 'ArrowLeft', altKey: true });
@@ -507,7 +524,14 @@ describe('a level with more tickets than it has loaded', () => {
 	it('drops a card below the last loaded card just after it, in sight', async () => {
 		useLayout();
 		const onEdit = vi.fn(async () => true);
-		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {}, onMore: () => {} });
+		render(Board, {
+			level: wideLevel(),
+			today,
+			onEdit,
+			onOpen: () => {},
+			onCardDecisions: () => {},
+			onMore: () => {}
+		});
 		await carry('Moving', 450, 1500);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
@@ -523,7 +547,14 @@ describe('a level with more tickets than it has loaded', () => {
 		window.innerWidth = 699;
 		useLayout();
 		const onEdit = vi.fn(async () => true);
-		render(Board, { level: wideLevel(), today, onEdit, onOpen: () => {}, onMore: () => {} });
+		render(Board, {
+			level: wideLevel(),
+			today,
+			onEdit,
+			onOpen: () => {},
+			onCardDecisions: () => {},
+			onMore: () => {}
+		});
 		await fireEvent.click(screen.getByRole('tab', { name: /^To do/ }));
 		await carry('Wide 1', 150, 2120);
 		await vi.waitFor(() =>
@@ -544,6 +575,7 @@ describe('a level with more tickets than it has loaded', () => {
 			today,
 			onEdit: async () => true,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		const todo = within(screen.getByRole('region', { name: 'To do' }));
@@ -560,6 +592,7 @@ describe('a level with more tickets than it has loaded', () => {
 			today,
 			onEdit: async () => true,
 			onOpen: () => {},
+			onCardDecisions: () => {},
 			onMore: () => {}
 		});
 		expect(
@@ -578,7 +611,14 @@ describe('loading a column on scroll', () => {
 	function renderWide(onMore: (column: string) => void, level = wideLevel()) {
 		observers = stubObservers();
 		vi.stubGlobal('IntersectionObserver', observers.Observer);
-		render(Board, { level, today, onEdit: async () => true, onOpen: () => {}, onMore });
+		render(Board, {
+			level,
+			today,
+			onEdit: async () => true,
+			onOpen: () => {},
+			onCardDecisions: () => {},
+			onMore
+		});
 	}
 
 	it('watches the tenth card from the end, within its own list, and asks for more when it shows', () => {

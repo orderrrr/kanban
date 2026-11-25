@@ -4,7 +4,7 @@
 	import Board from '../lib/board/Board.svelte';
 	import type { CommentPages } from '../lib/board/comment-pages';
 	import { commentPagesFrom, withOlderPage } from '../lib/board/comment-pages';
-	import type { LevelState } from '../lib/board/level';
+	import type { LevelState, ShownCard } from '../lib/board/level';
 	import { levelFrom, parentOf, withPage } from '../lib/board/level';
 	import { reloadPage } from '../lib/board/reload';
 	import DecisionsButton from '../lib/board/DecisionsButton.svelte';
@@ -104,6 +104,13 @@
 			return;
 		}
 		decisionPane = paneOpened({ of: 'level', ticketId: parentOf(load.data.level) });
+		commentsOpen = false;
+	}
+
+	// Opens the decisions pane on a card's ticket and every ticket below it,
+	// read afresh, in place of what the pane showed.
+	function openCardDecisions(card: ShownCard): void {
+		decisionPane = paneOpened({ of: 'card', ticketId: card.id, ticketName: card.name });
 		commentsOpen = false;
 	}
 
@@ -332,12 +339,14 @@
 	let commentsStale = false;
 
 	// A change elsewhere reads the open level again, with the pages it has
-	// loaded, and the open sidebar's comments. A new build of the page, served
-	// after the server restarted, is loaded (see `loadNewVersion`).
+	// loaded, the open sidebar's comments and the decisions pane's loaded tabs.
+	// A new build of the page, served after the server restarted, is loaded
+	// (see `loadNewVersion`).
 	$effect(() =>
 		api.watch(() => {
 			commentsStale = true;
 			void requestRead();
+			void requestDecisionsRead();
 		}, loadNewVersion)
 	);
 
@@ -428,10 +437,24 @@
 			clearReadFailure('decisions read');
 		} catch (error) {
 			if (!fits(decisionPane)) return;
+			closeIfGone(error, pane);
 			showReadFailure(error, 'The decisions could not be read.', 'decisions read');
 		} finally {
 			underWay.keys.delete(key);
 		}
+	}
+
+	// A read for a card's pane finds no ticket once that ticket is removed,
+	// here or elsewhere. The pane then closes, as nothing is left to show; the
+	// failure that follows says why.
+	function closeIfGone(error: unknown, pane: DecisionPaneState): void {
+		if (pane.scope.of !== 'card') return;
+		if (!(error instanceof ApiError && error.code === 'not_found')) return;
+		// Focus inside the pane would fall to the page's start, so it goes to the
+		// header's button, as for any other close from inside.
+		const focusInside = document.getElementById(decisionsPaneId)?.contains(document.activeElement);
+		if (focusInside) void closeDecisionsToButton();
+		else closeDecisions();
 	}
 
 	// Asks for the shown tab's next page.
@@ -520,6 +543,7 @@
 				clearReadFailure('decisions read');
 			} catch (error) {
 				if (decisionPane?.scope !== pane.scope) return;
+				closeIfGone(error, pane);
 				showReadFailure(error, 'The decisions could not be read.', 'decisions read');
 				return;
 			}
@@ -754,7 +778,14 @@
 				</PageHeader>
 				<div class="over-board">
 					<div class="board-area">
-						<Board level={load.data.level} {today} onEdit={edit} onOpen={open} onMore={loadMore} />
+						<Board
+							level={load.data.level}
+							{today}
+							onEdit={edit}
+							onOpen={open}
+							onCardDecisions={openCardDecisions}
+							onMore={loadMore}
+						/>
 					</div>
 					{@render decisionsSidebar()}
 				</div>
@@ -778,6 +809,7 @@
 						}}
 						decisionsOpen={levelDecisionsOpen}
 						onDecisions={toggleDecisions}
+						onCardDecisions={openCardDecisions}
 						decisions={decisionsSidebar}
 						onMore={loadMore}
 						onMoreComments={loadOlderComments}

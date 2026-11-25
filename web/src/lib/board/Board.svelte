@@ -24,11 +24,14 @@
 		today: IsoDate;
 		onEdit: OnEdit;
 		onOpen: (id: string) => void;
+		// A card's "Waiting on a decision" asks the page to open the decisions
+		// pane on that card's ticket.
+		onCardDecisions: (ticket: ShownCard) => void;
 		// Asks for the next page of a column that has more to load.
 		onMore: (column: ColumnName) => void;
 	}
 
-	let { level, today, onEdit, onOpen, onMore }: Props = $props();
+	let { level, today, onEdit, onOpen, onCardDecisions, onMore }: Props = $props();
 
 	const parent = $derived(parentOf(level));
 
@@ -439,6 +442,7 @@
 				onPress={press}
 				onMoveKey={moveByKey}
 				{onOpen}
+				{onCardDecisions}
 				headingHidden={narrow}
 			/>
 		{/each}
@@ -462,6 +466,7 @@
 			onEdit={async () => false}
 			onMoveKey={() => {}}
 			onOpen={() => {}}
+			onCardDecisions={() => {}}
 		/>
 		{#if carried.group.length > 1}
 			<span class="count" aria-hidden="true">{carried.group.length}</span>
