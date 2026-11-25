@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: claimed (plan waits for the operator's approval)
+Status: in progress (plan and seams approved by the operator, 25/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 07 (M20, signed off 25/11/2026)
@@ -41,7 +41,7 @@ bench gives the numbers for that: the page's re-read time after a change
 (its level, its loaded pages and its sidebar page) and the SSE delivery
 time, both under load.
 
-## Test seams (to approve)
+## Test seams (approved 25/11/2026)
 
 The full-size run is the proof; it is not a unit test, as it takes minutes
 and gigabytes. Each part of the bench has a test at small size:
@@ -129,7 +129,17 @@ reviews, its own commit and its result on this ticket.
 If the full-size run misses a target, the agent stops and brings the numbers
 and the cause to the operator: a fix is work beyond this plan.
 
-## Decisions for the operator
+## Decisions (answered 25/11/2026)
+
+- Disk: the operator frees about 15 GB on this disk. M21.17 waits until the
+  bench's disk check (M21.7) passes.
+- Decisions 2 to 5 as recommended (decided by the communication agent): the
+  even shape of 31,250 tickets a level with 10 comments each; times at the
+  client over loopback against the real binary; the full-size file seeded
+  by SQL, proved by the counts check at small size; the files kept and
+  reused.
+
+The questions as asked
 
 1. **Disk space (blocks M21.17, not the code).** The disk has 2.4 GB free.
    The full-size file needs about 6 to 8 GB: 10,000,000 comments, and about
