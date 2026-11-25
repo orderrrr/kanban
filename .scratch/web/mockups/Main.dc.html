@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>M19: level reads · Kanban</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#eaeef2;border-radius:4px;padding:1px 4px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #f6f7f9; color: #1f2328; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+  <header style="height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid #d8dee4; background: #ffffff">
+    <nav aria-label="Trail" style="display: flex; align-items: center; gap: 8px; font-size: 14px; flex: 1; min-width: 0">
+      <a href="#" style="text-decoration: none">All tickets</a>
+      <span aria-hidden="true" style="color: #8c959f">›</span>
+      <a href="#" style="text-decoration: none">Kanban <span style="color: #59636e">TL-2</span></a>
+      <span aria-hidden="true" style="color: #8c959f">›</span>
+      <span style="font-weight: 600">M19: level reads <span style="color: #59636e; font-weight: 400">TL-3</span></span>
+    </nav>
+    <button type="button" onClick="{{ toggleComments }}" aria-expanded="{{ commentsOpenText }}" style="display: flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; padding: 6px 12px; min-height: 36px; border: 1px solid #d0d7de; border-radius: 6px; background: {{ commentsButtonBg }}; color: #1f2328; cursor: pointer">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke-linejoin="round"></path></svg>
+      Comments <span style="color: #59636e">3</span>
+    </button>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex; position: relative">
+
+    <section aria-label="Ticket details" style="width: 400px; flex: none; box-sizing: border-box; padding: 20px 24px; border-right: 1px solid #d8dee4; overflow: auto; display: flex; flex-direction: column; gap: 12px">
+      <h1 style="margin: 0; font-size: 22px; line-height: 1.3">M19: level reads</h1>
+      <div style="font-size: 13px; color: #59636e">Created 24/11/2026 · 20 sub-tickets</div>
+
+      <div style="{{ descStyle }}">
+        <div style="font-size: 14px; line-height: 1.55">
+          <p style="margin: 0 0 10px">The page reads only the level it shows, a page at a time, so a board of 1,000,000 tickets opens as fast as a small one.</p>
+          <p style="margin: 0 0 10px"><code>Api</code> gains <code>getLevel</code>, <code>listColumn</code> and a paged <code>listComments</code>, in the fake and over HTTP.</p>
+          <h2 style="font-size: 15px; margin: 14px 0 6px">Done when</h2>
+          <ul style="margin: 0 0 10px; padding-left: 20px">
+            <li><code>npm run check</code>, <code>npm test</code> and <code>zig build test</code> pass.</li>
+            <li>A level with <strong>5,000 tickets</strong> in one column opens with 50 cards and the count 5,000.</li>
+            <li>Scrolling loads further pages to the end.</li>
+            <li><code>GET /api/board</code> answers <code>404</code>.</li>
+          </ul>
+          <h2 style="font-size: 15px; margin: 14px 0 6px">Decisions</h2>
+          <ol style="margin: 0; padding-left: 20px">
+            <li><strong>Counts kept in step</strong> on the page (Web 4.1 amended).</li>
+            <li><strong>Sidebar order</strong>: oldest at the top, as now.</li>
+          </ol>
+        </div>
+      </div>
+      <sc-if value="{{ showFade }}" hint-placeholder-val="{{ true }}">
+        <div style="margin-top: -40px; height: 40px; background: linear-gradient(rgba(246,247,249,0), #f6f7f9)"></div>
+      </sc-if>
+      <button type="button" onClick="{{ toggleDesc }}" style="align-self: flex-start; font: inherit; font-size: 13px; padding: 6px 10px; min-height: 32px; border: 1px solid #d0d7de; border-radius: 6px; background: #ffffff; color: #1f2328; cursor: pointer">{{ descButton }}</button>
+      <div style="font-size: 12px; color: #59636e">Click the text to edit · Cmd+Enter saves · Esc cancels</div>
+    </section>
+
+    <main style="flex: 1; min-width: 0; overflow-x: auto; padding: 16px 20px; box-sizing: border-box">
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 12px; height: 100%">
+        <sc-for list="{{ columns }}" as="col" hint-placeholder-count="4">
+          <section style="background: #eceef1; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow: hidden">
+            <h2 style="margin: 0 0 4px; font-size: 14px; display: flex; align-items: center; gap: 8px">
+              <span aria-hidden="true" style="{{ col.iconStyle }}">
+                <sc-if value="{{ col.done }}" hint-placeholder-val="{{ false }}">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#ffffff" stroke-width="1.8"><path d="M2 5.2l2 2 4-4.4"></path></svg>
+                </sc-if>
+              </span>
+              <span style="flex: 1">{{ col.name }}</span>
+              <span style="font-weight: 400; color: #59636e">{{ col.count }}</span>
+            </h2>
+            <sc-if value="{{ col.empty }}" hint-placeholder-val="{{ false }}">
+              <div style="font-size: 13px; color: #59636e; padding: 8px 2px">No tickets</div>
+            </sc-if>
+            <sc-for list="{{ col.cards }}" as="card" hint-placeholder-count="3">
+              <article style="background: #ffffff; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+                <sc-if value="{{ idOnOwnLine }}" hint-placeholder-val="{{ false }}">
+                  <div style="font-size: 12px; color: #59636e">{{ card.id }}</div>
+                </sc-if>
+                <div style="display: flex; align-items: baseline; gap: 8px">
+                  <h3 style="margin: 0; font-size: 14px; font-weight: 600; flex: 1; min-width: 0">{{ card.name }}</h3>
+                  <sc-if value="{{ idBeside }}" hint-placeholder-val="{{ true }}">
+                    <span style="font-size: 12px; color: #59636e; flex: none">{{ card.id }}</span>
+                  </sc-if>
+                </div>
+                <sc-if value="{{ card.hasMeta }}" hint-placeholder-val="{{ false }}">
+                  <div style="display: flex; align-items: center; gap: 10px; font-size: 12px; color: #59636e">
+                    <sc-if value="{{ card.hasProgress }}" hint-placeholder-val="{{ false }}">
+                      <div style="flex: 1; display: flex; gap: 2px; height: 6px" title="{{ card.progressTitle }}">
+                        <sc-for list="{{ card.segments }}" as="seg" hint-placeholder-count="2">
+                          <span style="{{ seg.style }}"></span>
+                        </sc-for>
+                      </div>
+                      <span style="flex: none">{{ card.progressText }}</span>
+                    </sc-if>
+                    <sc-if value="{{ card.hasComments }}" hint-placeholder-val="{{ false }}">
+                      <span style="display: flex; align-items: center; gap: 4px; flex: none">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" role="img" aria-label="Comments"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke-linejoin="round"></path></svg>
+                        {{ card.comments }}
+                      </span>
+                    </sc-if>
+                  </div>
+                </sc-if>
+              </article>
+            </sc-for>
+            <sc-if value="{{ col.backlog }}" hint-placeholder-val="{{ false }}">
+              <button type="button" style="font: inherit; font-size: 13px; color: #59636e; text-align: left; padding: 8px 10px; min-height: 36px; border: 1px dashed #8c959f; border-radius: 6px; background: transparent; cursor: pointer">+ New ticket</button>
+            </sc-if>
+          </section>
+        </sc-for>
+      </div>
+    </main>
+
+    <sc-if value="{{ commentsOpen }}" hint-placeholder-val="{{ false }}">
+      <aside aria-label="Comments" style="position: absolute; top: 0; right: 0; bottom: 0; width: 360px; box-sizing: border-box; border-left: 1px solid #d8dee4; background: #ffffff; box-shadow: -8px 0 24px rgba(31,35,40,0.12); display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; padding: 14px 16px; border-bottom: 1px solid #d8dee4">
+          <h2 style="margin: 0; font-size: 15px; flex: 1">Comments <span style="color: #59636e; font-weight: 400">3</span></h2>
+          <button type="button" onClick="{{ toggleComments }}" aria-label="Close comments" style="width: 36px; height: 36px; border: 0; background: transparent; font-size: 18px; color: #59636e; cursor: pointer">×</button>
+        </div>
+        <div style="flex: 1; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 14px">
+          <sc-for list="{{ comments }}" as="c" hint-placeholder-count="3">
+            <div style="display: flex; flex-direction: column; gap: 4px">
+              <div style="display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: #59636e">
+                <time>{{ c.time }}</time>
+                <sc-if value="{{ c.fromSub }}" hint-placeholder-val="{{ false }}">
+                  <span>on <a href="#" style="text-decoration: none">{{ c.subName }}</a> {{ c.subId }}</span>
+                </sc-if>
+              </div>
+              <p style="margin: 0; font-size: 14px; line-height: 1.5">{{ c.text }}</p>
+            </div>
+          </sc-for>
+        </div>
+        <div style="padding: 12px 16px; border-top: 1px solid #d8dee4">
+          <label style="display: block">
+            <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Write a comment</span>
+            <textarea rows="1" placeholder="Write a comment" style="width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px dashed #8c959f; border-radius: 6px; resize: none"></textarea>
+          </label>
+        </div>
+      </aside>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"idBesideName":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { expanded: false, commentsOpen: false };
+  }
+  renderVals() {
+    var segColors = { done: '#1a7f37', in_progress: '#c25100', todo: '#9a7b00', backlog: '#8c959f' };
+    function card(id, name, progress, comments) {
+      var total = 0;
+      var segments = [];
+      var parts = [];
+      if (progress) {
+        ['done', 'in_progress', 'todo', 'backlog'].forEach(function (stage) {
+          var n = progress[stage] || 0;
+          total += n;
+          if (n > 0) {
+            segments.push({ style: 'flex: ' + n + ' 1 0; background: ' + segColors[stage] + '; border-radius: 3px' });
+            parts.push(n + ' ' + stage.replace('_', ' '));
+          }
+        });
+      }
+      var done = progress ? (progress.done || 0) : 0;
+      return {
+        id: id, name: name,
+        hasProgress: total > 0, segments: segments,
+        progressText: done + '/' + total + ' done',
+        progressTitle: parts.join(', '),
+        hasComments: !!comments, comments: comments || 0,
+        hasMeta: total > 0 || !!comments
+      };
+    }
+    function column(key, name, iconStyle, cards) {
+      return { name: name, count: cards.length, cards: cards, empty: cards.length === 0, iconStyle: iconStyle, done: key === 'done', backlog: key === 'backlog' };
+    }
+    var box = 'display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; box-sizing: border-box; border-radius: 3px; ';
+    var columns = [
+      column('backlog', 'Backlog', box + 'border: 1.5px dashed #59636e', [
+        card('TL-12', 'M19.9: comment pages'),
+        card('TL-13', 'M19.10: level state'),
+        card('TL-14', 'M19.11: board on cards'),
+        card('TL-15', 'M19.12: page reads level'),
+        card('TL-16', 'M19.13: load on scroll')
+      ]),
+      column('todo', 'To do', box + 'border: 1.5px solid #9a7b00', [
+        card('TL-9', 'M19.6: paged comments', null, 1),
+        card('TL-10', 'M19.7: HTTP level reads'),
+        card('TL-11', 'M19.8: contract reads', { done: 1, todo: 2, backlog: 1 })
+      ]),
+      column('in_progress', 'In progress', box + 'border: 1.5px solid #c25100; background: linear-gradient(90deg, #c25100 50%, transparent 50%)', [
+        card('TL-7', 'M19.4: getLevel in fake', { done: 3, in_progress: 1, todo: 2, backlog: 2 }, 2)
+      ]),
+      column('done', 'Done', box + 'background: #1a7f37; border: 1.5px solid #1a7f37', [
+        card('TL-4', 'M19.1: new limits', null, 1),
+        card('TL-5', 'M19.2: seed cleanup'),
+        card('TL-6', 'M19.3: page types')
+      ])
+    ];
+    var idBeside = this.props.idBesideName ?? true;
+    var expanded = this.state.expanded;
+    var open = this.state.commentsOpen;
+    return {
+      columns: columns,
+      idBeside: idBeside,
+      idOnOwnLine: !idBeside,
+      descStyle: expanded ? '' : 'max-height: 9.3em; overflow: hidden',
+      showFade: !expanded,
+      descButton: expanded ? 'Show less' : 'Show all',
+      toggleDesc: () => this.setState({ expanded: !expanded }),
+      commentsOpen: open,
+      commentsOpenText: open ? 'true' : 'false',
+      commentsButtonBg: open ? '#eaeef2' : '#ffffff',
+      toggleComments: () => this.setState({ commentsOpen: !open }),
+      comments: [
+        { time: '24/11 10:02', fromSub: false, text: 'Plan approved; on hold until the UI pass.' },
+        { time: '24/11 11:40', fromSub: true, subName: 'M19.1: new limits', subId: 'TL-4', text: 'Committed 4f0d62b; both reviews clean.' },
+        { time: '24/11 12:15', fromSub: true, subName: 'M19.4: getLevel in fake', subId: 'TL-7', text: 'Fake cursor is a count, as decided.' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
