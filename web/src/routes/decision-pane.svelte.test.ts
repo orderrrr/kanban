@@ -82,12 +82,6 @@ describe('the decisions pane', () => {
 		expect(await pane.findByText('Other: Both')).toBeTruthy();
 	});
 
-	it('closes from its close button', async () => {
-		const pane = await openPane(fakeApi());
-		await fireEvent.click(pane.getByRole('button', { name: 'Close decisions' }));
-		expect(screen.queryByRole('complementary', { name: 'Decisions' })).toBeNull();
-	});
-
 	it("shows only the open level's decisions on a ticket's level", async () => {
 		const api = fakeApi();
 		await api.askDecision('TL-2', 'Under login?', options, 'agent-a');
@@ -185,15 +179,18 @@ describe('the decisions pane', () => {
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
-	it('gives focus back to the Decisions button when it closes, and closes on Escape', async () => {
+	it('closes on a press outside, which does nothing else, as every sidebar does', async () => {
 		const pane = await openPane(fakeApi());
-		await fireEvent.click(pane.getByRole('button', { name: 'Close decisions' }));
+		await pane.findByText('Nothing is waiting on you.');
+		const card = within(screen.getByRole('article', { name: /^TL-1 / }));
+		const name = card.getByRole('button', { name: 'Login page' });
+		const pressed = await fireEvent.pointerDown(name, { button: 0, isPrimary: true });
+		await fireEvent.click(name, { detail: 1 });
+		expect(pressed).toBe(false);
+		expect(screen.queryByRole('complementary', { name: 'Decisions' })).toBeNull();
+		expect(location.hash).toBe('');
 		const button = within(screen.getByRole('banner')).getByRole('button', { name: /^Decisions/ });
 		await vi.waitFor(() => expect(document.activeElement).toBe(button));
-		await fireEvent.click(button);
-		await screen.findByRole('complementary', { name: 'Decisions' });
-		await fireEvent.keyDown(window, { key: 'Escape' });
-		expect(screen.queryByRole('complementary', { name: 'Decisions' })).toBeNull();
 	});
 
 	it('drops an answer that lands after the pane closed or moved to another level', async () => {

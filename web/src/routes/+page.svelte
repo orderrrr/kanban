@@ -17,7 +17,7 @@
 		withTab,
 		withTabRead
 	} from '../lib/board/decisions';
-	import { escapeIsFree, focusIfLost } from '../lib/board/sidebar-keys';
+	import { closeKeepingFocus } from '../lib/board/sidebar-keys';
 	import DecisionPane from '../lib/board/DecisionPane.svelte';
 	import type { DecisionPage, DecisionTab } from '../lib/types';
 	import { decisionTabs } from '../lib/types';
@@ -68,36 +68,17 @@
 	let commentsOpen = $state(false);
 	// It holds the decisions pane, or null while the pane is closed. It and the
 	// comments sidebar lie in one place over the board, so one opening closes
-	// the other. Unlike the sidebar, a press outside does not close it, so a
-	// click on another card's "Waiting on a decision" moves it to that ticket
-	// at once.
+	// the other; both close in one way (see `Sidebar.svelte`).
 	let decisionPane = $state<DecisionPaneState | null>(null);
 
 	// It is true while the decisions pane shows the open level, as the header's
 	// button opened it (a card opens it on its own ticket).
 	const levelDecisionsOpen = $derived(decisionPane?.scope.of === 'level');
 
-	// It is the pane's width beside the board, and the distance it slides in by.
-	const decisionsWidth = 440;
-
 	// Closes the decisions pane, and takes away what a failed read of it said.
 	function closeDecisions(): void {
 		decisionPane = null;
 		clearReadFailure('decisions read');
-	}
-
-	// Closes the pane from inside it, and gives focus back to the header's
-	// button.
-	async function closeDecisionsToButton(): Promise<void> {
-		closeDecisions();
-		await tick();
-		const button = document.querySelector(`button[aria-controls="${decisionsPaneId}"]`);
-		if (button instanceof HTMLElement) button.focus();
-	}
-
-	// Escape closes the pane when nothing else uses it.
-	function closeDecisionsOnEscape(event: KeyboardEvent): void {
-		if (decisionPane !== null && escapeIsFree(event)) void closeDecisionsToButton();
 	}
 
 	// Opens the decisions pane on the open level, or closes it when it shows
@@ -503,11 +484,7 @@
 	function closeIfGone(error: unknown, pane: DecisionPaneState): void {
 		if (pane.scope.of !== 'card') return;
 		if (!(error instanceof ApiError && error.code === 'not_found')) return;
-		// Focus inside the pane would fall to the page's start, so it goes to the
-		// header's button, as for any other close from inside.
-		const focusInside = document.getElementById(decisionsPaneId)?.contains(document.activeElement);
-		if (focusInside) void closeDecisionsToButton();
-		else closeDecisions();
+		void closeKeepingFocus(decisionsPaneId, closeDecisions);
 	}
 
 	// Asks for the shown tab's next page.
@@ -757,7 +734,6 @@
 	<title>{openTicket === undefined ? 'Ticket Board' : `${openTicket.name} · Ticket Board`}</title>
 </svelte:head>
 
-<svelte:window onkeydown={closeDecisionsOnEscape} />
 <main>
 	{#if load.status === 'failed'}
 		<p class="status" role="alert">{load.why}</p>
@@ -846,27 +822,18 @@
      the comments sidebar does, at the top level and on a ticket's level. -->
 {#snippet decisionsSidebar()}
 	{#if decisionPane !== null}
-		<aside
-			id={decisionsPaneId}
-			class="decisions-sidebar"
-			aria-labelledby="decisions-title"
-			{@attach focusIfLost}
-			style:--sidebar-width="{decisionsWidth}px"
-			transition:fly={{ x: decisionsWidth, duration: motion(durationLong), easing }}
-		>
-			<DecisionPane
-				pane={decisionPane}
-				onTab={(tab) => {
-					if (decisionPane !== null) decisionPane = withTab(decisionPane, tab);
-				}}
-				onMore={loadMoreDecisions}
-				onDecide={(decision, answer) =>
-					changeDecision(() => api.decide(decision.id, answer), 'The decision was not saved.')}
-				onReopen={(decision) =>
-					changeDecision(() => api.reopen(decision.id), 'The decision was not reopened.')}
-				onClose={() => void closeDecisionsToButton()}
-			/>
-		</aside>
+		<DecisionPane
+			pane={decisionPane}
+			onTab={(tab) => {
+				if (decisionPane !== null) decisionPane = withTab(decisionPane, tab);
+			}}
+			onMore={loadMoreDecisions}
+			onDecide={(decision, answer) =>
+				changeDecision(() => api.decide(decision.id, answer), 'The decision was not saved.')}
+			onReopen={(decision) =>
+				changeDecision(() => api.reopen(decision.id), 'The decision was not reopened.')}
+			onClose={closeDecisions}
+		/>
 	{/if}
 {/snippet}
 
@@ -879,31 +846,6 @@
 		flex: 1;
 		min-height: 0;
 		display: flex;
-	}
-
-	.decisions-sidebar {
-		position: absolute;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		z-index: 20;
-		box-sizing: border-box;
-		width: min(var(--sidebar-width), 100%);
-		border-left: 1px solid #d8dee4;
-		background: #fff;
-		box-shadow: -8px 0 24px rgb(31 35 40 / 0.12);
-	}
-
-	/* On a phone the page scrolls as a whole, so the pane takes the screen. It
-	   comes after the rule above, which it overrides. */
-	@media (max-width: 699px) {
-		.decisions-sidebar {
-			position: fixed;
-			top: 0;
-			bottom: auto;
-			width: 100vw;
-			height: 100dvh;
-		}
 	}
 
 	/* The page is as high as the window; the views inside scroll their own

@@ -110,7 +110,7 @@
 			class="waiting"
 			aria-label="Waiting on a decision: {ticket.id}"
 			data-no-lift
-			data-opens-pane
+			data-opens-sidebar
 			onclick={() => onCardDecisions(ticket)}>Waiting on a decision</button
 		>
 	{/if}

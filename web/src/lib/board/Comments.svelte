@@ -4,11 +4,12 @@
 	import type { Ticket } from '../types';
 	import { commentCharsMax } from '../types';
 	import type { CommentPages } from './comment-pages';
-	import { oldestFirst } from './comment-pages';
+	import { commentsSidebarId, commentsSidebarWidth, oldestFirst } from './comment-pages';
 	import { displayTime } from './dates';
 	import type { OnEdit } from './edits';
 	import Markdown from './Markdown.svelte';
 	import { fitToText } from './text-box';
+	import Sidebar from './Sidebar.svelte';
 
 	interface Props {
 		ticket: Ticket;
@@ -104,144 +105,104 @@
 	}
 </script>
 
-<section class="comments" aria-labelledby="comments-{ticket.id}">
-	<div class="top">
-		<h2 id="comments-{ticket.id}">
-			Comments <span class="count">{count}</span>
-		</h2>
-		<button
-			type="button"
-			class="close"
-			aria-label="Close the comments"
-			title="Close"
-			onclick={onClose}>×</button
-		>
-	</div>
-	{#if shown.length > 0}
-		<!-- It scrolls on its own, between the heading and the box. -->
-		<ol
-			class="list"
-			{@attach (opened) => {
-				// It sets the list it then reads, so it must not run again for that.
-				untrack(() => {
-					list = opened;
-					toNewest();
-				});
-				// The list goes when the last comment is deleted, so it lets go of it.
-				return () => {
-					list = null;
-				};
-			}}
-		>
-			{#each shown as comment (comment.id)}
-				<li class="comment" data-comment={comment.id}>
-					<p class="meta">
-						<time datetime={comment.at}>{displayTime(comment.at)}</time>
-						{#if comment.ticketId !== ticket.id}
-							<!-- Written on a ticket below this one: its name opens it. -->
-							<span class="on"
-								>on <button
-									type="button"
-									class="sub-ticket"
-									onclick={() => onOpen(comment.ticketId)}>{comment.ticketName}</button
-								>
-								<span class="id">{comment.ticketId}</span></span
-							>
-						{/if}
-						<button
-							type="button"
-							class="remove"
-							aria-label="Delete the comment of {displayTime(comment.at)} on {comment.ticketName}"
-							aria-describedby="comment-{comment.id}"
-							title="Delete"
-							onclick={() => onEdit({ kind: 'removeComment', commentId: comment.id })}
-						>
-							<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-								<path
-									d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2zm-2 3.5h8l-.6 8a1 1 0 0 1-1 .9H5.6a1 1 0 0 1-1-.9l-.6-8z"
-									fill="currentColor"
-								/>
-							</svg>
-						</button>
-					</p>
-					<div class="text" id="comment-{comment.id}">
-						<Markdown text={comment.text} topHeading={3} />
-					</div>
-				</li>
-			{/each}
-		</ol>
-	{/if}
-	<div class="bottom">
-		<label class="write">
-			<span class="visually-hidden">Write a comment</span>
-			<textarea
-				value={text}
-				rows="1"
-				maxlength={commentCharsMax}
-				placeholder="Write a comment"
-				title="Cmd or Ctrl and Enter adds it"
-				onkeydown={onBoxKey}
-				oninput={onBoxInput}
+<Sidebar
+	id={commentsSidebarId}
+	title="Comments"
+	{count}
+	closeLabel="Close the comments"
+	width={commentsSidebarWidth}
+	{onClose}
+>
+	<div class="comments">
+		{#if shown.length > 0}
+			<!-- It scrolls on its own, between the heading and the box. -->
+			<ol
+				class="list"
 				{@attach (opened) => {
-					box = opened;
-					fitToText(opened);
-				}}></textarea>
-		</label>
-		<!-- A button as well as Cmd or Ctrl and Enter, so a comment can be added
-		     from a touch screen's keyboard too; it shows once there is text. -->
-		{#if text.trim() !== ''}
-			<button type="button" class="add" disabled={sending} onclick={add}>Add</button>
+					// It sets the list it then reads, so it must not run again for that.
+					untrack(() => {
+						list = opened;
+						toNewest();
+					});
+					// The list goes when the last comment is deleted, so it lets go of it.
+					return () => {
+						list = null;
+					};
+				}}
+			>
+				{#each shown as comment (comment.id)}
+					<li class="comment" data-comment={comment.id}>
+						<p class="meta">
+							<time datetime={comment.at}>{displayTime(comment.at)}</time>
+							{#if comment.ticketId !== ticket.id}
+								<!-- Written on a ticket below this one: its name opens it. -->
+								<span class="on"
+									>on <button
+										type="button"
+										class="sub-ticket"
+										onclick={() => onOpen(comment.ticketId)}>{comment.ticketName}</button
+									>
+									<span class="id">{comment.ticketId}</span></span
+								>
+							{/if}
+							<button
+								type="button"
+								class="remove"
+								aria-label="Delete the comment of {displayTime(comment.at)} on {comment.ticketName}"
+								aria-describedby="comment-{comment.id}"
+								title="Delete"
+								onclick={() => onEdit({ kind: 'removeComment', commentId: comment.id })}
+							>
+								<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+									<path
+										d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2zm-2 3.5h8l-.6 8a1 1 0 0 1-1 .9H5.6a1 1 0 0 1-1-.9l-.6-8z"
+										fill="currentColor"
+									/>
+								</svg>
+							</button>
+						</p>
+						<div class="text" id="comment-{comment.id}">
+							<Markdown text={comment.text} topHeading={3} />
+						</div>
+					</li>
+				{/each}
+			</ol>
 		{/if}
+		<div class="bottom">
+			<label class="write">
+				<span class="visually-hidden">Write a comment</span>
+				<textarea
+					value={text}
+					rows="1"
+					maxlength={commentCharsMax}
+					placeholder="Write a comment"
+					title="Cmd or Ctrl and Enter adds it"
+					onkeydown={onBoxKey}
+					oninput={onBoxInput}
+					{@attach (opened) => {
+						box = opened;
+						fitToText(opened);
+					}}></textarea>
+			</label>
+			<!-- A button as well as Cmd or Ctrl and Enter, so a comment can be added
+		     from a touch screen's keyboard too; it shows once there is text. -->
+			{#if text.trim() !== ''}
+				<button type="button" class="add" disabled={sending} onclick={add}>Add</button>
+			{/if}
+		</div>
 	</div>
-</section>
+</Sidebar>
 
 <style>
-	/* The panel fills its sidebar: the heading at the top, the box at the
-	   bottom like a chat, and between them the list, which scrolls on its own. */
+	/* The panel fills its sidebar under the sidebar's header: the box at the
+	   bottom like a chat, and above it the list, which scrolls on its own. */
 	.comments {
+		flex: 1;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		height: 100%;
 		min-width: 0;
 		font-size: 0.9rem;
-	}
-
-	.top {
-		display: flex;
-		align-items: center;
-		padding: 14px 16px;
-		border-bottom: 1px solid #d8dee4;
-	}
-
-	.close {
-		width: 36px;
-		height: 36px;
-		padding: 0;
-		border: none;
-		border-radius: 6px;
-		background: none;
-		font: inherit;
-		font-size: 18px;
-		color: #59636e;
-		cursor: pointer;
-	}
-
-	.close:hover {
-		background: #eceef1;
-	}
-
-	h2 {
-		flex: 1;
-		display: flex;
-		gap: 6px;
-		align-items: baseline;
-		margin: 0;
-		font-size: 15px;
-	}
-
-	.count {
-		font-weight: normal;
-		color: #59636e;
 	}
 
 	/* It is pushed to the bottom even when there is no list above it. */

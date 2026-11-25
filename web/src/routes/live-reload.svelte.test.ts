@@ -89,7 +89,7 @@ describe('the page, when the board changes elsewhere', () => {
 		changed();
 		await screen.findByRole('button', { name: 'Made elsewhere' });
 		expect(screen.getByLabelText('Description')).toHaveProperty('value', 'Half written');
-		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
+		expect(screen.getByRole('complementary', { name: /^Comments/ })).toBeTruthy();
 	});
 
 	it('keeps the board and says so when a later read fails', async () => {
@@ -166,7 +166,7 @@ describe('the page, when the board changes elsewhere', () => {
 		// The removed ticket's address is replaced, not added to: Back skips it.
 		expect(history.length).toBe(pages);
 		expect(screen.queryByRole('heading', { level: 1, name: 'Disk space alert' })).toBeNull();
-		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 		// Unlike a failed refresh, the notice stays through a later working read.
 		const readsBefore = reads.mock.calls.length;
 		changed();
@@ -239,7 +239,7 @@ describe('the page, reading again what it has loaded', () => {
 		const { api, changed } = renderWatched();
 		await screen.findByRole('heading', { level: 1, name: 'Wide' });
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
-		const sidebar = within(await screen.findByRole('region', { name: /^Comments/ }));
+		const sidebar = within(await screen.findByRole('complementary', { name: /^Comments/ }));
 		await sidebar.findByText('First');
 		await api.addComment('TL-5', 'Said elsewhere');
 		changed();
@@ -303,7 +303,9 @@ describe('the page, reading again what it has loaded', () => {
 		const { changed, watched } = renderWatched();
 		await screen.findByRole('heading', { level: 1, name: 'Wide' });
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
-		await within(await screen.findByRole('region', { name: /^Comments/ })).findByText('First');
+		await within(await screen.findByRole('complementary', { name: /^Comments/ })).findByText(
+			'First'
+		);
 		const commentReads = vi.spyOn(watched, 'listComments');
 		// All five come before the first read of the sidebar, which covers them.
 		for (let call = 0; call < 5; call++) changed();
@@ -545,7 +547,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 	}
 
 	function shown(): string[] {
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		return sidebar.queryAllByRole('listitem').map((item) => item.textContent ?? '');
 	}
 
@@ -658,7 +660,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		changed();
 		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 		await api.removeComment('C-120');
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		const remove = sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!;
 		await fireEvent.click(remove);
 		const refusal = 'That ticket, comment or decision is no longer on the board.';
@@ -726,7 +728,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		// Open again, with its read held: the old failure is gone, not hidden.
 		reads.mockImplementationOnce(() => new Promise(() => {}));
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
-		await screen.findByRole('region', { name: /^Comments/ });
+		await screen.findByRole('complementary', { name: /^Comments/ });
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
@@ -748,7 +750,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		changed();
 		await screen.findByRole('alert');
 		await api.removeComment('C-120');
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		await fireEvent.click(sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!);
 		await vi.waitFor(() =>
 			expect(screen.getByRole('alert').textContent).toContain('no longer on the board')
@@ -800,7 +802,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		changed();
 		await screen.findByRole('alert');
 		await api.removeComment('C-120');
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		await fireEvent.click(sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!);
 		await vi.waitFor(() =>
 			expect(screen.getByRole('alert').textContent).toContain('no longer on the board')

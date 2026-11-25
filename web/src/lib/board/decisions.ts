@@ -10,10 +10,8 @@ export type DecisionScope =
 // This is the pane's element ID, which the header's button controls.
 export const decisionsPaneId = 'decisions-pane';
 
-// This finds the controls that open the pane, each marked `data-opens-pane`:
-// the header's button and a card's "Waiting on a decision". A press on one
-// opens the pane, which closes the comments sidebar itself.
-export const paneOpeners = '[data-opens-pane]';
+// This is the pane's width beside the board.
+export const decisionsSidebarWidth = 440;
 
 // A tab's loaded pages hold its decisions in the tab's order, with the cursor
 // for more, or null when all are loaded.

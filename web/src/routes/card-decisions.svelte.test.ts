@@ -96,6 +96,22 @@ describe('the card line', () => {
 	});
 });
 
+describe('the card line, with the decisions pane open', () => {
+	it("moves the pane to that card's ticket with one press, as it opens a sidebar", async () => {
+		await renderWatched();
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		await (await openPane()).findByRole('article', { name: 'Which threshold?' });
+		const line = (await card('TL-1')).getByRole('button', { name: /^Waiting on a decision/ });
+		await fireEvent.pointerDown(line, { button: 0, isPrimary: true });
+		await fireEvent.click(line, { detail: 1 });
+		const pane = await openPane();
+		expect(
+			pane.getByRole('heading', { level: 2, name: 'Decisions · Login page TL-1' })
+		).toBeTruthy();
+	});
+});
+
 describe('the card line, with the comments sidebar open', () => {
 	it('opens the pane with one click, and the sidebar closes', async () => {
 		location.hash = '#TL-4';

@@ -1,5 +1,12 @@
 import type { CommentPage, PagedComment } from '../types';
 
+// This is the comments sidebar's element ID, which the Comments button
+// controls.
+export const commentsSidebarId = 'comments-panel';
+
+// This is the comments sidebar's width beside the board.
+export const commentsSidebarWidth = 360;
+
 // What the comments sidebar holds: the pages of one ticket's comments loaded
 // so far, those of every ticket below it included, newest first as the `Api`
 // gives them, and the cursor for older ones, or null when all are loaded.

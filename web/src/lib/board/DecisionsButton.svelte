@@ -21,6 +21,7 @@
 	aria-label={openCount > 0 ? `Decisions, ${openCount} open` : 'Decisions'}
 	aria-expanded={expanded}
 	aria-controls={decisionsPaneId}
+	data-opens-sidebar
 	class:waiting={openCount > 0}
 	onclick={onToggle}
 >

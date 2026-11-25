@@ -401,7 +401,7 @@ describe('the comments sidebar, a page at a time', () => {
 	}
 
 	function shownComments(): string[] {
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		return sidebar.getAllByRole('listitem').map((item) => item.textContent ?? '');
 	}
 
@@ -421,7 +421,9 @@ describe('the comments sidebar, a page at a time', () => {
 		expect(shown[0]).toContain('Note 71');
 		expect(shown.at(-1)).toContain('Note 120');
 		expect(shown.at(-1)).toContain('on Part of it TL-2');
-		expect(within(screen.getByRole('region', { name: /^Comments/ })).getByText('120')).toBeTruthy();
+		expect(
+			within(screen.getByRole('complementary', { name: /^Comments/ })).getByText('120')
+		).toBeTruthy();
 	});
 
 	it('loads the next older page when the oldest loaded comment shows', async () => {
@@ -442,7 +444,7 @@ describe('the comments sidebar, a page at a time', () => {
 		await fireEvent.input(box, { target: { value: 'The newest' } });
 		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
 		await vi.waitFor(() => expect(shownComments().at(-1)).toContain('The newest'));
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		await vi.waitFor(() => expect(sidebar.getByText('121')).toBeTruthy());
 	});
 
@@ -469,7 +471,7 @@ describe('the comments sidebar, a page at a time', () => {
 		const observers = stubObservers();
 		await openSidebar(observers);
 		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
-		const list = within(screen.getByRole('region', { name: /^Comments/ })).getByRole('list');
+		const list = within(screen.getByRole('complementary', { name: /^Comments/ })).getByRole('list');
 		// Scrolled up to 100px from the top, 900px from the bottom of 50 comments.
 		tops.set(list, 100);
 		const oldest = observers.watching()!;
@@ -566,7 +568,7 @@ describe('the comments sidebar, a page at a time', () => {
 		await vi.waitFor(() => expect(shownComments()).toHaveLength(commentPageComments));
 		await fireEvent.click(screen.getAllByRole('button', { name: 'Part of it' })[0]!);
 		await screen.findByRole('heading', { level: 1, name: 'Part of it' });
-		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
+		const sidebar = within(screen.getByRole('complementary', { name: /^Comments/ }));
 		expect(sidebar.queryAllByRole('listitem')).toEqual([]);
 	});
 });

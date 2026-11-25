@@ -579,11 +579,11 @@ describe('a ticket view', () => {
 	async function openComments() {
 		const toggle = screen.getByRole('button', { name: /^Comments/ });
 		if (toggle.getAttribute('aria-expanded') !== 'true') await fireEvent.click(toggle);
-		return within(await screen.findByRole('region', { name: /^Comments/ }));
+		return within(await screen.findByRole('complementary', { name: /^Comments/ }));
 	}
 
 	function commentsPanel() {
-		return within(screen.getByRole('region', { name: /^Comments/ }));
+		return within(screen.getByRole('complementary', { name: /^Comments/ }));
 	}
 
 	// It gives each comment as read, oldest first: its text, after the ticket
@@ -605,13 +605,13 @@ describe('a ticket view', () => {
 	it('opens the comments in a sidebar from the header, and closes it with its × or Escape', async () => {
 		await openTicket('Login page');
 		expect(screen.getByRole('button', { name: 'Comments 4' })).toBeTruthy();
-		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 		const panel = await openComments();
 		await fireEvent.click(panel.getByRole('button', { name: 'Close the comments' }));
-		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 		await openComments();
 		await fireEvent.keyDown(window, { key: 'Escape' });
-		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 	});
 
 	it("shows a ticket's comments with those of every ticket below it, oldest first, tagged", async () => {
@@ -631,7 +631,7 @@ describe('a ticket view', () => {
 		await fireEvent.click(panel.getByRole('button', { name: 'Develop with tests' }));
 		await screen.findByRole('heading', { level: 1, name: 'Develop with tests' });
 		// The sidebar stays open on the ticket it opened.
-		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
+		expect(screen.getByRole('complementary', { name: /^Comments/ })).toBeTruthy();
 		expect(commentLines()).toEqual([
 			'Handler done; waiting on test data for the unit tests.',
 			'on Unit tests TL-6: Test data arrived.Two cases still failing on rounding.'
@@ -713,7 +713,7 @@ describe('a ticket view', () => {
 			const header = within(screen.getByRole('banner'));
 			expect(header.queryByRole('button', { name: /^Comments/ })).toBeNull();
 			await fireEvent.click(toggle);
-			expect(await screen.findByRole('region', { name: /^Comments/ })).toBeTruthy();
+			expect(await screen.findByRole('complementary', { name: /^Comments/ })).toBeTruthy();
 		});
 
 		it('keeps it while the name and dates are edited', async () => {
@@ -774,24 +774,9 @@ describe('a ticket view', () => {
 			const pressed = await fireEvent.pointerDown(name, { button: 0, isPrimary: true });
 			await fireEvent.click(name, { detail: 1 });
 			expect(pressed).toBe(false);
-			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+			expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 			expect(location.hash).toBe('#TL-1');
 			expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Comments/ }));
-		});
-
-		it('is not a press inside it, nor on the Comments button', async () => {
-			await openTicket('Login page');
-			const panel = await openComments();
-			await fireEvent.pointerDown(panel.getByLabelText('Write a comment'), {
-				button: 0,
-				isPrimary: true
-			});
-			expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
-			const toggle = screen.getByRole('button', { name: /^Comments/ });
-			await fireEvent.pointerDown(toggle, { button: 0, isPrimary: true });
-			await fireEvent.click(toggle);
-			// The button's own click closes it, once.
-			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
 		});
 
 		it('leaves focus, and an editor that has it, where they are', async () => {
@@ -805,23 +790,8 @@ describe('a ticket view', () => {
 				button: 0,
 				isPrimary: true
 			});
-			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+			expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 			expect(document.activeElement).toBe(screen.getByLabelText('Description'));
-		});
-
-		it('drops only the click of that press, never a click from the keyboard', async () => {
-			await openTicket('Login page');
-			await openComments();
-			const heading = screen.getByRole('heading', { level: 1 });
-			// A press and a release with no click, as at the end of a drag.
-			await fireEvent.pointerDown(heading, { button: 0, isPrimary: true });
-			await fireEvent.pointerUp(heading, { button: 0, isPrimary: true });
-			const card = within(screen.getByRole('article', { name: /^TL-4 / }));
-			// A click from the keyboard has no pointer behind it: `detail` is 0.
-			await fireEvent.click(card.getByRole('button', { name: 'Develop with tests' }), {
-				detail: 0
-			});
-			expect(location.hash).toBe('#TL-4');
 		});
 
 		it('keeps an unsent comment for when the sidebar opens again', async () => {
@@ -834,7 +804,7 @@ describe('a ticket view', () => {
 				button: 0,
 				isPrimary: true
 			});
-			expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+			expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 			const again = await openComments();
 			expect(again.getByLabelText('Write a comment')).toHaveProperty('value', 'Half written');
 		});
@@ -1067,22 +1037,11 @@ describe('a ticket view', () => {
 		const box = panel.getByLabelText('Write a comment');
 		await fireEvent.input(box, { target: { value: 'Half written' } });
 		await fireEvent.keyDown(box, { key: 'Escape' });
-		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
+		expect(screen.getByRole('complementary', { name: /^Comments/ })).toBeTruthy();
 		expect(screen.getByLabelText('Write a comment')).toHaveProperty('value', 'Half written');
 		await fireEvent.click(screen.getByRole('button', { name: 'Add a description' }));
 		await fireEvent.keyDown(screen.getByLabelText('Description'), { key: 'Escape' });
-		expect(screen.getByRole('region', { name: /^Comments/ })).toBeTruthy();
-	});
-
-	it('puts focus back on the toggle when the sidebar is closed from inside it', async () => {
-		await openTicket('Disk space alert');
-		const panel = await openComments();
-		const close = panel.getByRole('button', { name: 'Close the comments' });
-		close.focus();
-		await fireEvent.click(close);
-		await vi.waitFor(() =>
-			expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Comments/ }))
-		);
+		expect(screen.getByRole('complementary', { name: /^Comments/ })).toBeTruthy();
 	});
 
 	it('lists comments oldest first by when they were written, even at the same time or with the clock set back', async () => {
@@ -1115,7 +1074,7 @@ describe('a ticket view', () => {
 			new PointerEvent('pointermove', { clientX: 600, clientY: 600, isPrimary: true })
 		);
 		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
-		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 		expect(screen.queryAllByRole('article', { name: /, selected$/ })).toHaveLength(0);
 	});
 
@@ -1126,6 +1085,6 @@ describe('a ticket view', () => {
 		trail().getByRole('link', { name: 'All tickets' }).click();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Search index' }));
 		await screen.findByRole('heading', { level: 1, name: 'Search index' });
-		expect(screen.queryByRole('region', { name: /^Comments/ })).toBeNull();
+		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 	});
 });

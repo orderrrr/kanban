@@ -8,6 +8,8 @@
 	import { answerCharsMax, decisionTabs, trimText } from '../types';
 	import { tick } from 'svelte';
 	import type { DecisionPaneState } from './decisions';
+	import { decisionsPaneId, decisionsSidebarWidth } from './decisions';
+	import Sidebar from './Sidebar.svelte';
 	import { displayTime } from './dates';
 	import { fitToText } from './text-box';
 	import { whenShown } from './when-shown';
@@ -126,30 +128,32 @@
 	const tabNames: Record<DecisionTab, string> = { open: 'Open', decided: 'Decided' };
 </script>
 
-<div class="decisions">
-	<div class="top">
-		<h2 id="decisions-title">{title}</h2>
-		<button type="button" class="close" aria-label="Close decisions" title="Close" onclick={onClose}
-			>×</button
-		>
-	</div>
-	<div class="tabs" role="tablist" aria-label="Decision lists">
-		{#each decisionTabs as tab (tab)}
-			<button
-				type="button"
-				role="tab"
-				id="decisions-tab-{tab}"
-				aria-selected={pane.tab === tab}
-				aria-controls="decisions-list"
-				tabindex={pane.tab === tab ? 0 : -1}
-				onclick={() => onTab(tab)}
-				onkeydown={moveTab}
-			>
-				{tabNames[tab]}
-				{#if pane.counts !== null}<span class="count">{pane.counts[tab]}</span>{/if}
-			</button>
-		{/each}
-	</div>
+<Sidebar
+	id={decisionsPaneId}
+	{title}
+	closeLabel="Close decisions"
+	width={decisionsSidebarWidth}
+	{onClose}
+>
+	{#snippet below()}
+		<div class="tabs" role="tablist" aria-label="Decision lists">
+			{#each decisionTabs as tab (tab)}
+				<button
+					type="button"
+					role="tab"
+					id="decisions-tab-{tab}"
+					aria-selected={pane.tab === tab}
+					aria-controls="decisions-list"
+					tabindex={pane.tab === tab ? 0 : -1}
+					onclick={() => onTab(tab)}
+					onkeydown={moveTab}
+				>
+					{tabNames[tab]}
+					{#if pane.counts !== null}<span class="count">{pane.counts[tab]}</span>{/if}
+				</button>
+			{/each}
+		</div>
+	{/snippet}
 	<div
 		class="body"
 		id="decisions-list"
@@ -256,52 +260,14 @@
 			</article>
 		{/each}
 	</div>
-</div>
+</Sidebar>
 
 <style>
-	/* The pane fills its sidebar: the title and the tabs at the top, and the
-	   list below, which scrolls on its own. */
-	.decisions {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		min-width: 0;
-	}
-
-	.top {
-		display: flex;
-		align-items: center;
-		padding: 14px 16px 0;
-	}
-
-	h2 {
-		flex: 1;
-		margin: 0;
-		font-size: 15px;
-	}
-
-	.close {
-		width: 36px;
-		height: 36px;
-		padding: 0;
-		border: none;
-		border-radius: 6px;
-		background: none;
-		font: inherit;
-		font-size: 18px;
-		color: #59636e;
-		cursor: pointer;
-	}
-
-	.close:hover {
-		background: #eceef1;
-	}
-
+	/* The tabs sit at the bottom of the sidebar's header, on its line. */
 	.tabs {
 		display: flex;
 		gap: 4px;
-		padding: 8px 16px 0;
-		border-bottom: 1px solid #d8dee4;
+		padding-top: 8px;
 	}
 
 	/* The shown tab is bold and underlined. */
