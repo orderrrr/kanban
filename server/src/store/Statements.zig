@@ -110,6 +110,9 @@ pub const Name = enum(u8) {
     ticket_comment_totals_take,
     /// Reads the comment total of ticket ?1.
     ticket_comment_total,
+    /// Adds 1 to ticket ?1's total of tickets below it in stage ?2, making
+    /// the row at 1 when there is none (a row at 0 is the same as none).
+    stage_total_add,
     /// Reads the first ?2 comments rolled up under ticket ?1, newest first.
     comment_page_first,
     /// Reads the next ?3 comments rolled up under ticket ?1, older than
@@ -184,6 +187,8 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
         "WHERE number IN (SELECT ancestor FROM comment_rollup WHERE comment = ?1) " ++
         "AND comment_total >= 1 RETURNING number",
     .ticket_comment_total = "SELECT comment_total FROM ticket WHERE number = ?1",
+    .stage_total_add = "INSERT INTO stage_total (ticket, stage, count) VALUES (?1, ?2, 1) " ++
+        "ON CONFLICT (ticket, stage) DO UPDATE SET count = count + 1",
     .comment_page_first = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++
         "JOIN ticket ON ticket.number = comment.ticket " ++

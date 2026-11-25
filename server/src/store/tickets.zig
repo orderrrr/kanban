@@ -119,6 +119,16 @@ fn create_locked(
         .{ .integer = 1 },
     });
     try writer.run(.totals_tickets_add, &.{.{ .integer = 1 }});
+    // It counts in its stage's total of every ticket above it.
+    var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
+    const depth = parent_depth + 1;
+    const ancestors = try lookup.ancestors_of(writer, new.parent, depth, &ancestor_buffer);
+    for (ancestors) |ancestor| {
+        try writer.run(.stage_total_add, &.{
+            .{ .integer = ancestor },
+            .{ .integer = stage.number() },
+        });
+    }
 }
 
 /// What `rename` can refuse, and its failures.
@@ -542,11 +552,14 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     if (ticket_comment_count > board.limits.ticket_comment_count_max) return error.Corrupt;
     if (ticket_comment_count >= 1) {
         const depth = try lookup.depth_of(writer, number) orelse return error.Corrupt;
-        try remove_totals_above(writer, .{
-            .parent = location.parent,
-            .depth = depth,
-            .comment_count = ticket_comment_count,
-        });
+        var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
+        const ancestors = try lookup.ancestors_of(
+            writer,
+            location.parent,
+            depth,
+            &ancestor_buffer,
+        );
+        try remove_totals_above(writer, ancestors, ticket_comment_count);
     }
 
     // The ticket was found in this transaction, so the delete takes it alone.
@@ -560,44 +573,26 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     try writer.run(.totals_comments_add, &.{.{ .integer = -@as(i64, ticket_comment_count) }});
 }
 
-/// What `remove_totals_above` takes: a removed ticket's comments, its parent
-/// and its depth.
-const Above = struct { parent: ?u32, depth: u8, comment_count: u32 };
-
-/// Takes the removed ticket's comments, `above.comment_count`, off the
-/// comment total of every ticket above it, walking up from `above.parent` one
-/// parent at a time. The walk takes exactly `above.depth - 1` steps; any
-/// other chain, or a total below the count, means a damaged file. It walks
-/// the parents, as `add` does, and not one comment's roll-up rows: a ticket's
-/// comments have no one number to key a set update on.
-fn remove_totals_above(writer: *Connection, above: Above) Connection.Error!void {
+/// Takes a removed ticket's comments, `comment_count`, off the comment
+/// total of each of its `ancestors`. A total below the count means a damaged
+/// file.
+fn remove_totals_above(
+    writer: *Connection,
+    ancestors: []const u32,
+    comment_count: u32,
+) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(above.comment_count >= 1);
-    std.debug.assert(above.comment_count <= board.limits.ticket_comment_count_max);
-    std.debug.assert(above.depth >= 1);
-    std.debug.assert(above.depth <= board.limits.depth_max);
-    var next = above.parent;
-    var step_count: u32 = 0;
-    // Each pass takes from one ticket above, or ends at the top.
-    for (0..board.limits.depth_max) |_| {
-        const ancestor = next orelse break;
+    std.debug.assert(comment_count >= 1);
+    std.debug.assert(comment_count <= board.limits.ticket_comment_count_max);
+    std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
+    for (ancestors) |ancestor| {
         const taken = try writer.count_or_null(.ticket_comment_total_add, &.{
             .{ .integer = ancestor },
-            .{ .integer = -@as(i64, above.comment_count) },
+            .{ .integer = -@as(i64, comment_count) },
         });
         if (taken != ancestor) return error.Corrupt;
-        var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-        // The update just found it in this transaction: it is on the board.
-        const location = try lookup.location_of(writer, ancestor, &rank_buffer) orelse {
-            return error.Corrupt;
-        };
-        next = location.parent;
-        step_count += 1;
-    } else return error.Corrupt;
-    if (step_count != above.depth - 1) return error.Corrupt;
-    std.debug.assert(step_count < board.limits.depth_max);
+    }
 }
-
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
     const given = dates orelse return .none;
@@ -666,6 +661,66 @@ test "a ticket is made at the top level and under a parent" {
     try std.testing.expectEqual(1, sub.parent.?);
     try std.testing.expectEqualStrings("2026-11-24", &sub.schedule.dates.start);
     try std.testing.expectEqualStrings("2026-11-30", &sub.schedule.dates.due);
+    try testing.expect_counts(&store);
+}
+
+// A chain 32 deep: each new ticket starts in Backlog, so it adds 1 to the
+// Backlog total of every ticket above it; TL-1 then has 31 below it, the
+// deepest none, and a ticket at the top adds nothing.
+test "a ticket made counts in the Backlog total of every ticket above it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    const depth = board.limits.depth_max;
+    try testing.chain_make(&store, depth);
+    var expected: [depth - 1]testing.StageTotal = undefined;
+    for (&expected, 1..) |*total, number| {
+        const below: u32 = depth - @as(u32, @intCast(number));
+        total.* = .{ .ticket = @intCast(number), .stage = .backlog, .count = below };
+    }
+    try testing.expect_stage_totals(&store.writer.database, &expected);
+    var made: Ticket = undefined;
+    const top: New = .{ .parent = null, .name = "Other", .dates = null };
+    try create(&store, &top, &testing.now, &made);
+    try testing.expect_stage_totals(&store.writer.database, &expected);
+    // A create refused under the deepest ticket changes no total.
+    const too_deep: New = .{ .parent = depth, .name = "Deeper", .dates = null };
+    try std.testing.expectError(error.DepthLimit, create(&store, &too_deep, &testing.now, &made));
+    try testing.expect_stage_totals(&store.writer.database, &expected);
+    try testing.expect_counts(&store);
+}
+
+// A depth that does not match the chain above it, set by SQL on TL-3 of a
+// chain 3 deep: a create under it is `Corrupt`, twice, and writes nothing.
+test "a create under a damaged chain is Corrupt and changes no total" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    const expected = [_]testing.StageTotal{
+        .{ .ticket = 1, .stage = .backlog, .count = 2 },
+        .{ .ticket = 2, .stage = .backlog, .count = 1 },
+    };
+    const damaged = [_][:0]const u8{
+        "UPDATE ticket SET depth = 2 WHERE number = 3",
+        "UPDATE ticket SET depth = 4 WHERE number = 3",
+    };
+    var made: Ticket = undefined;
+    const under: New = .{ .parent = 3, .name = "Under", .dates = null };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        try std.testing.expectError(error.Corrupt, create(&store, &under, &testing.now, &made));
+        try std.testing.expectError(error.Corrupt, create(&store, &under, &testing.now, &made));
+        try store.writer.database.exec("UPDATE ticket SET depth = 3 WHERE number = 3");
+        try testing.expect_stage_totals(&store.writer.database, &expected);
+    }
+    try create(&store, &under, &testing.now, &made);
     try testing.expect_counts(&store);
 }
 

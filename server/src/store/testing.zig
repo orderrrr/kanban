@@ -291,3 +291,23 @@ test "the counts check finds every count that disagrees with the tickets or comm
         try store.writer.database.exec("RELEASE damage");
     }
 }
+
+/// One `stage_total` row, for a test.
+pub const StageTotal = struct { ticket: u32, stage: board.Stage, count: u32 };
+
+/// Checks every `stage_total` row in `database`, by ticket then stage,
+/// against `expected`: no store read gives every ticket's totals.
+pub fn expect_stage_totals(database: *sqlite.Database, expected: []const StageTotal) !void {
+    var rows = try database.prepare(
+        "SELECT ticket, stage, count FROM stage_total ORDER BY ticket, stage",
+    );
+    defer rows.finalize();
+
+    for (expected) |total| {
+        try std.testing.expectEqual(.row, try rows.step());
+        try std.testing.expectEqual(@as(i64, total.ticket), rows.column_integer(0));
+        try std.testing.expectEqual(@as(i64, total.stage.number()), rows.column_integer(1));
+        try std.testing.expectEqual(@as(i64, total.count), rows.column_integer(2));
+    }
+    try std.testing.expectEqual(.done, try rows.step());
+}

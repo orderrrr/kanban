@@ -922,23 +922,11 @@ test "migration 5 fills each ticket's stage totals from the tree" {
     try migrate(&database, &all, &diagnostics);
     try std.testing.expectEqual(all.len, try schema_version(&database));
 
-    var rows = try database.prepare(
-        "SELECT ticket, stage, count FROM stage_total ORDER BY ticket, stage",
-    );
-    defer rows.finalize();
-    const Expected = struct { ticket: i64, stage: i64, count: i64 };
-    const totals = [_]Expected{
-        .{ .ticket = 1, .stage = 1, .count = 1 },
-        .{ .ticket = 1, .stage = 3, .count = 2 },
-        .{ .ticket = 2, .stage = 3, .count = 1 },
-    };
-    for (totals) |expected| {
-        try std.testing.expectEqual(.row, try rows.step());
-        try std.testing.expectEqual(expected.ticket, rows.column_integer(0));
-        try std.testing.expectEqual(expected.stage, rows.column_integer(1));
-        try std.testing.expectEqual(expected.count, rows.column_integer(2));
-    }
-    try std.testing.expectEqual(.done, try rows.step());
+    try testing.expect_stage_totals(&database, &.{
+        .{ .ticket = 1, .stage = .todo, .count = 1 },
+        .{ .ticket = 1, .stage = .done, .count = 2 },
+        .{ .ticket = 2, .stage = .done, .count = 1 },
+    });
     // A count below zero, and a stage outside 0 to 3, are refused.
     const below_zero = "UPDATE stage_total SET count = -1 WHERE ticket = 2";
     try std.testing.expectError(error.Constraint, database.exec(below_zero));

@@ -42,3 +42,41 @@ pub fn depth_of(connection: *Connection, number: u32) Connection.Error!?u8 {
     if (depth > board.limits.depth_max) return error.Corrupt;
     return @intCast(depth);
 }
+
+/// The most tickets above any ticket: one for each level above the deepest.
+pub const ancestor_count_max = board.limits.depth_max - 1;
+
+/// The numbers of the tickets above a ticket at `depth` whose parent is
+/// `parent` (null at the top), nearest first, read into `buffer`: exactly
+/// `depth - 1` of them, each on the board. Any other chain, or one past the
+/// deepest level, means a damaged file. The changes that keep a total for
+/// every ticket above them write to each number given.
+pub fn ancestors_of(
+    connection: *Connection,
+    parent: ?u32,
+    depth: u8,
+    buffer: *[ancestor_count_max]u32,
+) Connection.Error![]const u32 {
+    std.debug.assert(connection.database.in_transaction());
+    std.debug.assert(depth >= 1);
+    std.debug.assert(depth <= board.limits.depth_max);
+    // A ticket has a parent exactly when it is below the top level.
+    std.debug.assert((parent == null) == (depth == 1));
+    var next = parent;
+    var count: u32 = 0;
+    // Each pass reads one ticket above, or ends at the top.
+    for (0..ancestor_count_max + 1) |_| {
+        const ancestor = next orelse break;
+        if (count == ancestor_count_max) return error.Corrupt;
+        var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+        const location = try location_of(connection, ancestor, &rank_buffer) orelse {
+            return error.Corrupt;
+        };
+        buffer[count] = ancestor;
+        count += 1;
+        next = location.parent;
+    } else unreachable; // The count check returns before a pass past the last.
+    if (count != depth - 1) return error.Corrupt;
+    std.debug.assert(count <= ancestor_count_max);
+    return buffer[0..count];
+}
