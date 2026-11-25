@@ -87,8 +87,7 @@ pub fn code(refused: Refusal) []const u8 {
 
 // The expected codes are copied from `web/src/lib/types.ts`'s `ApiErrorCode`, in
 // the order `web/src/lib/api.ts` gives, without `sub_ticket_limit` (there is no
-// limit per level any more). The page's `ApiErrorCode` does not have the four
-// decision codes yet; this list is ahead of it until the page adds them.
+// limit per level any more).
 test "each refusal has the page's code, in the API's order" {
     const expected = [_][]const u8{
         "invalid_id",
