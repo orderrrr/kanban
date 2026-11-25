@@ -1,0 +1,112 @@
+# M21a: rolled-up progress
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: in progress (plan approved by the operator, 25/11/2026)
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Board: TL-93 (under TL-2)
+Blocked by: none. It runs before M21's full-size run (09).
+
+## Goal
+
+A progress bar counts every ticket below its ticket, at any depth, each in
+its own stage (decided by the operator, 25/11/2026). A parent In progress with
+3 Done sub-tickets counts 1 in progress and 3 done. Today a bar counts only the
+direct sub-tickets.
+
+The bar shows on each card and in a ticket's header. Its "d/t done" text comes
+from the same rolled-up counts.
+
+Done when:
+- `zig build test` passes, with tests for migration 5, each change that moves
+  a total, the counts check and the level read.
+- `npm run check` and `npm test` pass, with the contract suite run against the
+  fake and the real binary. It includes a case at depth 3: a change three
+  levels down shows in the top card's progress and in each header above it.
+- On a copy of the operator's board, migration 5 fills the totals, and the
+  counts check passes on the result.
+- A browser check against the real binary and a real build passes in Zen and
+  Chromium. A ticket moved to Done three levels down changes the top card's
+  bar and "d/t done" with no reload.
+- The gate is passed: server items get `mr-review`, `STYLE.md` and
+  `TIGER_STYLE.md`; web items get `mr-review` and `WEB_STYLE.md`, each in a
+  separate subagent. M21a is resolved only after the operator signs it off.
+
+## Plan
+
+Server (work-server builds them; work-3256 may take them if work-server is
+still busy with M21):
+
+1. **M21a.1 migration 5.** A table `stage_total(ticket, stage, count)`
+   WITHOUT ROWID, the shape of `stage_count`. Migration 5 fills it from the
+   current tree with a recursive query, as migration 4 did for comment totals.
+2. **M21a.2 create.** A create adds 1 to its stage on every ticket of its
+   trail (at most 31), in the same transaction.
+3. **M21a.3 move.** A move that changes the stage takes 1 off the old stage
+   and adds 1 to the new one on every ticket of the trail. A move in the same
+   stage changes nothing. (Moves never change the parent.)
+4. **M21a.4 remove.** A remove (of a ticket with no sub-tickets) takes 1 off
+   its stage on every ticket of the trail.
+5. **M21a.5 counts check.** A ninth query compares `stage_total` with a
+   recursive count of the tree.
+6. **M21a.6 level read.** Each `TicketCard.progress` comes from
+   `stage_total`. A ticket's level gives `parentProgress`, the parent's
+   rolled-up counts (null at the top level), next to `parentCommentCount`.
+7. **M21a.7 MCP.** The MCP level tool gives the same numbers, with a test.
+8. **M21a.8 design.** Design sections on the schema, the counts and the level
+   answer say what the totals are and how they are kept.
+
+Web (work-3256):
+
+9. **M21a.9 types.** `LevelHead` gets `parentProgress` (null at the top),
+   checked by `isLevel`.
+10. **M21a.10 fake.** The fake API rolls progress up at any depth and gives
+    `parentProgress`.
+11. **M21a.11 contract case.** A case at depth 3 in the shared contract suite,
+    run against the fake and the real binary.
+12. **M21a.12 header.** The ticket header's bar and "d/t done" use
+    `parentProgress`, not the column counts.
+13. **M21a.13 browser check.** `.scratch/web/checks/rolled-progress.mjs`, as
+    under "Done when".
+14. **M21a.14 live check and gate.** Migration 5 on a copy of the operator's
+    board, the browser check, then the milestone gate.
+
+## Seams
+
+- Server: the store's create, move and remove, seen through the level read;
+  the counts check; migration 5 on a file at schema 4.
+- HTTP and MCP: `GET /api/levels/{id}` and the MCP level tool, by the
+  contract suite (fake and real binary).
+- Web: the page, by the existing page tests with the fake, and the browser
+  check on the real binary.
+
+## Decided
+
+- No bar at the top level, as today: the top has no parent ticket, so
+  `parentProgress` is null there. This keeps M21a to what the operator asked.
+- A ticket does not count itself, only the tickets below it ("every ticket
+  below").
+- The column counts on a level stay direct: a column holds only its own cards.
+- The cards need no web change: they already show `TicketCard.progress`, which
+  becomes rolled-up on the server.
+- Totals are kept, not counted, in the same transaction (design: "counts are
+  kept, not counted"). A change walks at most 31 ancestors, by the walk the
+  comment totals use.
+
+## Decisions taken with the approval (25/11/2026)
+
+Both as recommended: the narrow `stage_total` table, and the header's "N
+sub-tickets" line stays the direct count.
+
+## Real decisions for the operator (asked)
+
+1. **Storage.** Recommended: the narrow `stage_total` table. A level read
+   costs what it does now, and a change writes small rows. The other option,
+   4 count columns on `ticket` (as `comment_total` was done), rewrites each
+   ancestor's whole row, which holds a description of up to 16 KB, on every
+   change.
+2. **The header's "N sub-tickets" line.** Recommended: keep it as the direct
+   count, because it names the tickets on the level below. The other option is
+   the rolled-up count, which then matches the bar's total "t".
