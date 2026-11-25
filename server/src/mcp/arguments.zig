@@ -91,6 +91,23 @@ pub const ListComments = struct { ticket_id: Text, before: ?Text = null };
 pub const AddComment = struct { ticket_id: Text, text: Text };
 /// `remove_comment`.
 pub const RemoveComment = struct { id: Text };
+/// `ask_decision`: a question on a ticket, with its options.
+pub const AskDecision = struct {
+    ticket_id: Text,
+    question: Text,
+    options: api.body.Options,
+    asked_by: Text,
+};
+/// `record_decision`: an agent's own decision, recorded decided by it; the
+/// note may be left out.
+pub const RecordDecision = struct {
+    ticket_id: Text,
+    question: Text,
+    options: api.body.Options,
+    agent: Text,
+    answer: api.body.Answer,
+    note: ?Text = null,
+};
 
 /// A string argument, only as a JSON string, as in the routes' bodies.
 const Text = api.body.Text;
@@ -232,7 +249,18 @@ test "each tool's arguments are read into its struct" {
     _ = test_parse(ListComments, "{\"ticket_id\":\"TL-1\",\"before\":\"C-3\"}").?;
     _ = test_parse(AddComment, "{\"ticket_id\":\"TL-1\",\"text\":\"Hi\"}").?;
     _ = test_parse(RemoveComment, "{\"id\":\"C-1\"}").?;
+
+    const asked = test_parse(AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\"," ++
+        "\"options\":[" ++ test_option ++ "],\"asked_by\":\"a\"}").?;
+    try std.testing.expectEqual(1, asked.options.items().len);
+    const recorded = test_parse(RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\"," ++
+        "\"options\":[],\"agent\":\"a\",\"answer\":{\"option\":1}}").?;
+    try std.testing.expectEqual(null, recorded.note);
+    try std.testing.expectEqual(1, recorded.answer.value.option_index);
 }
+
+/// One option as a decision tool takes it, for the tests.
+const test_option = "{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}";
 
 // For each tool: a missing member, an unknown one, and a mistyped one.
 test "arguments not of the tool's shape are bad arguments" {
@@ -280,6 +308,17 @@ test "arguments not of the tool's shape are bad arguments" {
         .{ RemoveComment, "{}" },
         .{ RemoveComment, "{\"id\":true}" },
         .{ RemoveComment, "{\"id\":\"C-1\",\"ticket_id\":\"TL-1\"}" },
+        .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]}" },
+        .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":{}," ++
+            "\"asked_by\":\"a\"}" },
+        .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+            "\"asked_by\":\"a\",\"askedBy\":\"a\"}" },
+        .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+            "\"agent\":\"a\"}" },
+        .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+            "\"agent\":\"a\",\"answer\":{\"option\":1,\"other\":\"x\"}}" },
+        .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+            "\"agent\":\"a\",\"answer\":{\"option\":1},\"by\":\"a\"}" },
     };
     inline for (cases) |case| {
         std.testing.expectEqual(null, test_parse(case[0], case[1])) catch |failure| {
@@ -326,6 +365,8 @@ const test_tools = .{
     .{ "list_comments", ListComments },
     .{ "add_comment", AddComment },
     .{ "remove_comment", RemoveComment },
+    .{ "ask_decision", AskDecision },
+    .{ "record_decision", RecordDecision },
 };
 
 // The struct and the schema a client is given name the same arguments, and

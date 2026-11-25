@@ -83,6 +83,22 @@ fn object(comptime properties: []const u8, comptime required: []const u8) []cons
         "\"required\":[" ++ required ++ "],\"additionalProperties\":false}";
 }
 
+/// A decision's options, in a schema: each a label, a one-line cost, and
+/// whether it is the one recommended.
+const decision_options = "{\"type\":\"array\",\"description\":\"2 to 6 options, " ++
+    "exactly one recommended.\",\"items\":" ++ object(
+    "\"label\":{\"type\":\"string\"},\"cost\":{\"type\":\"string\"," ++
+        "\"description\":\"What choosing it costs, in one line.\"}," ++
+        "\"recommended\":{\"type\":\"boolean\"}",
+    "\"label\",\"cost\",\"recommended\"",
+) ++ "}";
+/// A decision's answer, in a schema: one option by its index, or an
+/// "Other" answer in words.
+const decision_answer = "{\"type\":\"object\",\"description\":\"Exactly one of " ++
+    "`option` (an option's index, from 0) and `other` (an answer in words).\"," ++
+    "\"properties\":{\"option\":{\"type\":\"integer\"},\"other\":{\"type\":\"string\"}}," ++
+    "\"minProperties\":1,\"maxProperties\":1,\"additionalProperties\":false}";
+
 /// The text every change's description ends with.
 const gives_ticket = " Gives the ticket as it is after the change.";
 
@@ -241,12 +257,50 @@ pub const table = [_]Tool{
         .idempotent = true,
         .call = calls.remove_comment,
     },
+    .{
+        .name = "ask_decision",
+        .title = "Ask the operator to decide",
+        .description = "Asks the operator a question on a ticket, when the choice is " ++
+            "theirs to make: scope, behaviour they would notice, or a real trade-off. " ++
+            "Give 2 to 6 options, each with a one-line cost, exactly one recommended, " ++
+            "and your name as `asked_by`. The decision stays open until the operator " ++
+            "answers on the board; read it later with `get_decision` or " ++
+            "`list_decisions`. Gives the new decision.",
+        .input_schema = object(
+            "\"ticket_id\":" ++ ticket_id ++ ",\"question\":{\"type\":\"string\"}," ++
+                "\"options\":" ++ decision_options ++ ",\"asked_by\":{\"type\":\"string\"," ++
+                "\"description\":\"The asking agent's name.\"}",
+            "\"ticket_id\",\"question\",\"options\",\"asked_by\"",
+        ),
+        .effect = .change,
+        .idempotent = false,
+        .call = calls.ask_decision,
+    },
+    .{
+        .name = "record_decision",
+        .title = "Record your own decision",
+        .description = "Records a decision you made yourself, already decided by you, " ++
+            "when you were sure enough not to ask: the operator sees it on the board " ++
+            "and can reopen it. Give the question and options as `ask_decision` takes " ++
+            "them, your name as `agent`, the `answer` you chose, and a `note` with why. " ++
+            "Gives the decision.",
+        .input_schema = object(
+            "\"ticket_id\":" ++ ticket_id ++ ",\"question\":{\"type\":\"string\"}," ++
+                "\"options\":" ++ decision_options ++ ",\"agent\":{\"type\":\"string\"," ++
+                "\"description\":\"Your name.\"},\"answer\":" ++ decision_answer ++
+                ",\"note\":{\"type\":\"string\",\"description\":\"Why, in a line or two.\"}",
+            "\"ticket_id\",\"question\",\"options\",\"agent\",\"answer\"",
+        ),
+        .effect = .change,
+        .idempotent = false,
+        .call = calls.record_decision,
+    },
 };
 
 comptime {
-    // Twelve tools, as in the design; each name unique and of `a-z` and `_`
-    // only, as clients match them.
-    std.debug.assert(table.len == 12);
+    // Fourteen tools, as in the design; each name unique and of `a-z` and
+    // `_` only, as clients match them.
+    std.debug.assert(table.len == 14);
     @setEvalBranchQuota(10_000);
     for (table, 0..) |tool, index| {
         std.debug.assert(tool.name.len >= 1);
@@ -308,10 +362,10 @@ test "the tool list gives every tool in the table's order" {
     try list_snapshot.snap(writer.buffered());
 }
 
-// Twelve tools, as in the design; each name unique and of `a-z` and `_`
-// only, as clients match them.
+// Fourteen tools, as in the design; each name unique and of `a-z` and
+// `_` only, as clients match them.
 test "each tool has a unique plain name" {
-    try std.testing.expectEqual(12, table.len);
+    try std.testing.expectEqual(14, table.len);
     for (&table, 0..) |*tool, index| {
         try std.testing.expect(tool.name.len >= 1);
         for (tool.name) |character| {

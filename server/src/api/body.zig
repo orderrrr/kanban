@@ -48,13 +48,14 @@ pub const Ask = struct {
     askedBy: Text,
 };
 /// `POST /api/tickets/{id}/decisions/recorded`: `{ question, options, agent,
-/// answer, note }`, an agent's own decision, recorded decided by it.
+/// answer, note }`, an agent's own decision, recorded decided by it. The
+/// note may be left out or null: it is then empty, as in the MCP tool.
 pub const Record = struct {
     question: Text,
     options: Options,
     agent: Text,
     answer: Answer,
-    note: Text,
+    note: ?Text = null,
 };
 
 /// `PUT /api/decisions/{id}/answer`: `{ answer }`.

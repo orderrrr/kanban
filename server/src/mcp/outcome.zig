@@ -33,6 +33,7 @@ pub const Outcome = union(enum) {
         ticket: *const store.Ticket,
         comment_page: *const store.levels.CommentPage,
         comment: *const store.Comment,
+        decision: *const store.Decision,
 
         /// Writes the value as its route answers it, through the same writers.
         fn write(value: *const Value, json: *Json) Json.Error!void {
@@ -46,6 +47,7 @@ pub const Outcome = union(enum) {
                 .ticket => |ticket| try api.answer.ticket(json, ticket),
                 .comment_page => |page| try api.answer.comment_page(json, page),
                 .comment => |comment| try api.answer.comment(json, comment),
+                .decision => |decision| try api.answer.decision(json, decision),
             }
             std.debug.assert(json.indent_level == indent_level);
         }

@@ -364,7 +364,7 @@ pub fn decision_record(
             .asked_by = given.agent.value,
         },
         .answer = given.answer.value,
-        .note = given.note.value,
+        .note = if (given.note) |note| note.value else "",
     };
     const result = try operations.record_decision(changes, &worker.result, &record);
     try respond_json(request, .created, result, answer.decision);

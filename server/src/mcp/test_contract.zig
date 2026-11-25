@@ -165,8 +165,39 @@ const ColumnBuffers = struct {
 
 const dates = "\"start\":\"2026-11-24\",\"due\":\"2026-11-30\"";
 
+/// Two options, the first recommended, in a request or a call.
+const decision_options = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}," ++
+    "{\"label\":\"B\",\"cost\":\"C\",\"recommended\":false}]";
+
 /// One success per tool but `list_column`, whose cursor is read first.
 const success_cases = [_]Case{
+    .{
+        .method = .POST,
+        .target = "/api/tickets/TL-2/decisions/recorded",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
+            ",\"agent\":\"a\",\"answer\":{\"option\":1}}",
+        .tool = "record_decision",
+        .arguments = "{\"ticket_id\":\"TL-2\",\"question\":\"Q\",\"options\":" ++
+            decision_options ++ ",\"agent\":\"a\",\"answer\":{\"option\":1}}",
+    },
+    .{
+        .method = .POST,
+        .target = "/api/tickets/TL-2/decisions",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++ ",\"askedBy\":\"a\"}",
+        .tool = "ask_decision",
+        .arguments = "{\"ticket_id\":\"TL-2\",\"question\":\"Q\",\"options\":" ++
+            decision_options ++ ",\"asked_by\":\"a\"}",
+    },
+    .{
+        .method = .POST,
+        .target = "/api/tickets/TL-2/decisions/recorded",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
+            ",\"agent\":\"a\",\"answer\":{\"other\":\"Wait\"},\"note\":\"Why\"}",
+        .tool = "record_decision",
+        .arguments = "{\"ticket_id\":\"TL-2\",\"question\":\"Q\",\"options\":" ++
+            decision_options ++ ",\"agent\":\"a\",\"answer\":{\"other\":\"Wait\"}," ++
+            "\"note\":\"Why\"}",
+    },
     .{
         .method = .GET,
         .target = "/api/levels/top",
@@ -255,6 +286,23 @@ const success_cases = [_]Case{
 
 /// One refusal per tool but `list_column`.
 const refusal_cases = [_]Case{
+    .{
+        .method = .POST,
+        .target = "/api/tickets/TL-99/decisions",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++ ",\"askedBy\":\"a\"}",
+        .tool = "ask_decision",
+        .arguments = "{\"ticket_id\":\"TL-99\",\"question\":\"Q\",\"options\":" ++
+            decision_options ++ ",\"asked_by\":\"a\"}",
+    },
+    .{
+        .method = .POST,
+        .target = "/api/tickets/TL-2/decisions/recorded",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
+            ",\"agent\":\"a\",\"answer\":{\"option\":5},\"note\":\"\"}",
+        .tool = "record_decision",
+        .arguments = "{\"ticket_id\":\"TL-2\",\"question\":\"Q\",\"options\":" ++
+            decision_options ++ ",\"agent\":\"a\",\"answer\":{\"option\":5}}",
+    },
     .{
         .method = .GET,
         .target = "/api/levels/TL-99",

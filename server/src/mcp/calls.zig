@@ -273,6 +273,60 @@ pub fn remove_comment(
     return .{ .removed = .{ .comment = number } };
 }
 
+/// `ask_decision`.
+pub fn ask_decision(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.AskDecision;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "ask_decision");
+    const number = ticket_required(given.ticket_id) catch return invalid_id;
+    const request: store.decisions.Ask = .{
+        .ticket = number,
+        .question = given.question.value,
+        .options = given.options.items(),
+        .asked_by = given.asked_by.value,
+    };
+    const decision = api.operations.ask_decision(
+        call.changes,
+        &call.worker.result,
+        &request,
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(decision.ticket == number);
+    return .{ .value = .{ .decision = decision } };
+}
+
+/// `record_decision`.
+pub fn record_decision(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.RecordDecision;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "record_decision");
+    const number = ticket_required(given.ticket_id) catch return invalid_id;
+    const request: store.decisions.Record = .{
+        .ask = .{
+            .ticket = number,
+            .question = given.question.value,
+            .options = given.options.items(),
+            .asked_by = given.agent.value,
+        },
+        .answer = given.answer.value,
+        .note = if (given.note) |note| note.value else "",
+    };
+    const decision = api.operations.record_decision(
+        call.changes,
+        &call.worker.result,
+        &request,
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(decision.ticket == number);
+    return .{ .value = .{ .decision = decision } };
+}
+
 /// The outcome of arguments not of `Arguments`' shape, for the tool
 /// `tool_name`, which must be in the tool table.
 fn bad_arguments(comptime Arguments: type, comptime tool_name: []const u8) Outcome {
@@ -882,6 +936,65 @@ test "the comment tools refuse as their routes do" {
             .tool = "remove_comment",
             .arguments = "{\"id\":\"C-9\"}",
             .code = "not_found",
+        },
+    };
+    try expect_refusal_cases(board_test, &cases);
+}
+
+// The decision change tools refuse as their routes do, and a few arguments
+// only a tool takes are bad arguments: more options than a body may send,
+// and an answer with both kinds.
+test "the decision change tools refuse as their routes do" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const two = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}," ++
+        "{\"label\":\"B\",\"cost\":\"C\",\"recommended\":false}]";
+    const too_many = comptime many: {
+        var json: []const u8 = "[";
+        for (0..api.body.Options.count_max + 1) |index| {
+            if (index >= 1) json = json ++ ",";
+            json = json ++ "{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}";
+        }
+        break :many json ++ "]";
+    };
+    const cases = [_]RefusalCase{
+        .{
+            .tool = "ask_decision",
+            .arguments = "{\"ticket_id\":\"x\",\"question\":\" \",\"options\":" ++ two ++
+                ",\"asked_by\":\"a\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "ask_decision",
+            .arguments = "{\"ticket_id\":\"TL-9\",\"question\":\" \",\"options\":" ++ two ++
+                ",\"asked_by\":\"a\"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "ask_decision",
+            .arguments = "{\"ticket_id\":\"TL-1\",\"question\":\" \",\"options\":" ++ two ++
+                ",\"asked_by\":\"a\"}",
+            .code = "blank",
+        },
+        .{
+            .tool = "ask_decision",
+            .arguments = "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":" ++
+                too_many ++ ",\"asked_by\":\"a\"}",
+            .code = null,
+        },
+        .{
+            .tool = "record_decision",
+            .arguments = "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":" ++ two ++
+                ",\"agent\":\"a\",\"answer\":{\"option\":2}}",
+            .code = "bad_answer",
+        },
+        .{
+            .tool = "record_decision",
+            .arguments = "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":" ++ two ++
+                ",\"agent\":\"a\",\"answer\":{\"option\":0,\"other\":\"x\"}}",
+            .code = null,
         },
     };
     try expect_refusal_cases(board_test, &cases);

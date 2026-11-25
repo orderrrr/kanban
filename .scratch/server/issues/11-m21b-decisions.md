@@ -249,7 +249,7 @@ Server (work-server):
   pages; a bad cursor is `400`.
 - [x] 24. **Decide and reopen routes.** `PUT` and `DELETE /api/decisions/
   {id}/answer`. Route tests: each state; `already_decided` is `409`.
-- [ ] 25. **MCP `ask_decision` and `record_decision`.** Tools, arguments and
+- [x] 25. **MCP `ask_decision` and `record_decision`.** Tools, arguments and
   calls, with descriptions that tell an agent when to use each. Hints: not
   read-only, not idempotent. Contract cases: one success and one refusal each,
   compared with the route.
@@ -363,6 +363,9 @@ Web (work-3256):
   options cannot outgrow the parse buffer (a review found that crash). From
   7 to 32 the store still checks every text, then refuses `bad_options`.
   work-3256 told.
+- **A recorded decision's `note` may be left out or null**, on the route
+  and the MCP tool alike, and is then empty (work-kanban, M21b.25: each tool
+  matches its route). work-3256 told.
 - **Limits as in "The shapes".** The mockup's longest texts fit well inside
   them.
 
@@ -637,3 +640,14 @@ their counts without another request (items 16, 21, 33).
   the answer's kind; who decided is not asserted, as the same answer again
   keeps an agent's decision as the agent made it); the no-change reopen's
   status unchecked (added).
+- **M21b.25 MCP ask_decision and record_decision.** Descriptions say when to
+  use each (ask when the choice is the operator's; record one you were sure
+  of, which the operator can reopen). The route's `note` became optional too,
+  as work-kanban decided, with a contract case without one. mr-review: a doc
+  comment split by the new code (fixed); "Twelve tools" (now Fourteen); no
+  tests of the paths only MCP has (added: bad-argument shapes, more than 32
+  options, an answer of both kinds, `invalid_id`, and the refusal order);
+  the title (now "Ask the operator to decide"). The description names
+  `get_decision` and `list_decisions`, which item 26 adds next. STYLE.md and
+  TIGER_STYLE.md: the same two comments (fixed); `asked_by` against `agent`
+  (kept: each tool mirrors its route's body).
