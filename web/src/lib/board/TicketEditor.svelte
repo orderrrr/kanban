@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import Problem from './Problem.svelte';
 	import type { Ticket } from '../types';
 	import { textCharsMax } from '../types';
 	import { readSchedule } from './dates';
@@ -137,7 +138,7 @@
 		>
 	</div>
 	{#if halfDated}
-		<p class="problem" role="alert">Give both dates, or neither.</p>
+		<Problem>Give both dates, or neither.</Problem>
 	{/if}
 	<!-- This button lets Enter in any field submit, and names the action for screen readers. -->
 	<button type="submit" class="visually-hidden" disabled={saving} onkeydown={undoOnEscape}
@@ -273,11 +274,5 @@
 	/* On the open ticket the editor stays about as wide as what it edits. */
 	.editor.view {
 		max-width: 32em;
-	}
-
-	.problem {
-		margin: 0 0 6px;
-		font-size: 0.85rem;
-		color: #cf222e;
 	}
 </style>

@@ -12,6 +12,7 @@
 	import Sidebar from './Sidebar.svelte';
 	import SendBox from './SendBox.svelte';
 	import Moment from './Moment.svelte';
+	import Problem from './Problem.svelte';
 	import TicketLink from './TicketLink.svelte';
 	import { tabFor } from './tabs';
 	import { whenShown } from './when-shown';
@@ -227,7 +228,7 @@
 					{#if decision.state.note !== ''}<p class="note">{decision.state.note}</p>{/if}
 				{/if}
 				{#if refusal?.id === decision.id && refusal.open === decision.state.open}
-					<p class="refusal" role="alert">{refusal.text}</p>
+					<Problem>{refusal.text}</Problem>
 				{/if}
 			</article>
 		{/each}
@@ -362,12 +363,6 @@
 	/* The Other box is in the options' small type. */
 	.other {
 		font-size: 13px;
-	}
-
-	.refusal {
-		margin: 0;
-		font-size: 13px;
-		color: #cf222e;
 	}
 
 	.option.recommended {
