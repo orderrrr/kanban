@@ -13,6 +13,7 @@ afterEach(() => {
 	localStorage.clear();
 	location.hash = '';
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 const options: DecisionOption[] = [
@@ -280,13 +281,14 @@ describe('the pane, when decisions change elsewhere', () => {
 	it('drops a next page asked for before a change, once the read again has landed', async () => {
 		const observers = stubObservers();
 		vi.stubGlobal('IntersectionObserver', observers.Observer);
-		const late = { held: false, release: () => {} };
+		const late = { held: false, landed: false, release: () => {} };
 		const { working, changed } = await renderWatched((working) => ({
 			listDecisions: async (scope, tab, after) => {
 				const page = await working.listDecisions(scope, tab, after);
 				if (after !== null && !late.held) {
 					late.held = true;
 					await new Promise<void>((go) => (late.release = go));
+					late.landed = true;
 				}
 				return page;
 			}
@@ -311,6 +313,9 @@ describe('the pane, when decisions change elsewhere', () => {
 		changed();
 		await pane.findByRole('tab', { name: `Open ${decisionPageDecisions + 2}` });
 		late.release();
+		// The check waits until the held page has been handed back, then one
+		// more turn, so it never looks before the page could show.
+		await vi.waitFor(() => expect(late.landed).toBe(true));
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(pane.queryByRole('article', { name: lastQuestion })).toBeNull();
 	});

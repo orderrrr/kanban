@@ -913,3 +913,14 @@ the round 1 fixes. Fixed in one chunk:
 Deferred, already so before M21b: if `readPage` ever threw outside its own
 `try`, the queue would stay under way for good.
 
+### Round 3 (25/11/2026)
+
+mr-review (full checklist, fresh) and a WEB_STYLE pass over 6eb8ab7..88b8c35.
+WEB_STYLE: no new findings. mr-review: the round 2 fixes are correct, and the
+pane read in the level read's failure path cannot run on a first read that
+fails or race a later read. Two test nits, fixed: the decision tests now
+restore their mocks after each test, as the other route tests do; and the
+test of a page asked for before a change waits until that page has landed
+before it checks, so it cannot pass by looking too soon (it still fails with
+the guard removed).
+
