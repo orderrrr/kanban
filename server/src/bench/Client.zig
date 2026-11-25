@@ -1,0 +1,272 @@
+//! One of the bench's clients: it sends each request on a new connection to
+//! the server on its port, reads the whole answer into its fixed buffer, and
+//! times it from the moment it was planned to be sent.
+
+const std = @import("std");
+const api = @import("api");
+const sqlite = @import("sqlite");
+const seed = @import("seed.zig");
+const socket = @import("socket.zig");
+const ServerProcess = @import("ServerProcess.zig");
+const bench_options = @import("bench_options");
+
+/// The port of the server it sends to.
+port: u16,
+/// Each answer is read into this; the caller makes it once, as it is too
+/// large for a stack, and it is reused by every request.
+answer_buffer: *[answer_bytes_max]u8,
+
+/// The largest answer: a comment page is up to about 400 KB (design section
+/// 6), the largest the server gives.
+pub const answer_bytes_max = 512 * 1024;
+/// The comment page the buffer must hold.
+const comment_page_bytes = 400 * 1000;
+/// The longest a request waits for each read of its answer: the server's own
+/// socket timeout. Past this the server is stuck, and the run stops.
+const answer_wait_seconds_max = 10;
+/// The writer's buffer: a head fits; a body that does not is sent through it.
+const write_buffer_bytes = 2048;
+
+comptime {
+    std.debug.assert(answer_bytes_max >= comment_page_bytes);
+    std.debug.assert(answer_bytes_max <= std.math.maxInt(u32));
+    // The longest head: the method, the longest target and port, the body's
+    // length and the fixed lines.
+    const head_bytes_max = "DELETE ".len + api.limits.target_bytes_max + 200;
+    std.debug.assert(head_bytes_max <= write_buffer_bytes);
+}
+
+/// One request: the method, the target, and the JSON body of a change.
+pub const Request = struct {
+    method: Method,
+    target: []const u8,
+    /// Empty for a read.
+    body: []const u8 = "",
+
+    pub const Method = enum { GET, POST, PUT, DELETE };
+};
+
+/// What came back: the status, the body (in the client's buffer, until its
+/// next request), and the time from the planned send to the last byte.
+pub const Answer = struct {
+    status: u16,
+    body: []const u8,
+    /// Saturates at the largest `u32` (over an hour), far past any target.
+    duration_microseconds: u32,
+};
+
+const Client = @This();
+
+/// Sends `request` on a new connection and reads the whole answer, which
+/// ends when the server closes the connection (one request each). The time
+/// counts from `planned_at`, on the awake clock and not after now, so a
+/// request sent late because the one before it was slow still counts the
+/// wait (open loop).
+pub fn send(
+    client: *Client,
+    io: std.Io,
+    request: *const Request,
+    planned_at: std.Io.Timestamp,
+) !Answer {
+    std.debug.assert(client.port >= 1);
+    std.debug.assert(request.target.len >= 1);
+    std.debug.assert(request.target.len <= api.limits.target_bytes_max);
+    std.debug.assert(request.target[0] == '/');
+    std.debug.assert(request.body.len <= api.limits.body_bytes_max);
+    // A plan on another clock, or in the future, would give a wrong time.
+    std.debug.assert(planned_at.nanoseconds <= std.Io.Clock.awake.now(io).nanoseconds);
+
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(client.port) };
+    // A connect on loopback is taken or refused at once while the server's
+    // queue has room, which it has: there are at most as many clients as it
+    // holds (`Arguments.client_count_max`).
+    const stream = try address.connect(io, .{
+        .mode = .stream,
+        .protocol = .tcp,
+        .timeout = .none,
+    });
+    defer stream.close(io);
+
+    try socket.read_timeout_set(stream, answer_wait_seconds_max);
+    // The write needs no limit: a request is at most a head and a 64 KiB
+    // body, which the loopback socket's buffer takes whole.
+    try client.send_request_write(io, stream, request);
+    const answer_bytes = try client.send_answer_read(stream);
+    const head = try answer_parse(client.answer_buffer[0..answer_bytes]);
+    const duration = planned_at.durationTo(std.Io.Clock.awake.now(io)).toMicroseconds();
+    std.debug.assert(duration >= 0);
+    return .{
+        .status = head.status,
+        .body = head.body,
+        .duration_microseconds = @intCast(@min(duration, std.math.maxInt(u32))),
+    };
+}
+
+/// Writes the request's head, with the Host the server answers (its own
+/// port), and its body.
+fn send_request_write(
+    client: *const Client,
+    io: std.Io,
+    stream: std.Io.net.Stream,
+    request: *const Request,
+) !void {
+    std.debug.assert(request.target.len >= 1);
+    if (request.method == .GET) std.debug.assert(request.body.len == 0);
+    var write_buffer: [write_buffer_bytes]u8 = undefined;
+    var writer = stream.writer(io, &write_buffer);
+    const out = &writer.interface;
+    try out.print("{t} {s} HTTP/1.1\r\nHost: localhost:{d}\r\nConnection: close\r\n", .{
+        request.method,
+        request.target,
+        client.port,
+    });
+    // A body goes with its type and length; a read has none.
+    if (request.body.len >= 1) {
+        try out.print("Content-Type: application/json\r\nContent-Length: {d}\r\n", .{
+            request.body.len,
+        });
+    }
+    try out.writeAll("\r\n");
+    try out.writeAll(request.body);
+    try out.flush();
+}
+
+/// Reads the answer into the buffer until the server closes the connection,
+/// and gives its length. `AnswerTooLong` past the buffer, `AnswerTimeout`
+/// when the server stops sending.
+fn send_answer_read(client: *Client, stream: std.Io.net.Stream) !u32 {
+    var answer_bytes: u32 = 0;
+    // Each pass reads at least one byte, or ends, so the passes are bounded.
+    var pass_count: u32 = 0;
+    while (pass_count <= answer_bytes_max) : (pass_count += 1) {
+        if (answer_bytes == answer_bytes_max) return error.AnswerTooLong;
+        std.debug.assert(answer_bytes < answer_bytes_max);
+        const free = client.answer_buffer[answer_bytes..];
+        const count = std.posix.read(stream.socket.handle, free) catch |read_error| {
+            switch (read_error) {
+                error.WouldBlock => return error.AnswerTimeout,
+                else => return read_error,
+            }
+        };
+        if (count == 0) break;
+        std.debug.assert(count <= free.len);
+        answer_bytes += @intCast(count);
+    } else unreachable; // A pass that reads nothing ends the loop.
+    std.debug.assert(answer_bytes <= answer_bytes_max);
+    return answer_bytes;
+}
+
+/// The status and the body of an answer.
+const Head = struct { status: u16, body: []const u8 };
+
+/// The status and the body of `text`, a whole HTTP/1.1 answer. A body
+/// shorter than its `content-length` (a connection the server closed early)
+/// is `AnswerShort`; anything else that is not an answer is
+/// `AnswerMalformed`.
+fn answer_parse(text: []const u8) !Head {
+    std.debug.assert(text.len <= answer_bytes_max);
+    const status_start = "HTTP/1.1 ";
+    const status_end = status_start.len + 3;
+    if (!std.mem.startsWith(u8, text, status_start)) return error.AnswerMalformed;
+    if (text.len <= status_end) return error.AnswerMalformed;
+    const digits = text[status_start.len..status_end];
+    for (digits) |digit| {
+        if (!std.ascii.isDigit(digit)) return error.AnswerMalformed;
+    }
+    if (text[status_end] != ' ') return error.AnswerMalformed;
+    const status = std.fmt.parseInt(u16, digits, 10) catch unreachable; // Three digits.
+    if (status < 100) return error.AnswerMalformed;
+    const head_end = std.mem.indexOf(u8, text, "\r\n\r\n") orelse return error.AnswerMalformed;
+    const body = text[head_end + 4 ..];
+    if (answer_parse_length(text[0..head_end])) |length| {
+        if (body.len < length) return error.AnswerShort;
+        if (body.len > length) return error.AnswerMalformed;
+    }
+    std.debug.assert(status <= 999);
+    return .{ .status = status, .body = body };
+}
+
+/// The `content-length` the head gives (its name in any case), or null when
+/// it gives none, as an answer that ends at the close does.
+fn answer_parse_length(head: []const u8) ?u64 {
+    const name = "\r\ncontent-length:";
+    var index: usize = 0;
+    while (index + name.len <= head.len) : (index += 1) {
+        if (!std.ascii.eqlIgnoreCase(head[index..][0..name.len], name)) continue;
+        const rest = head[index + name.len ..];
+        const line_end = std.mem.indexOf(u8, rest, "\r\n") orelse rest.len;
+        const value = std.mem.trim(u8, rest[0..line_end], " ");
+        return std.fmt.parseInt(u64, value, 10) catch null;
+    }
+    return null;
+}
+
+// Answers written out: one whole, one with no length (ends at the close),
+// one cut short of its length, and texts that are not answers.
+test "an answer's status and body are read, and a broken one is refused" {
+    const whole = try answer_parse("HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}");
+    try std.testing.expectEqual(201, whole.status);
+    try std.testing.expectEqualStrings("{}", whole.body);
+    const open = try answer_parse("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n[1,2]");
+    try std.testing.expectEqualStrings("[1,2]", open.body);
+    const empty = try answer_parse("HTTP/1.1 204 No Content\r\n\r\n");
+    try std.testing.expectEqualStrings("", empty.body);
+    try std.testing.expectError(
+        error.AnswerShort,
+        answer_parse("HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n{}"),
+    );
+    const malformed = [_][]const u8{
+        "HTTP/1.0 200 OK\r\n\r\n",
+        "HTTP/1.1 2",
+        "HTTP/1.1 +20 OK\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nno blank line",
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{}",
+    };
+    for (malformed) |text| {
+        try std.testing.expectError(error.AnswerMalformed, answer_parse(text));
+    }
+}
+
+// A server on a small one-level board. The top level answers 200 with TL-1;
+// a create answers 201 with the new ticket, TL-5; a missing ticket answers
+// 404. A request planned 20 ms before it is sent counts those 20 ms.
+test "the client sends requests to a real server and times them from their plan" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
+    try seed.write_one_level(path, 3);
+    const io = std.testing.io;
+    var server: ServerProcess = undefined;
+    try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
+    // A failed check stops it too (a kill after `stop` does nothing).
+    errdefer server.child.kill(io);
+
+    const answer_buffer = try std.testing.allocator.create([answer_bytes_max]u8);
+    defer std.testing.allocator.destroy(answer_buffer);
+
+    var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
+    const top_request: Request = .{ .method = .GET, .target = "/api/levels/top" };
+    const top = try client.send(io, &top_request, std.Io.Clock.awake.now(io));
+    try std.testing.expectEqual(200, top.status);
+    try std.testing.expect(std.mem.indexOf(u8, top.body, "\"TL-1\"") != null);
+
+    const create = try client.send(io, &.{
+        .method = .POST,
+        .target = "/api/tickets",
+        .body = "{\"name\":\"New\",\"schedule\":null,\"parent\":null}",
+    }, std.Io.Clock.awake.now(io));
+    try std.testing.expectEqual(201, create.status);
+    try std.testing.expect(std.mem.indexOf(u8, create.body, "\"TL-5\"") != null);
+
+    const missing_request: Request = .{ .method = .GET, .target = "/api/tickets/TL-99" };
+    const missing = try client.send(io, &missing_request, std.Io.Clock.awake.now(io));
+    try std.testing.expectEqual(404, missing.status);
+
+    const planned = std.Io.Clock.awake.now(io).subDuration(.fromMilliseconds(20));
+    const late = try client.send(io, &top_request, planned);
+    try std.testing.expectEqual(200, late.status);
+    try std.testing.expect(late.duration_microseconds >= 20_000);
+    _ = try server.stop(io);
+}

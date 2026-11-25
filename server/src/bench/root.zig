@@ -9,6 +9,7 @@ pub const targets = @import("targets.zig");
 pub const seed = @import("seed.zig");
 pub const files = @import("files.zig");
 pub const ServerProcess = @import("ServerProcess.zig");
+pub const Client = @import("Client.zig");
 pub const main = @import("main.zig").main;
 
 // Pulls the tests of every declaration in this module into its test step.

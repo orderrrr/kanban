@@ -6,6 +6,7 @@ const api = @import("api");
 const sqlite = @import("sqlite");
 const seed = @import("seed.zig");
 const targets = @import("targets.zig");
+const socket = @import("socket.zig");
 const bench_options = @import("bench_options");
 
 child: std.process.Child,
@@ -144,14 +145,8 @@ fn top_answers(io: std.Io, port: u16) !bool {
         else => return connect_error,
     };
     defer stream.close(io);
-    const timeout: std.c.timeval = .{ .sec = try_read_seconds, .usec = 0 };
-    const timeout_bytes = std.mem.asBytes(&timeout);
+    try socket.read_timeout_set(stream, try_read_seconds);
     const handle = stream.socket.handle;
-    const length: std.c.socklen_t = @intCast(timeout_bytes.len);
-    const level = std.c.SOL.SOCKET;
-    if (std.c.setsockopt(handle, level, std.c.SO.RCVTIMEO, timeout_bytes.ptr, length) != 0) {
-        return error.SocketOption;
-    }
 
     var request_buffer: [request_bytes_max]u8 = undefined;
     // The buffer holds the request with the largest port (comptime above).
