@@ -159,9 +159,11 @@ fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: 
             "its schema version is above this server's ({d}); use a newer server",
             .{store.migrations.all.len},
         ),
-        error.SchemaUnknown => "its schema version is not one this server writes; " ++
-            "check what else writes to the file",
+        error.SchemaUnknown => "its schema version or migration history is not one " ++
+            "this server writes; check what else writes to the file",
         error.NotABoard => "check the --db path",
+        error.MigrationChanged => "put that migration file back as it was when it ran, " ++
+            "and make the change in a new migration",
         else => null,
     };
     if (found) |text| std.debug.assert(text.len > 0);
@@ -173,6 +175,27 @@ fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: 
         if (advice) |_| "; " else "",
         advice orelse "",
     }, @src());
+}
+
+test "a changed migration stops the server with exit code 1" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    const check = &.{ "--db", path, "--check" };
+    try std.testing.expectEqual(0, run(std.testing.io, std.testing.allocator, check));
+    {
+        var database = try sqlite.Database.open(path, .read_write_create);
+        defer database.close();
+
+        // As if migration 1's file had changed since it ran: a checksum as long
+        // as a real one, and not one any SQL has.
+        const zeros = "0000000000000000000000000000000000000000000000000000000000000000";
+        try database.exec("UPDATE schema_migrations SET checksum = '" ++ zeros ++
+            "' WHERE number = 1");
+    }
+    try std.testing.expectEqual(1, run(std.testing.io, std.testing.allocator, check));
 }
 
 test "a check migrates a new file and succeeds" {

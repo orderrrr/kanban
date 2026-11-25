@@ -198,9 +198,18 @@ The operator asked that a move changes one row, not every ticket next to it. So 
   2. runs each migration with a higher number, in order, each in one transaction that also sets `user_version` to its number;
   3. refuses to start if `user_version` is higher than its last migration, because an old binary must not write to a newer schema.
   4. refuses a file at `user_version` 0 that already has a schema (another program made it, or its version was reset), and changes nothing in it (decided 23/11/2026).
+  5. checks the migration history before it copies or migrates anything (TL-113, approved 25/11/2026). The migrator owns `schema_migrations`; it is not a numbered migration, and no migration may change it:
+     ```sql
+     CREATE TABLE IF NOT EXISTS schema_migrations (
+       number     INTEGER PRIMARY KEY CHECK (number >= 1),
+       checksum   TEXT NOT NULL CHECK (length(checksum) = 64),  -- SHA-256 of the file's SQL, lower-case hex
+       applied_at TEXT NOT NULL                                  -- UTC, as Date.toISOString writes it
+     );
+     ```
+     Each migration adds its row in its own transaction. At start, under the write lock, the server fills any missing rows up to `user_version` from the current files: this gives a board migrated before the table its history (a warning is logged when a table that was there already lacked rows). It then refuses to start if a migration's SQL has changed since it ran (`MigrationChanged`, exit 1, one log line naming the file), and refuses a history it did not write (`SchemaUnknown`, with words): an object named `schema_migrations` in any letter case that is not exactly this table (a view, or a table with other text), a trigger on it, a row past `user_version`, a missing row, a checksum that is not SHA-256 hex, or a wrong row count (rows written with the CHECKs off). A migration whose history row is refused fails with it. A refusal changes nothing in the file's schema or rows. `applied_at` comes from SQLite's clock, as the migrator takes no clock (decided 25/11/2026). Also decided 25/11/2026: the check takes the write lock on every start, as a board has one server; and the fill is kept even when a later step refuses the start (for example `CopyExists`), as it only adds rows that are true.
 - Before it migrates a file that already has data (`user_version` > 0), the server copies the file with `VACUUM INTO '<file>.before-<n>'`. A failed migration then loses nothing.
 - Migrations only go forward. To undo one, a new migration reverses it.
-- Tests run the migrations on an empty file and on a file at each earlier version. They check the schema that all the migrations make against a snapshot (`vendor/snapshot`).
+- Tests run the migrations on an empty file and on a file at each earlier version. They check the schema that all the migrations make against a snapshot (`vendor/snapshot`). The snapshot runs the SQL files directly, so it leaves out `schema_migrations`.
 
 ### First data
 

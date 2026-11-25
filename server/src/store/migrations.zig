@@ -8,21 +8,32 @@ const log = @import("log");
 const Diagnostics = @import("Diagnostics.zig");
 const testing = @import("testing.zig");
 const board = @import("board");
+const time = @import("time.zig");
 
 /// One schema change: its number, which `user_version` records once it has run,
-/// and its SQL.
+/// the file its SQL comes from, and its SQL.
 pub const Migration = struct {
     number: u31,
+    file: []const u8,
     sql: [:0]const u8,
 };
 
 /// Every migration, in the order they run.
 pub const all = [_]Migration{
-    .{ .number = 1, .sql = @embedFile("migrations/0001_initial.sql") },
-    .{ .number = 2, .sql = @embedFile("migrations/0002_rekey_count.sql") },
-    .{ .number = 3, .sql = @embedFile("migrations/0003_comment_rollup_comment.sql") },
-    .{ .number = 4, .sql = @embedFile("migrations/0004_comment_total.sql") },
+    embedded(1, "0001_initial.sql"),
+    embedded(2, "0002_rekey_count.sql"),
+    embedded(3, "0003_comment_rollup_comment.sql"),
+    embedded(4, "0004_comment_total.sql"),
 };
+
+/// The migration `number` with the SQL of `file` in `migrations/`. The file's
+/// name starts with the number, so a file put in the wrong place fails to build.
+fn embedded(comptime number: u31, comptime file: []const u8) Migration {
+    const prefix = std.fmt.comptimePrint("{d:0>4}_", .{number});
+    comptime std.debug.assert(std.mem.startsWith(u8, file, prefix));
+    comptime std.debug.assert(std.mem.endsWith(u8, file, ".sql"));
+    return .{ .number = number, .file = file, .sql = @embedFile("migrations/" ++ file) };
+}
 
 comptime {
     // The numbers count up from 1 with no gaps, so `user_version` names one
@@ -40,10 +51,71 @@ comptime {
 ///   (for example, a newer binary migrated it), so this binary must not write
 ///   to it;
 /// - `SchemaUnknown`: its `user_version` is not one this code writes
-///   (negative), or it changed while a migration waited for the lock;
+///   (negative), or it changed while a migration waited for the lock, or its
+///   migration history is not one this code writes (an object named
+///   `schema_migrations`, in any letter case, that is not this server's table
+///   or that has a trigger; a row past the version; a missing row; a checksum
+///   that is not one; a wrong row count);
 /// - `CopyExists`: the copy made before a migration is already there, from an
-///   earlier attempt, and is kept rather than overwritten.
-pub const Error = sqlite.Error || error{ SchemaNewer, SchemaUnknown, CopyExists };
+///   earlier attempt, and is kept rather than overwritten;
+/// - `MigrationChanged`: a migration's SQL is not the SQL that ran on the
+///   file, so the schema may not be what this binary expects.
+pub const Error = sqlite.Error || error{ SchemaNewer, SchemaUnknown, CopyExists, MigrationChanged };
+
+/// The history of the migrations run on a file: each one's number, the
+/// SHA-256 of its SQL as lower-case hex, and when it ran. The migrator owns
+/// it: it is not a migration, and no migration may change it.
+const history_create = "CREATE TABLE IF NOT EXISTS schema_migrations" ++ history_columns;
+/// The table as SQLite keeps it in `sqlite_schema`, which leaves out `IF NOT
+/// EXISTS`. A table of that name with any other text is not this server's.
+const history_table = "CREATE TABLE schema_migrations" ++ history_columns;
+const history_columns =
+    \\ (
+    \\  number     INTEGER PRIMARY KEY CHECK (number >= 1),
+    \\  checksum   TEXT NOT NULL CHECK (length(checksum) = 64),
+    \\  applied_at TEXT NOT NULL
+    \\)
+;
+/// Records a migration that runs now, with the time now, as
+/// `Date.toISOString` writes it. A refused row fails the migration with it.
+const history_insert =
+    \\INSERT INTO schema_migrations (number, checksum, applied_at)
+    \\VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+;
+/// Fills in a migration that ran before the history: a row already there is
+/// kept, as it holds when that migration really ran.
+const history_fill =
+    \\INSERT OR IGNORE INTO schema_migrations (number, checksum, applied_at)
+    \\VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+;
+/// Every object with the history table's name, as SQLite matches names: in
+/// any letter case.
+const history_definition =
+    \\SELECT type, sql FROM sqlite_schema WHERE name = 'schema_migrations' COLLATE NOCASE
+;
+/// The most objects of the history table's name the check reads: one, and one
+/// more to see that there is no second.
+const history_objects_max = 2;
+/// How many triggers act on the history table. This server makes none.
+const history_triggers =
+    \\SELECT count(*) FROM sqlite_schema
+    \\WHERE type = 'trigger' AND tbl_name = 'schema_migrations' COLLATE NOCASE
+;
+/// How many migrations the history records.
+const history_count = "SELECT count(*) FROM schema_migrations";
+/// The checksum the history holds for one migration.
+const history_checksum = "SELECT checksum FROM schema_migrations WHERE number = ?1";
+/// The largest migration number the history holds.
+const history_number_max = "SELECT max(number) FROM schema_migrations";
+
+/// The length of a checksum: SHA-256 as hex.
+const checksum_length = std.crypto.hash.sha2.Sha256.digest_length * 2;
+
+comptime {
+    // The CHECK in the history table holds this length.
+    const check = std.fmt.comptimePrint("CHECK (length(checksum) = {d})", .{checksum_length});
+    std.debug.assert(std.mem.indexOf(u8, history_columns, check) != null);
+}
 
 /// What follows the file's path in the name of its copy, before the number of
 /// the first migration about to run: `board.db.before-2`.
@@ -60,8 +132,10 @@ const version_digits_max = 10;
 /// with a number above the file's `user_version`. Each runs in its own
 /// transaction with the new `user_version`, so a file is always at one version.
 /// A file past the end of `list` is refused and not changed. A file already at
-/// a schema version above 0 is first copied beside itself, so a failed migration
-/// loses nothing. What the operator needs to know about a failure goes in
+/// a schema version above 0 first has its migration history checked (see
+/// `history_check`): a changed migration is refused before anything else.
+/// Then it is copied beside itself, so a failed migration loses nothing.
+/// What the operator needs to know about a failure goes in
 /// `diagnostics`.
 pub fn migrate(
     writer: *sqlite.Database,
@@ -73,6 +147,7 @@ pub fn migrate(
     const schema_version_before = try schema_version(writer);
     if (schema_version_before > list.len) return error.SchemaNewer;
     if (schema_version_before > 0) {
+        try history_check(writer, list[0..schema_version_before], diagnostics);
         if (schema_version_before < list.len) {
             try migrate_copy(writer, schema_version_before + 1, diagnostics);
         } else {
@@ -89,6 +164,274 @@ pub fn migrate(
     const schema_version_after = try schema_version(writer);
     std.debug.assert(schema_version_after == list.len);
     std.debug.assert(!writer.in_transaction());
+}
+
+/// Checks that each migration that ran on the file has the SQL it ran with,
+/// before anything else changes, so a changed file stops the server and is
+/// named in `diagnostics`. A file migrated before the history gets one first,
+/// from `applied`. On a refusal the file is left as it was.
+fn history_check(
+    writer: *sqlite.Database,
+    applied: []const Migration,
+    diagnostics: *Diagnostics,
+) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    std.debug.assert(applied.len > 0);
+
+    try writer.begin_immediate();
+    // Each failure is recorded first: the rollback would replace SQLite's words.
+    // A failed rollback is only logged: the check's error is the one to report,
+    // and closing the connection undoes the transaction anyway.
+    errdefer if (writer.rollback()) |_| {
+        std.debug.assert(!writer.in_transaction());
+    } else |rollback_error| {
+        log.Logger.warn("rollback after the migration history check failed: {t}", .{
+            rollback_error,
+        }, @src());
+    };
+
+    const rows_filled_late = history_check_locked(
+        writer,
+        applied,
+        diagnostics,
+    ) catch |check_error| {
+        diagnostics.record_sqlite_failure(writer, check_error, "migration history");
+        return check_error;
+    };
+    std.debug.assert(!writer.in_transaction());
+    std.debug.assert(rows_filled_late >= 0);
+    // Only a board migrated before the history should need filling: rows that
+    // went missing later can no longer show a changed file. Said only once the
+    // rows are kept.
+    if (rows_filled_late > 0) {
+        log.Logger.warn("the migration history lacked {d} rows; they were filled " ++
+            "from the current migration files", .{rows_filled_late}, @src());
+    }
+}
+
+/// The part of `history_check` inside its transaction, up to the commit. A
+/// changed migration, or a history that does not match the file's version, is
+/// refused with words in `diagnostics`. Gives how many rows it filled into a
+/// history that already had rows: 0 for a full one, or for a board migrated
+/// before the history.
+fn history_check_locked(
+    writer: *sqlite.Database,
+    applied: []const Migration,
+    diagnostics: *Diagnostics,
+) Error!i64 {
+    std.debug.assert(writer.in_transaction());
+    std.debug.assert(applied.len > 0);
+    // Under the lock, the file must still be at the version read before it.
+    const schema_version_locked = try schema_version(writer);
+    if (schema_version_locked == applied.len) {
+        // Still at the version read before the lock.
+    } else {
+        diagnostics.record("the schema version changed from {d} to {d} while the server " ++
+            "waited for the lock", .{ applied.len, schema_version_locked });
+        return error.SchemaUnknown;
+    }
+    const existed = try history_check_locked_table(writer, diagnostics);
+    try writer.exec(history_create);
+    const rows_before = try history_integer(writer, history_count);
+    for (applied) |*migration| {
+        const checksum_hex = checksum(migration.sql);
+        try history_add(writer, history_fill, migration.number, &checksum_hex);
+
+        var stored = try writer.prepare(history_checksum);
+        defer stored.finalize();
+
+        try stored.bind(1, &.{ .integer = migration.number });
+        // `history_add` keeps a row that is there, or adds one, so a missing
+        // row means the file is not as this server left it.
+        if (try stored.step() == .done) {
+            diagnostics.record("the migration history has no row for migration {d}, " ++
+                "and refused one", .{migration.number});
+            return error.SchemaUnknown;
+        }
+        const stored_hex = history_check_locked_stored(&stored) orelse {
+            diagnostics.record("the migration history has a checksum that is not " ++
+                "SHA-256 hex for migration {d}", .{migration.number});
+            return error.SchemaUnknown;
+        };
+        if (std.mem.eql(u8, stored_hex, &checksum_hex)) {
+            // The migration has the SQL it ran with.
+        } else {
+            diagnostics.record("{s} (migration {d}) has changed since it ran on this file", .{
+                migration.file,
+                migration.number,
+            });
+            return error.MigrationChanged;
+        }
+    }
+
+    std.debug.assert(schema_version_locked == applied.len);
+    const rows_after = try history_check_locked_rows(writer, schema_version_locked, diagnostics);
+    // With no trigger, the fill only adds rows.
+    std.debug.assert(rows_after >= rows_before);
+    try writer.commit();
+    // A table that was there already, even empty, should have held every row.
+    if (existed) return rows_after - rows_before;
+    return 0;
+}
+
+/// Checks that the history holds one row for each of the `applied_count`
+/// migrations that ran, and no other, and gives how many rows it holds.
+fn history_check_locked_rows(
+    writer: *sqlite.Database,
+    applied_count: u31,
+    diagnostics: *Diagnostics,
+) Error!i64 {
+    std.debug.assert(writer.in_transaction());
+    std.debug.assert(applied_count > 0);
+
+    const number_max = try history_integer(writer, history_number_max);
+    if (number_max <= applied_count) {
+        // No row past the version.
+    } else {
+        diagnostics.record("the migration history has a row for migration {d}, " ++
+            "which has not run on this file", .{number_max});
+        return error.SchemaUnknown;
+    }
+    // Rows written with the table's CHECKs off can hold a number below 1.
+    const rows = try history_integer(writer, history_count);
+    if (rows == applied_count) {
+        // One row for each migration that ran.
+    } else {
+        diagnostics.record("the migration history has {d} rows for {d} migrations " ++
+            "run on this file", .{ rows, applied_count });
+        return error.SchemaUnknown;
+    }
+    return rows;
+}
+
+/// Whether the history table was there already. One that is there must be
+/// this server's, with no trigger: only then do its rules hold for its rows. A
+/// table another program made is refused, with words in `diagnostics`.
+fn history_check_locked_table(writer: *sqlite.Database, diagnostics: *Diagnostics) Error!bool {
+    std.debug.assert(writer.in_transaction());
+
+    var definition = try writer.prepare(history_definition);
+    defer definition.finalize();
+
+    var found = false;
+    // SQLite allows one object of a name; a second row means a damaged file.
+    for (0..history_objects_max) |_| {
+        if (try definition.step() == .done) break;
+        if (history_check_locked_table_matches(&definition)) {
+            found = true;
+        } else {
+            diagnostics.record("an object named schema_migrations is not " ++
+                "the table this server makes", .{});
+            return error.SchemaUnknown;
+        }
+    } else {
+        diagnostics.record("more than one object is named schema_migrations", .{});
+        return error.SchemaUnknown;
+    }
+    if (try history_integer(writer, history_triggers) > 0) {
+        diagnostics.record("the schema_migrations table has a trigger, " ++
+            "which this server does not make", .{});
+        return error.SchemaUnknown;
+    }
+    std.debug.assert(writer.in_transaction());
+    return found;
+}
+
+/// Whether the row of `definition` is this server's history table: a table
+/// with exactly its text.
+fn history_check_locked_table_matches(definition: *const sqlite.Statement) bool {
+    // SQLite keeps the text without `IF NOT EXISTS`, so ours must not hold it.
+    comptime std.debug.assert(std.mem.indexOf(u8, history_table, "IF NOT EXISTS") == null);
+    const object_type = history_text(definition, 0) orelse return false;
+    const object_sql = history_text(definition, 1) orelse return false;
+    if (std.mem.eql(u8, object_type, "table")) {
+        const matches = std.mem.eql(u8, object_sql, history_table);
+        if (matches) std.debug.assert(object_sql.len == history_table.len);
+        return matches;
+    }
+    return false;
+}
+
+/// The checksum in the first column of `stored`, or null when it is not one:
+/// the table's rules hold its length, but not its type or its digits.
+fn history_check_locked_stored(stored: *const sqlite.Statement) ?[]const u8 {
+    const text = history_text(stored, 0) orelse return null;
+    if (is_checksum(text)) {
+        std.debug.assert(text.len == checksum_length);
+        return text;
+    }
+    return null;
+}
+
+/// The text in `column` of `statement`, or null when SQLite holds another type
+/// there: the history's columns come from the file, which can hold anything.
+fn history_text(statement: *const sqlite.Statement, column: u16) ?[]const u8 {
+    std.debug.assert(column < 2);
+    return switch (statement.column_type(column)) {
+        .text => statement.column_text(column),
+        else => null,
+    };
+}
+
+/// The one integer `sql` gives. Each query is an aggregate, so it gives
+/// exactly one row. `history_number_max` is NULL on an empty history, so it is
+/// read only after the fill.
+fn history_integer(writer: *sqlite.Database, sql: [:0]const u8) sqlite.Error!i64 {
+    std.debug.assert(writer.in_transaction());
+    std.debug.assert(sql.len > 0);
+
+    var query = try writer.prepare(sql);
+    defer query.finalize();
+
+    const row = try query.step();
+    std.debug.assert(row == .row);
+    return query.column_integer(0);
+}
+
+/// Records migration `number` with `checksum_hex` in the history through
+/// `sql`: `history_insert` or `history_fill`.
+fn history_add(
+    writer: *sqlite.Database,
+    sql: [:0]const u8,
+    number: u31,
+    checksum_hex: *const [checksum_length]u8,
+) sqlite.Error!void {
+    std.debug.assert(writer.in_transaction());
+    std.debug.assert(number >= 1);
+
+    var record = try writer.prepare(sql);
+    defer record.finalize();
+
+    try record.bind(1, &.{ .integer = number });
+    try record.bind(2, &.{ .text = checksum_hex });
+    const result = try record.step();
+    std.debug.assert(result == .done);
+}
+
+/// Whether `text` has a checksum's shape: SHA-256 as lower-case hex. A table
+/// another program made can hold anything.
+fn is_checksum(text: []const u8) bool {
+    comptime std.debug.assert(checksum_length == 64);
+    if (text.len == checksum_length) {
+        for (text) |character| {
+            switch (character) {
+                '0'...'9', 'a'...'f' => {},
+                else => return false,
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+/// The SHA-256 of `sql` as lower-case hex.
+fn checksum(sql: []const u8) [checksum_length]u8 {
+    std.debug.assert(sql.len > 0);
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(sql, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    std.debug.assert(is_checksum(&hex));
+    return hex;
 }
 
 /// The file's schema version: the number of the last migration run on it, or 0
@@ -210,7 +553,7 @@ fn migrate_apply(
 }
 
 /// The part of `migrate_apply` inside its transaction: the check under the
-/// lock, the migration, its number and the commit.
+/// lock, the migration, its history row, its number and the commit.
 fn migrate_apply_locked(
     writer: *sqlite.Database,
     migration: *const Migration,
@@ -227,6 +570,10 @@ fn migrate_apply_locked(
     try writer.exec(migration.sql);
     // A migration must not end its own transaction.
     std.debug.assert(writer.in_transaction());
+    // A new file skips `history_check`, so its first migration makes the table.
+    try writer.exec(history_create);
+    const checksum_hex = checksum(migration.sql);
+    try history_add(writer, history_insert, migration.number, &checksum_hex);
     try writer.exec(set_version);
     try writer.commit();
 }
@@ -329,9 +676,111 @@ test "migration 1 refuses rows that break its rules" {
 
 /// Two small migrations for the tests of `migrate`, standing in for real ones.
 const test_list = [_]Migration{
-    .{ .number = 1, .sql = "CREATE TABLE first (value INTEGER);" },
-    .{ .number = 2, .sql = "CREATE TABLE second (value INTEGER);" },
+    .{ .number = 1, .file = "0001_first.sql", .sql = "CREATE TABLE first (value INTEGER);" },
+    .{ .number = 2, .file = "0002_second.sql", .sql = "CREATE TABLE second (value INTEGER);" },
 };
+
+/// Reads the history row of migration `number`, or null when there is none.
+fn test_history_row(database: *sqlite.Database, number: u31) !?[checksum_length]u8 {
+    var rows = try database.prepare(
+        "SELECT checksum, applied_at FROM schema_migrations WHERE number = ?1",
+    );
+    defer rows.finalize();
+
+    try rows.bind(1, &.{ .integer = number });
+    if (try rows.step() == .done) return null;
+    var row_checksum: [checksum_length]u8 = undefined;
+    const checksum_text = rows.column_text(0);
+    try std.testing.expectEqual(checksum_length, checksum_text.len);
+    @memcpy(&row_checksum, checksum_text);
+    // Each time it writes has a time's shape.
+    try std.testing.expect(time.is_time(rows.column_text(1)));
+    try std.testing.expectEqual(.done, try rows.step());
+    return row_checksum;
+}
+
+/// How many history rows `database` holds, for a test.
+fn test_history_count(database: *sqlite.Database) !i64 {
+    var rows = try database.prepare(history_count);
+    defer rows.finalize();
+
+    try std.testing.expectEqual(.row, try rows.step());
+    const count = rows.column_integer(0);
+    try std.testing.expectEqual(.done, try rows.step());
+    return count;
+}
+
+// The SHA-256 of "CREATE TABLE first (value INTEGER);", from `shasum -a 256`.
+const test_first_checksum = "c7a50cf53872677e59775738cb58fb9bb97a010d792cd9be88bc216aeb080021";
+
+test "each migration that runs is recorded with its checksum and the time it ran" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, &test_list, &diagnostics);
+    try std.testing.expectEqual(2, try test_history_count(&database));
+    const first = (try test_history_row(&database, 1)).?;
+    try std.testing.expectEqualStrings(test_first_checksum, &first);
+    try std.testing.expect((try test_history_row(&database, 2)) != null);
+}
+
+test "a migration changed since it ran is refused before anything runs, naming its file" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, test_list[0..1], &diagnostics);
+    const changed = [_]Migration{
+        .{ .number = 1, .file = "0001_first.sql", .sql = "CREATE TABLE first (value TEXT);" },
+        test_list[1],
+    };
+    try std.testing.expectError(error.MigrationChanged, migrate(&database, &changed, &diagnostics));
+    try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, "0001_first.sql") != null);
+    // Nothing ran and nothing was copied: the file is as it was.
+    try std.testing.expectEqual(1, try schema_version(&database));
+    try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, "board.db.before-2");
+    try std.testing.expectError(error.CantOpen, sqlite.Database.open(copy_path, .read_only));
+    // The same files as before still open the board.
+    try migrate(&database, &test_list, &diagnostics);
+    try std.testing.expectEqual(2, try schema_version(&database));
+}
+
+test "a board migrated before the history gets it from the current files" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    // A board at version 1 from a server before the history.
+    try database.exec(test_list[0].sql);
+    try database.exec("PRAGMA user_version = 1");
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, test_list[0..1], &diagnostics);
+    try std.testing.expectEqual(1, try test_history_count(&database));
+    const first = (try test_history_row(&database, 1)).?;
+    try std.testing.expectEqualStrings(test_first_checksum, &first);
+    // From then on, a change to it is refused.
+    const changed = [_]Migration{
+        .{ .number = 1, .file = "0001_first.sql", .sql = "CREATE TABLE first (value TEXT);" },
+    };
+    try std.testing.expectError(error.MigrationChanged, migrate(&database, &changed, &diagnostics));
+}
 
 test "a new file is migrated to the last version" {
     var directory = sqlite.testing.temporary_directory();
@@ -458,7 +907,11 @@ test "a migration that fails leaves the file at its old version" {
     var diagnostics: Diagnostics = .{};
     const failing = [_]Migration{
         test_list[0],
-        .{ .number = 2, .sql = "CREATE TABLE second (value INTEGER); CREATE TABLE;" },
+        .{
+            .number = 2,
+            .file = "0002_second.sql",
+            .sql = "CREATE TABLE second (value INTEGER); CREATE TABLE;",
+        },
     };
     try migrate(&database, failing[0..1], &diagnostics);
     try std.testing.expectError(error.Other, migrate(&database, &failing, &diagnostics));
@@ -467,8 +920,184 @@ test "a migration that fails leaves the file at its old version" {
     try std.testing.expect(std.mem.startsWith(u8, recorded, "migration 2: "));
     try std.testing.expect(std.mem.indexOf(u8, recorded, "syntax error") != null);
     try std.testing.expectEqual(1, try schema_version(&database));
-    // The statement before the failing one was undone with it.
+    // The statement before the failing one was undone with it, and so was its
+    // history row.
     try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));
+    try std.testing.expectEqual(1, try test_history_count(&database));
+}
+
+test "a first migration that fails leaves a new file empty, so it is still a new board" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    const failing = [_]Migration{
+        .{
+            .number = 1,
+            .file = "0001_first.sql",
+            .sql = "CREATE TABLE first (value INTEGER); CREATE TABLE;",
+        },
+    };
+    try std.testing.expectError(error.Other, migrate(&database, &failing, &diagnostics));
+    try std.testing.expectEqual(0, try schema_version(&database));
+
+    var objects = try database.prepare("SELECT count(*) FROM sqlite_schema");
+    defer objects.finalize();
+
+    try std.testing.expectEqual(.row, try objects.step());
+    try std.testing.expectEqual(0, objects.column_integer(0));
+}
+
+test "an emptied history is filled again from the current files" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, &test_list, &diagnostics);
+    try database.exec("DELETE FROM schema_migrations");
+    // It logs a warning, as the table was there and lacked its rows.
+    try migrate(&database, &test_list, &diagnostics);
+    try std.testing.expectEqual(2, try test_history_count(&database));
+}
+
+test "a history row for a migration that has not run is refused, with words, and kept" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, &test_list, &diagnostics);
+    // Someone sets the version back by hand.
+    try database.exec("PRAGMA user_version = 1");
+    const refused = migrate(&database, test_list[0..1], &diagnostics);
+    try std.testing.expectError(error.SchemaUnknown, refused);
+    const recorded = diagnostics.text().?;
+    try std.testing.expect(std.mem.indexOf(u8, recorded, "migration 2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, recorded, "has not run") != null);
+    try std.testing.expectEqual(1, try schema_version(&database));
+    try std.testing.expectEqual(2, try test_history_count(&database));
+}
+
+test "a history table another program made is refused, with words, and left as it is" {
+    const foreign_tables = [_][:0]const u8{
+        \\CREATE TABLE schema_migrations (number, checksum, applied_at);
+        \\INSERT INTO schema_migrations VALUES (0, NULL, 'x');
+        ,
+        \\CREATE TABLE schema_migrations (number REAL PRIMARY KEY, checksum TEXT,
+        \\  applied_at TEXT);
+        ,
+        \\CREATE TABLE schema_migrations (number INTEGER PRIMARY KEY,
+        \\  checksum TEXT NOT NULL CHECK (length(checksum) = 32), applied_at TEXT NOT NULL);
+        ,
+        // SQLite matches names in any letter case.
+        \\CREATE TABLE Schema_Migrations (number INTEGER, checksum TEXT, applied_at TEXT);
+        ,
+        \\CREATE TABLE schema_migrations_rows (number, checksum, applied_at);
+        \\CREATE VIEW schema_migrations AS SELECT * FROM schema_migrations_rows;
+        \\CREATE TRIGGER drop_rows INSTEAD OF INSERT ON schema_migrations BEGIN SELECT 1; END;
+        ,
+    };
+    for (foreign_tables) |foreign_table| {
+        var directory = sqlite.testing.temporary_directory();
+        defer directory.cleanup();
+
+        var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+        var database = try sqlite.Database.open(path, .read_write_create);
+        defer database.close();
+
+        try database.exec(test_list[0].sql);
+        try database.exec("PRAGMA user_version = 1");
+        try database.exec(foreign_table);
+        const rows_before = try test_history_count(&database);
+        var diagnostics: Diagnostics = .{};
+        const refused = migrate(&database, test_list[0..1], &diagnostics);
+        try std.testing.expectError(error.SchemaUnknown, refused);
+        const recorded = diagnostics.text().?;
+        try std.testing.expect(std.mem.indexOf(u8, recorded, "schema_migrations") != null);
+        try std.testing.expectEqual(1, try schema_version(&database));
+        try std.testing.expectEqual(rows_before, try test_history_count(&database));
+    }
+}
+
+test "a history table with a trigger is refused, as the trigger could change its rows" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, test_list[0..1], &diagnostics);
+    // Named in other letters, as SQLite allows.
+    try database.exec(
+        \\CREATE TRIGGER tidy AFTER INSERT ON SCHEMA_MIGRATIONS
+        \\BEGIN DELETE FROM schema_migrations WHERE number < NEW.number; END;
+    );
+    const refused = migrate(&database, &test_list, &diagnostics);
+    try std.testing.expectError(error.SchemaUnknown, refused);
+    try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, "trigger") != null);
+    try std.testing.expectEqual(1, try schema_version(&database));
+}
+
+test "a history row written with the table's checks off is refused" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, test_list[0..1], &diagnostics);
+    try database.exec("PRAGMA ignore_check_constraints = ON");
+    try database.exec("INSERT INTO schema_migrations SELECT -5, checksum, applied_at " ++
+        "FROM schema_migrations WHERE number = 1");
+    try database.exec("PRAGMA ignore_check_constraints = OFF");
+    const refused = migrate(&database, test_list[0..1], &diagnostics);
+    try std.testing.expectError(error.SchemaUnknown, refused);
+    try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, "2 rows") != null);
+}
+
+test "a stored checksum that is not SHA-256 hex is refused, not taken for a changed file" {
+    const bad_checksums = [_][:0]const u8{
+        "UPDATE schema_migrations SET checksum = " ++
+            "'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'",
+        "UPDATE schema_migrations SET checksum = zeroblob(64)",
+    };
+    for (bad_checksums) |bad_checksum| {
+        var directory = sqlite.testing.temporary_directory();
+        defer directory.cleanup();
+
+        var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+        var database = try sqlite.Database.open(path, .read_write_create);
+        defer database.close();
+
+        var diagnostics: Diagnostics = .{};
+        try migrate(&database, test_list[0..1], &diagnostics);
+        try database.exec(bad_checksum);
+        const refused = migrate(&database, test_list[0..1], &diagnostics);
+        try std.testing.expectError(error.SchemaUnknown, refused);
+        try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, "not SHA-256") != null);
+    }
 }
 
 test "a file from a newer binary is refused and left as it is" {
