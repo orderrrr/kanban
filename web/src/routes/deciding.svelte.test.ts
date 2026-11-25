@@ -90,44 +90,11 @@ describe('deciding in the pane', () => {
 		expect(sent).toEqual([{ other: 'Both, one after the other' }]);
 	});
 
-	it('shows "Use this answer" only once the box has text, and sends it', async () => {
-		const { api, sent } = await withDecision();
-		const { decision } = await openDecision(api);
-		expect(decision.queryByRole('button', { name: 'Use this answer' })).toBeNull();
-		const box = decision.getByLabelText('Other answer');
-		await fireEvent.input(box, { target: { value: '  ' } });
-		expect(decision.queryByRole('button', { name: 'Use this answer' })).toBeNull();
-		await fireEvent.input(box, { target: { value: 'Both' } });
-		await fireEvent.click(decision.getByRole('button', { name: 'Use this answer' }));
-		expect(sent).toEqual([{ other: 'Both' }]);
-	});
-
-	it('grows the Other box with its text', async () => {
-		const { api } = await withDecision();
-		const { decision } = await openDecision(api);
-		const box = decision.getByLabelText('Other answer');
-		// jsdom lays nothing out, so the text reports its height.
-		Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 96 });
-		await fireEvent.input(box, { target: { value: 'One\nTwo\nThree\nFour' } });
-		expect(box.style.height).toBe('96px');
-	});
-
 	it('holds the Other box to the answer limit', async () => {
 		const { api } = await withDecision();
 		const { decision } = await openDecision(api);
 		const box = decision.getByLabelText('Other answer');
 		expect(box.getAttribute('maxlength')).toBe(String(answerCharsMax));
-	});
-
-	it('sends nothing on plain Enter, nor on Cmd and Enter with a blank box', async () => {
-		const { api, sent } = await withDecision();
-		const { decision } = await openDecision(api);
-		const box = decision.getByLabelText('Other answer');
-		await fireEvent.input(box, { target: { value: 'Both' } });
-		await fireEvent.keyDown(box, { key: 'Enter' });
-		await fireEvent.input(box, { target: { value: '   ' } });
-		await fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
-		expect(sent).toEqual([]);
 	});
 
 	it('says the decision was not saved when the decide fails', async () => {

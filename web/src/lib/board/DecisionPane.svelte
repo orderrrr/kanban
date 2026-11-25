@@ -5,13 +5,13 @@
 	decision shows. -->
 <script lang="ts">
 	import type { Answer, Decision, DecisionOption, DecisionState, DecisionTab } from '../types';
-	import { answerCharsMax, decisionTabs, trimText } from '../types';
+	import { answerCharsMax, decisionTabs } from '../types';
 	import { tick } from 'svelte';
 	import type { DecisionPaneState } from './decisions';
 	import { decisionsPaneId, decisionsSidebarWidth } from './decisions';
 	import Sidebar from './Sidebar.svelte';
 	import { displayTime } from './dates';
-	import { fitToText } from './text-box';
+	import SendBox from './SendBox.svelte';
 	import { whenShown } from './when-shown';
 
 	interface Props {
@@ -62,18 +62,9 @@
 		others = kept;
 	}
 
-	// Sends the Other box's text as the answer, when it has any.
+	// Sends the Other box's text as the answer; the box sends only text.
 	function decideOther(decision: Decision): void {
-		const text = others[decision.id] ?? '';
-		if (trimText(text) === '') return;
-		void decide(decision, { other: text });
-	}
-
-	// Cmd or Ctrl with Enter sends the Other answer; plain Enter is a new line.
-	function onOtherKey(event: KeyboardEvent, decision: Decision): void {
-		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
-		event.preventDefault();
-		decideOther(decision);
+		void decide(decision, { other: others[decision.id] ?? '' });
 	}
 
 	// It is a decided decision's state.
@@ -205,31 +196,16 @@
 						{/each}
 					</ul>
 					<div class="other">
-						<label>
-							<span class="visually-hidden">Other answer</span>
-							<textarea
-								rows="1"
-								maxlength={answerCharsMax}
-								placeholder="Other: write an answer"
-								title="Cmd or Ctrl and Enter uses it"
-								value={others[decision.id] ?? ''}
-								oninput={(event) => {
-									others[decision.id] = event.currentTarget.value;
-									fitToText(event.currentTarget);
-								}}
-								onkeydown={(event) => onOtherKey(event, decision)}
-								{@attach fitToText}></textarea>
-						</label>
-						<!-- A button sends the answer as well as Cmd or Ctrl and Enter, so it can be sent
-						     from a touch screen's keyboard too; it shows once there is text. -->
-						{#if trimText(others[decision.id] ?? '') !== ''}
-							<button
-								type="button"
-								class="use"
-								disabled={changing !== null}
-								onclick={() => decideOther(decision)}>Use this answer</button
-							>
-						{/if}
+						<SendBox
+							label="Other answer"
+							placeholder="Other: write an answer"
+							maxlength={answerCharsMax}
+							action="Use this answer"
+							text={others[decision.id] ?? ''}
+							onText={(typed) => (others[decision.id] = typed)}
+							busy={changing !== null}
+							onSend={() => decideOther(decision)}
+						/>
 					</div>
 				{:else}
 					<p class="answer">
@@ -396,50 +372,9 @@
 		cursor: wait;
 	}
 
-	/* The Other box has a dashed border that turns solid while typing, and
-	   grows with the text up to a limit, then scrolls, as the comment box
-	   does. */
-	textarea {
-		display: block;
-		box-sizing: border-box;
-		width: 100%;
-		max-height: 40dvh;
-		padding: 6px 8px;
-		border: 1px dashed #8c959f;
-		border-radius: 6px;
-		background: none;
-		font: inherit;
+	/* The Other box is in the options' small type. */
+	.other {
 		font-size: 13px;
-		color: inherit;
-		resize: none;
-		overflow-y: auto;
-	}
-
-	textarea:focus {
-		border-style: solid;
-		border-color: #59636e;
-		outline: none;
-	}
-
-	textarea::placeholder {
-		color: #59636e;
-	}
-
-	.use {
-		display: block;
-		margin: 8px 0 0 auto;
-		padding: 2px 10px;
-		border: 1px solid #8c959f;
-		border-radius: 6px;
-		background: #fff;
-		font: inherit;
-		font-size: 13px;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	.use:hover {
-		background: #eceef1;
 	}
 
 	.refusal {
@@ -531,10 +466,9 @@
 		cursor: wait;
 	}
 
-	/* On a touch screen these are a finger's target, as the options are. */
+	/* On a touch screen it is a finger's target, as the options are. */
 	@media (hover: none) {
-		.reopen,
-		.use {
+		.reopen {
 			min-height: 44px;
 		}
 	}

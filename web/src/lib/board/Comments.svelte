@@ -8,7 +8,7 @@
 	import { displayTime } from './dates';
 	import type { OnEdit } from './edits';
 	import Markdown from './Markdown.svelte';
-	import { fitToText } from './text-box';
+	import SendBox from './SendBox.svelte';
 	import Sidebar from './Sidebar.svelte';
 
 	interface Props {
@@ -33,7 +33,6 @@
 
 	// The loaded comments, oldest first, with the newest next to the box.
 	const shown = $derived(pages === null ? [] : oldestFirst(pages));
-	let box: HTMLTextAreaElement | null = null;
 	let list = $state<HTMLOListElement | null>(null);
 
 	// The oldest comment shown at the last update, to tell when an older page
@@ -66,7 +65,7 @@
 	let sending = $state(false);
 
 	async function add(): Promise<void> {
-		if (sending || text.trim() === '') return;
+		if (sending) return;
 		sending = true;
 		const sent = text;
 		const added = await onEdit({ kind: 'addComment', ticketId: ticket.id, text: sent });
@@ -75,8 +74,6 @@
 		// Anything typed while it was being added is the next comment, so it stays.
 		if (text === sent) onText('');
 		await tick();
-		// Once it is empty again it shrinks back to one line.
-		if (box !== null) fitToText(box);
 		toNewest();
 	}
 
@@ -88,20 +85,12 @@
 
 	// A box that grows, or the Add button showing, makes the list shorter, so
 	// a list that was at the newest comment stays there instead of sliding
-	// under the box. The button shows only after the update, so it waits.
-	async function onBoxInput(event: Event & { currentTarget: HTMLTextAreaElement }): Promise<void> {
-		onText(event.currentTarget.value);
+	// under the box. Both change only after the update, so it waits.
+	async function onBoxText(typed: string): Promise<void> {
 		const atNewest = list !== null && list.scrollHeight - list.scrollTop - list.clientHeight < 1;
-		fitToText(event.currentTarget);
+		onText(typed);
 		await tick();
 		if (atNewest) toNewest();
-	}
-
-	// Cmd or Ctrl with Enter adds; plain Enter is a new line.
-	function onBoxKey(event: KeyboardEvent): void {
-		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
-		event.preventDefault();
-		void add();
 	}
 </script>
 
@@ -169,26 +158,16 @@
 			</ol>
 		{/if}
 		<div class="bottom">
-			<label class="write">
-				<span class="visually-hidden">Write a comment</span>
-				<textarea
-					value={text}
-					rows="1"
-					maxlength={commentCharsMax}
-					placeholder="Write a comment"
-					title="Cmd or Ctrl and Enter adds it"
-					onkeydown={onBoxKey}
-					oninput={onBoxInput}
-					{@attach (opened) => {
-						box = opened;
-						fitToText(opened);
-					}}></textarea>
-			</label>
-			<!-- A button as well as Cmd or Ctrl and Enter, so a comment can be added
-		     from a touch screen's keyboard too; it shows once there is text. -->
-			{#if text.trim() !== ''}
-				<button type="button" class="add" disabled={sending} onclick={add}>Add</button>
-			{/if}
+			<SendBox
+				label="Write a comment"
+				placeholder="Write a comment"
+				maxlength={commentCharsMax}
+				action="Add"
+				{text}
+				onText={onBoxText}
+				busy={sending}
+				onSend={() => void add()}
+			/>
 		</div>
 	</div>
 </Sidebar>
@@ -210,55 +189,6 @@
 		margin-top: auto;
 		padding: 12px 16px;
 		border-top: 1px solid #d8dee4;
-	}
-
-	.write {
-		display: block;
-	}
-
-	/* A full-width box with a dashed border that turns solid while typing. It
-	   grows with the text up to a limit, then scrolls, so the list stays in
-	   view. */
-	textarea {
-		display: block;
-		box-sizing: border-box;
-		width: 100%;
-		max-height: 40dvh;
-		padding: 6px 8px;
-		border: 1px dashed #8c959f;
-		border-radius: 6px;
-		background: none;
-		font: inherit;
-		color: inherit;
-		resize: none;
-		overflow-y: auto;
-	}
-
-	textarea:focus {
-		border-style: solid;
-		border-color: #59636e;
-		outline: none;
-	}
-
-	textarea::placeholder {
-		color: #59636e;
-	}
-
-	.add {
-		display: block;
-		margin: 8px 0 0 auto;
-		padding: 2px 10px;
-		border: 1px solid #8c959f;
-		border-radius: 6px;
-		background: #fff;
-		font: inherit;
-		font-size: 0.85rem;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	.add:hover {
-		background: #eceef1;
 	}
 
 	.list {

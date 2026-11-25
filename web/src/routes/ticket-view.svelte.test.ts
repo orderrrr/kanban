@@ -899,19 +899,6 @@ describe('a ticket view', () => {
 		await vi.waitFor(() => expect(listScrolls(scrolls)).toContainEqual({ comments: 1, top: 900 }));
 	});
 
-	it('makes the box as tall as its text and its border', async () => {
-		await openTicket('Login page');
-		const panel = await openComments();
-		// At its one-line height the box is 18 inside and 20 with its border,
-		// and the text in it is 54 high.
-		vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(54);
-		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(18);
-		vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20);
-		const box = panel.getByLabelText('Write a comment');
-		await fireEvent.input(box, { target: { value: 'One\nTwo\nThree' } });
-		expect(box.style.height).toBe('56px');
-	});
-
 	it('keeps the newest comment in view while the box grows', async () => {
 		await openTicket('Login page');
 		const panel = await openComments();
