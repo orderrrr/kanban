@@ -118,8 +118,10 @@
 		dropNextClick = false;
 		if (!commentsOpen || !(event.target instanceof Node)) return;
 		if (sidebar?.contains(event.target) || toggle?.contains(event.target)) return;
-		// The Decisions button closes the sidebar itself, as it opens its pane.
+		// The Decisions button, and a card's "Waiting on a decision", close the
+		// sidebar themselves, as they open the decisions pane.
 		if (decisionsBox?.contains(event.target)) return;
+		if (event.target instanceof Element && event.target.closest('[data-opens-pane]')) return;
 		event.preventDefault();
 		event.stopPropagation();
 		dropNextClick = true;

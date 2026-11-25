@@ -582,7 +582,7 @@ describe('a read refused by the Api', () => {
 		const api: Api = { ...working, getLevel: () => Promise.reject(new ApiError('invalid_id')) };
 		render(PageWithApi, { api });
 		expect((await screen.findByRole('alert')).textContent).toContain(
-			'That ticket ID is not one the board gives.'
+			'That ID is not one the board gives.'
 		);
 		expect(logged).toHaveBeenCalledOnce();
 	});

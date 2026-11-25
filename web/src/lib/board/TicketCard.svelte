@@ -103,8 +103,15 @@
 	{/if}
 	<!-- It shows while an open decision waits on this ticket or any ticket below it. -->
 	{#if ticket.openDecisions > 0}
-		<button type="button" class="waiting" data-no-lift onclick={() => onCardDecisions(ticket)}
-			>Waiting on a decision</button
+		<!-- Its name starts with what it shows and adds the ticket, so each card's
+		     line is told apart by a screen reader. -->
+		<button
+			type="button"
+			class="waiting"
+			aria-label="Waiting on a decision: {ticket.id}"
+			data-no-lift
+			data-opens-pane
+			onclick={() => onCardDecisions(ticket)}>Waiting on a decision</button
 		>
 	{/if}
 	{#if subTicketCount > 0 || ticket.commentCount > 0}

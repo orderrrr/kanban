@@ -52,7 +52,8 @@ describe('the card line', () => {
 	it('shows on a card with an open decision on its own ticket or two levels below', async () => {
 		await renderWatched();
 		for (const id of ['TL-17', 'TL-1']) {
-			expect((await card(id)).getByRole('button', { name: 'Waiting on a decision' })).toBeTruthy();
+			const name = `Waiting on a decision: ${id}`;
+			expect((await card(id)).getByRole('button', { name })).toBeTruthy();
 		}
 	});
 
@@ -60,13 +61,13 @@ describe('the card line', () => {
 		const { working } = await renderWatched();
 		await working.recordDecision('TL-8', 'Which index?', options, 'agent-c', { option: 0 }, '');
 		const search = await card('TL-8');
-		expect(search.queryByRole('button', { name: 'Waiting on a decision' })).toBeNull();
+		expect(search.queryByRole('button', { name: /^Waiting on a decision/ })).toBeNull();
 	});
 
 	it("opens the pane on the card's ticket, titled with its name and ID", async () => {
 		await renderWatched();
 		await fireEvent.click(
-			(await card('TL-1')).getByRole('button', { name: 'Waiting on a decision' })
+			(await card('TL-1')).getByRole('button', { name: /^Waiting on a decision/ })
 		);
 		const pane = await openPane();
 		expect(
@@ -80,7 +81,7 @@ describe('the card line', () => {
 	it("gives way to the open level's pane when the header's button is pressed", async () => {
 		await renderWatched();
 		await fireEvent.click(
-			(await card('TL-1')).getByRole('button', { name: 'Waiting on a decision' })
+			(await card('TL-1')).getByRole('button', { name: /^Waiting on a decision/ })
 		);
 		await (await openPane()).findByRole('article', { name: 'Which handler?' });
 		const header = within(screen.getByRole('banner'));
@@ -92,11 +93,30 @@ describe('the card line', () => {
 	});
 });
 
+describe('the card line, with the comments sidebar open', () => {
+	it('opens the pane with one click, and the sidebar closes', async () => {
+		location.hash = '#TL-4';
+		await renderWatched();
+		await fireEvent.click(await screen.findByRole('button', { name: /^Comments/ }));
+		expect(await screen.findByRole('complementary', { name: /Comments/ })).toBeTruthy();
+		const line = (await card('TL-5')).getByRole('button', { name: /^Waiting on a decision/ });
+		await fireEvent.pointerDown(line, { button: 0, isPrimary: true });
+		await fireEvent.click(line, { detail: 1 });
+		const pane = await openPane();
+		expect(
+			pane.getByRole('heading', { level: 2, name: 'Decisions · Write the handler TL-5' })
+		).toBeTruthy();
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('complementary', { name: /Comments/ })).toBeNull()
+		);
+	});
+});
+
 describe('the pane, when decisions change elsewhere', () => {
 	it('drops a decision decided elsewhere from Open, and the card line goes', async () => {
 		const { working, changed } = await renderWatched();
 		await fireEvent.click(
-			(await card('TL-17')).getByRole('button', { name: 'Waiting on a decision' })
+			(await card('TL-17')).getByRole('button', { name: /^Waiting on a decision/ })
 		);
 		const pane = await openPane();
 		await pane.findByRole('article', { name: 'Which threshold?' });
@@ -106,7 +126,7 @@ describe('the pane, when decisions change elsewhere', () => {
 		expect(pane.getByRole('tab', { name: 'Decided 1' })).toBeTruthy();
 		await vi.waitFor(async () => {
 			const disk = await card('TL-17');
-			expect(disk.queryByRole('button', { name: 'Waiting on a decision' })).toBeNull();
+			expect(disk.queryByRole('button', { name: /^Waiting on a decision/ })).toBeNull();
 		});
 	});
 
@@ -142,7 +162,7 @@ describe('the pane, when decisions change elsewhere', () => {
 	it("closes a card's pane, and says why, when its ticket is removed elsewhere", async () => {
 		const { working, changed } = await renderWatched();
 		await fireEvent.click(
-			(await card('TL-17')).getByRole('button', { name: 'Waiting on a decision' })
+			(await card('TL-17')).getByRole('button', { name: /^Waiting on a decision/ })
 		);
 		await (await openPane()).findByRole('article', { name: 'Which threshold?' });
 		await working.removeTicket('TL-17');
@@ -157,7 +177,7 @@ describe('the pane, when decisions change elsewhere', () => {
 
 	it("closes a card's pane, and says why, when its ticket was removed before it opened", async () => {
 		const { working } = await renderWatched();
-		const line = (await card('TL-17')).getByRole('button', { name: 'Waiting on a decision' });
+		const line = (await card('TL-17')).getByRole('button', { name: /^Waiting on a decision/ });
 		await working.removeTicket('TL-17');
 		await fireEvent.click(line);
 		expect(

@@ -66,7 +66,9 @@
 	// Whether a ticket's comments sidebar is open; kept here, so it stays open
 	// when a tagged comment's ticket is opened from it.
 	let commentsOpen = $state(false);
-	// It holds the decisions pane, or null while the pane is closed. It and the comments
+	// It holds the decisions pane, or null while the pane is closed. Unlike the
+	// comments sidebar, a press outside does not close it, so a click on
+	// another card's "Waiting on a decision" moves it to that ticket at once. It and the comments
 	// sidebar lie in one place over the board, so one opening closes the other.
 	let decisionPane = $state<DecisionPaneState | null>(null);
 

@@ -102,7 +102,7 @@ function replaceWith(ticket: Ticket): PageChange {
 }
 
 const messages: Record<ApiErrorCode, string> = {
-	invalid_id: 'That ticket ID is not one the board gives.',
+	invalid_id: 'That ID is not one the board gives.',
 	not_found: 'That ticket, comment or decision is no longer on the board.',
 	blank: "A name, a comment or an answer can't be blank.",
 	too_long: `That is too long: names hold up to ${textCharsMax} characters, descriptions ${descriptionCharsMax}, comments ${commentCharsMax}, answers ${answerCharsMax}.`,

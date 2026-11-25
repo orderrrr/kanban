@@ -207,7 +207,7 @@ describe('send', () => {
 describe('failureMessage', () => {
 	// A part of each message, so a test fails if a code loses its own wording.
 	const fragments: Record<ApiErrorCode, string> = {
-		invalid_id: 'ticket ID',
+		invalid_id: 'That ID',
 		not_found: 'no longer on the board',
 		blank: 'blank',
 		too_long: `${textCharsMax} characters`,
