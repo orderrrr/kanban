@@ -10,13 +10,15 @@ const test_mcp = @import("test_mcp.zig");
 
 /// Makes a board as both of a `Pair` are made: TL-1 at the top, TL-2 under
 /// it, 60 more cards at the top (so the top's Backlog has a second page), a
-/// comment on TL-1, and one on TL-2 (so a page on TL-1 names two tickets).
+/// comment on TL-1, and one on TL-2 (so a page on TL-1 names two tickets),
+/// and an open decision, D-1, on TL-2.
 fn fill(board_test: *test_mcp.Board) !void {
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(1, "Form");
     for (0..60) |_| try board_test.add_ticket(null, "Card");
     try board_test.add_comment(1, "First");
     try board_test.add_comment(2, "Second");
+    try board_test.add_decision(2);
 }
 
 /// Two boards made the same way: one the route changes or reads, the other
@@ -172,6 +174,20 @@ const decision_options = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}
 /// One success per tool but `list_column`, whose cursor is read first.
 const success_cases = [_]Case{
     .{
+        .method = .GET,
+        .target = "/api/levels/top/decisions/open",
+        .body = null,
+        .tool = "list_decisions",
+        .arguments = "{\"state\":\"open\"}",
+    },
+    .{
+        .method = .GET,
+        .target = "/api/decisions/D-1",
+        .body = null,
+        .tool = "get_decision",
+        .arguments = "{\"id\":\"D-1\"}",
+    },
+    .{
         .method = .POST,
         .target = "/api/tickets/TL-2/decisions/recorded",
         .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
@@ -286,6 +302,20 @@ const success_cases = [_]Case{
 
 /// One refusal per tool but `list_column`.
 const refusal_cases = [_]Case{
+    .{
+        .method = .GET,
+        .target = "/api/levels/TL-99/decisions/decided",
+        .body = null,
+        .tool = "list_decisions",
+        .arguments = "{\"parent\":\"TL-99\",\"state\":\"decided\"}",
+    },
+    .{
+        .method = .GET,
+        .target = "/api/decisions/D-9",
+        .body = null,
+        .tool = "get_decision",
+        .arguments = "{\"id\":\"D-9\"}",
+    },
     .{
         .method = .POST,
         .target = "/api/tickets/TL-99/decisions",

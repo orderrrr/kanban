@@ -273,6 +273,61 @@ pub fn remove_comment(
     return .{ .removed = .{ .comment = number } };
 }
 
+/// `list_decisions`: a page of the open or decided decisions on a ticket
+/// and below it, or on the whole board.
+pub fn list_decisions(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.ListDecisions;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "list_decisions");
+    // As in the route, `after` is read before the parent's ID, so a bad
+    // cursor is bad arguments even when the ID is not one.
+    const after: ?u32 = if (given.after) |text|
+        board.decision_id.parse(text.value) catch return bad_cursor_decision
+    else
+        null;
+    const parent = ticket_number(given.parent) catch return invalid_id;
+    const cursor: store.decisions.ListCursor = .{
+        .ticket = parent,
+        .state = given.state.state,
+        .after = after,
+    };
+    const page = api.operations.list_decisions(
+        call.reader,
+        &call.worker.result,
+        &cursor,
+    ) catch |cause| return refused_or_fault(cause, ticket_of(parent));
+    std.debug.assert(page.decision_count <= board.limits.decision_page_decision_count);
+    // A page runs on past the cursor in its state's order.
+    if (page.next) |next| if (after) |cursor_after| switch (cursor.state) {
+        .open => std.debug.assert(next > cursor_after),
+        .decided => std.debug.assert(next < cursor_after),
+    };
+    return .{ .value = .{ .decision_page = page } };
+}
+
+/// `get_decision`.
+pub fn get_decision(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.GetDecision;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "get_decision");
+    const number = board.decision_id.parse(given.id.value) catch return invalid_id;
+    const decision = api.operations.get_decision(
+        call.reader,
+        &call.worker.result,
+        number,
+    ) catch |cause| return refused_or_fault(cause, .{ .decision = number });
+    std.debug.assert(decision.number == number);
+    return .{ .value = .{ .decision = decision } };
+}
+
 /// `ask_decision`.
 pub fn ask_decision(
     call: *const api.McpCall,
@@ -348,6 +403,9 @@ const bad_cursor_after: Outcome = .{
 };
 const bad_cursor_before: Outcome = .{
     .bad_arguments = "`before` is not a comment's ID a page gave: use a page's `next`.",
+};
+const bad_cursor_decision: Outcome = .{
+    .bad_arguments = "`after` is not a decision's ID a page gave: use a page's `next`.",
 };
 
 /// The outcome of an ID that is not one: it is not given back.
@@ -995,6 +1053,44 @@ test "the decision change tools refuse as their routes do" {
             .arguments = "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":" ++ two ++
                 ",\"agent\":\"a\",\"answer\":{\"option\":0,\"other\":\"x\"}}",
             .code = null,
+        },
+    };
+    try expect_refusal_cases(board_test, &cases);
+}
+
+// The decision read tools refuse as their routes do: a cursor that is not a
+// decision's ID is bad arguments, an ID that is not one is `invalid_id`, and
+// one not on the board is `not_found`.
+test "the decision read tools refuse as their routes do" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const cases = [_]RefusalCase{
+        .{
+            .tool = "list_decisions",
+            .arguments = "{\"parent\":\"x\",\"state\":\"open\",\"after\":\"D-0\"}",
+            .code = null,
+        },
+        .{
+            .tool = "list_decisions",
+            .arguments = "{\"parent\":\"x\",\"state\":\"open\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "list_decisions",
+            .arguments = "{\"parent\":\"TL-9\",\"state\":\"open\"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "get_decision",
+            .arguments = "{\"id\":\"TL-1\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "get_decision",
+            .arguments = "{\"id\":\"D-1\"}",
+            .code = "not_found",
         },
     };
     try expect_refusal_cases(board_test, &cases);

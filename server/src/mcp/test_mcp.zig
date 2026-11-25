@@ -268,6 +268,22 @@ pub const Board = struct {
         var made: store.Comment = undefined;
         try store.comments.add(&board_test.store, ticket, text, &store.testing.now, &made);
     }
+
+    /// Asks a decision "Q" on `ticket`, with two options, through the store.
+    pub fn add_decision(board_test: *Board, ticket: u32) !void {
+        const options = [_]board.decision.Option{
+            .{ .label = "A", .cost = "C", .recommended = true },
+            .{ .label = "B", .cost = "C", .recommended = false },
+        };
+        const request: store.decisions.Ask = .{
+            .ticket = ticket,
+            .question = "Q",
+            .options = &options,
+            .asked_by = "a",
+        };
+        var decision: store.Decision = undefined;
+        try store.decisions.ask(&board_test.store, &request, &store.testing.now, &decision);
+    }
 };
 
 /// The fixed clock tests make changes by.

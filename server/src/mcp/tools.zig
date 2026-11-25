@@ -65,6 +65,8 @@ pub const Tool = struct {
 const ticket_id = "{\"type\":\"string\",\"description\":\"A ticket's ID, such as TL-4.\"}";
 /// A comment's ID, in a schema.
 const comment_id = "{\"type\":\"string\",\"description\":\"A comment's ID, such as C-9.\"}";
+/// A decision's ID, in a schema.
+const decision_id = "{\"type\":\"string\",\"description\":\"A decision's ID, such as D-3.\"}";
 /// A column of a level, in a schema.
 const column = "{\"type\":\"string\",\"enum\":[\"backlog\",\"todo\",\"in_progress\",\"done\"]}";
 /// A date, in a schema.
@@ -295,12 +297,40 @@ pub const table = [_]Tool{
         .idempotent = false,
         .call = calls.record_decision,
     },
+    .{
+        .name = "list_decisions",
+        .title = "Read decisions",
+        .description = "Reads a page of the `open` or `decided` decisions on a ticket " ++
+            "(`parent`) and on every ticket below it, or on the whole board when " ++
+            "`parent` is left out: open ones oldest first, decided ones newest first, " ++
+            "after the decision `after` (the `next` of the last page read). Gives the " ++
+            "decisions, the next cursor, and the open and decided counts.",
+        .input_schema = object(
+            "\"parent\":" ++ ticket_id ++ ",\"state\":{\"type\":\"string\"," ++
+                "\"enum\":[\"open\",\"decided\"]},\"after\":" ++ decision_id,
+            "\"state\"",
+        ),
+        .effect = .read,
+        .idempotent = true,
+        .call = calls.list_decisions,
+    },
+    .{
+        .name = "get_decision",
+        .title = "Read a decision",
+        .description = "Reads one decision: its question and options, who asked, and, " ++
+            "once decided, the answer, who decided, when, and the note. Use it to see " ++
+            "whether the operator has answered a decision you asked.",
+        .input_schema = object("\"id\":" ++ decision_id, "\"id\""),
+        .effect = .read,
+        .idempotent = true,
+        .call = calls.get_decision,
+    },
 };
 
 comptime {
-    // Fourteen tools, as in the design; each name unique and of `a-z` and
-    // `_` only, as clients match them.
-    std.debug.assert(table.len == 14);
+    // Sixteen tools, as in the design; each name unique and of `a-z` and `_`
+    // only, as clients match them.
+    std.debug.assert(table.len == 16);
     @setEvalBranchQuota(10_000);
     for (table, 0..) |tool, index| {
         std.debug.assert(tool.name.len >= 1);
@@ -362,10 +392,10 @@ test "the tool list gives every tool in the table's order" {
     try list_snapshot.snap(writer.buffered());
 }
 
-// Fourteen tools, as in the design; each name unique and of `a-z` and
-// `_` only, as clients match them.
+// Sixteen tools, as in the design; each name unique and of `a-z` and `_`
+// only, as clients match them.
 test "each tool has a unique plain name" {
-    try std.testing.expectEqual(14, table.len);
+    try std.testing.expectEqual(16, table.len);
     for (&table, 0..) |*tool, index| {
         try std.testing.expect(tool.name.len >= 1);
         for (tool.name) |character| {

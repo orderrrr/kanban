@@ -34,6 +34,7 @@ pub const Outcome = union(enum) {
         comment_page: *const store.levels.CommentPage,
         comment: *const store.Comment,
         decision: *const store.Decision,
+        decision_page: *const store.decisions.Page,
 
         /// Writes the value as its route answers it, through the same writers.
         fn write(value: *const Value, json: *Json) Json.Error!void {
@@ -48,6 +49,7 @@ pub const Outcome = union(enum) {
                 .comment_page => |page| try api.answer.comment_page(json, page),
                 .comment => |comment| try api.answer.comment(json, comment),
                 .decision => |decision| try api.answer.decision(json, decision),
+                .decision_page => |page| try api.answer.decision_page(json, page),
             }
             std.debug.assert(json.indent_level == indent_level);
         }
@@ -74,8 +76,9 @@ pub const Outcome = union(enum) {
     pub const Id = union(enum) {
         ticket: u32,
         comment: u32,
+        decision: u32,
 
-        /// Writes the ID, such as `TL-4` or `C-9`.
+        /// Writes the ID, such as `TL-4`, `C-9` or `D-3`.
         pub fn format(id: *const Id, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             switch (id.*) {
                 .ticket => |number| {
@@ -87,6 +90,11 @@ pub const Outcome = union(enum) {
                     std.debug.assert(number >= 1);
                     var buffer: [board.comment_id.id_bytes_max]u8 = undefined;
                     try writer.writeAll(board.comment_id.format(number, &buffer));
+                },
+                .decision => |number| {
+                    std.debug.assert(number >= 1);
+                    var buffer: [board.decision_id.id_bytes_max]u8 = undefined;
+                    try writer.writeAll(board.decision_id.format(number, &buffer));
                 },
             }
         }
@@ -479,11 +487,17 @@ test "bad arguments are an error result with the sentence only" {
     );
 }
 
-// Every refusal the board has gets a sentence, with the longest IDs of both
-// kinds and with none; one about a ticket or a comment names its ID.
+// Every refusal the board has gets a sentence, with the longest ID of each
+// kind and with none; one about a ticket, a comment or a decision names its
+// ID.
 test "each refusal has a plain sentence that names its ID" {
     const longest = board.limits.generated_number_max;
-    const ids = [_]?Outcome.Id{ .{ .ticket = longest }, .{ .comment = longest }, null };
+    const ids = [_]?Outcome.Id{
+        .{ .ticket = longest },
+        .{ .comment = longest },
+        .{ .decision = longest },
+        null,
+    };
     const named = [_]board.refusal.Refusal{
         error.NotFound,
         error.HasSubTickets,

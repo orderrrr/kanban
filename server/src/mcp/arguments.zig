@@ -98,6 +98,37 @@ pub const AskDecision = struct {
     options: api.body.Options,
     asked_by: Text,
 };
+/// `list_decisions`: the open or decided decisions under `parent` (or the
+/// whole board), after the decision `after`, or from the first.
+pub const ListDecisions = struct {
+    parent: ?Text = null,
+    state: DecisionState,
+    after: ?Text = null,
+};
+/// `get_decision`.
+pub const GetDecision = struct { id: Text };
+
+/// A decision's state as a tool names it (`open` or `decided`), only as a
+/// JSON string: `std.json` alone would also take an enum's number.
+pub const DecisionState = struct {
+    state: State,
+
+    /// The state the store's list takes.
+    pub const State = @FieldType(store.decisions.ListCursor, "state");
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        options: std.json.ParseOptions,
+    ) std.json.ParseError(@TypeOf(source.*))!DecisionState {
+        const text = try std.json.innerParse(Text, allocator, source, options);
+        const state = std.meta.stringToEnum(State, text.value) orelse return error.InvalidEnumTag;
+        std.debug.assert(std.mem.eql(u8, @tagName(state), text.value));
+        std.debug.assert(text.value.len >= 1);
+        return .{ .state = state };
+    }
+};
+
 /// `record_decision`: an agent's own decision, recorded decided by it; the
 /// note may be left out.
 pub const RecordDecision = struct {
@@ -257,6 +288,13 @@ test "each tool's arguments are read into its struct" {
         "\"options\":[],\"agent\":\"a\",\"answer\":{\"option\":1}}").?;
     try std.testing.expectEqual(null, recorded.note);
     try std.testing.expectEqual(1, recorded.answer.value.option_index);
+
+    const listed = test_parse(ListDecisions, "{\"state\":\"decided\",\"after\":\"D-3\"}").?;
+    try std.testing.expectEqual(.decided, listed.state.state);
+    try std.testing.expectEqual(null, listed.parent);
+    const open = test_parse(ListDecisions, "{\"state\":\"open\"}").?;
+    try std.testing.expectEqual(.open, open.state.state);
+    _ = test_parse(GetDecision, "{\"id\":\"D-1\"}").?;
 }
 
 /// One option as a decision tool takes it, for the tests.
@@ -319,6 +357,13 @@ test "arguments not of the tool's shape are bad arguments" {
             "\"agent\":\"a\",\"answer\":{\"option\":1,\"other\":\"x\"}}" },
         .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
             "\"agent\":\"a\",\"answer\":{\"option\":1},\"by\":\"a\"}" },
+        .{ ListDecisions, "{\"parent\":\"TL-1\"}" },
+        .{ ListDecisions, "{\"state\":\"closed\"}" },
+        .{ ListDecisions, "{\"state\":0}" },
+        .{ ListDecisions, "{\"state\":\"open\",\"before\":\"D-1\"}" },
+        .{ GetDecision, "{}" },
+        .{ GetDecision, "{\"id\":3}" },
+        .{ GetDecision, "{\"id\":\"D-1\",\"open\":true}" },
     };
     inline for (cases) |case| {
         std.testing.expectEqual(null, test_parse(case[0], case[1])) catch |failure| {
@@ -367,6 +412,8 @@ const test_tools = .{
     .{ "remove_comment", RemoveComment },
     .{ "ask_decision", AskDecision },
     .{ "record_decision", RecordDecision },
+    .{ "list_decisions", ListDecisions },
+    .{ "get_decision", GetDecision },
 };
 
 // The struct and the schema a client is given name the same arguments, and

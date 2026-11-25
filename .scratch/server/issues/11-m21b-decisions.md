@@ -253,7 +253,7 @@ Server (work-server):
   calls, with descriptions that tell an agent when to use each. Hints: not
   read-only, not idempotent. Contract cases: one success and one refusal each,
   compared with the route.
-- [ ] 26. **MCP `list_decisions` and `get_decision`.** Read-only and
+- [x] 26. **MCP `list_decisions` and `get_decision`.** Read-only and
   idempotent. Contract cases as above.
 - [ ] 27. **Live reload.** A test that a stream gets `changed` after each
   decision change by route and by MCP, and none after a refused one.
@@ -651,3 +651,11 @@ their counts without another request (items 16, 21, 33).
   `get_decision` and `list_decisions`, which item 26 adds next. STYLE.md and
   TIGER_STYLE.md: the same two comments (fixed); `asked_by` against `agent`
   (kept: each tool mirrors its route's body).
+- **M21b.26 MCP list_decisions and get_decision.** Contract cases on boards
+  that now hold D-1; argument and refusal tests for the paths only MCP has.
+  mr-review: pass; a bool for the state (see below); no comment on why
+  `after` is read before the parent (added); no test of the whole board
+  (the contract case now leaves `parent` out). STYLE.md 3.1 and
+  TIGER_STYLE.md: the state as `open: bool` (applied: the store's state
+  type, parsed by name, with asserts); no asserts in the parser and on the
+  page (added); a stale test comment (fixed).
