@@ -340,6 +340,18 @@ pub const Listener = struct {
         std.debug.assert(listener.delivered_count == answers.answered_count);
     }
 
+    /// The newest event's ID, null before the first, read under the
+    /// answers' mutex.
+    pub fn event_id_newest_read(listener: *Listener) ?u32 {
+        listener.answers.mutex.lockUncancelable(listener.io);
+        defer listener.answers.mutex.unlock(listener.io);
+        const newest = listener.newest orelse return null;
+        std.debug.assert(newest.id >= 1);
+        // An ID never passes the changes begun (`deliver`).
+        std.debug.assert(newest.id <= listener.answers.sent_count);
+        return newest.id;
+    }
+
     /// The entries this listener has timed, read under the answers' mutex
     /// after it times any its newest event already covers.
     pub fn delivered_count_read(listener: *Listener) u32 {

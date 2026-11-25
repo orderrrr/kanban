@@ -84,8 +84,10 @@ pub fn send(
 
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(client.port) };
     // A connect on loopback is taken or refused at once while the server's
-    // queue has room, which it has: there are at most as many clients as it
-    // holds (`Arguments.client_count_max`).
+    // queue has room, which it has: the clients are at most as many as it
+    // holds (`Arguments.client_count_max`), and the load run's one more
+    // connection, the re-reader's, fits as the request threads take
+    // connections from it.
     const stream = try address.connect(io, .{
         .mode = .stream,
         .protocol = .tcp,
@@ -106,6 +108,16 @@ pub fn send(
         .body = head.body,
         .duration_microseconds = @intCast(@min(duration, std.math.maxInt(u32))),
     };
+}
+
+/// Sends `request` now, timed from now; an answer that is not 2xx is
+/// `AnswerStatus`.
+pub fn send_now(client: *Client, io: std.Io, request: *const Request) !Answer {
+    const answer = try client.send(io, request, std.Io.Clock.awake.now(io));
+    if (!answer.success()) return error.AnswerStatus;
+    std.debug.assert(answer.status >= 200);
+    std.debug.assert(answer.body.len <= answer_bytes_max);
+    return answer;
 }
 
 /// Writes the request's head, with the Host the server answers (its own

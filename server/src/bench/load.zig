@@ -13,6 +13,7 @@ const Cursor = @import("Cursor.zig");
 const Histogram = @import("Histogram.zig");
 const Mix = @import("Mix.zig");
 const Pacing = @import("Pacing.zig");
+const Rereader = @import("Rereader.zig");
 const Shape = @import("Shape.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const seed = @import("seed.zig");
@@ -120,7 +121,7 @@ const wait_pass_count_max = 2;
 
 /// The requests' targets and bodies, written into each client's buffers.
 const target_level_format = "/api/levels/TL-{d}";
-const target_page_format = "/api/levels/top/columns/{s}?after={s}";
+pub const target_page_format = "/api/levels/top/columns/{s}?after={s}";
 const target_ticket_format = "/api/tickets/TL-{d}";
 pub const target_ticket_part_format = "/api/tickets/TL-{d}/{s}";
 const target_comment_format = "/api/comments/C-{d}";
@@ -160,18 +161,20 @@ comptime {
 }
 
 /// Runs the load. It reads the top level once, untimed, for each column's
-/// first next-page cursor, and opens the listening streams. Then one thread
-/// for each client sends the mix at its times for `duration_seconds` and
-/// removes what it still holds. When every client has ended, it waits for
-/// the streams to have every change, and counts as failed each one a stream
-/// never had. A thread that fails to start ends the run once the started
-/// ones have run their full time. The server must make no change but the
-/// run's, as the delivery times rest on its event IDs counting them.
+/// first next-page cursor, and opens the listening streams and starts the
+/// re-reader (`Rereader`). Then one thread for each client sends the mix at
+/// its times for `duration_seconds` and removes what it still holds. When
+/// every client has ended, it waits for the streams to have every change,
+/// and counts as failed each one a stream never had. A thread that fails to
+/// start ends the run once the started ones have run their full time. The
+/// server must make no change but the run's, as the delivery times rest on
+/// its event IDs counting them.
 pub fn run(records: *Records, gpa: std.mem.Allocator, io: std.Io, options: *const Options) !void {
     std.debug.assert(options.port >= 1);
     std.debug.assert(options.client_count >= 1);
     std.debug.assert(options.client_count <= Arguments.client_count_max);
-    const answer_buffers = try gpa.alloc([Client.answer_bytes_max]u8, options.client_count);
+    // One for each client, and the last for the re-reader.
+    const answer_buffers = try gpa.alloc([Client.answer_bytes_max]u8, options.client_count + 1);
     defer gpa.free(answer_buffers);
 
     var cursors_first: Cursors = undefined;
@@ -191,25 +194,39 @@ pub fn run(records: *Records, gpa: std.mem.Allocator, io: std.Io, options: *cons
     while (opened_count < delivery.stream_count) : (opened_count += 1) {
         try listeners[opened_count].open(io, options.port, records, &answers, &stop);
     }
-    var listener_threads: [delivery.stream_count]std.Thread = undefined;
-    var listening_count: u8 = 0;
+    // The listeners' threads, then the re-reader's, which follows the first
+    // listener's events.
+    var background_threads: [delivery.stream_count + 1]std.Thread = undefined;
+    var background_count: u8 = 0;
     // On success the run stops and joins them itself, before it reads what
     // they delivered.
     errdefer {
         stop.store(true, .release);
-        for (listener_threads[0..listening_count]) |thread| thread.join();
+        for (background_threads[0..background_count]) |thread| thread.join();
     }
-    while (listening_count < delivery.stream_count) : (listening_count += 1) {
-        const listener = &listeners[listening_count];
+    while (background_count < delivery.stream_count) : (background_count += 1) {
+        const listener = &listeners[background_count];
         const thread = try std.Thread.spawn(thread_config, delivery.Listener.run, .{listener});
-        listener_threads[listening_count] = thread;
+        background_threads[background_count] = thread;
     }
+    var rereader: Rereader = .{
+        .records = records,
+        .io = io,
+        .client = .{ .port = options.port, .answer_buffer = &answer_buffers[options.client_count] },
+        .stop = &stop,
+        .listener = &listeners[0],
+    };
+    std.debug.assert(background_count == delivery.stream_count);
+    const rereader_thread = try std.Thread.spawn(thread_config, Rereader.run, .{&rereader});
+    background_threads[background_count] = rereader_thread;
+    background_count += 1;
 
-    try senders_run(records, gpa, io, options, answer_buffers, &cursors_first, &answers);
+    const sender_buffers = answer_buffers[0..options.client_count];
+    try senders_run(records, gpa, io, options, sender_buffers, &cursors_first, &answers);
     answers.bounds_cap(io);
     delivery.wait(io, &listeners, &answers);
     stop.store(true, .release);
-    for (listener_threads[0..listening_count]) |thread| thread.join();
+    for (background_threads[0..background_count]) |thread| thread.join();
 
     const committed_count = answers.answered_count_read(io);
     for (&listeners) |*listener| {
@@ -557,11 +574,12 @@ fn request_build_body(
     };
 }
 
-/// The small board of the seam tests: 32 levels of 256, 50 children a
-/// parent, so its top columns of 64 have next pages.
+/// The small board of the seam tests: 4 levels of 1,600, 50 children a
+/// parent, so its top columns of 400 hold a level's first 50 and three next
+/// pages of 100, as the re-reader reads.
 const test_shape: Shape = .{
-    .ticket_count = 8_192,
-    .level_count = 32,
+    .ticket_count = 6_400,
+    .level_count = 4,
     .children_per_parent = 50,
     .comments_per_ticket = 2,
 };
@@ -608,8 +626,8 @@ fn test_expect_size(path: [:0]const u8) !void {
 // Seam 3, at the full rate a client sends: 8 clients for 2 s against a real
 // server on the small board, long enough that every operation of the mix
 // comes up. Every send answers 2xx, every operation is timed, every slot is
-// counted once, every committed change reaches both listening streams, and
-// the board ends with the tickets and comments it began with.
+// counted once, every committed change reaches both listening streams, the
+// page's re-read runs, and the board ends with the tickets and comments it began with.
 test "the load run drives a real server, and the board keeps its size" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -653,6 +671,8 @@ test "the load run drives a real server, and the board keeps its size" {
     try std.testing.expect(committed_count <= change_timed_count + 8 * held_count_max);
     // Every delivery came well within the run's wait for the streams.
     try std.testing.expect(deliveries.duration_microseconds_max < 2 * std.time.us_per_s);
+    // The page's re-read ran after the events, and none failed.
+    try std.testing.expect(records.histograms.getPtr(.re_read).total_count >= 1);
     try test_expect_size(path);
 }
 
@@ -675,8 +695,10 @@ test "a send that is not 2xx is a failure, and changes nothing it did not make" 
     var failure_count: u32 = 0;
     var timed_count: u32 = 0;
     for (std.enums.values(targets.Operation)) |operation| {
-        // A delivery is timed for each stream, not for a slot.
+        // A delivery is timed for each stream and a re-read for an event,
+        // not for a slot.
         if (operation == .sse_delivery) continue;
+        if (operation == .re_read) continue;
         failure_count += records.failure_counts.get(operation);
         timed_count += records.histograms.getPtr(operation).total_count;
     }

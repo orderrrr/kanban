@@ -239,10 +239,7 @@ const Case = struct {
     /// Sends `request` now; an answer that is not 2xx is an error.
     fn send_untimed(case: *Case, request: *const Client.Request) !Client.Answer {
         std.debug.assert(request.target[0] == '/');
-        const answer = try case.client.send(case.io, request, std.Io.Clock.awake.now(case.io));
-        if (!answer.success()) return error.AnswerStatus;
-        std.debug.assert(answer.body.len <= Client.answer_bytes_max);
-        return answer;
+        return case.client.send_now(case.io, request);
     }
 };
 
