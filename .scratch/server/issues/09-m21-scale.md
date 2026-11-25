@@ -128,6 +128,21 @@ reviews, its own commit and its result on this ticket.
   only when the client was held up by its own previous answer; when the OS
   merely woke it late, from the actual send. Test: both cases, worked by
   hand; the report counts the sends held up. Board: TL-158.
+- [ ] M21.17b. **Write-path diagnosis** (added 25/11/2026, approved by the
+  operator after the re-run missed). Under the load, time where a slow change
+  spends its time, with as little server code as possible; prove or rule out
+  the checkpoint cause and the 380 ms outlier. Board: TL-160.
+- [ ] M21.17c. **Checkpoint off the commit path** (approved 25/11/2026,
+  option A). The writer sets `wal_autocheckpoint = 0`; a background thread
+  with its own connection runs a PASSIVE checkpoint when the log passes a
+  size limit or every second, with a bound so the log cannot grow without
+  limit. Test: both triggers and the bound. Board: TL-161.
+- [ ] M21.17d. **Close the store on stop** (approved 25/11/2026, option D).
+  The server closes the store on SIGTERM and SIGINT, folding the log into the
+  file; this reverses M16's "no signal handling" decision (recorded in the
+  design). `restart4180.sh` waits for the clean stop. Board: TL-162.
+  Neither M21.17c nor M21.17d goes to 4180 until M21's gate passes and the
+  operator signs off M21.
 - [ ] M21.18. **Docs.** The numbers in design section 4; `server/BRIEF.md`
   and `server/MILESTONES.md` name the bench.
 
@@ -313,6 +328,14 @@ The questions as asked
   - Applied: three timestamps in a row could be swapped, now a named struct (TIGER_STYLE.md, mr-review); `free_at` starts before the start delay, as an early wake could put the first send before the start and fire the assert, which rests on the scheduler (STYLE.md 4.5); the module and `wait_nanoseconds` docs no longer say every time counts from the due moment (all three); `sent_at` read before the answers' lock (TIGER_STYLE.md); `timed_from` in place of `planned_at`; `free_at`'s doc names failures; asserts on `wait_until_due`'s result; paired asserts written earlier-first; why `test_at` adds a second.
   - Changed the plan's test line, which the agent had written, to the operator's wording ("tests that prove both cases"): a test of the load run's times would rest on timing and could fail by chance; the held-up count is shown and checked against the sends instead (mr-review offered either).
   - Kept: `timed_from` in `Pacing`, with the other timing functions (STYLE.md reviewer: allowed); each test file's own `test_at`. Not done (new scope, for the operator if wanted): recording the largest lateness of a send behind its due moment.
+- **M21.17b** (mr-review, STYLE.md, TIGER_STYLE.md; approved by the operator 25/11/2026):
+  - `bench/write_probe.zig`: a test that skips unless `KANBAN_PROBE_DIR` names a folder of fresh APFS clones (`cp -c`) of the kept files. It drives the store directly (no server, no HTTP, no other load; ReleaseSafe, forced with a fresh `--cache-dir`) through 1,000 rounds of a comment add, a ticket create, a top ticket moved to the top, and the comment and ticket removed (5,000 changes). No server code changed.
+  - Measured (second run, `kanban-bench/probe-2.log`; the first agreed):
+    - A, SQLite's default auto-checkpoint (1,000 pages): 24 changes over 5 ms; p99 comment_add 5.3 ms, ticket_create 4.5, comment_remove 4.5, ticket_remove 4.2; worst 18 ms.
+    - B, auto-checkpoint off: 4 over 5 ms; p99 ticket_create 0.58 ms, comment_remove 0.61, ticket_remove 0.53, comment_add 3.95 (it writes about 32 roll-up rows). Each change wrote 121,988 bytes of log, so the 4 MB auto-checkpoint runs every ~33 changes, inside whichever change commits then. One PASSIVE checkpoint of the 5,000 changes' 610 MB log (149,314 frames, all folded in) took 210 ms.
+    - C, a one-level clone with the 117 MB log a killed server left: open 54 ms, first move 391 ms, then 0.03-0.14 ms. Control, the same with the auto-checkpoint off: first move 0.18 ms. So the 380 ms outlier is the auto-checkpoint of the leftover log, and the log is left because the server has no signal handling and never closes the store when stopped (`server/main.zig`).
+  - Conclusion (proved): the change spikes are the WAL auto-checkpoint on the commit path; the first slow write after a restart is the leftover log's checkpoint. Not the write path: the read tail at 50 clients (the bench's threads share the cores). The operator chose A (M21.17c, TL-161) and D (M21.17d, TL-162); C, writing less per change, is deferred (TL-163, Backlog under TL-2).
+  - Applied from the reviews: the control run for C (mr-review: the first run did not prove the cause); the B checkpoint's result read and checked whole; a missing clone is an error, not a new empty board, and an open failure prints SQLite's words; only a missing log counts as none; the statement finalized by `defer`, its row checked; the create parent derived from `Shape.full` and checked at comptime; counts from `Kind` and named constants; asserts; lines within 100 columns; no milestone id in the code; the doc says to make fresh clones and force the run, and to leave the variable unset otherwise.
 
 ## Fixes outside the plan
 

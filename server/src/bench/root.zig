@@ -19,6 +19,7 @@ pub const Rereader = @import("Rereader.zig");
 pub const Report = @import("Report.zig");
 pub const scan = @import("scan.zig");
 pub const one_level = @import("one_level.zig");
+pub const write_probe = @import("write_probe.zig");
 pub const main = @import("main.zig").main;
 
 // Pulls the tests of every declaration in this module into its test step.
