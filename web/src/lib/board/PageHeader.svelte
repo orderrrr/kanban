@@ -60,7 +60,7 @@
 		box-sizing: border-box;
 		padding: 0 20px;
 		background: #ffffff;
-		border-bottom: 1px solid #d8dee4;
+		border-bottom: 1px solid var(--line);
 	}
 
 	.trail {
@@ -74,7 +74,7 @@
 	}
 
 	.trail a {
-		color: #0969da;
+		color: var(--link);
 		text-decoration: none;
 	}
 
@@ -93,7 +93,7 @@
 
 	/* The ID is a quiet second label after the name. */
 	.id {
-		color: #59636e;
+		color: var(--text-muted);
 		font-weight: 400;
 	}
 

@@ -182,7 +182,7 @@
 	.bottom {
 		margin-top: auto;
 		padding: 12px 16px;
-		border-top: 1px solid #d8dee4;
+		border-top: 1px solid var(--line);
 	}
 
 	.list {
@@ -203,7 +203,7 @@
 		align-items: baseline;
 		margin: 0 0 4px;
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	/* The trash icon shows only while the comment is hovered or it has focus. */
@@ -214,7 +214,7 @@
 		border: none;
 		border-radius: 4px;
 		background: none;
-		color: #59636e;
+		color: var(--text-muted);
 		cursor: pointer;
 		opacity: 0;
 		transition: opacity var(--duration-short) var(--easing);
@@ -232,7 +232,7 @@
 	}
 
 	.remove:hover {
-		color: #cf222e;
+		color: var(--danger);
 	}
 
 	.text {

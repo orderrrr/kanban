@@ -263,7 +263,7 @@
 
 	.count {
 		font-weight: 400;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.body {
@@ -279,7 +279,7 @@
 	.empty {
 		margin: 0;
 		font-size: 14px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.decision {
@@ -287,7 +287,7 @@
 		flex-direction: column;
 		gap: 10px;
 		padding: 12px;
-		border: 1px solid #d8dee4;
+		border: 1px solid var(--line);
 		border-radius: 6px;
 	}
 
@@ -307,7 +307,7 @@
 	.meta {
 		margin: 0;
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	h3 {
@@ -320,7 +320,7 @@
 	.decided h3 {
 		font-size: 14px;
 		font-weight: 600;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.options {
@@ -393,7 +393,7 @@
 
 	.cost {
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 		overflow-wrap: anywhere;
 	}
 
@@ -415,7 +415,7 @@
 	.note {
 		margin: 0;
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	/* Reopen sits at the end of the "Decided by" line. */

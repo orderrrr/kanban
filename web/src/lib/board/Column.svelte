@@ -211,7 +211,7 @@
 		margin: 0;
 		padding: 8px 2px 0;
 		font-size: 13px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	/* A column is as high as the board, and its cards scroll inside it, so the
@@ -243,7 +243,7 @@
 
 	.count {
 		margin: 0 0 0 auto;
-		color: #59636e;
+		color: var(--text-muted);
 		font-size: 0.85rem;
 	}
 

@@ -90,7 +90,7 @@
 	}
 
 	textarea::placeholder {
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.send {

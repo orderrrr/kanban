@@ -131,7 +131,7 @@
 	}
 
 	.markdown :global(a) {
-		color: #0969da;
+		color: var(--link);
 	}
 
 	.markdown :global(a:hover) {

@@ -871,7 +871,7 @@
 		gap: 12px;
 		align-items: center;
 		background: #fff1f0;
-		border: 1px solid #cf222e;
+		border: 1px solid var(--danger);
 		border-radius: 6px;
 		padding: 4px 12px;
 		margin: 12px 16px;

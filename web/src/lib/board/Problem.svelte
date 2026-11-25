@@ -16,6 +16,6 @@
 	.problem {
 		margin: 0;
 		font-size: 0.85rem;
-		color: #cf222e;
+		color: var(--danger);
 	}
 </style>

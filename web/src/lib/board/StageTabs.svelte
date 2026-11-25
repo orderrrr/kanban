@@ -61,7 +61,7 @@
 		display: grid;
 		grid-template-columns: repeat(var(--stage-count), minmax(0, 1fr));
 		background: #fff;
-		border-bottom: 1px solid #d8dee4;
+		border-bottom: 1px solid var(--line);
 	}
 
 	/* Each tab is a 48px target, its count under its name. */
@@ -94,6 +94,6 @@
 	}
 
 	.count {
-		color: #59636e;
+		color: var(--text-muted);
 	}
 </style>

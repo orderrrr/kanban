@@ -235,7 +235,7 @@
 		margin: 0 0 16px;
 		padding: 0 8px;
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	/* Reads as a quiet line until it is clicked. */
@@ -253,7 +253,7 @@
 		background: none;
 		font: inherit;
 		font-size: 0.9rem;
-		color: #59636e;
+		color: var(--text-muted);
 		text-align: left;
 		cursor: text;
 		transition: outline-color var(--duration-short) var(--easing);
@@ -295,6 +295,6 @@
 	}
 
 	textarea::placeholder {
-		color: #59636e;
+		color: var(--text-muted);
 	}
 </style>

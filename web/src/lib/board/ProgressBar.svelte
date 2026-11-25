@@ -50,7 +50,7 @@
 		gap: 8px;
 		min-width: 0;
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	/* The bar is taller than the track it holds, so it is easy to hover. */

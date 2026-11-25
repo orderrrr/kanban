@@ -89,7 +89,7 @@
 
 	.add {
 		padding: 8px 12px;
-		color: #59636e;
+		color: var(--text-muted);
 		text-align: left;
 		cursor: pointer;
 		opacity: 0.7;

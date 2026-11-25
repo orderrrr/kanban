@@ -297,7 +297,7 @@
 		   header is. */
 		.details {
 			width: auto;
-			border-bottom: 1px solid #d8dee4;
+			border-bottom: 1px solid var(--line);
 			overflow-y: visible;
 			background: #fff;
 		}
@@ -343,7 +343,7 @@
 	/* On a phone it is a 44px icon button beside the name. */
 
 	.count {
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	/* The name and the meta line sit inside the padding their fields have
@@ -368,11 +368,11 @@
 		margin: 0 0 8px;
 		padding: 2px 8px;
 		font-size: 0.85rem;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.overdue-label {
-		color: #cf222e;
+		color: var(--danger);
 	}
 
 	/* The pencil shows only while the ticket is hovered or it has focus. */
@@ -382,7 +382,7 @@
 		border: none;
 		border-radius: 4px;
 		background: none;
-		color: #59636e;
+		color: var(--text-muted);
 		cursor: pointer;
 		opacity: 0;
 		transition:

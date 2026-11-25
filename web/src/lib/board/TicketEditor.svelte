@@ -215,7 +215,7 @@
 		align-items: baseline;
 		margin: 0 0 6px;
 		font-size: 0.85rem;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.view .dates {
@@ -263,7 +263,7 @@
 		border-radius: 4px;
 		background: none;
 		font: inherit;
-		color: #59636e;
+		color: var(--text-muted);
 		cursor: pointer;
 	}
 

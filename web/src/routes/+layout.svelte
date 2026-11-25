@@ -53,6 +53,14 @@
 		}
 	}
 
+	/* The colours the components share, by what they are for. */
+	:global(:root) {
+		--text-muted: #59636e;
+		--line: #d8dee4;
+		--danger: #cf222e;
+		--link: #0969da;
+	}
+
 	:global(body) {
 		margin: 0;
 		font-family: system-ui, sans-serif;

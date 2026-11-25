@@ -126,7 +126,7 @@
 		display: flex;
 		flex-direction: column;
 		width: min(var(--sidebar-width), 100%);
-		border-left: 1px solid #d8dee4;
+		border-left: 1px solid var(--line);
 		background: #fff;
 		box-shadow: -8px 0 24px rgb(31 35 40 / 0.12);
 	}
@@ -156,7 +156,7 @@
 	.top {
 		flex: none;
 		padding: 14px 16px;
-		border-bottom: 1px solid #d8dee4;
+		border-bottom: 1px solid var(--line);
 	}
 
 	/* What goes under the title (tabs) meets the header's bottom line. */
@@ -180,7 +180,7 @@
 
 	.count {
 		font-weight: normal;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.close {
@@ -192,7 +192,7 @@
 		background: none;
 		font: inherit;
 		font-size: 18px;
-		color: #59636e;
+		color: var(--text-muted);
 		cursor: pointer;
 	}
 

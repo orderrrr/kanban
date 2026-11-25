@@ -168,7 +168,7 @@
 	}
 
 	.ticket.overdue {
-		border-color: #cf222e;
+		border-color: var(--danger);
 	}
 
 	/* A selected card is outlined, so it can be told apart from an overdue one.
@@ -188,7 +188,7 @@
 		border: none;
 		font: inherit;
 		font-size: 0.8rem;
-		color: #59636e;
+		color: var(--text-muted);
 		cursor: grab;
 	}
 
@@ -228,7 +228,7 @@
 	.schedule {
 		margin: 0 0 6px;
 		font-size: 0.85rem;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.meta {
@@ -236,7 +236,7 @@
 		align-items: center;
 		gap: 10px;
 		font-size: 12px;
-		color: #59636e;
+		color: var(--text-muted);
 	}
 
 	.comment-count {
@@ -247,7 +247,7 @@
 	}
 
 	.overdue-label {
-		color: #cf222e;
+		color: var(--danger);
 		margin-left: 6px;
 	}
 
@@ -301,7 +301,7 @@
 		padding: 0;
 		border: none;
 		background: none;
-		color: #59636e;
+		color: var(--text-muted);
 		cursor: pointer;
 		transition: color var(--duration-short) var(--easing);
 	}
@@ -322,7 +322,7 @@
 	}
 
 	.remove:is(:hover, :focus-visible) {
-		color: #cf222e;
+		color: var(--danger);
 	}
 
 	.remove:is(:hover, :focus-visible)::before {
