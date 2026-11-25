@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: in progress (plan approved by the operator, 25/11/2026)
+Status: resolved (signed off by the operator, 25/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-93 (under TL-2)
@@ -196,3 +196,8 @@ gate have passed; M21a waits for the operator's sign-off.
 - **Round 3** (the three reviews over 9e46edc). mr-review and STYLE.md: no findings. TIGER_STYLE.md: two findings, both applied. `add_rollup_rows` asserts that each ticket number is at least 1 (the old helper's check). A comptime assert states that `ancestor_count_max >= 1`, so the comment's own ticket fits the length bound.
 - **Round 4** (the three reviews over 3f4f1a8). STYLE.md and TIGER_STYLE.md: no findings. mr-review: one nit, applied. The comment on the comptime assert said "above one", which reads as "greater than 1". It now says that the one-item slice of the comment's own ticket fits the bound of `add_rollup_rows`.
 - **Round 5** (the three reviews over 5c12a82, one comment): no findings in any review. The server half of the gate has passed (25/11/2026). The web half (work-3256) and the operator's sign-off are still open, so the milestone is not resolved.
+
+## Sign-off
+
+The operator signed off M21a on 25/11/2026 (through work-kanban). M21a is
+resolved.
