@@ -25,6 +25,8 @@ pub fn build(b: *std.Build) void {
     });
     const executable = b.addExecutable(.{ .name = "server", .root_module = modules.server });
     b.installArtifact(executable);
+    // The bench's tests start this build's server binary.
+    modules.bench.addImport("bench_options", build_bench_options(b, executable));
 
     // One test step per module, so one module's tests can run alone while it is worked on;
     // `zig build test` runs them all.
@@ -54,7 +56,8 @@ pub fn build(b: *std.Build) void {
 
 /// Adds the step `bench`: the bench, built for speed with its own private
 /// copy of the modules (the exported ones keep the build's own mode), run in
-/// `server/` with the arguments after `--`. It runs no snapshot tests.
+/// `server/` with the arguments after `--`, and the server it measures, built
+/// from a second private copy in ReleaseSafe. It runs no snapshot tests.
 fn build_bench(b: *std.Build, target: std.Build.ResolvedTarget) void {
     const fast = build_modules(b, &.{
         .target = target,
@@ -62,6 +65,16 @@ fn build_bench(b: *std.Build, target: std.Build.ResolvedTarget) void {
         .exported = false,
         .snapshot_update = false,
     });
+    // The server the bench measures is built as the operator's is, with its
+    // safety checks (ReleaseSafe).
+    const safe = build_modules(b, &.{
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .exported = false,
+        .snapshot_update = false,
+    });
+    const server = b.addExecutable(.{ .name = "server", .root_module = safe.server });
+    fast.bench.addImport("bench_options", build_bench_options(b, server));
     const executable = b.addExecutable(.{ .name = "bench", .root_module = fast.bench });
     const run = b.addRunArtifact(executable);
     run.addPassthruArgs();
@@ -70,6 +83,13 @@ fn build_bench(b: *std.Build, target: std.Build.ResolvedTarget) void {
     run.setCwd(b.path("."));
     const step = b.step("bench", "Run the bench: zig build bench -- --dir <dir in server/>");
     step.dependOn(&run.step);
+}
+
+/// The bench's build facts: the path of the server binary it starts.
+fn build_bench_options(b: *std.Build, server: *std.Build.Step.Compile) *std.Build.Module {
+    const options = b.addOptions();
+    options.addOptionPath("server_path", server.getEmittedBin());
+    return options.createModule();
 }
 
 /// Makes the `board`, `sqlite`, `store`, `api` and `mcp` modules (each
