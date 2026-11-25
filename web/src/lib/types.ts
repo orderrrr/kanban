@@ -83,8 +83,8 @@ export const optionsMin = 2;
 export const optionsMax = 6;
 export const decisionsMax = 1_000_000; // on the whole board
 // Each page of a pane's tab gives this many decisions. A decision is large on
-// the server (its options in fixed buffers), so a page holds fewer than a
-// column's.
+// the server (its options in fixed buffers), so a page holds fewer than a page
+// of comments.
 export const decisionPageDecisions = 20;
 
 // A refusal carries one of these codes; the list lets a client check an

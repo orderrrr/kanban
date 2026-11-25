@@ -56,7 +56,7 @@ function emptyApi(now: () => Date = clock): { api: Api; storage: MemoryStorage }
 }
 
 // This many decisions fill two pages of a tab and half of a third.
-const decisionCount = decisionPageDecisions * 2 + decisionPageDecisions / 2;
+const decisionCount = decisionPageDecisions * 2 + Math.floor(decisionPageDecisions / 2);
 
 // Gives `count` more options, none recommended, each with its own label.
 function moreOptions(count: number): DecisionOption[] {
