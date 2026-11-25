@@ -21,10 +21,10 @@ rank_buffer: [board.limits.rank_bytes_max]u8,
 rank_bytes: u8,
 /// The comments on this ticket itself.
 comment_count: u32,
-/// How many of its sub-tickets are in each stage.
+/// The tickets below it at any depth, by stage.
 progress: Progress,
 
-/// The sub-tickets of one ticket counted by stage.
+/// Ticket counts, by stage.
 pub const Progress = std.enums.EnumArray(board.Stage, u32);
 
 /// The columns `read` takes, in its order, for a `SELECT` on `ticket`.
@@ -33,8 +33,9 @@ pub const columns = "number, parent, stage, name, start_date, due_date, rank, co
 const TicketCard = @This();
 
 /// Fills `card` from the current row of `statement`, a `SELECT` of `columns`,
-/// with `progress` as its sub-tickets' counts, which the level read takes from
-/// `stage_count`. A row the store could not have written is `Corrupt`.
+/// with `progress` as the tickets below it at any depth, by stage, which the
+/// level read takes from `stage_total`. A row the store could not have
+/// written is `Corrupt`.
 pub fn read(
     card: *TicketCard,
     statement: *const sqlite.Statement,

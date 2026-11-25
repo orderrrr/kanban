@@ -120,6 +120,9 @@ pub const Name = enum(u8) {
     /// Reads the sum of ticket ?1's stage totals: 0 when it has no ticket
     /// below it.
     stage_total_sum,
+    /// Reads ticket ?1's stage totals: its tickets below it at any depth, by
+    /// stage; a stage with no row has none.
+    stage_totals,
     /// Reads the first ?2 comments rolled up under ticket ?1, newest first.
     comment_page_first,
     /// Reads the next ?3 comments rolled up under ticket ?1, older than
@@ -199,6 +202,7 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .stage_total_take = "UPDATE stage_total SET count = count - 1 " ++
         "WHERE ticket = ?1 AND stage = ?2 AND count >= 1 RETURNING ticket",
     .stage_total_sum = "SELECT coalesce(sum(count), 0) FROM stage_total WHERE ticket = ?1",
+    .stage_totals = "SELECT stage, count FROM stage_total WHERE ticket = ?1",
     .comment_page_first = "SELECT " ++ PageComment.columns ++ " FROM comment_rollup " ++
         "JOIN comment ON comment.number = comment_rollup.comment " ++
         "JOIN ticket ON ticket.number = comment.ticket " ++

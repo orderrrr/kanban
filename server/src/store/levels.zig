@@ -293,9 +293,14 @@ pub const Level = struct {
     columns: std.enums.EnumArray(board.Stage, LevelColumn),
 };
 
-/// The ticket a level is under, and its comment total: the comments on it and
-/// on every ticket below it.
-pub const LevelParent = struct { ticket: Ticket, comment_total: u32 };
+/// The ticket a level is under, its comment total (the comments on it and on
+/// every ticket below it) and its progress.
+pub const LevelParent = struct {
+    ticket: Ticket,
+    comment_total: u32,
+    /// The tickets below it at any depth, by stage.
+    progress: TicketCard.Progress,
+};
 
 /// Reads the level under `parent` (null for the top) into `level`, on
 /// `reader`: the parent and its trail, then for each stage its count and its
@@ -306,6 +311,9 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
     if (parent) |number| {
         std.debug.assert(level.parent.?.ticket.number == number);
         std.debug.assert(level.parent.?.comment_total <= board.limits.comment_count_max);
+        for (level.parent.?.progress.values) |count| {
+            std.debug.assert(count <= board.limits.ticket_count_max);
+        }
         std.debug.assert(level.trail.last().?.number == number);
     } else {
         std.debug.assert(level.parent == null);
@@ -327,14 +335,19 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             .{ .integer = number },
         });
         if (level_parent.comment_total > board.limits.comment_count_max) return error.Corrupt;
+        level_parent.progress = try progress_of(reader, number);
     } else {
         level.parent = null;
     }
     try level.trail.read(reader, parent);
-    const counts = try progress_of(reader, parent);
+    const counts = try stage_counts_of(reader, parent);
     for (std.enums.values(board.Stage)) |stage| {
         const column = level.columns.getPtr(stage);
         column.count = counts.get(stage);
+        // The parent's totals count its sub-tickets and every ticket below.
+        if (level.parent) |level_parent| {
+            if (level_parent.progress.get(stage) < column.count) return error.Corrupt;
+        }
         try column.page.read_first(reader, .{
             .parent = parent,
             .stage = stage,
@@ -356,23 +369,42 @@ fn ticket_read(reader: *Connection, number: u32, ticket: *Ticket) ReadError!void
     std.debug.assert(ticket.number == number);
 }
 
-/// The sub-tickets of `parent` (null for the top) counted by stage. A count
-/// past the board's limit means a damaged file.
-fn progress_of(reader: *Connection, parent: ?u32) Connection.Error!TicketCard.Progress {
+/// The tickets below ticket `number`, at any depth, counted by stage, from
+/// its stage totals: a card's progress and a level's parent's.
+fn progress_of(reader: *Connection, number: u32) Connection.Error!TicketCard.Progress {
+    std.debug.assert(number >= 1);
+    // The key is (ticket, stage).
+    return counts_by_stage(reader, .stage_totals, number);
+}
+
+/// The sub-tickets of `parent` (null for the top) counted by stage: a
+/// level's column counts.
+fn stage_counts_of(reader: *Connection, parent: ?u32) Connection.Error!TicketCard.Progress {
+    // The key is (parent, stage).
+    return counts_by_stage(reader, .stage_counts, parent orelse Statements.parent_top);
+}
+
+/// The counts by stage that statement `name` gives for `key`, one row for
+/// each stage at most. A missing row is 0; a count past the board's limit
+/// means a damaged file.
+fn counts_by_stage(
+    reader: *Connection,
+    name: Statements.Name,
+    key: u32,
+) Connection.Error!TicketCard.Progress {
     std.debug.assert(reader.database.in_transaction());
-    var progress = TicketCard.Progress.initFill(0);
-    const statement = reader.statements.get(.stage_counts);
+    var counts = TicketCard.Progress.initFill(0);
+    const statement = reader.statements.get(name);
     defer statement.reset();
-    try statement.bind_all(&.{.{ .integer = parent orelse Statements.parent_top }});
+    try statement.bind_all(&.{.{ .integer = key }});
     var row_count: u32 = 0;
     while (try statement.step() == .row) : (row_count += 1) {
-        // One row for each stage at most: the key is (parent, stage).
         if (row_count >= std.enums.values(board.Stage).len) return error.Corrupt;
         const count = try row.count(statement, 1);
         if (count > board.limits.ticket_count_max) return error.Corrupt;
-        progress.set(try row.stage(statement, 0), count);
+        counts.set(try row.stage(statement, 0), count);
     }
-    return progress;
+    return counts;
 }
 
 /// Which comments a page of them starts at: those rolled up under `ticket`,
@@ -691,6 +723,105 @@ test "a level gives each column's count, first page and cursor" {
     try std.testing.expectEqual(2, progress.get(.backlog));
     try std.testing.expectEqual(1, progress.get(.done));
     try std.testing.expectEqual(0, backlog.page.cards[1].progress.get(.backlog));
+}
+
+// A chain 3 deep, 3 moved to Done. At the top, 1's card counts every ticket
+// below it: 1 in Backlog (2) and 1 in Done (3). Under 1 the parent's progress
+// is the same, and 2's card counts 3 in Done. The column counts stay direct:
+// under 1, one ticket in Backlog.
+test "a card's progress and its parent's count every ticket below, by stage" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    var made: Ticket = undefined;
+    try tickets.move(&store, 3, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    const level_top: ?u32 = null;
+    try get_level(reader, level_top, &level);
+    const top_progress = level.columns.getPtr(.backlog).page.cards[0].progress;
+    try std.testing.expectEqual(1, top_progress.get(.backlog));
+    try std.testing.expectEqual(0, top_progress.get(.todo));
+    try std.testing.expectEqual(0, top_progress.get(.in_progress));
+    try std.testing.expectEqual(1, top_progress.get(.done));
+    try std.testing.expectEqual(null, level.parent);
+
+    try get_level(reader, 1, &level);
+    const parent_progress = level.parent.?.progress;
+    try std.testing.expectEqual(1, parent_progress.get(.backlog));
+    try std.testing.expectEqual(0, parent_progress.get(.todo));
+    try std.testing.expectEqual(1, parent_progress.get(.done));
+    try std.testing.expectEqual(1, level.columns.getPtr(.backlog).count);
+    try std.testing.expectEqual(0, level.columns.getPtr(.done).count);
+    const sub_progress = level.columns.getPtr(.backlog).page.cards[0].progress;
+    try std.testing.expectEqual(0, sub_progress.get(.backlog));
+    try std.testing.expectEqual(1, sub_progress.get(.done));
+}
+
+// 50 tickets fill the top Backlog's first page, so 51 is on the column page
+// after it. Under 51 is a chain of 2, its deepest moved to Done: 51's card
+// on the column page counts 1 in Backlog and 1 in Done.
+test "a card on a column page counts every ticket below it, by stage" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 51);
+    var made: Ticket = undefined;
+    const sub: tickets.New = .{ .parent = 51, .name = "Card", .dates = null };
+    try tickets.create(&store, &sub, &testing.now, &made);
+    const sub_sub: tickets.New = .{ .parent = 52, .name = "Card", .dates = null };
+    try tickets.create(&store, &sub_sub, &testing.now, &made);
+    try tickets.move(&store, 53, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
+
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    try get_level(reader, null, &level);
+    var page: ColumnPage = undefined;
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    try std.testing.expectEqual(1, page.card_count);
+    try std.testing.expectEqual(51, page.cards[0].number);
+    try std.testing.expectEqual(1, page.cards[0].progress.get(.backlog));
+    try std.testing.expectEqual(1, page.cards[0].progress.get(.done));
+}
+
+// Damaged stage totals written by SQL, on a chain of 2: a total past the
+// board's limit is `Corrupt` in 1's card at the top and in the parent under
+// 1; a missing total under the column's count is `Corrupt` under 1. Once
+// mended, both reads serve again.
+test "a damaged stage total is Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 2);
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    const level_top: ?u32 = null;
+    try store.writer.database.exec(std.fmt.comptimePrint(
+        "UPDATE stage_total SET count = {d} WHERE ticket = 1",
+        .{board.limits.ticket_count_max + 1},
+    ));
+    try std.testing.expectError(error.Corrupt, get_level(reader, level_top, &level));
+    try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
+    try store.writer.database.exec("DELETE FROM stage_total WHERE ticket = 1");
+    try get_level(reader, level_top, &level);
+    try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
+    try store.writer.database.exec(
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (1, 0, 1)",
+    );
+    try get_level(reader, level_top, &level);
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(1, level.parent.?.progress.get(.backlog));
 }
 
 // A level under a ticket gives the parent's comment total: the comments on it

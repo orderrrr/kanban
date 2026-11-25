@@ -79,9 +79,22 @@ fn comment_fields_tail(json: *Json, given: *const Comment) Json.Error!void {
     try json.write(&given.at);
 }
 
-/// `{ trail, parent, parentCommentCount, columns }`: `parent` and
-/// `parentCommentCount` (the comments on the parent and on every ticket below
-/// it) are null at the top, and `columns` holds each stage as
+/// `{ backlog, todo, in_progress, done }`: the tickets below a ticket, at any
+/// depth, by stage.
+fn progress(json: *Json, given: *const store.TicketCard.Progress) Json.Error!void {
+    try json.beginObject();
+    for (std.enums.values(board.Stage)) |stage| {
+        std.debug.assert(given.get(stage) <= board.limits.ticket_count_max);
+        try json.objectField(stage.name());
+        try json.write(given.get(stage));
+    }
+    try json.endObject();
+}
+
+/// `{ trail, parent, parentCommentCount, parentProgress, columns }`:
+/// `parent`, `parentCommentCount` (the comments on the parent and on every
+/// ticket below it) and `parentProgress` (the tickets below it, at any depth,
+/// by stage) are null at the top, and `columns` holds each stage as
 /// `{ count, cards, next }`.
 pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
     // The trail runs down to and including the parent, and is empty at the top.
@@ -99,10 +112,14 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
         try ticket(json, &parent.ticket);
         try json.objectField("parentCommentCount");
         try json.write(parent.comment_total);
+        try json.objectField("parentProgress");
+        try progress(json, &parent.progress);
     } else {
         try json.objectField("parent");
         try json.write(null);
         try json.objectField("parentCommentCount");
+        try json.write(null);
+        try json.objectField("parentProgress");
         try json.write(null);
     }
     try json.objectField("columns");
@@ -194,12 +211,7 @@ fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     try json.objectField("parent");
     try parent_id(json, given.parent);
     try json.objectField("progress");
-    try json.beginObject();
-    for (std.enums.values(board.Stage)) |stage| {
-        try json.objectField(stage.name());
-        try json.write(given.progress.get(stage));
-    }
-    try json.endObject();
+    try progress(json, &given.progress);
     try json.objectField("commentCount");
     try json.write(given.comment_count);
     try json.objectField("rank");
@@ -480,19 +492,24 @@ test "a level gives its trail, its parent and each column in stage order" {
     }
     const empty = "{\"count\":0,\"cards\":[],\"next\":null}";
     const top_json = "{\"trail\":[],\"parent\":null,\"parentCommentCount\":null," ++
-        "\"columns\":{\"backlog\":" ++ empty ++
+        "\"parentProgress\":null,\"columns\":{\"backlog\":" ++ empty ++
         ",\"todo\":" ++ empty ++ ",\"in_progress\":" ++ empty ++ ",\"done\":" ++ empty ++ "}}";
     try testing.expect_json(top_json, &given, level);
 
     // A non-null parent, filled in place.
-    given.parent = .{ .ticket = undefined, .comment_total = 7 };
+    given.parent = .{
+        .ticket = undefined,
+        .comment_total = 7,
+        .progress = .init(.{ .backlog = 1, .todo = 0, .in_progress = 2, .done = 3 }),
+    };
     testing.ticket_make(&given.parent.?.ticket, 4, null, "Page", "");
     testing.trail_make(&given.trail, &.{.{ 4, "Page" }});
     given.columns.getPtr(.done).count = 120;
     const parent_json = "{\"id\":\"TL-4\",\"name\":\"Page\",\"column\":\"todo\"," ++
         "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
     const sub_json = "{\"trail\":[{\"id\":\"TL-4\",\"name\":\"Page\"}],\"parent\":" ++
-        parent_json ++ ",\"parentCommentCount\":7,\"columns\":{\"backlog\":" ++ empty ++
+        parent_json ++ ",\"parentCommentCount\":7,\"parentProgress\":{\"backlog\":1," ++
+        "\"todo\":0,\"in_progress\":2,\"done\":3},\"columns\":{\"backlog\":" ++ empty ++
         ",\"todo\":" ++ empty ++
         ",\"in_progress\":" ++ empty ++ ",\"done\":{\"count\":120,\"cards\":[],\"next\":null}}}";
     try testing.expect_json(sub_json, &given, level);
