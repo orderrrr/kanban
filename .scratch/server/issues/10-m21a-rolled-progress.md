@@ -163,6 +163,18 @@ The server items are built on branch `m21a` (worktree `~/wrk/devex/kanban-worktr
   the `withColumn` comment named the wrong re-read (fixed); the fake walked a
   family twice (fixed); `isLevel` names and comment (fixed); these records.
 
+**Round 2** (reviews of `d081cd9`):
+- WEB_STYLE: no findings.
+- mr-review: the reorder still put TL-4 where it was (fixed, with an order
+  check); the `expectMatchesApi` comment said progress was not compared
+  (fixed); `progressBelow` takes an ID and its family (nit, kept: both
+  callers are in the same file and the comment states it).
+
+**Round 3** (reviews of `076b1ca`):
+- WEB_STYLE: no findings.
+- mr-review: the order check now uses the `columnIds` helper, and checks the
+  order before the reorder too; a repeated comment removed.
+
 ## Gate (server half, work-server)
 
 - **Round 1** (mr-review, STYLE.md, TIGER_STYLE.md over `9061c4e..862317d -- server`). All applied:
@@ -180,10 +192,3 @@ The server items are built on branch `m21a` (worktree `~/wrk/devex/kanban-worktr
 - **Round 3** (the three reviews over 9e46edc). mr-review and STYLE.md: no findings. TIGER_STYLE.md: two findings, both applied. `add_rollup_rows` asserts that each ticket number is at least 1 (the old helper's check). A comptime assert states that `ancestor_count_max >= 1`, so the comment's own ticket fits the length bound.
 - **Round 4** (the three reviews over 3f4f1a8). STYLE.md and TIGER_STYLE.md: no findings. mr-review: one nit, applied. The comment on the comptime assert said "above one", which reads as "greater than 1". It now says that the one-item slice of the comment's own ticket fits the bound of `add_rollup_rows`.
 - **Round 5** (the three reviews over 5c12a82, one comment): no findings in any review. The server half of the gate has passed (25/11/2026). The web half (work-3256) and the operator's sign-off are still open, so the milestone is not resolved.
-**Round 2** (reviews of `d081cd9`):
-- WEB_STYLE: no findings.
-- mr-review: the reorder still put TL-4 where it was (fixed, with an order
-  check); the `expectMatchesApi` comment said progress was not compared
-  (fixed); `progressBelow` takes an ID and its family (nit, kept: both
-  callers are in the same file and the comment states it).
-
