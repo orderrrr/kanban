@@ -353,7 +353,7 @@ Why 50 and 100:
   4. reports p50, p99 and the largest time for each operation, and fails if a 99th percentile is over its target.
 - **The one-level case:** the bench also builds a second file with one level holding the rest of the board: 999,999 sub-tickets under one ticket, as the board's limit of 1,000,000 tickets counts the parent. On it, the bench measures and records:
   - the level read and the next-page read;
-  - a move to index 0, 1,000, 500,000 and the end;
+  - a move to index 0, 1,000, the middle (index 499,999, half of the 999,998 other tickets) and the end;
   - one full re-keying of that column.
   The targets apply to the level read, the next page, and the moves to 0, 1,000 and the end. The move to 500,000 and the re-keying are recorded only, because their time grows with the index or the column (section 3).
 - **Other measurements:** start-up time, the SSE delay with two listening clients, and the file size.

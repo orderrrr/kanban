@@ -53,6 +53,12 @@ pub const Answer = struct {
     body: []const u8,
     /// Saturates at the largest `u32` (over an hour), far past any target.
     duration_microseconds: u32,
+
+    /// Whether it succeeded: a 2xx status.
+    pub fn success(answer: *const Answer) bool {
+        if (answer.status < 200) return false;
+        return answer.status <= 299;
+    }
 };
 
 const Client = @This();

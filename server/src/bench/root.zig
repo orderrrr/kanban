@@ -10,9 +10,12 @@ pub const seed = @import("seed.zig");
 pub const files = @import("files.zig");
 pub const ServerProcess = @import("ServerProcess.zig");
 pub const Client = @import("Client.zig");
+pub const Cursor = @import("Cursor.zig");
 pub const Pacing = @import("Pacing.zig");
 pub const Mix = @import("Mix.zig");
 pub const load = @import("load.zig");
+pub const scan = @import("scan.zig");
+pub const one_level = @import("one_level.zig");
 pub const main = @import("main.zig").main;
 
 // Pulls the tests of every declaration in this module into its test step.

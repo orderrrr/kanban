@@ -88,7 +88,7 @@ pub const Move = struct { ticket: u32, stage: board.Stage, index: u32 };
 pub const Held = struct { ticket: ?u32 = null, comment: ?u32 = null };
 
 /// Where a move goes in a ticket's own column.
-const Target = enum { first, near, last };
+const Position = enum { first, near, last };
 
 /// The kinds of read, each as likely as the others.
 const read_kind_count = 3;
@@ -98,7 +98,7 @@ const read_kind_count = 3;
 const change_kind_count = 10;
 /// The furthest index a near move goes to (design section 4: "an index up to
 /// 1,000").
-const move_near_index_max = 1_000;
+pub const move_near_index_max = 1_000;
 
 comptime {
     // Every tag of `Choice` is one kind: a pair's two tags share two kinds.
@@ -211,15 +211,15 @@ fn choose_childless_parent(mix: *const Mix, random: std.Random) u32 {
     return parent;
 }
 
-/// The move of `ticket` within its column to `target`: index 0, a random
+/// The move of `ticket` within its column to `position`: index 0, a random
 /// index up to `move_near_index_max`, or the end. The column's other tickets
 /// are its count less the ticket, as moves keep every column's count.
-fn choose_move(mix: *const Mix, ticket: u32, target: Target, random: std.Random) Move {
+fn choose_move(mix: *const Mix, ticket: u32, position: Position, random: std.Random) Move {
     const place = mix.shape.place(ticket);
     const column_ticket_count = mix.shape.column_ticket_count(place.parent, place.stage);
     std.debug.assert(column_ticket_count >= 1);
     const other_count = column_ticket_count - 1;
-    const index = switch (target) {
+    const index = switch (position) {
         .first => 0,
         .near => random.intRangeAtMost(u32, 0, @min(other_count, move_near_index_max)),
         .last => other_count,
@@ -375,8 +375,8 @@ test "a small board's subjects, worked by hand" {
     const last = mix.choose_move(5, .last, random);
     try std.testing.expectEqual(Move{ .ticket = 5, .stage = .backlog, .index = 2 }, last);
     try std.testing.expectEqual(0, mix.choose_move(5, .first, random).index);
-    for ([_]Target{ .first, .near, .last }) |target| {
-        try std.testing.expectEqual(0, mix.choose_move(23, target, random).index);
+    for ([_]Position{ .first, .near, .last }) |position| {
+        try std.testing.expectEqual(0, mix.choose_move(23, position, random).index);
     }
     var counts: std.EnumArray(targets.Operation, u32) = .initFill(0);
     try test_draw(&mix, .change, 1_000, &counts);

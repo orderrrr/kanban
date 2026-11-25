@@ -9,12 +9,14 @@ const board = @import("board");
 const sqlite = @import("sqlite");
 const Arguments = @import("Arguments.zig");
 const Client = @import("Client.zig");
+const Cursor = @import("Cursor.zig");
 const Histogram = @import("Histogram.zig");
 const Mix = @import("Mix.zig");
 const Pacing = @import("Pacing.zig");
 const Shape = @import("Shape.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const seed = @import("seed.zig");
+const scan = @import("scan.zig");
 const targets = @import("targets.zig");
 const bench_options = @import("bench_options");
 
@@ -51,7 +53,7 @@ pub const Records = struct {
         std.debug.assert(records.failure_counts.get(.level_read) == 0);
     }
 
-    fn record(
+    pub fn record(
         records: *Records,
         io: std.Io,
         operation: targets.Operation,
@@ -95,9 +97,9 @@ const wait_pass_count_max = 2;
 const target_level_format = "/api/levels/TL-{d}";
 const target_page_format = "/api/levels/top/columns/{s}?after={s}";
 const target_ticket_format = "/api/tickets/TL-{d}";
-const target_ticket_part_format = "/api/tickets/TL-{d}/{s}";
+pub const target_ticket_part_format = "/api/tickets/TL-{d}/{s}";
 const target_comment_format = "/api/comments/C-{d}";
-const body_move_format = "{{\"column\":\"{s}\",\"index\":{d}}}";
+pub const body_move_format = "{{\"column\":\"{s}\",\"index\":{d}}}";
 const body_name_format = "{{\"name\":\"Bench {d}\"}}";
 const body_description_format = "{{\"description\":\"Set by the bench, {d}.\"}}";
 const body_create_format = "{{\"name\":\"Bench\",\"schedule\":null,\"parent\":\"TL-{d}\"}}";
@@ -105,16 +107,9 @@ const body_schedule = "{\"schedule\":{\"start\":\"2026-11-25\",\"due\":\"2026-12
 const body_comment = "{\"text\":\"A comment from the bench.\"}";
 /// The longest change body: a create or a description with its largest
 /// number.
-const body_bytes_max = 64;
-
-/// The longest stage name, and a level answer's column key: `"<stage>":{`.
-const stage_name_bytes_max = "in_progress".len;
-const column_key_bytes_max = stage_name_bytes_max + "\"\":{".len;
+pub const body_bytes_max = 64;
 
 comptime {
-    for (std.enums.values(board.Stage)) |stage| {
-        std.debug.assert(stage.name().len <= stage_name_bytes_max);
-    }
     const number_max = board.limits.generated_number_max;
     const u32_max = std.math.maxInt(u32);
     const cursor_longest: [api.column_cursor.text_bytes_max]u8 = @splat('V');
@@ -137,8 +132,6 @@ comptime {
     std.debug.assert(body_bytes_max <= api.limits.body_bytes_max);
     // A rename's name is within the board's limit.
     std.debug.assert(std.fmt.count("Bench {d}", .{u32_max}) <= board.limits.name_bytes_max);
-    // A cursor's length fits `Cursor.len`.
-    std.debug.assert(api.column_cursor.text_bytes_max <= std.math.maxInt(u8));
 }
 
 /// Runs the load. It reads the top level once, untimed, for each column's
@@ -186,24 +179,6 @@ pub fn run(records: *Records, gpa: std.mem.Allocator, io: std.Io, options: *cons
     std.debug.assert(started_count == options.client_count);
 }
 
-/// A next-page cursor as the server wrote it.
-const Cursor = struct {
-    bytes: [api.column_cursor.text_bytes_max]u8,
-    len: u8,
-
-    fn text(cursor: *const Cursor) []const u8 {
-        std.debug.assert(cursor.len >= 1);
-        return cursor.bytes[0..cursor.len];
-    }
-
-    fn set(cursor: *Cursor, text_given: []const u8) void {
-        std.debug.assert(text_given.len >= 1);
-        std.debug.assert(text_given.len <= cursor.bytes.len);
-        @memcpy(cursor.bytes[0..text_given.len], text_given);
-        cursor.len = @intCast(text_given.len);
-    }
-};
-
 /// One cursor for each of the top level's columns.
 const Cursors = std.EnumArray(board.Stage, Cursor);
 
@@ -214,8 +189,7 @@ fn cursors_first_read(client: *Client, io: std.Io, cursors: *Cursors) !void {
     const answer = try client.send(io, &request, std.Io.Clock.awake.now(io));
     if (answer.status != 200) return error.AnswerStatus;
     for (std.enums.values(board.Stage)) |stage| {
-        const column = try answer_column(answer.body, stage);
-        const next = try answer_next(column) orelse return error.ColumnShort;
+        const next = try scan.column_next(answer.body, stage) orelse return error.ColumnShort;
         cursors.getPtr(stage).set(next);
     }
 }
@@ -282,7 +256,7 @@ const Sender = struct {
             sender.records.fail(sender.io, &choice, size_change != .none);
             return;
         };
-        if (!status_success(answer.status)) {
+        if (!answer.success()) {
             // A refused remove leaves what it held on the board.
             sender.held_forget(&choice);
             sender.records.fail(sender.io, &choice, size_change == .removes);
@@ -381,15 +355,15 @@ const Sender = struct {
         switch (choice.*) {
             .ticket_create => {
                 std.debug.assert(sender.held.ticket == null);
-                sender.held.ticket = try answer_id(body, "TL-");
+                sender.held.ticket = try scan.id(body, "TL-");
             },
             .comment_add => {
                 std.debug.assert(sender.held.comment == null);
-                sender.held.comment = try answer_id(body, "C-");
+                sender.held.comment = try scan.id(body, "C-");
             },
             .ticket_remove => sender.held.ticket = null,
             .comment_remove => sender.held.comment = null,
-            .column_page => |stage| sender.pages.advance(stage, try answer_next(body)),
+            .column_page => |stage| sender.pages.advance(stage, try scan.next(body)),
             .level_read,
             .comment_page,
             .move_first,
@@ -432,7 +406,7 @@ const Sender = struct {
                 sender.records.fail(sender.io, &choice, true);
                 continue;
             };
-            if (!status_success(answer.status)) sender.records.fail(sender.io, &choice, true);
+            if (!answer.success()) sender.records.fail(sender.io, &choice, true);
         }
         sender.held = .{};
     }
@@ -465,78 +439,6 @@ fn request_build_body(
         .comment_add => body_comment,
         .ticket_create => |parent| print(buffer, body_create_format, .{parent}) catch unreachable,
     };
-}
-
-/// Whether an answer succeeded: a 2xx status.
-fn status_success(status: u16) bool {
-    if (status < 200) return false;
-    return status <= 299;
-}
-
-/// The number in an answer's first `"id":"<prefix><digits>"`: a created
-/// ticket's or an added comment's own ID comes first in its answer.
-fn answer_id(body: []const u8, prefix: []const u8) !u32 {
-    std.debug.assert(prefix.len >= 1);
-    const key = "\"id\":\"";
-    const key_index = std.mem.indexOf(u8, body, key) orelse return error.AnswerMalformed;
-    const id_text = body[key_index + key.len ..];
-    if (!std.mem.startsWith(u8, id_text, prefix)) return error.AnswerMalformed;
-    const digits = id_text[prefix.len..];
-    const end = std.mem.indexOfScalar(u8, digits, '"') orelse return error.AnswerMalformed;
-    const number = std.fmt.parseInt(u32, digits[0..end], 10) catch return error.AnswerMalformed;
-    if (number == 0) return error.AnswerMalformed;
-    return number;
-}
-
-/// A level answer from its `stage` column's object on: the column's `next`
-/// is the first after it, as cards have no `next`.
-fn answer_column(body: []const u8, stage: board.Stage) ![]const u8 {
-    var key_buffer: [column_key_bytes_max]u8 = undefined;
-    const key = std.fmt.bufPrint(&key_buffer, "\"{s}\":{{", .{stage.name()}) catch {
-        unreachable; // `column_key_bytes_max` holds the longest stage name's key.
-    };
-    const key_index = std.mem.indexOf(u8, body, key) orelse return error.AnswerMalformed;
-    const column = body[key_index + key.len ..];
-    std.debug.assert(column.len < body.len);
-    return column;
-}
-
-/// The first `"next":` in `body`: a cursor, or null at a column's end. A
-/// cursor needs no escapes (`api.column_cursor`).
-fn answer_next(body: []const u8) !?[]const u8 {
-    const key = "\"next\":";
-    const key_index = std.mem.indexOf(u8, body, key) orelse return error.AnswerMalformed;
-    const value = body[key_index + key.len ..];
-    if (std.mem.startsWith(u8, value, "null")) return null;
-    if (!std.mem.startsWith(u8, value, "\"")) return error.AnswerMalformed;
-    const end = std.mem.indexOfScalarPos(u8, value, 1, '"') orelse return error.AnswerMalformed;
-    const text = value[1..end];
-    if (text.len == 0) return error.AnswerMalformed;
-    if (text.len > api.column_cursor.text_bytes_max) return error.AnswerMalformed;
-    return text;
-}
-
-// The answers' IDs and cursors, read as the server writes them, and what
-// is not one.
-test "an answer's ID and next cursor are read" {
-    try std.testing.expectEqual(5, try answer_id("{\"id\":\"TL-5\",\"name\":\"New\"}", "TL-"));
-    const comment = "{\"id\":\"C-189\",\"ticketId\":\"TL-1\"}";
-    try std.testing.expectEqual(189, try answer_id(comment, "C-"));
-    try std.testing.expectError(error.AnswerMalformed, answer_id("{\"id\":\"C-1\"}", "TL-"));
-    try std.testing.expectError(error.AnswerMalformed, answer_id("{\"name\":\"x\"}", "TL-"));
-    try std.testing.expectError(error.AnswerMalformed, answer_id("{\"id\":\"TL-x\"}", "TL-"));
-    try std.testing.expectError(error.AnswerMalformed, answer_id("{\"id\":\"TL-0\"}", "TL-"));
-    const level =
-        \\{"columns":{"backlog":{"count":3,"cards":[{"id":"TL-1"}],"next":"1.0.V"},
-        \\"todo":{"count":1,"cards":[{"id":"TL-2"}],"next":null}}}
-    ;
-    const backlog = try answer_column(level, .backlog);
-    try std.testing.expectEqualStrings("1.0.V", (try answer_next(backlog)).?);
-    try std.testing.expectEqual(null, try answer_next(try answer_column(level, .todo)));
-    try std.testing.expectError(error.AnswerMalformed, answer_column(level, .done));
-    try std.testing.expectError(error.AnswerMalformed, answer_next("{\"next\":1}"));
-    try std.testing.expectError(error.AnswerMalformed, answer_next("{\"next\":\"\"}"));
-    try std.testing.expectError(error.AnswerMalformed, answer_next("{\"cards\":[]}"));
 }
 
 /// The small board of the seam tests: 32 levels of 256, 50 children a
