@@ -161,3 +161,18 @@ The server items are built on branch `m21a` (worktree `~/wrk/devex/kanban-worktr
   `parentProgress` before comparing (now it first checks the page kept it);
   the `withColumn` comment named the wrong re-read (fixed); the fake walked a
   family twice (fixed); `isLevel` names and comment (fixed); these records.
+
+## Gate (server half, work-server)
+
+- **Round 1** (mr-review, STYLE.md, TIGER_STYLE.md over `9061c4e..862317d -- server`). All applied:
+  - The seventh counts-check query (comment roll-up chain) had no hop cap, so a parent loop made the check run without end. It now stops at `lookup.ancestor_count_max` above the comment's ticket. A new test, "the counts check ends on a parent loop", hung before the fix and passes after it (all three reviews).
+  - The ninth query's cap comes from `lookup.ancestor_count_max`, not a second `depth_max - 1` (mr-review).
+  - Migration 5 cannot change (it is live, with a checksum). Two tests now tie its literal walk cap and its stage CHECK to `lookup.ancestor_count_max` and `board.Stage` (TIGER_STYLE.md, mr-review).
+  - `create_locked` was 75 lines. A new `stage_totals_add` (the pair of `stage_totals_take`) serves create and move (TIGER_STYLE.md must-fix, mr-review). The depth is computed once in create (TIGER_STYLE.md).
+  - `ancestors_of`: the parent-and-depth guard is gone, as the count check after the walk refuses the same cases (STYLE.md 5.2; this also settles TIGER_STYLE.md's compound-condition nit). There is a postcondition assert `count == depth - 1` (TIGER_STYLE.md).
+  - `comments.add_rollup` now uses `ancestors_of` in place of its own walk, with one helper, `add_rollup_row`, for each row (mr-review reuse).
+  - A remove calls `remove_comment_totals_above` with no guard for 0 comments, as the general path handles 0 (STYLE.md 5.2).
+  - The level read checks the parent's totals against the column counts once, before the column loop. It no longer copies `LevelParent` for each stage (TIGER_STYLE.md, mr-review).
+  - The blank line between two functions in `tickets.zig` is back (mr-review).
+  - Not changed: `stage_counts_of` returns `TicketCard.Progress` ("ticket counts, by stage" fits both uses), and the three file-local `expect_json` helpers (different shapes). mr-review noted both as judgement calls, not findings.
+

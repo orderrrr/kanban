@@ -10,6 +10,7 @@ const tickets = @import("tickets.zig");
 const Ticket = @import("Ticket.zig");
 const Comment = @import("Comment.zig");
 const comments = @import("comments.zig");
+const lookup = @import("lookup.zig");
 const time = @import("time.zig");
 
 /// A temporary directory for one test's file.
@@ -184,16 +185,21 @@ const count_checks = [_][:0]const u8{
     // Roll-up rows that are not exactly a comment's ticket and every ticket
     // above it: each row missing from the real chain, and each row on it that
     // is not on the chain (a wrong ticket, or one no longer on the board).
-    \\WITH RECURSIVE chain(comment, ancestor) AS (
-    \\  SELECT number, ticket FROM comment
-    \\  UNION ALL
-    \\  SELECT chain.comment, ticket.parent FROM chain
-    \\  JOIN ticket ON ticket.number = chain.ancestor WHERE ticket.parent IS NOT NULL)
-    \\SELECT (SELECT count(*) FROM (SELECT comment, ancestor FROM chain
-    \\    EXCEPT SELECT comment, ancestor FROM comment_rollup))
-    \\  + (SELECT count(*) FROM (SELECT comment, ancestor FROM comment_rollup
-    \\    EXCEPT SELECT comment, ancestor FROM chain))
-    ,
+    // The chain is the comment's own ticket and at most
+    // `ancestor_count_max` above it, so the walk stops there: a damaged
+    // parent chain cannot loop.
+    std.fmt.comptimePrint(
+        \\WITH RECURSIVE chain(comment, ancestor, hops) AS (
+        \\  SELECT number, ticket, 0 FROM comment
+        \\  UNION ALL
+        \\  SELECT chain.comment, ticket.parent, chain.hops + 1 FROM chain
+        \\  JOIN ticket ON ticket.number = chain.ancestor
+        \\  WHERE ticket.parent IS NOT NULL AND chain.hops < {d})
+        \\SELECT (SELECT count(*) FROM (SELECT comment, ancestor FROM chain
+        \\    EXCEPT SELECT comment, ancestor FROM comment_rollup))
+        \\  + (SELECT count(*) FROM (SELECT comment, ancestor FROM comment_rollup
+        \\    EXCEPT SELECT comment, ancestor FROM chain))
+    , .{lookup.ancestor_count_max}),
     // A ticket whose comment total is not its count of roll-up rows: the
     // comments on it and on every ticket below it.
     \\SELECT count(*) FROM ticket
@@ -203,8 +209,8 @@ const count_checks = [_][:0]const u8{
     // A ticket's stage total that is not its count of the tickets below it in
     // that stage, at any depth: each wrong or missing total, and each total
     // with no ticket below in its stage. A row at 0 is the same as no row. A
-    // ticket has at most `depth_max - 1` tickets above it, so the walk stops
-    // there, as migration 5's does: a damaged parent chain cannot loop.
+    // ticket has at most `ancestor_count_max` tickets above it, so the walk
+    // stops there, as migration 5's does: a damaged parent chain cannot loop.
     std.fmt.comptimePrint(
         \\WITH RECURSIVE trail(ancestor, stage, hops) AS (
         \\  SELECT parent, stage, 1 FROM ticket WHERE parent IS NOT NULL
@@ -218,7 +224,7 @@ const count_checks = [_][:0]const u8{
         \\    WHERE kept.count IS NOT real.count)
         \\  + (SELECT count(*) FROM kept LEFT JOIN real USING (ticket, stage)
         \\    WHERE real.count IS NULL)
-    , .{board.limits.depth_max - 1}),
+    , .{lookup.ancestor_count_max}),
 };
 
 /// How many counts disagree with the tickets and comments: the column counts,
@@ -326,6 +332,25 @@ test "the counts check finds every count that disagrees with the tickets or comm
         try store.writer.database.exec("ROLLBACK TO damage");
         try store.writer.database.exec("RELEASE damage");
     }
+}
+
+// A parent loop, which only a damaged file holds: 1 under 2 and 2 under 1.
+// Each walk up the tree stops at the deepest level, so the counts check
+// ends, and it finds the damage.
+test "the counts check ends on a parent loop" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try store_open(&store, &directory);
+    defer store.close();
+
+    var made: Ticket = undefined;
+    try tickets.create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &now, &made);
+    try tickets.create(&store, &.{ .parent = 1, .name = "Form", .dates = null }, &now, &made);
+    var comment: Comment = undefined;
+    try comments.add(&store, 2, "Looks good", &now, &comment);
+    try store.writer.database.exec("UPDATE ticket SET parent = 2 WHERE number = 1");
+    try std.testing.expect(try mismatch_count(&store) >= 1);
 }
 
 /// One `stage_total` row, for a test.

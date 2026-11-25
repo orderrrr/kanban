@@ -171,41 +171,46 @@ fn remove_comment_row(writer: *Connection, comment_number: u32) Connection.Error
 const Rollup = struct { ticket_number: u32, ticket_depth: u8, comment_number: u32 };
 
 /// Writes the roll-up rows of `rollup.comment_number`: one for its ticket and
-/// one for each ticket above it, walking up one parent at a time, and counts
-/// the comment in each of those tickets' comment totals. Each total changes
-/// with its roll-up row, in the one transaction, so a ticket's total is its
-/// count of roll-up rows. The walk takes exactly as many steps as the
-/// ticket's depth; any other chain means a damaged file.
+/// one for each ticket above it, and counts the comment in each of those
+/// tickets' comment totals. Each total changes with its roll-up row, in the
+/// one transaction, so a ticket's total is its count of roll-up rows.
 fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(rollup.ticket_number >= 1);
     std.debug.assert(rollup.comment_number >= 1);
     std.debug.assert(rollup.ticket_depth >= 1);
     std.debug.assert(rollup.ticket_depth <= board.limits.depth_max);
-    var next: ?u32 = rollup.ticket_number;
-    var row_count: u8 = 0;
-    while (row_count < rollup.ticket_depth) : (row_count += 1) {
-        // The chain ends before the depth says it does.
-        const ancestor = next orelse return error.Corrupt;
-        try writer.run(.comment_rollup_insert, &.{
-            .{ .integer = ancestor },
-            .{ .integer = rollup.comment_number },
-        });
-        const added = try writer.count_or_null(.ticket_comment_total_add, &.{
-            .{ .integer = ancestor },
-            .{ .integer = 1 },
-        });
-        if (added != ancestor) return error.Corrupt;
-        var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-        // The ticket was found above, and a parent outlives its sub-tickets.
-        const location = try lookup.location_of(writer, ancestor, &rank_buffer) orelse {
-            return error.Corrupt;
-        };
-        next = location.parent;
-    }
-    // The chain goes on past the depth.
-    if (next != null) return error.Corrupt;
-    std.debug.assert(row_count == rollup.ticket_depth);
+    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    // The ticket was found above, in this transaction.
+    const location = try lookup.location_of(writer, rollup.ticket_number, &rank_buffer) orelse {
+        return error.Corrupt;
+    };
+    var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
+    const ancestors = try lookup.ancestors_of(
+        writer,
+        location.parent,
+        rollup.ticket_depth,
+        &ancestor_buffer,
+    );
+    try add_rollup_row(writer, rollup.ticket_number, rollup.comment_number);
+    for (ancestors) |ancestor| try add_rollup_row(writer, ancestor, rollup.comment_number);
+}
+
+/// Writes the roll-up row of comment `comment_number` on ticket `ticket`, and
+/// counts the comment in that ticket's comment total.
+fn add_rollup_row(writer: *Connection, ticket: u32, comment_number: u32) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(ticket >= 1);
+    std.debug.assert(comment_number >= 1);
+    try writer.run(.comment_rollup_insert, &.{
+        .{ .integer = ticket },
+        .{ .integer = comment_number },
+    });
+    const added = try writer.count_or_null(.ticket_comment_total_add, &.{
+        .{ .integer = ticket },
+        .{ .integer = 1 },
+    });
+    if (added != ticket) return error.Corrupt;
 }
 
 /// A ticket on a level, for a test: its number, and its parent (null at the

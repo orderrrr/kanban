@@ -8,6 +8,7 @@ const log = @import("log");
 const Diagnostics = @import("Diagnostics.zig");
 const testing = @import("testing.zig");
 const board = @import("board");
+const lookup = @import("lookup.zig");
 const time = @import("time.zig");
 
 /// One schema change: its number, which `user_version` records once it has run,
@@ -1256,6 +1257,24 @@ test "migration 1's stage check covers exactly the board's stages" {
         stages[stages.len - 1].number(),
     });
     try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
+}
+
+// Looks for migration 5's walk cap built from `lookup.ancestor_count_max`, so
+// a change to the depth limit fails here, not in a migrated board's totals.
+test "migration 5's walk stops at the most tickets above any ticket" {
+    const cap = std.fmt.comptimePrint("trail.hops < {d})", .{lookup.ancestor_count_max});
+    try std.testing.expect(std.mem.indexOf(u8, all[4].sql, cap) != null);
+}
+
+// Looks for migration 5's stage CHECK built from `board.Stage`'s numbers, as
+// migration 1's test does.
+test "migration 5's stage check covers exactly the board's stages" {
+    const stages = comptime std.enums.values(board.Stage);
+    const check = comptime std.fmt.comptimePrint("CHECK (stage BETWEEN {d} AND {d})", .{
+        stages[0].number(),
+        stages[stages.len - 1].number(),
+    });
+    try std.testing.expect(std.mem.indexOf(u8, all[4].sql, check) != null);
 }
 
 // A board at version 2 with a comment rolled up to two tickets is migrated.

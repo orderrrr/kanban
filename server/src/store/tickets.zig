@@ -72,6 +72,7 @@ fn create_locked(
     if (ticket_count >= board.limits.ticket_count_max) return error.TicketLimit;
     if (number_last >= board.limits.generated_number_max) return error.TicketLimit;
     if (parent_depth >= board.limits.depth_max) return error.DepthLimit;
+    const depth = parent_depth + 1;
 
     const stage: board.Stage = .backlog;
     const stage_count = try writer.count_or_null(.stage_count, &.{
@@ -95,7 +96,7 @@ fn create_locked(
     defer insert.reset();
     try insert.bind_all(&.{
         if (new.parent) |parent| .{ .integer = parent } else .null,
-        .{ .integer = parent_depth + 1 },
+        .{ .integer = depth },
         .{ .integer = stage.number() },
         .{ .text = rank },
         .{ .text = name },
@@ -121,14 +122,8 @@ fn create_locked(
     try writer.run(.totals_tickets_add, &.{.{ .integer = 1 }});
     // It counts in its stage's total of every ticket above it.
     var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
-    const depth = parent_depth + 1;
     const ancestors = try lookup.ancestors_of(writer, new.parent, depth, &ancestor_buffer);
-    for (ancestors) |ancestor| {
-        try writer.run(.stage_total_add, &.{
-            .{ .integer = ancestor },
-            .{ .integer = stage.number() },
-        });
-    }
+    try stage_totals_add(writer, ancestors, stage);
 }
 
 /// What `rename` can refuse, and its failures.
@@ -359,10 +354,22 @@ fn move_totals_above(
     std.debug.assert(from != to);
     std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
     try stage_totals_take(writer, ancestors, from);
+    try stage_totals_add(writer, ancestors, to);
+}
+
+/// Adds 1 to the `stage` total of each of `ancestors`: a ticket that enters
+/// the stage, by a create or a move.
+fn stage_totals_add(
+    writer: *Connection,
+    ancestors: []const u32,
+    stage: board.Stage,
+) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
     for (ancestors) |ancestor| {
         try writer.run(.stage_total_add, &.{
             .{ .integer = ancestor },
-            .{ .integer = to.number() },
+            .{ .integer = stage.number() },
         });
     }
 }
@@ -598,9 +605,7 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     const depth = try lookup.depth_of(writer, number) orelse return error.Corrupt;
     var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
     const ancestors = try lookup.ancestors_of(writer, location.parent, depth, &ancestor_buffer);
-    if (ticket_comment_count >= 1) {
-        try remove_comment_totals_above(writer, ancestors, ticket_comment_count);
-    }
+    try remove_comment_totals_above(writer, ancestors, ticket_comment_count);
     try stage_totals_take(writer, ancestors, location.stage);
     // With no sub-tickets, its own stage totals are all 0, as are its column
     // counts: their rows go with it.
@@ -629,7 +634,6 @@ fn remove_comment_totals_above(
     comment_count: u32,
 ) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(comment_count >= 1);
     std.debug.assert(comment_count <= board.limits.ticket_comment_count_max);
     std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
     for (ancestors) |ancestor| {
@@ -640,6 +644,7 @@ fn remove_comment_totals_above(
         if (taken != ancestor) return error.Corrupt;
     }
 }
+
 /// The schedule `dates` give: none when null, or real dates in order.
 fn schedule_of(dates: ?*const Dates) error{BadSchedule}!board.Schedule {
     const given = dates orelse return .none;

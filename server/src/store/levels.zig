@@ -341,13 +341,15 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
     }
     try level.trail.read(reader, parent);
     const counts = try stage_counts_of(reader, parent);
+    if (level.parent) |*level_parent| {
+        // The parent's totals count its sub-tickets and every ticket below.
+        for (std.enums.values(board.Stage)) |stage| {
+            if (level_parent.progress.get(stage) < counts.get(stage)) return error.Corrupt;
+        }
+    }
     for (std.enums.values(board.Stage)) |stage| {
         const column = level.columns.getPtr(stage);
         column.count = counts.get(stage);
-        // The parent's totals count its sub-tickets and every ticket below.
-        if (level.parent) |level_parent| {
-            if (level_parent.progress.get(stage) < column.count) return error.Corrupt;
-        }
         try column.page.read_first(reader, .{
             .parent = parent,
             .stage = stage,

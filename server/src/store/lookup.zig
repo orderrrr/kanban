@@ -60,9 +60,6 @@ pub fn ancestors_of(
     std.debug.assert(connection.database.in_transaction());
     std.debug.assert(depth >= 1);
     std.debug.assert(depth <= board.limits.depth_max);
-    // A ticket has a parent exactly when it is below the top level; the depth
-    // may come from the file, so a mismatch is a damaged file.
-    if ((parent == null) != (depth == 1)) return error.Corrupt;
     var next = parent;
     var count: u32 = 0;
     // Each pass reads one ticket above, or ends at the top.
@@ -77,7 +74,10 @@ pub fn ancestors_of(
         count += 1;
         next = location.parent;
     } else unreachable; // The count check returns before a pass past the last.
+    // The depth may come from the file. This also refuses a parent at the top
+    // and no parent below it.
     if (count != depth - 1) return error.Corrupt;
+    std.debug.assert(count == depth - 1);
     std.debug.assert(count <= ancestor_count_max);
     return buffer[0..count];
 }
