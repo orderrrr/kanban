@@ -182,7 +182,8 @@ const TestServer = struct {
         return request_test.format(buffer);
     }
 
-    /// Opens an event stream and reads its head, which it checks. A full
+    /// Opens an event stream and reads its head and its `retry` field, which
+    /// it checks. A full
     /// pool's `503` is `TestStreamRefused`; any other refusal fails at once.
     fn events_open(test_server: *const TestServer) !Stream {
         const stream = try test_server.connect();
@@ -199,6 +200,12 @@ const TestServer = struct {
         const content_type = "content-type: text/event-stream\r\n";
         try std.testing.expect(std.mem.indexOf(u8, head, content_type) != null);
         try std.testing.expect(std.mem.indexOf(u8, head, "content-length") == null);
+        // Then the reconnect time (`limits.stream_retry_ms`), so a browser
+        // comes back soon after the server restarts, not after its own
+        // longer default; the bytes are written out as an independent check.
+        var retry_buffer: [64]u8 = undefined;
+        const retry = try read_until(stream, &retry_buffer, "\n\n");
+        try std.testing.expectEqualStrings("retry: 1000\n\n", retry);
         return stream;
     }
 

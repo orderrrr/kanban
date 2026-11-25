@@ -54,6 +54,10 @@ pub const stream_heartbeat_ms: u32 = 15_000;
 /// client waits this long; it is short because the one stream thread writes
 /// every stream, and a stuck one holds the others back.
 pub const stream_write_timeout_ms: u32 = 1_000;
+/// How long a browser waits to reconnect a stream that dropped, sent as the
+/// stream's `retry` field: after a server restart, the page comes back in
+/// about a second, not after the browser's own default (15 s in Zen).
+pub const stream_retry_ms: u32 = 1_000;
 /// The stream pool's fixed memory, at most: its slots, made once with the
 /// server. Each slot holds a socket and a few numbers, never a buffer, as
 /// each write is a short text sent straight to the socket. `Streams` checks
@@ -99,6 +103,15 @@ comptime {
     std.debug.assert(stream_write_timeout_ms < stream_heartbeat_ms);
     // A stream waits on a stuck client less than a request does.
     std.debug.assert(stream_write_timeout_ms < socket_timeout_ms);
+    // A reconnect time near 0 would make every open page reconnect in a
+    // tight loop while the server is down; under the heartbeat, a dropped
+    // stream comes back before the next one is due.
+    std.debug.assert(stream_retry_ms >= 100);
+    std.debug.assert(stream_retry_ms < stream_heartbeat_ms);
+    // After a restart, every stream's browser reconnects at about the same
+    // moment, `stream_retry_ms` after the drop: the whole burst waits in the
+    // queue, as a `503` ends an `EventSource` for good.
+    std.debug.assert(connection_queue_count >= stream_count_max);
     // A timeout of 0 would mean none, and a silent connection must free its
     // thread sooner than a client that has begun.
     std.debug.assert(first_byte_timeout_ms >= 1);

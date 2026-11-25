@@ -86,9 +86,9 @@ const Pass = struct {
 
 const Streams = @This();
 
-/// The longest text the pool writes in one go: a head, an event or a
-/// heartbeat. Any local socket buffer takes it whole in one send, so a short
-/// send means a stuck client.
+/// The longest text the pool writes in one go: a joining stream's head and
+/// reconnect time, an event or a heartbeat. Any local socket buffer takes it
+/// whole in one send, so a short send means a stuck client.
 const text_bytes_max: u32 = 512;
 
 /// Each stream's answer head. It has no length: the stream ends only when
@@ -98,6 +98,12 @@ const head_text = "HTTP/1.1 200 OK\r\n" ++
     "cache-control: no-store\r\n" ++
     "x-content-type-options: nosniff\r\n" ++
     "connection: close\r\n\r\n";
+/// The stream's first field: the reconnect time (`limits.stream_retry_ms`),
+/// which `EventSource` takes and dispatches no event for.
+const retry_text = std.fmt.comptimePrint("retry: {d}\n\n", .{limits.stream_retry_ms});
+/// What a joining stream gets, in one send: its head, then its reconnect
+/// time.
+const join_text = head_text ++ retry_text;
 /// The heartbeat: a comment line, which `EventSource` ignores. It keeps a
 /// proxy from closing an idle stream.
 const heartbeat_text = ":\n\n";
@@ -112,7 +118,7 @@ comptime {
     // threads (`limits.streams_kib_max`).
     std.debug.assert(@sizeOf(Streams) <= limits.streams_kib_max * 1024);
     // Each text goes out in one send.
-    std.debug.assert(head_text.len <= text_bytes_max);
+    std.debug.assert(join_text.len <= text_bytes_max);
     std.debug.assert(event_bytes_max <= text_bytes_max);
 }
 
@@ -367,7 +373,7 @@ fn slot_join(streams: *Streams, index: u32) error{StreamGone}!void {
             return error.StreamGone;
         },
     };
-    try streams.slot_write(index, head_text);
+    try streams.slot_write(index, join_text);
 }
 
 /// Closes every open stream, once the pool has stopped: their clients see
@@ -842,7 +848,7 @@ test "a joining stream gets its head and the stream write timeout" {
     defer pair.client_close();
 
     try test_offer(&streams, pair.pool);
-    try pair.expect_read(head_text);
+    try pair.expect_read(join_text);
     var timeout: std.c.timeval = undefined;
     var timeout_bytes: std.c.socklen_t = @sizeOf(std.c.timeval);
     const handle = pair.pool.socket.handle;
@@ -862,7 +868,7 @@ test "a change gives a live stream one event" {
     defer pair.client_close();
 
     try test_offer(&streams, pair.pool);
-    try pair.expect_read(head_text);
+    try pair.expect_read(join_text);
     streams.changed();
     try pair.expect_read("id: 1\nevent: changed\ndata: {}\n\n");
 }
@@ -877,7 +883,7 @@ test "a burst of changes ends at the newest ID" {
     defer pair.client_close();
 
     try test_offer(&streams, pair.pool);
-    try pair.expect_read(head_text);
+    try pair.expect_read(join_text);
     streams.changed();
     streams.changed();
     var event_buffer: [64]u8 = undefined;
@@ -900,7 +906,7 @@ test "the heartbeat reaches a live stream" {
     defer pair.client_close();
 
     try test_offer(&streams, pair.pool);
-    try pair.expect_read(head_text);
+    try pair.expect_read(join_text);
     try pair.expect_read(heartbeat_text);
 }
 
@@ -915,7 +921,7 @@ test "a stream that joined after a change does not get its event" {
 
     streams.changed();
     try test_offer(&streams, pair.pool);
-    try pair.expect_read(head_text);
+    try pair.expect_read(join_text);
     try pair.expect_read(heartbeat_text);
 }
 
@@ -1010,10 +1016,10 @@ test "stop closes every stream and refuses more" {
         }
         // The last stream may still be joining at the stop: it gets its head
         // or not, and then the end.
-        for (pairs[0..3]) |pair| try pair.expect_read(head_text);
+        for (pairs[0..3]) |pair| try pair.expect_read(join_text);
     }
     for (pairs[0..3]) |pair| try pair.expect_end(0);
-    try pairs[3].expect_end(head_text.len);
+    try pairs[3].expect_end(join_text.len);
     for (streams.slots) |slot| try std.testing.expectEqual(null, slot);
 
     const late = try TestPair.open();
