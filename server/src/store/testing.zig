@@ -200,15 +200,34 @@ const count_checks = [_][:0]const u8{
     \\WHERE comment_total != (SELECT count(*) FROM comment_rollup
     \\  WHERE comment_rollup.ancestor = ticket.number)
     ,
+    // A ticket's stage total that is not its count of the tickets below it in
+    // that stage, at any depth: each wrong or missing total, and each total
+    // with no ticket below in its stage. A row at 0 is the same as no row. A
+    // ticket has at most `depth_max - 1` tickets above it, so the walk stops
+    // there, as migration 5's does: a damaged parent chain cannot loop.
+    std.fmt.comptimePrint(
+        \\WITH RECURSIVE trail(ancestor, stage, hops) AS (
+        \\  SELECT parent, stage, 1 FROM ticket WHERE parent IS NOT NULL
+        \\  UNION ALL
+        \\  SELECT ticket.parent, trail.stage, trail.hops + 1 FROM trail
+        \\  JOIN ticket ON ticket.number = trail.ancestor
+        \\  WHERE ticket.parent IS NOT NULL AND trail.hops < {d}),
+        \\real AS (SELECT ancestor AS ticket, stage, count(*) AS count FROM trail GROUP BY 1, 2),
+        \\kept AS (SELECT ticket, stage, count FROM stage_total WHERE count != 0)
+        \\SELECT (SELECT count(*) FROM real LEFT JOIN kept USING (ticket, stage)
+        \\    WHERE kept.count IS NOT real.count)
+        \\  + (SELECT count(*) FROM kept LEFT JOIN real USING (ticket, stage)
+        \\    WHERE real.count IS NULL)
+    , .{board.limits.depth_max - 1}),
 };
 
 /// How many counts disagree with the tickets and comments: the column counts,
 /// the count rows of removed parents, the board's totals, each ticket's own
-/// comment count, each comment's roll-up rows, and each ticket's comment
-/// total. `rekey_count` counts no tickets, so no ticket row says what it
-/// should be, and it is not checked. It reads on the writer, so it also sees
-/// a test's own open changes. It is one of the tests' own SQL reads: no store
-/// read gives the real counts.
+/// comment count, each comment's roll-up rows, each ticket's comment total,
+/// and each ticket's stage totals. `rekey_count` counts no tickets, so no
+/// ticket row says what it should be, and it is not checked. It reads on the
+/// writer, so it also sees a test's own open changes. It is one of the tests'
+/// own SQL reads: no store read gives the real counts.
 pub fn mismatch_count(store: *Store) !u32 {
     var mismatches: u32 = 0;
     for (count_checks) |sql| {
@@ -277,6 +296,23 @@ test "the counts check finds every count that disagrees with the tickets or comm
         .{ .sql = "UPDATE comment_rollup SET comment = 2 WHERE ancestor = 2", .mismatches = 2 },
         // A ticket's comment total wrong: the eighth check alone.
         .{ .sql = "UPDATE ticket SET comment_total = 5 WHERE number = 1", .mismatches = 1 },
+        // A missing stage total (TL-1 has 2 in Backlog), and one at 0 where
+        // tickets are below, which is the same: the ninth check alone.
+        .{ .sql = "DELETE FROM stage_total WHERE ticket = 1", .mismatches = 1 },
+        .{ .sql = "UPDATE stage_total SET count = 0 WHERE ticket = 1", .mismatches = 1 },
+        // A ticket's stage total wrong (TL-1 has 2 in Backlog): the ninth
+        // check alone.
+        .{ .sql = "UPDATE stage_total SET count = 5 WHERE ticket = 1", .mismatches = 1 },
+        // A stage total on a ticket with none below it: the ninth alone.
+        .{
+            .sql = "INSERT INTO stage_total (ticket, stage, count) VALUES (3, 1, 1)",
+            .mismatches = 1,
+        },
+        // A total at 0 is the same as no row: no mismatch.
+        .{
+            .sql = "INSERT INTO stage_total (ticket, stage, count) VALUES (3, 1, 0)",
+            .mismatches = 0,
+        },
         // No totals row at all: both totals checks.
         .{ .sql = "DELETE FROM totals", .mismatches = 2 },
     };
