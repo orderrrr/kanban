@@ -144,7 +144,7 @@ applied and its own commit (`M21b.1: decision limits`, and so on).
 
 Server (work-server):
 
-- [ ] 1. **Decision limits.** `board.limits`: the text limits, the option
+- [x] 1. **Decision limits.** `board.limits`: the text limits, the option
   limits (2 to 6), `decision_count_max` (1,000,000) and
   `decision_page_decision_count` (50), with comptime checks against the
   others.
@@ -394,3 +394,12 @@ their counts without another request (items 16, 21, 33).
   38 updated for them. All 40 sub-tickets moved to To do. Server items 1 to
   28: work-decisions (items touching existing store, levels and route files
   wait for M21a's server items). Web items 29 to 40: work-3256, after M21a.
+
+## Item reviews
+
+- **M21b.1 decision limits.** mr-review: the byte limits' doc comment named
+  only names, descriptions and comments (applied: it now covers any text);
+  two nits kept (the `decision_` prefix only where the bare word is unclear,
+  as for tickets; the `min >= 2` check guards the rule that a decision is a
+  choice). STYLE.md: no findings (the same comment noted, applied).
+  TIGER_STYLE.md: the same comment (applied).

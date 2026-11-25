@@ -12,7 +12,8 @@ pub const depth_max: u8 = 32;
 pub const name_chars_max: u32 = 32;
 /// The longest description, in characters after trimming.
 pub const description_chars_max: u32 = 4_000;
-/// The largest number in a ticket's or comment's ID (`TL-`, `C-`): 8 digits.
+/// The largest number in a ticket's, comment's or decision's ID (`TL-`, `C-`,
+/// `D-`): 8 digits.
 pub const generated_number_max: u32 = 99_999_999;
 /// The longest position key, in bytes. A longer key means its column is
 /// re-keyed instead.
@@ -36,12 +37,38 @@ pub const comment_count_max: u32 = 10_000_000;
 pub const ticket_comment_count_max: u32 = 10_000;
 /// The comments on one page of a ticket's rolled-up comments.
 pub const comment_page_comment_count: u32 = 50;
+/// The longest question of a decision, in characters after trimming.
+pub const question_chars_max: u32 = 500;
+/// The longest label of a decision's option, in characters after trimming.
+pub const option_label_chars_max: u32 = 100;
+/// The longest one-line cost of a decision's option, in characters after
+/// trimming.
+pub const option_cost_chars_max: u32 = 200;
+/// The longest "Other" answer to a decision, in characters after trimming.
+pub const other_answer_chars_max: u32 = 2_000;
+/// The longest note on a decided decision, in characters after trimming.
+pub const decision_note_chars_max: u32 = 2_000;
+/// The fewest options a decision offers: a question with one option is no
+/// choice.
+pub const decision_option_count_min: u8 = 2;
+/// The most options a decision offers.
+pub const decision_option_count_max: u8 = 6;
+/// The most decisions on the board, on every ticket together.
+pub const decision_count_max: u32 = 1_000_000;
+/// The decisions on one page of a ticket's or the board's rolled-up
+/// decisions.
+pub const decision_page_decision_count: u32 = 50;
 
-/// UTF-8 takes at most 4 bytes for one code point, so these hold any name,
-/// description or comment within its limit.
+/// UTF-8 takes at most 4 bytes for one code point, so each of these holds
+/// any text within its limit in characters.
 pub const name_bytes_max: u32 = name_chars_max * 4;
 pub const description_bytes_max: u32 = description_chars_max * 4;
 pub const comment_bytes_max: u32 = comment_chars_max * 4;
+pub const question_bytes_max: u32 = question_chars_max * 4;
+pub const option_label_bytes_max: u32 = option_label_chars_max * 4;
+pub const option_cost_bytes_max: u32 = option_cost_chars_max * 4;
+pub const other_answer_bytes_max: u32 = other_answer_chars_max * 4;
+pub const decision_note_bytes_max: u32 = decision_note_chars_max * 4;
 
 comptime {
     // Every ticket can have its own number.
@@ -59,4 +86,11 @@ comptime {
     std.debug.assert(ticket_comment_count_max <= comment_count_max);
     std.debug.assert(comment_page_comment_count >= 1);
     std.debug.assert(comment_page_comment_count <= ticket_comment_count_max);
+    // Every decision can have its own number, a page holds at least one, and
+    // a decision offers a choice of at least two options.
+    std.debug.assert(decision_count_max <= generated_number_max);
+    std.debug.assert(decision_page_decision_count >= 1);
+    std.debug.assert(decision_page_decision_count <= decision_count_max);
+    std.debug.assert(decision_option_count_min >= 2);
+    std.debug.assert(decision_option_count_min <= decision_option_count_max);
 }
