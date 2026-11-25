@@ -86,7 +86,9 @@ TicketCard, added: openDecisions: number                      (open decisions on
 Limits (`types.ts` and `board.limits`): question 500 characters; option label
 100; cost 200; "Other" answer and note 2,000; an agent's name 32 (the ticket
 name rules); 2 to 6 options; 1,000,000 decisions on the board; number
-99,999,999. A page is 50 decisions.
+99,999,999. A page is 20 decisions (changed from 50 in M21b.16: a decision with its
+fixed buffers is about 25 KB, and a page lives in a request thread's fixed
+memory, about 799 KiB beside its buffers; 50 would be about 1.3 MB).
 
 Routes:
 
@@ -212,8 +214,8 @@ Server (work-server):
   own `decision_total` rows (that table has no foreign key). Its decisions,
   options and roll-up rows go by the cascades. Tests: at depth 1 and 32, then
   the counts check.
-- [ ] 16. **`store.levels.list_decisions`.** The open or the decided decisions
-  on a ticket and below it (or the whole board), 50 at a time, from one index
+- [x] 16. **`store.decisions.list`.** The open or the decided decisions
+  on a ticket and below it (or the whole board), 20 at a time, from one index
   range of `decision_rollup`, after an optional `D-n`. Each joins its ticket's
   name. The page also gives the scope's open and decided totals, so a pane
   scoped to a card has its tab counts (decision 3). Tests: the roll-up at
@@ -553,3 +555,15 @@ their counts without another request (items 16, 21, 33).
   findings. TIGER_STYLE.md: two `i64` arguments side by side (now a state
   tag); the 1-or-0 unasserted (gone with the tag); the returned ticket
   unchecked (asserted); the ancestors unasserted (asserted); the name.
+- **M21b.16 decisions.list.** In `store/decisions.zig`, as decided at item
+  17. Page size 20, not 50 (reason under "The shapes"; work-3256 matched it
+  in the page's types and fake). STYLE.md 2.2: filling the page belonged to
+  `Page` (applied: `Page.read` and `read_rows`, as `CommentPage` has).
+  TIGER_STYLE.md: an alias for "first page" and a split branch (one branch
+  on the cursor); no per-row asserts (added: state and order in the loop); no
+  check of the totals against the page (added); a mutable scope (now const);
+  `usize` in a test helper (now `u32`, with `@divFloor`). mr-review: no test
+  that a list and its totals keep to their scope (added: a sibling ticket's
+  decision is left out of TL-1's page and counts); the options read written
+  twice (one `options_read`); the page size as literals in tests (now from
+  the limit); the depth 32 test did not check the decided total (added).

@@ -14,6 +14,7 @@ const lookup = @import("lookup.zig");
 const row = @import("row.zig");
 const time = @import("time.zig");
 const tickets = @import("tickets.zig");
+const Ticket = @import("Ticket.zig");
 const testing = @import("testing.zig");
 
 /// What an agent gives to ask the operator a question on a ticket: the texts
@@ -608,6 +609,152 @@ fn kept(
     return text;
 }
 
+/// Which decisions a page of them starts at: those in `state` rolled up under
+/// `ticket` (or, when null, the whole board), from the first when `after` is
+/// null, else after decision `after` in the page's order. Open decisions run
+/// oldest first, decided ones newest first.
+pub const ListCursor = struct {
+    ticket: ?u32,
+    state: StateTag,
+    after: ?u32,
+};
+
+/// One page of decisions, the number to read the next page after (null when
+/// no more follow), and the scope's open and decided totals, for the pane's
+/// tabs. Decision numbers only grow, and a decision changes state only by
+/// leaving one list and joining the other, so a page's place never moves.
+pub const Page = struct {
+    /// The first `decision_count` are set.
+    decisions: [board.limits.decision_page_decision_count]Decision,
+    decision_count: u32,
+    next: ?u32,
+    totals: Totals,
+
+    /// The decisions given.
+    pub fn slice(page: *const Page) []const Decision {
+        std.debug.assert(page.decision_count <= board.limits.decision_page_decision_count);
+        return page.decisions[0..page.decision_count];
+    }
+
+    /// Reads the decisions `cursor` names under `scope` (a ticket, or
+    /// `Statements.ticket_board`) on `reader`, inside its read transaction,
+    /// each with its options. It asks for one decision past the page: when
+    /// that one is there, more follow, and `next` is the last one given.
+    fn read(
+        page: *Page,
+        reader: *Connection,
+        cursor: *const ListCursor,
+        scope: i64,
+    ) Connection.Error!void {
+        std.debug.assert(reader.database.in_transaction());
+        std.debug.assert(scope >= 0);
+        const limit: i64 = board.limits.decision_page_decision_count + 1;
+        page.decision_count = 0;
+        page.next = null;
+        if (cursor.after) |after| {
+            const statement = reader.statements.get(switch (cursor.state) {
+                .open => .decision_page_open_after,
+                .decided => .decision_page_decided_after,
+            });
+            defer statement.reset();
+            try statement.bind_all(&.{
+                .{ .integer = scope },
+                .{ .integer = after },
+                .{ .integer = limit },
+            });
+            try page.read_rows(reader, statement, cursor);
+        } else {
+            const statement = reader.statements.get(switch (cursor.state) {
+                .open => .decision_page_open_first,
+                .decided => .decision_page_decided_first,
+            });
+            defer statement.reset();
+            try statement.bind_all(&.{ .{ .integer = scope }, .{ .integer = limit } });
+            try page.read_rows(reader, statement, cursor);
+        }
+    }
+
+    /// The rows of a bound page statement in the list's order, each with its
+    /// options, and `next` when one row more than the page is there.
+    fn read_rows(
+        page: *Page,
+        reader: *Connection,
+        statement: *sqlite.Statement,
+        cursor: *const ListCursor,
+    ) Connection.Error!void {
+        std.debug.assert(page.decision_count == 0);
+        while (try statement.step() == .row) {
+            if (page.decision_count == board.limits.decision_page_decision_count) {
+                page.next = page.decisions[page.decision_count - 1].number;
+                break;
+            }
+            const decision = &page.decisions[page.decision_count];
+            try decision.read(statement);
+            try options_read(reader, decision);
+            // The statement reads one state, in the order of the roll-up's own
+            // key, after the cursor.
+            std.debug.assert((decision.state == .open) == (cursor.state == .open));
+            const before: ?u32 = if (page.decision_count >= 1)
+                page.decisions[page.decision_count - 1].number
+            else
+                cursor.after;
+            if (before) |number| switch (cursor.state) {
+                .open => std.debug.assert(decision.number > number),
+                .decided => std.debug.assert(decision.number < number),
+            };
+            page.decision_count += 1;
+        }
+    }
+};
+
+/// What `list` can refuse, and its failures.
+pub const ListError = error{NotFound} || Connection.Error;
+
+/// Reads the decisions `cursor` names into `page`, each with its options and
+/// its ticket's name, with the scope's totals. A ticket not on the board is
+/// `NotFound`.
+pub fn list(reader: *Connection, cursor: *const ListCursor, page: *Page) ListError!void {
+    if (cursor.ticket) |ticket| std.debug.assert(ticket >= 1);
+    if (cursor.after) |after| std.debug.assert(after >= 1);
+    try reader.read(list_snapshot, .{ cursor, page });
+    std.debug.assert(page.decision_count <= board.limits.decision_page_decision_count);
+    // A page holds no more than its state's total, and a first page that is
+    // the last holds all of them.
+    const total = switch (cursor.state) {
+        .open => page.totals.open,
+        .decided => page.totals.decided,
+    };
+    std.debug.assert(page.decision_count <= total);
+    if (page.next) |next| {
+        std.debug.assert(page.decision_count == board.limits.decision_page_decision_count);
+        std.debug.assert(next == page.decisions[page.decision_count - 1].number);
+        std.debug.assert(total > page.decision_count);
+    } else if (cursor.after == null) {
+        std.debug.assert(page.decision_count == total);
+    }
+}
+
+/// The part of `list` inside its read transaction.
+fn list_snapshot(reader: *Connection, cursor: *const ListCursor, page: *Page) ListError!void {
+    std.debug.assert(reader.database.in_transaction());
+    if (cursor.ticket) |ticket| {
+        if (try lookup.depth_of(reader, ticket) == null) return error.NotFound;
+    }
+    const scope: i64 = if (cursor.ticket) |ticket| ticket else Statements.ticket_board;
+    page.totals = try totals_read(reader, scope);
+    try page.read(reader, cursor, scope);
+}
+
+/// Reads `decision`'s options, inside the caller's transaction.
+fn options_read(connection: *Connection, decision: *Decision) Connection.Error!void {
+    std.debug.assert(connection.database.in_transaction());
+    std.debug.assert(decision.number >= 1);
+    const options = connection.statements.get(.decision_options);
+    defer options.reset();
+    try options.bind_all(&.{.{ .integer = decision.number }});
+    try decision.read_options(options);
+}
+
 /// What `get` can refuse, and its failures.
 pub const GetError = error{NotFound} || Connection.Error;
 
@@ -643,10 +790,7 @@ pub fn read(connection: *Connection, number: u32, decision: *Decision) Connectio
     // The row was found by its number.
     std.debug.assert(decision.number == number);
 
-    const options = connection.statements.get(.decision_options);
-    defer options.reset();
-    try options.bind_all(&.{.{ .integer = number }});
-    try decision.read_options(options);
+    try options_read(connection, decision);
     return true;
 }
 
@@ -1416,4 +1560,179 @@ test "a remove under a damaged decision total is Corrupt and removes nothing" {
         const board_totals = try test_totals(&store, Statements.ticket_board);
         try std.testing.expectEqual(1, board_totals.open);
     }
+}
+
+/// Reads every page `cursor` starts, to the end, into `numbers`, checking
+/// each page's totals against `totals`; gives the numbers read.
+fn test_list_all(
+    store: *Store,
+    cursor_first: ListCursor,
+    totals: Totals,
+    numbers: []u32,
+) ![]const u32 {
+    var cursor = cursor_first;
+    var count: u32 = 0;
+    var page: Page = undefined;
+    // Each page but the last is full, so this many reads reach the end.
+    const numbers_count: u32 = @intCast(numbers.len);
+    const page_count_max = @divFloor(numbers_count, board.limits.decision_page_decision_count) + 2;
+    for (0..page_count_max) |_| {
+        try list(&store.readers[0], &cursor, &page);
+        try std.testing.expectEqual(totals.open, page.totals.open);
+        try std.testing.expectEqual(totals.decided, page.totals.decided);
+        for (page.slice()) |*decision| {
+            numbers[count] = decision.number;
+            count += 1;
+        }
+        cursor.after = page.next orelse break;
+    } else return error.TestUnexpectedResult;
+    return numbers[0..count];
+}
+
+// A decision on TL-32 at depth 32 shows in the open list of TL-32, of every
+// ticket above it and of the board, with its ticket's name and options; the
+// decided lists are empty, and every page carries the scope's totals.
+test "a decision at depth 32 is listed on every ticket above it and on the board" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, board.limits.depth_max);
+
+    var decision: Decision = undefined;
+    var question = test_question;
+    question.ticket = board.limits.depth_max;
+    try ask(&store, &question, &testing.now, &decision);
+    var page: Page = undefined;
+    var ticket: u32 = 0;
+    while (ticket <= board.limits.depth_max) : (ticket += 1) {
+        const scope: ?u32 = if (ticket == 0) null else ticket;
+        try list(&store.readers[0], &.{ .ticket = scope, .state = .open, .after = null }, &page);
+        try std.testing.expectEqual(1, page.decision_count);
+        try std.testing.expectEqual(null, page.next);
+        try std.testing.expectEqual(1, page.totals.open);
+        try std.testing.expectEqual(0, page.totals.decided);
+        const listed = &page.decisions[0];
+        try std.testing.expectEqual(board.limits.depth_max, listed.ticket);
+        try std.testing.expectEqualStrings("Level", listed.ticket_name.slice());
+        try std.testing.expectEqualStrings("Another disk", listed.options[1].label.slice());
+        try list(&store.readers[0], &.{ .ticket = scope, .state = .decided, .after = null }, &page);
+        try std.testing.expectEqual(0, page.decision_count);
+    }
+}
+
+// 45 decisions on TL-1: the open list pages them oldest first, a page at a
+// time, each once; once all are decided, the decided list pages them newest
+// first.
+test "decisions page to the end, open oldest first and decided newest first" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 1);
+
+    const count = 45;
+    var decision: Decision = undefined;
+    for (0..count) |_| try ask(&store, &test_question, &testing.now, &decision);
+    var numbers: [count + 1]u32 = undefined;
+    const open_first: ListCursor = .{ .ticket = 1, .state = .open, .after = null };
+    const open_totals: Totals = .{ .open = count, .decided = 0 };
+    const open = try test_list_all(&store, open_first, open_totals, &numbers);
+    try std.testing.expectEqual(count, open.len);
+    for (open, 1..) |number, expected| try std.testing.expectEqual(expected, number);
+
+    var number: u32 = 1;
+    while (number <= count) : (number += 1) {
+        try decide(&store, number, &.{ .option_index = 0 }, &testing.now, &decision);
+    }
+    const decided_first: ListCursor = .{ .ticket = null, .state = .decided, .after = null };
+    const decided_totals: Totals = .{ .open = 0, .decided = count };
+    const decided = try test_list_all(&store, decided_first, decided_totals, &numbers);
+    try std.testing.expectEqual(count, decided.len);
+    for (decided, 0..) |listed, index| try std.testing.expectEqual(count - index, listed);
+}
+
+// Ten more open decisions than a page holds. After the first page, D-5
+// (already seen) and the fifth decision past the page (not yet seen) are
+// decided, and the second is then reopened. The rest of the open list gives
+// the ten past the page, each once: no decision that stayed open is skipped
+// or repeated.
+test "paging open decisions while some are decided and reopened skips and repeats none" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 1);
+
+    const page_count = board.limits.decision_page_decision_count;
+    var decision: Decision = undefined;
+    for (0..page_count + 10) |_| try ask(&store, &test_question, &testing.now, &decision);
+    var page: Page = undefined;
+    try list(&store.readers[0], &.{ .ticket = 1, .state = .open, .after = null }, &page);
+    try std.testing.expectEqual(page_count, page.next.?);
+    try decide(&store, 5, &.{ .option_index = 0 }, &testing.now, &decision);
+    try decide(&store, page_count + 5, &.{ .option_index = 0 }, &testing.now, &decision);
+    try reopen(&store, page_count + 5, &decision);
+    var cursor: ListCursor = .{ .ticket = 1, .state = .open, .after = page.next };
+    try list(&store.readers[0], &cursor, &page);
+    try std.testing.expectEqual(10, page.decision_count);
+    try std.testing.expectEqual(null, page.next);
+    for (page.slice(), page_count + 1..) |*listed, expected| {
+        try std.testing.expectEqual(expected, listed.number);
+    }
+    try std.testing.expectEqual(page_count + 10 - 1, page.totals.open);
+    try std.testing.expectEqual(1, page.totals.decided);
+    cursor.state = .decided;
+    cursor.after = null;
+    try list(&store.readers[0], &cursor, &page);
+    try std.testing.expectEqual(1, page.decision_count);
+    try std.testing.expectEqual(5, page.decisions[0].number);
+}
+
+test "a list of a ticket not on the board is NotFound" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var page: Page = undefined;
+    const cursor: ListCursor = .{ .ticket = 1, .state = .open, .after = null };
+    try std.testing.expectError(error.NotFound, list(&store.readers[0], &cursor, &page));
+    const board_cursor: ListCursor = .{ .ticket = null, .state = .open, .after = null };
+    try list(&store.readers[0], &board_cursor, &page);
+    try std.testing.expectEqual(0, page.decision_count);
+    try std.testing.expectEqual(0, page.totals.open);
+}
+
+// TL-1 and its sibling TL-2 at the top each hold a decision. TL-1's page and
+// totals show only its own, the board's show both: a list keeps to its scope.
+test "a list and its totals keep to their scope" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var made: Ticket = undefined;
+    for (0..2) |_| {
+        const new: tickets.New = .{ .parent = null, .name = "Card", .dates = null };
+        try tickets.create(&store, &new, &testing.now, &made);
+    }
+
+    var decision: Decision = undefined;
+    try ask(&store, &test_question, &testing.now, &decision);
+    var sibling = test_question;
+    sibling.ticket = 2;
+    try ask(&store, &sibling, &testing.now, &decision);
+    var page: Page = undefined;
+    try list(&store.readers[0], &.{ .ticket = 1, .state = .open, .after = null }, &page);
+    try std.testing.expectEqual(1, page.decision_count);
+    try std.testing.expectEqual(1, page.decisions[0].ticket);
+    try std.testing.expectEqual(1, page.totals.open);
+    try list(&store.readers[0], &.{ .ticket = null, .state = .open, .after = null }, &page);
+    try std.testing.expectEqual(2, page.decision_count);
+    try std.testing.expectEqual(2, page.totals.open);
 }

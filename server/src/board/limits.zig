@@ -56,8 +56,10 @@ pub const decision_option_count_max: u8 = 6;
 /// The most decisions on the board, on every ticket together.
 pub const decision_count_max: u32 = 1_000_000;
 /// The decisions on one page of a ticket's or the board's rolled-up
-/// decisions.
-pub const decision_page_decision_count: u32 = 50;
+/// decisions. Fewer than a comment page holds: a decision, with its options,
+/// "Other" answer and note in fixed buffers, is about 25 KB, and a page lives
+/// in a request thread's fixed memory beside its buffers.
+pub const decision_page_decision_count: u32 = 20;
 
 /// UTF-8 takes at most 4 bytes for one code point, so each of these holds
 /// any text within its limit in characters.
