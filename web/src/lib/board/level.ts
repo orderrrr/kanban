@@ -77,8 +77,8 @@ export function withCreated(state: LevelState, ticket: Ticket): LevelState {
 }
 
 // A renamed, rescheduled or described ticket: its card takes the new fields
-// and keeps its progress, comment count and open decisions. The parent is replaced whole, and
-// the trail, which ends at it, takes its name.
+// and keeps its progress, comment count and open decisions. The parent is
+// replaced whole, and the trail, which ends at it, takes its name.
 export function withChanged(state: LevelState, ticket: Ticket): LevelState {
 	if (state.parent !== null && state.parent.id === ticket.id) {
 		const trail = state.trail.map((step) =>

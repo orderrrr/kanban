@@ -11,6 +11,7 @@
 	import Board from './Board.svelte';
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
+	import DecisionsButton from './DecisionsButton.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery } from './layout';
@@ -35,6 +36,10 @@
 		// open when a tagged comment's ticket is opened from it.
 		commentsOpen: boolean;
 		onComments: (open: boolean) => void;
+		// It is true while the decisions pane shows this level.
+		decisionsOpen: boolean;
+		// Asks the page to open the decisions pane on this level, or close it.
+		onDecisions: () => void;
 		// Asks for the next page of a column of the board.
 		onMore: (column: Column) => void;
 		// Asks for the sidebar's next older page of comments.
@@ -49,6 +54,8 @@
 		onOpen,
 		commentsOpen,
 		onComments,
+		decisionsOpen,
+		onDecisions,
 		onMore,
 		onMoreComments
 	}: Props = $props();
@@ -95,11 +102,15 @@
 	// (its `detail` is 0) is never dropped, and the next press or key clears
 	// the mark, as a drag gives no click.
 	let dropNextClick = false;
+	// This holds the header's Decisions button.
+	let decisionsBox = $state<HTMLElement>();
 
 	function closeOnPressOutside(event: PointerEvent): void {
 		dropNextClick = false;
 		if (!commentsOpen || !(event.target instanceof Node)) return;
 		if (sidebar?.contains(event.target) || toggle?.contains(event.target)) return;
+		// The Decisions button closes the sidebar itself, as it opens its pane.
+		if (decisionsBox?.contains(event.target)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		dropNextClick = true;
@@ -206,6 +217,13 @@
 					<ProgressBar {progress} />
 				</div>
 			{/if}
+			<span class="decisions-box" bind:this={decisionsBox}>
+				<DecisionsButton
+					openCount={level.decisions.open}
+					expanded={decisionsOpen}
+					onToggle={onDecisions}
+				/>
+			</span>
 			{#if !narrow}{@render commentsToggle()}{/if}
 		{/snippet}
 	</PageHeader>
@@ -368,6 +386,12 @@
 		.board-area {
 			padding: 12px;
 		}
+	}
+
+	/* It only marks where the Decisions button is; the button lays out as if
+	   the header held it. */
+	.decisions-box {
+		display: contents;
 	}
 
 	.comments-toggle {

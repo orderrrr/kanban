@@ -710,7 +710,8 @@ describe('a ticket view', () => {
 			await openTicket('Login page');
 			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
 			const toggle = details.getByRole('button', { name: 'Comments, 4' });
-			expect(within(screen.getByRole('banner')).queryByRole('button')).toBeNull();
+			const header = within(screen.getByRole('banner'));
+			expect(header.queryByRole('button', { name: /^Comments/ })).toBeNull();
 			await fireEvent.click(toggle);
 			expect(await screen.findByRole('region', { name: /^Comments/ })).toBeTruthy();
 		});

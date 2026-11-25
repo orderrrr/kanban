@@ -7,6 +7,9 @@
 	import type { LevelState } from '../lib/board/level';
 	import { levelFrom, parentOf, withPage } from '../lib/board/level';
 	import { reloadPage } from '../lib/board/reload';
+	import DecisionsButton from '../lib/board/DecisionsButton.svelte';
+	import type { DecisionPane } from '../lib/board/decisions';
+	import { paneOpened } from '../lib/board/decisions';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
@@ -52,6 +55,24 @@
 	// Whether a ticket's comments sidebar is open; kept here, so it stays open
 	// when a tagged comment's ticket is opened from it.
 	let commentsOpen = $state(false);
+	// The decisions pane, or null while it is closed. It and the comments
+	// sidebar lie in one place over the board, so one opening closes the other.
+	let decisionPane = $state<DecisionPane | null>(null);
+
+	// It is true while the decisions pane shows the open level, as the header's
+	// button opened it (a card opens it on its own ticket).
+	const levelDecisionsOpen = $derived(decisionPane?.scope.of === 'level');
+
+	// Opens the decisions pane on the open level, or closes it when it shows
+	// the open level already. A pane on a card's ticket gives way to the level.
+	function toggleDecisions(): void {
+		if (levelDecisionsOpen || load.status !== 'loaded') {
+			decisionPane = null;
+			return;
+		}
+		decisionPane = paneOpened({ of: 'level', ticketId: parentOf(load.data.level) });
+		commentsOpen = false;
+	}
 
 	// The open ticket lives in the address (`#TL-1`), so the browser's back
 	// button returns to all tickets.
@@ -62,6 +83,10 @@
 			openId = location.hash.slice(1);
 			// Back on all tickets, the next ticket opens without its comments.
 			if (openId === '') commentsOpen = false;
+			// A pane on the level follows to the level now open, read afresh.
+			if (decisionPane?.scope.of === 'level') {
+				decisionPane = paneOpened({ of: 'level', ticketId: openId === '' ? null : openId });
+			}
 			// A failed read of comments is about the sidebar as it was. It goes,
 			// but the sidebar is marked, so it is read again if the address comes
 			// back to it.
@@ -542,7 +567,17 @@
 		{/if}
 		{#if openLevel === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
-				<PageHeader steps={[]} current={null} actions={null} />
+				<PageHeader steps={[]} current={null}>
+					{#snippet actions()}
+						<!-- The level is loaded here, but a snippet loses that narrowing, so
+						     the count is read under its own check. -->
+						<DecisionsButton
+							openCount={load.status === 'loaded' ? load.data.level.decisions.open : 0}
+							expanded={levelDecisionsOpen}
+							onToggle={toggleDecisions}
+						/>
+					{/snippet}
+				</PageHeader>
 				<div class="board-area">
 					<Board level={load.data.level} {today} onEdit={edit} onOpen={open} onMore={loadMore} />
 				</div>
@@ -561,8 +596,11 @@
 						{commentsOpen}
 						onComments={(next) => {
 							commentsOpen = next;
+							if (next) decisionPane = null;
 							clearReadFailure('comments read');
 						}}
+						decisionsOpen={levelDecisionsOpen}
+						onDecisions={toggleDecisions}
 						onMore={loadMore}
 						onMoreComments={loadOlderComments}
 					/>
