@@ -197,7 +197,7 @@ Server (work-server):
   name and a note: the decision starts decided by that agent. It shares
   `ask`'s insert. Tests: decided by the agent; `BadAnswer`; the decided
   totals.
-- [ ] 13. **`store.decisions.decide`.** The operator answers an open
+- [x] 13. **`store.decisions.decide`.** The operator answers an open
   decision: its roll-up rows and totals move from open to decided. The same
   answer again changes nothing; another answer is `AlreadyDecided`. Tests:
   an option, an "Other" answer, the repeat, `AlreadyDecided`, `NotFound`,
@@ -520,3 +520,19 @@ their counts without another request (items 16, 21, 33).
   option, so it shows the text comes before `BadOptions`). STYLE.md: no
   findings; the shared insert spelled out `RecordError` (applied).
   TIGER_STYLE.md: the same two points (applied).
+- **M21b.13 decisions.decide.** Order agreed with work-3256: `NotFound`, the
+  "Other" text, `BadAnswer`, `AlreadyDecided`; the same answer (option, or
+  "Other" text after the trim) changes nothing, even on an agent's decision.
+  mr-review: no test reached `state_move`'s `Corrupt` checks (added: a missing
+  roll-up row is `Corrupt`, totals unchanged); the refusal test did not read
+  D-2 back (added); the answer split into bind values twice (one
+  `answer_bind`). STYLE.md: no findings. TIGER_STYLE.md: the answer passed by
+  value (now by pointer); no asserts in `answer_same` (added); compound tag
+  and value conditions (nested switches); `depth` read before it was needed
+  (moved, with a paired assert); `@intFromBool(open)` twice and an unpaired
+  `from` (now `source_open` and `target_open`); a bare `false` at the call
+  (now a state tag, `.decided` or `.open`); the operator's binds unexplained
+  (a comment). A reviewer saw one `zig build test` failure in
+  `api/web.zig` ("a symlink out of the web build is not followed"); it did not
+  show in this item's full run (26/26 steps, 356 tests). Recorded in case it
+  shows again.

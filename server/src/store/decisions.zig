@@ -92,6 +92,165 @@ pub fn record(
     std.debug.assert(decision.state.decided.by == .agent);
 }
 
+/// What `decide` can refuse, and its failures.
+pub const DecideError = error{
+    NotFound,
+    Blank,
+    TooLong,
+    BadAnswer,
+    AlreadyDecided,
+} || Connection.Error;
+
+/// The operator decides decision `number` with `answer` (an "Other" answer's
+/// text as given) at time `now`, and gets it back in `decision`. Refused, in
+/// order: a decision not on the board (`NotFound`), the "Other" text's rules,
+/// an option past the last (`BadAnswer`), then a decision already decided
+/// with another answer (`AlreadyDecided`). The same answer again changes
+/// nothing, whoever decided it, as a `PUT` of the same state does.
+pub fn decide(
+    store: *Store,
+    number: u32,
+    answer: *const board.decision.Answer,
+    now: *const time.Time,
+    decision: *Decision,
+) DecideError!void {
+    std.debug.assert(number >= 1);
+    std.debug.assert(time.is_time(now));
+    try store.writer.change(decide_locked, .{ number, answer, now, decision });
+    std.debug.assert(decision.number == number);
+    std.debug.assert(decision.state == .decided);
+}
+
+/// The part of `decide` inside its transaction.
+fn decide_locked(
+    writer: *Connection,
+    number: u32,
+    answer: *const board.decision.Answer,
+    now: *const time.Time,
+    decision: *Decision,
+) DecideError!void {
+    std.debug.assert(writer.database.in_transaction());
+    if (!try read(writer, number, decision)) return error.NotFound;
+    const cleaned: board.decision.Answer = switch (answer.*) {
+        .option_index => |index| .{ .option_index = index },
+        .other => |words| .{ .other = try board.text.clean_other_answer(words) },
+    };
+    try cleaned.check(decision.option_count);
+    switch (decision.state) {
+        .decided => |*decided| {
+            if (answer_same(&decided.answer, &cleaned)) return;
+            return error.AlreadyDecided;
+        },
+        .open => {},
+    }
+
+    const update = writer.statements.get(.decision_decide);
+    defer update.reset();
+    const answer_values = answer_bind(&cleaned);
+    try update.bind_all(&.{
+        .{ .integer = number },
+        .{ .text = now },
+        answer_values.chosen,
+        answer_values.other,
+        // The operator: no agent, and an empty note.
+        .null,
+        .{ .text = "" },
+    });
+    if (try update.step() != .row) return error.Corrupt;
+    if (try update.step() != .done) return error.Corrupt;
+    try state_move(writer, decision, .decided);
+
+    const ticket = decision.ticket;
+    if (!try read(writer, number, decision)) return error.Corrupt;
+    std.debug.assert(decision.ticket == ticket);
+    std.debug.assert(decision.state.decided.by == .operator);
+    std.debug.assert(std.mem.eql(u8, &decision.state.decided.at, now));
+    std.debug.assert(answer_same(&decision.state.decided.answer, &cleaned));
+}
+
+/// The `chosen` and `other` columns' values of an answer: one of them null.
+const AnswerValues = struct { chosen: sqlite.Statement.Value, other: sqlite.Statement.Value };
+
+/// The values `answer` binds to the `chosen` and `other` columns.
+fn answer_bind(answer: *const board.decision.Answer) AnswerValues {
+    return switch (answer.*) {
+        .option_index => |index| .{ .chosen = .{ .integer = index }, .other = .null },
+        .other => |words| .{ .chosen = .null, .other = .{ .text = words } },
+    };
+}
+
+/// Whether the stored `stored` is the answer `cleaned`: the same option, or
+/// the same "Other" text after the trim.
+fn answer_same(stored: *const Decision.Answer, cleaned: *const board.decision.Answer) bool {
+    switch (cleaned.*) {
+        .option_index => {},
+        .other => |words| {
+            std.debug.assert(words.len >= 1);
+            std.debug.assert(board.text.is_trimmed(words));
+        },
+    }
+    return switch (stored.*) {
+        .option_index => |index| switch (cleaned.*) {
+            .option_index => |cleaned_index| cleaned_index == index,
+            .other => false,
+        },
+        .other => |*words| switch (cleaned.*) {
+            .option_index => false,
+            .other => |cleaned_words| std.mem.eql(u8, words.slice(), cleaned_words),
+        },
+    };
+}
+
+/// The state a decision's roll-up rows and totals move to.
+const StateTag = std.meta.Tag(Decision.State);
+
+/// Moves `decision`'s roll-up rows to the state `target`, and 1 from the
+/// other state's total to this one's on each ticket they are under, the
+/// board included. A sound file has one row for its ticket, each ticket above
+/// it and the board, all in the other state; any other count is `Corrupt`.
+fn state_move(
+    writer: *Connection,
+    decision: *const Decision,
+    target: StateTag,
+) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(decision.ticket >= 1);
+    const target_open: i64 = @intFromBool(target == .open);
+    const source_open: i64 = @intFromBool(target != .open);
+    var tickets_buffer: [board.limits.depth_max + 1]i64 = undefined;
+    const statement = writer.statements.get(.decision_rollup_set_open);
+    defer statement.reset();
+    try statement.bind_all(&.{
+        .{ .integer = decision.number },
+        .{ .integer = target_open },
+    });
+    var moved: u32 = 0;
+    for (0..tickets_buffer.len + 1) |_| {
+        if (try statement.step() == .done) break;
+        if (moved == tickets_buffer.len) return error.Corrupt;
+        tickets_buffer[moved] = try row.integer(statement, 0);
+        moved += 1;
+    } else unreachable; // The length check returns before a pass past the end.
+    // Its ticket, each ticket above it, and the board.
+    const depth = try lookup.depth_of(writer, decision.ticket) orelse return error.Corrupt;
+    const rollup_count: u32 = @as(u32, depth) + 1;
+    std.debug.assert(rollup_count <= tickets_buffer.len);
+    if (moved != rollup_count) return error.Corrupt;
+    for (tickets_buffer[0..moved]) |ticket| {
+        if (ticket < 0) return error.Corrupt;
+        const taken = try writer.count_or_null(.decision_total_take, &.{
+            .{ .integer = ticket },
+            .{ .integer = source_open },
+            .{ .integer = 1 },
+        });
+        if (taken == null) return error.Corrupt;
+        try writer.run(.decision_total_add, &.{
+            .{ .integer = ticket },
+            .{ .integer = target_open },
+        });
+    }
+}
+
 /// An agent's own decision, as `record` takes it: the answer and the note.
 const Answered = struct {
     answer: board.decision.Answer,
@@ -172,10 +331,9 @@ fn decision_insert(
     var note: sqlite.Statement.Value = .{ .text = "" };
     if (cleaned.answered) |answered| {
         decided_at = .{ .text = now };
-        switch (answered.answer) {
-            .option_index => |index| chosen = .{ .integer = index },
-            .other => |words| other = .{ .text = words },
-        }
+        const answer_values = answer_bind(&answered.answer);
+        chosen = answer_values.chosen;
+        other = answer_values.other;
         decided_by_agent = .{ .text = cleaned.asked_by };
         note = .{ .text = answered.note };
     }
@@ -489,6 +647,14 @@ fn test_totals(store: *Store, ticket: i64) !Totals {
 fn test_totals_snapshot(reader: *Connection, ticket: i64, totals: *Totals) Connection.Error!void {
     totals.* = try totals_read(reader, ticket);
 }
+
+/// A question on TL-1, for the tests.
+const test_question: Ask = .{
+    .ticket = 1,
+    .question = "Q",
+    .options = &test_options,
+    .asked_by = "a",
+};
 
 /// Two options, the second recommended, for the tests.
 const test_options = [_]board.decision.Option{
@@ -881,4 +1047,145 @@ test "a refused record is refused for its first broken rule, and writes nothing"
     const last: Record = .{ .ask = question, .answer = .{ .option_index = 1 }, .note = "" };
     try record(&store, &last, &testing.now, &decision);
     try std.testing.expectEqual(1, decision.number);
+}
+
+// The operator decides D-1 on TL-3 at depth 3 by its first option and D-2 by
+// an "Other" answer: each is decided by the operator at that time, and moves
+// from open to decided on its ticket, each ticket above it and the board.
+test "the operator decides an open decision, which moves to decided up its trail" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 3);
+
+    var decision: Decision = undefined;
+    var question = test_question;
+    question.ticket = 3;
+    try ask(&store, &question, &testing.now, &decision);
+    try ask(&store, &question, &testing.now, &decision);
+    const later = "2026-11-23T11:00:00.000Z".*;
+    try decide(&store, 1, &.{ .option_index = 0 }, &later, &decision);
+    const by_option = decision.state.decided;
+    try std.testing.expectEqual(0, by_option.answer.option_index);
+    try std.testing.expect(by_option.by == .operator);
+    try std.testing.expectEqualStrings(&later, &by_option.at);
+    try decide(&store, 2, &.{ .other = " Neither \n" }, &later, &decision);
+    try std.testing.expectEqualStrings("Neither", decision.state.decided.answer.other.slice());
+
+    for ([_]i64{ Statements.ticket_board, 1, 2, 3 }) |ticket| {
+        const totals = try test_totals(&store, ticket);
+        try std.testing.expectEqual(0, totals.open);
+        try std.testing.expectEqual(2, totals.decided);
+    }
+}
+
+// The same answer again, by option or by the same "Other" text after the
+// trim, changes nothing, even on a decision an agent recorded: who and when
+// stay. Another answer is `AlreadyDecided`.
+test "the same answer again changes nothing, and another is AlreadyDecided" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 1);
+
+    var decision: Decision = undefined;
+    const question = test_question;
+    try ask(&store, &question, &testing.now, &decision);
+    try decide(&store, 1, &.{ .other = "Wait" }, &testing.now, &decision);
+    const later = "2026-11-23T11:00:00.000Z".*;
+    try decide(&store, 1, &.{ .other = " Wait " }, &later, &decision);
+    try std.testing.expectEqualStrings(&testing.now, &decision.state.decided.at);
+    const other = decide(&store, 1, &.{ .other = "Go" }, &later, &decision);
+    try std.testing.expectError(error.AlreadyDecided, other);
+
+    const recorded: Record = .{ .ask = question, .answer = .{ .option_index = 1 }, .note = "Why" };
+    try record(&store, &recorded, &testing.now, &decision);
+    try decide(&store, 2, &.{ .option_index = 1 }, &later, &decision);
+    try std.testing.expectEqualStrings("a", decision.state.decided.by.agent.slice());
+    try std.testing.expectEqualStrings("Why", decision.state.decided.note.slice());
+    const option = decide(&store, 2, &.{ .option_index = 0 }, &later, &decision);
+    try std.testing.expectError(error.AlreadyDecided, option);
+
+    const totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(0, totals.open);
+    try std.testing.expectEqual(2, totals.decided);
+}
+
+// Each case breaks one or more rules; the refusal is the first in the order:
+// the decision, the "Other" text, the answer, then its state.
+test "a refused decide is refused for its first broken rule, and changes nothing" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 1);
+
+    var decision: Decision = undefined;
+    const question = test_question;
+    try ask(&store, &question, &testing.now, &decision);
+    try ask(&store, &question, &testing.now, &decision);
+    try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);
+    const other_long = comptime testing.repeated("x", board.limits.other_answer_chars_max + 1);
+    const Case = struct {
+        number: u32,
+        answer: board.decision.Answer,
+        broken: []const board.refusal.Refusal,
+    };
+    const cases = [_]Case{
+        .{ .number = 3, .answer = .{ .other = " " }, .broken = &.{ error.NotFound, error.Blank } },
+        .{ .number = 1, .answer = .{ .other = " " }, .broken = &.{error.Blank} },
+        .{
+            .number = 2,
+            .answer = .{ .other = other_long },
+            .broken = &.{ error.TooLong, error.AlreadyDecided },
+        },
+        .{ .number = 1, .answer = .{ .option_index = 2 }, .broken = &.{error.BadAnswer} },
+        .{
+            .number = 2,
+            .answer = .{ .option_index = 2 },
+            .broken = &.{ error.BadAnswer, error.AlreadyDecided },
+        },
+        .{ .number = 2, .answer = .{ .option_index = 1 }, .broken = &.{error.AlreadyDecided} },
+    };
+    for (&cases) |*case| {
+        const refusal = testing.first_in_order(case.broken);
+        const decided = decide(&store, case.number, &case.answer, &testing.now, &decision);
+        try std.testing.expectError(refusal, decided);
+    }
+    try get(&store.readers[0], 1, &decision);
+    try std.testing.expect(decision.state == .open);
+    try get(&store.readers[0], 2, &decision);
+    try std.testing.expectEqual(0, decision.state.decided.answer.option_index);
+    try std.testing.expect(decision.state.decided.by == .operator);
+    try std.testing.expectEqualStrings(&testing.now, &decision.state.decided.at);
+    const totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(1, totals.open);
+    try std.testing.expectEqual(1, totals.decided);
+}
+
+// A decision missing one of its roll-up rows is a damaged file: deciding it
+// is `Corrupt`, and the totals stay as they were.
+test "a decision missing a roll-up row is Corrupt to decide" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 2);
+
+    var decision: Decision = undefined;
+    var question = test_question;
+    question.ticket = 2;
+    try ask(&store, &question, &testing.now, &decision);
+    try store.writer.database.exec("DELETE FROM decision_rollup WHERE ancestor = 1");
+    const answer: board.decision.Answer = .{ .option_index = 0 };
+    try std.testing.expectError(error.Corrupt, decide(&store, 1, &answer, &testing.now, &decision));
+    const totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(1, totals.open);
+    try std.testing.expectEqual(0, totals.decided);
 }
