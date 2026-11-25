@@ -228,7 +228,7 @@ Server (work-server):
   `levels.zig`: the reads belong with the decision changes, and work-server
   edits `levels.zig` on its branch. Item 16 goes there too, as
   `decisions.list`.)
-- [ ] 18. **The level gives the counts.** `Level` gets the open level's open
+- [x] 18. **The level gives the counts.** `Level` gets the open level's open
   and decided totals (the board's at the top); each `TicketCard` gets its open
   total. Tests: at the top, at depth 3, after a decide.
 - [ ] 19. **Counts check for decisions.** `decision_total` against the
@@ -567,3 +567,13 @@ their counts without another request (items 16, 21, 33).
   decision is left out of TL-1's page and counts); the options read written
   twice (one `options_read`); the page size as literals in tests (now from
   the limit); the depth 32 test did not check the decided total (added).
+- **M21b.18 level counts.** Test first (failed to compile, then passed).
+  `Level.decisions` from the parent's `decision_total` (the board's at the
+  top); each card's open decisions from its own row. mr-review: the card read
+  was written twice (one `card_read`, so later pages are covered too); stale
+  "each with its progress" comments (fixed); the top level not read again
+  after the decide (added). STYLE.md: no findings. TIGER_STYLE.md: no check
+  that a card counts no more than its level (asserted in `get_level`); the
+  cost sketch (now two lookups by key per card, 400 for a level); the field
+  name (now `decision_open_count`, as `comment_count`; the JSON name stays
+  `openDecisions`).

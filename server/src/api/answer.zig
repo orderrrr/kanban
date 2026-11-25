@@ -338,6 +338,7 @@ const testing = struct {
             .rank_bytes = @intCast(rank.len),
             .comment_count = 2,
             .progress = .init(.{ .backlog = 1, .todo = 0, .in_progress = 3, .done = 0 }),
+            .decision_open_count = 0,
         };
         @memcpy(made.name_buffer[0..name.len], name);
         @memcpy(made.rank_buffer[0..rank.len], rank);
@@ -481,6 +482,7 @@ test "a level gives its trail, its parent and each column in stage order" {
         .parent = null,
         .trail = undefined,
         .columns = undefined,
+        .decisions = .{ .open = 0, .decided = 0 },
     };
     testing.trail_make(&given.trail, &.{});
     for (std.enums.values(board.Stage)) |stage| {

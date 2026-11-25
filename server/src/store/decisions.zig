@@ -15,6 +15,7 @@ const row = @import("row.zig");
 const time = @import("time.zig");
 const tickets = @import("tickets.zig");
 const Ticket = @import("Ticket.zig");
+const levels = @import("levels.zig");
 const testing = @import("testing.zig");
 
 /// What an agent gives to ask the operator a question on a ticket: the texts
@@ -1735,4 +1736,50 @@ test "a list and its totals keep to their scope" {
     try list(&store.readers[0], &.{ .ticket = null, .state = .open, .after = null }, &page);
     try std.testing.expectEqual(2, page.decision_count);
     try std.testing.expectEqual(2, page.totals.open);
+}
+
+// A chain TL-1, TL-2, TL-3 with an open decision on TL-3 and one on TL-2 that
+// is decided. At the top the level counts the board's decisions and TL-1's
+// card counts its open one below it; TL-1's level counts its own scope, and
+// TL-2's card there counts the open one on TL-3. After the open one is
+// decided, no card counts an open decision.
+test "a level gives its scope's decision totals and each card its open ones" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 3);
+
+    var decision: Decision = undefined;
+    var on_third = test_question;
+    on_third.ticket = 3;
+    try ask(&store, &on_third, &testing.now, &decision);
+    var on_second = test_question;
+    on_second.ticket = 2;
+    try ask(&store, &on_second, &testing.now, &decision);
+    try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);
+
+    var level: levels.Level = undefined;
+    try levels.get_level(&store.readers[0], null, &level);
+    try std.testing.expectEqual(1, level.decisions.open);
+    try std.testing.expectEqual(1, level.decisions.decided);
+    try std.testing.expectEqual(1, level.columns.get(.backlog).page.cards[0].decision_open_count);
+    try levels.get_level(&store.readers[0], 1, &level);
+    try std.testing.expectEqual(1, level.decisions.open);
+    try std.testing.expectEqual(1, level.decisions.decided);
+    try std.testing.expectEqual(1, level.columns.get(.backlog).page.cards[0].decision_open_count);
+    try levels.get_level(&store.readers[0], 3, &level);
+    try std.testing.expectEqual(1, level.decisions.open);
+    try std.testing.expectEqual(0, level.decisions.decided);
+
+    try decide(&store, 1, &.{ .option_index = 1 }, &testing.now, &decision);
+    try levels.get_level(&store.readers[0], 1, &level);
+    try std.testing.expectEqual(0, level.decisions.open);
+    try std.testing.expectEqual(2, level.decisions.decided);
+    try std.testing.expectEqual(0, level.columns.get(.backlog).page.cards[0].decision_open_count);
+    try levels.get_level(&store.readers[0], null, &level);
+    try std.testing.expectEqual(0, level.decisions.open);
+    try std.testing.expectEqual(2, level.decisions.decided);
+    try std.testing.expectEqual(0, level.columns.get(.backlog).page.cards[0].decision_open_count);
 }

@@ -18,6 +18,7 @@ const TicketCard = @import("TicketCard.zig");
 const Statements = @import("Statements.zig");
 const row = @import("row.zig");
 const lookup = @import("lookup.zig");
+const decisions = @import("decisions.zig");
 const testing = @import("testing.zig");
 
 /// What a read of one ticket, or the level under one, can refuse, and its
@@ -186,10 +187,10 @@ pub fn Page(comptime card_count_max: u32) type {
         }
 
         /// Reads the first cards of `column` on `reader`, inside its read
-        /// transaction, each with its progress, and the cursor past them when
-        /// more follow. Each card's progress is one lookup by key: at most
-        /// 200 for a level, all in the same process, far cheaper than one
-        /// request.
+        /// transaction, each with its progress and its open decisions, and
+        /// the cursor past them when more follow. Each card's progress and
+        /// open decisions are two lookups by key: at most 400 for a level,
+        /// all in the same process, far cheaper than one request.
         pub fn read_first(
             page: *PageSized,
             reader: *Connection,
@@ -209,8 +210,7 @@ pub fn Page(comptime card_count_max: u32) type {
                 // The statement's own limit keeps the rows within the page.
                 std.debug.assert(page.card_count < card_count_max);
                 const card = &page.cards[page.card_count];
-                const number = try row.number(statement, 0);
-                try card.read(statement, try progress_of(reader, number));
+                try card_read(card, reader, statement);
             }
             if (try page.read_first_end(column)) {
                 const rekey_count = try rekey_count_of(reader, .{
@@ -224,7 +224,8 @@ pub fn Page(comptime card_count_max: u32) type {
         }
 
         /// Reads the cards of `column` after `after_key` on `reader`, inside
-        /// its read transaction, each with its progress. It asks for one card
+        /// its read transaction, each with its progress and its open
+        /// decisions. It asks for one card
         /// past the page: when that one is there, more follow, and the cursor
         /// is set past the last card given.
         pub fn read_after(
@@ -253,8 +254,7 @@ pub fn Page(comptime card_count_max: u32) type {
                     break;
                 }
                 const card = &page.cards[page.card_count];
-                const number = try row.number(statement, 0);
-                try card.read(statement, try progress_of(reader, number));
+                try card_read(card, reader, statement);
                 page.card_count += 1;
             }
             std.debug.assert(page.card_count <= card_count_max);
@@ -291,6 +291,9 @@ pub const Level = struct {
     /// Down to and including the parent; empty at the top.
     trail: Trail,
     columns: std.enums.EnumArray(board.Stage, LevelColumn),
+    /// The open and decided decisions on the parent and every ticket below
+    /// it, or, at the top, on the whole board.
+    decisions: decisions.Totals,
 };
 
 /// The ticket a level is under, its comment total (the comments on it and on
@@ -321,6 +324,11 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
     }
     for (&level.columns.values) |*column| {
         std.debug.assert(column.page.card_count <= column.count);
+        // Every card is in the level's scope, so it counts no more open
+        // decisions than the level.
+        for (column.page.cards[0..column.page.card_count]) |*card| {
+            std.debug.assert(card.decision_open_count <= level.decisions.open);
+        }
     }
 }
 
@@ -340,6 +348,7 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
         level.parent = null;
     }
     try level.trail.read(reader, parent);
+    level.decisions = try decisions.totals_read(reader, parent orelse Statements.ticket_board);
     const counts = try stage_counts_of(reader, parent);
     if (level.parent) |*level_parent| {
         // The parent's totals count its sub-tickets and every ticket below.
@@ -372,6 +381,21 @@ fn ticket_read(reader: *Connection, number: u32, ticket: *Ticket) ReadError!void
 }
 
 /// The tickets below ticket `number`, at any depth, counted by stage, from
+/// Fills `card` from the current row of `statement`, a `SELECT` of
+/// `TicketCard.columns`, inside `reader`'s read transaction, with its
+/// progress and its open decisions: one lookup by key each.
+fn card_read(
+    card: *TicketCard,
+    reader: *Connection,
+    statement: *const sqlite.Statement,
+) Connection.Error!void {
+    std.debug.assert(reader.database.in_transaction());
+    const number = try row.number(statement, 0);
+    const decision_open_count = (try decisions.totals_read(reader, number)).open;
+    try card.read(statement, try progress_of(reader, number), decision_open_count);
+    std.debug.assert(card.number == number);
+}
+
 /// its stage totals: a card's progress and a level's parent's.
 fn progress_of(reader: *Connection, number: u32) Connection.Error!TicketCard.Progress {
     std.debug.assert(number >= 1);

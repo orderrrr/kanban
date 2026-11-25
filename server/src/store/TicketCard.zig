@@ -23,6 +23,8 @@ rank_bytes: u8,
 comment_count: u32,
 /// The tickets below it at any depth, by stage.
 progress: Progress,
+/// The open decisions on it and on every ticket below it.
+decision_open_count: u32,
 
 /// Ticket counts, by stage.
 pub const Progress = std.enums.EnumArray(board.Stage, u32);
@@ -34,12 +36,14 @@ const TicketCard = @This();
 
 /// Fills `card` from the current row of `statement`, a `SELECT` of `columns`,
 /// with `progress` as the tickets below it at any depth, by stage, which the
-/// level read takes from `stage_total`. A row the store could not have
-/// written is `Corrupt`.
+/// level read takes from `stage_total`, and `decision_open_count` as the open
+/// decisions on it and below it, from `decision_total`. A row the store could
+/// not have written is `Corrupt`.
 pub fn read(
     card: *TicketCard,
     statement: *const sqlite.Statement,
     progress: Progress,
+    decision_open_count: u32,
 ) error{Corrupt}!void {
     card.number = try row.number(statement, 0);
     card.parent = try row.parent(statement, 1, card.number);
@@ -49,6 +53,7 @@ pub fn read(
     card.rank_bytes = try row.rank(statement, 6, &card.rank_buffer);
     card.comment_count = try row.count(statement, 7);
     card.progress = progress;
+    card.decision_open_count = decision_open_count;
     std.debug.assert(card.name_bytes >= 1);
     std.debug.assert(card.rank_bytes >= 1);
 }
@@ -85,7 +90,7 @@ test "a ticket row reads back into a TicketCard" {
     var card: TicketCard = undefined;
     const progress = Progress.init(.{ .backlog = 1, .todo = 0, .in_progress = 2, .done = 3 });
     try std.testing.expectEqual(.row, try rows.step());
-    try card.read(&rows, progress);
+    try card.read(&rows, progress, 0);
     try std.testing.expectEqual(7, card.number);
     try std.testing.expectEqual(board.Stage.todo, card.stage);
     try std.testing.expectEqualStrings("Search index", card.name());
@@ -95,7 +100,7 @@ test "a ticket row reads back into a TicketCard" {
     try std.testing.expectEqual(3, card.progress.get(.done));
 
     try std.testing.expectEqual(.row, try rows.step());
-    try card.read(&rows, progress);
+    try card.read(&rows, progress, 0);
     try std.testing.expectEqual(board.limits.rank_bytes_max, card.rank().len);
 }
 
@@ -127,7 +132,7 @@ test "a card row the store could not have written is Corrupt" {
         var card: TicketCard = undefined;
         try std.testing.expectEqual(.row, try rows.step());
         const progress = Progress.initFill(0);
-        std.testing.expectError(error.Corrupt, card.read(&rows, progress)) catch |failure| {
+        std.testing.expectError(error.Corrupt, card.read(&rows, progress, 0)) catch |failure| {
             std.debug.print("not refused: {s}\n", .{values});
             return failure;
         };
