@@ -459,6 +459,21 @@
 		return null;
 	}
 
+	// Opens `decision` again. As for a decide, the pane moves nothing itself:
+	// it gives what the pane says when the reopen is refused or fails, or null
+	// once the pane's read again has landed.
+	async function reopen(decision: Decision): Promise<string | null> {
+		try {
+			await api.reopen(decision.id);
+		} catch (error) {
+			if (isPageFault(error)) console.error(error);
+			return failureText(error, 'The decision was not reopened.');
+		}
+		void requestRead();
+		await requestDecisionsRead();
+		return null;
+	}
+
 	// At most one read again of the pane is under way, as for the level: a
 	// request meanwhile asks for one more after it, so an older read never
 	// lands over a newer one. The promise settles when the read that covers
@@ -792,6 +807,7 @@
 				}}
 				onMore={loadMoreDecisions}
 				onDecide={decide}
+				onReopen={reopen}
 				onClose={() => void closeDecisionsToButton()}
 			/>
 		</aside>

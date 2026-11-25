@@ -149,4 +149,21 @@ describe('deciding in the pane', () => {
 			'That decision was already decided with another answer.'
 		);
 	});
+
+	it('drops the refusal once its decision shows under Decided', async () => {
+		const { api: working } = await withDecision();
+		const api: Api = {
+			...working,
+			decide: async (id) => {
+				await working.decide(id, { option: 1 });
+				throw new ApiError('already_decided');
+			}
+		};
+		const { pane, decision } = await openDecision(api);
+		await fireEvent.click(decision.getByRole('button', { name: /^Keep it/ }));
+		expect(await decision.findByRole('alert')).toBeTruthy();
+		await fireEvent.click(pane.getByRole('tab', { name: /^Decided/ }));
+		const decided = within(await pane.findByRole('article', { name: 'Where should it go?' }));
+		expect(decided.queryByRole('alert')).toBeNull();
+	});
 });

@@ -21,29 +21,39 @@
 		// the decide is refused or fails, or null once it is saved and the pane
 		// has been read again.
 		onDecide: (decision: Decision, answer: Answer) => Promise<string | null>;
+		// Opens a decided decision again. It gives what to say when the reopen
+		// is refused or fails, or null once it is saved and the pane has been
+		// read again.
+		onReopen: (decision: Decision) => Promise<string | null>;
 	}
 
-	let { pane, onTab, onMore, onClose, onDecide }: Props = $props();
+	let { pane, onTab, onMore, onClose, onDecide, onReopen }: Props = $props();
 
-	// It holds the ID of the decision being decided now, so a second press
-	// decides nothing.
-	let deciding = $state<string | null>(null);
-	// It holds what the last refused or failed decide said, shown under its
-	// decision.
-	let refusal = $state<{ id: string; text: string } | null>(null);
+	// It holds the ID of the decision being decided or reopened now, so a
+	// second press changes nothing.
+	let changing = $state<string | null>(null);
+	// It holds what the last refused or failed decide or reopen said, shown
+	// under its decision while the decision is still open or still decided as
+	// it was then; once the decision has moved tabs, the words no longer hold.
+	let refusal = $state<{ id: string; open: boolean; text: string } | null>(null);
 	// It holds the text typed in each decision's Other box, keyed by decision ID.
 	let others = $state<Record<string, string>>({});
 
-	async function decide(decision: Decision, answer: Answer): Promise<void> {
-		if (deciding !== null) return;
-		deciding = decision.id;
+	// Runs `run` on `decision`, one change at a time, and shows what it
+	// says when it is refused or fails. It gives true when the change is saved.
+	async function change(decision: Decision, run: () => Promise<string | null>): Promise<boolean> {
+		if (changing !== null) return false;
+		changing = decision.id;
 		refusal = null;
-		const said = await onDecide(decision, answer);
-		deciding = null;
-		if (said !== null) {
-			refusal = { id: decision.id, text: said };
-			return;
-		}
+		const said = await run();
+		changing = null;
+		if (said === null) return true;
+		refusal = { id: decision.id, open: decision.state.open, text: said };
+		return false;
+	}
+
+	async function decide(decision: Decision, answer: Answer): Promise<void> {
+		if (!(await change(decision, () => onDecide(decision, answer)))) return;
 		// The read again has landed, so the decision has left Open; its Other text goes.
 		const { [decision.id]: _sent, ...kept } = others;
 		others = kept;
@@ -177,7 +187,7 @@
 									type="button"
 									class="option"
 									class:recommended={option.recommended}
-									disabled={deciding !== null}
+									disabled={changing !== null}
 									onclick={() => decide(decision, { option: index })}
 								>
 									<span class="label">
@@ -207,14 +217,11 @@
 							<button
 								type="button"
 								class="use"
-								disabled={deciding !== null}
+								disabled={changing !== null}
 								onclick={() => decideOther(decision)}>Use this answer</button
 							>
 						{/if}
 					</div>
-					{#if refusal?.id === decision.id}
-						<p class="refusal" role="alert">{refusal.text}</p>
-					{/if}
 				{:else}
 					<p class="answer">
 						<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -222,11 +229,24 @@
 						</svg>
 						<span>{answerText(decision.state, decision.options)}</span>
 					</p>
-					<p class="decided-by">
-						Decided by {deciderText(decision.state)} ·
-						<time datetime={decision.state.decidedAt}>{displayTime(decision.state.decidedAt)}</time>
-					</p>
+					<div class="decided-by">
+						<p>
+							Decided by {deciderText(decision.state)} ·
+							<time datetime={decision.state.decidedAt}
+								>{displayTime(decision.state.decidedAt)}</time
+							>
+						</p>
+						<button
+							type="button"
+							class="reopen"
+							disabled={changing !== null}
+							onclick={() => void change(decision, () => onReopen(decision))}>Reopen</button
+						>
+					</div>
 					{#if decision.state.note !== ''}<p class="note">{decision.state.note}</p>{/if}
+				{/if}
+				{#if refusal?.id === decision.id && refusal.open === decision.state.open}
+					<p class="refusal" role="alert">{refusal.text}</p>
 				{/if}
 			</article>
 		{/each}
@@ -500,11 +520,41 @@
 		flex: none;
 	}
 
-	.decided-by,
+	.decided-by p,
 	.note {
 		margin: 0;
 		font-size: 12px;
 		color: #59636e;
+	}
+
+	/* Reopen sits at the end of the "Decided by" line. */
+	.decided-by {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.decided-by p {
+		flex: 1;
+	}
+
+	.reopen {
+		padding: 2px 8px;
+		border: 1px solid #d0d7de;
+		border-radius: 6px;
+		background: #ffffff;
+		font: inherit;
+		font-size: 12px;
+		color: #1f2328;
+		cursor: pointer;
+	}
+
+	.reopen:hover {
+		background: #eceef1;
+	}
+
+	.reopen:disabled {
+		cursor: wait;
 	}
 
 	.note {
