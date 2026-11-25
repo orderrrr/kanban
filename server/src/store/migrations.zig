@@ -26,6 +26,7 @@ pub const all = [_]Migration{
     embedded(3, "0003_comment_rollup_comment.sql"),
     embedded(4, "0004_comment_total.sql"),
     embedded(5, "0005_stage_total.sql"),
+    embedded(6, "0006_decisions.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -945,6 +946,123 @@ test "migration 5 fills each ticket's stage totals from the tree" {
     try std.testing.expectEqual(0, left.column_integer(0));
 }
 
+/// The start of an insert of a decision row, for the tests: the values follow.
+const test_insert_decision = "INSERT INTO decision (number, ticket, question, option_count, " ++
+    "recommended, asked_by, asked_at, decided_at, chosen, other, decided_by_agent, " ++
+    "note) VALUES ";
+
+/// A board at version 5 with TL-1 and TL-2 under it, migrated to version 6,
+/// with foreign keys on and these decisions on TL-2, all of a shape the rules
+/// allow: D-1 open, with options at places 0 and 1; D-2 decided by an agent
+/// with "Other" text; D-3 decided by the operator with its last option, of 6,
+/// which has an option at place 5. D-1 and D-2 are rolled up to TL-2, TL-1
+/// and the board, with their totals.
+fn test_board_at_6(database: *sqlite.Database) !void {
+    var diagnostics: Diagnostics = .{};
+    const version_before = 5;
+    try migrate(database, all[0..version_before], &diagnostics);
+    try database.exec(
+        \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
+        \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 1, 'V', 'Form', 't', 't');
+    );
+    try migrate(database, &all, &diagnostics);
+    try std.testing.expectEqual(6, try schema_version(database));
+    // A bare `Database.open` does not apply the store's settings.
+    try database.exec("PRAGMA foreign_keys = ON");
+    try database.exec(test_insert_decision ++
+        \\(1, 2, 'Where?', 2, 0, 'work-server', 't', NULL, NULL, NULL, NULL, ''),
+        \\(2, 2, 'How?', 3, 2, 'work-server', 't', 't', NULL, 'Neither', 'work-kanban', 'Why'),
+        \\(3, 2, 'Which?', 6, 0, 'work-server', 't', 't', 5, NULL, NULL, '');
+        \\INSERT INTO decision_option (decision, place, label, cost) VALUES
+        \\  (1, 0, 'Here', 'Cost'), (1, 1, 'There', 'Cost'), (3, 5, 'Last', 'Cost');
+        \\INSERT INTO decision_rollup (ancestor, open, decision) VALUES
+        \\  (2, 1, 1), (1, 1, 1), (0, 1, 1), (2, 0, 2), (1, 0, 2), (0, 0, 2);
+        \\INSERT INTO decision_total (ticket, open, count) VALUES
+        \\  (2, 1, 1), (1, 1, 1), (0, 1, 1), (2, 0, 1), (1, 0, 1), (0, 0, 1);
+    );
+}
+
+// Migration 6 adds the decision tables, empty. Their checks refuse a row the
+// store could not have written: an open decision with any part of an answer, a
+// decided one with no answer or with both kinds, a recommended or chosen option
+// past the last or below the first, an option count outside 2 to 6, and rows
+// that point at nothing. The rows `test_board_at_6` writes, at each edge, pass.
+test "migration 6 adds the decision tables and keeps their rows to the rules" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    const refused = [_][:0]const u8{
+        // Open, with an option chosen, "Other" text, an agent or a note.
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', NULL, 0, NULL, NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', NULL, NULL, 'x', NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', NULL, NULL, NULL, 'a', '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, 'x')",
+        // Decided with no answer, and with both kinds of answer.
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', 't', NULL, NULL, NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', 't', 1, 'x', NULL, '')",
+        // A recommended or chosen option past the last, and below the first.
+        test_insert_decision ++ "(4, 2, 'Q', 2, 2, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, -1, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', 't', 2, NULL, NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', 't', -1, NULL, NULL, '')",
+        // 1 and 7 options.
+        test_insert_decision ++ "(4, 2, 'Q', 1, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        test_insert_decision ++ "(4, 2, 'Q', 7, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        // A decision on no ticket.
+        test_insert_decision ++ "(4, 9, 'Q', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        // An option past the sixth place, and one of no decision.
+        "INSERT INTO decision_option (decision, place, label, cost) VALUES (1, 6, 'L', 'C')",
+        "INSERT INTO decision_option (decision, place, label, cost) VALUES (9, 0, 'L', 'C')",
+        // A state that is neither open nor decided, a roll-up row of no
+        // decision, and a total below zero.
+        "INSERT INTO decision_rollup (ancestor, open, decision) VALUES (2, 2, 1)",
+        "INSERT INTO decision_rollup (ancestor, open, decision) VALUES (2, 1, 9)",
+        "UPDATE decision_total SET count = -1 WHERE ticket = 2 AND open = 1",
+    };
+    for (refused) |statement| {
+        std.testing.expectError(error.Constraint, database.exec(statement)) catch |failure| {
+            std.debug.print("not refused: {s}\n", .{statement});
+            return failure;
+        };
+    }
+}
+
+// Removing a ticket takes its decisions, their options and their roll-up rows
+// by the cascades, which find them through indexes, not scans.
+test "migration 6's cascades take a removed ticket's decisions through indexes" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    const remove = "DELETE FROM ticket WHERE number = 2";
+    try std.testing.expect(try testing.plan_names(&database, remove, "decision_ticket"));
+    // A plan shows only a cascade's first step, so the second step, the delete
+    // of the ticket's decisions, is planned on its own.
+    const remove_decision = "DELETE FROM decision WHERE ticket = 2";
+    try std.testing.expectEqual(0, try testing.plan_scan_count(&database, remove_decision));
+    const rollup_index = "decision_rollup_decision";
+    try std.testing.expect(try testing.plan_names(&database, remove_decision, rollup_index));
+    try database.exec(remove);
+    inline for (.{ "decision", "decision_option", "decision_rollup" }) |table| {
+        var rows = try database.prepare("SELECT count(*) FROM " ++ table);
+        defer rows.finalize();
+        try std.testing.expectEqual(.row, try rows.step());
+        try std.testing.expectEqual(0, rows.column_integer(0));
+    }
+}
+
 test "a migration that fails leaves the file at its old version" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -1246,6 +1364,21 @@ test "migration 1's nesting check is the board's depth limit" {
         .{board.limits.depth_max},
     );
     try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
+}
+
+// Looks for migration 6's option CHECKs built from the board's limits, as the
+// depth test does for the depth limit.
+test "migration 6's option checks are the board's option limits" {
+    const count_check = std.fmt.comptimePrint(
+        "CHECK (option_count BETWEEN {d} AND {d})",
+        .{ board.limits.decision_option_count_min, board.limits.decision_option_count_max },
+    );
+    const place_check = std.fmt.comptimePrint(
+        "CHECK (place BETWEEN 0 AND {d})",
+        .{board.limits.decision_option_count_max - 1},
+    );
+    try std.testing.expect(std.mem.indexOf(u8, all[5].sql, count_check) != null);
+    try std.testing.expect(std.mem.indexOf(u8, all[5].sql, place_check) != null);
 }
 
 // Looks for the stage CHECK built from `board.Stage`'s numbers, as the depth

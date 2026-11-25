@@ -169,7 +169,7 @@ Server (work-server):
   option number, or "Other" text. An option number past the last option is
   `BadAnswer`. Tests: the first and the last option, one past, an "Other"
   answer.
-- [ ] 7. **Migration 6.** Tables `decision` (ticket, question, asked by, asked
+- [x] 7. **Migration 6.** Tables `decision` (ticket, question, asked by, asked
   at, recommended option, and the decided columns, with CHECKs so an open row
   has none of them and a decided row has exactly one of option and "Other"),
   `decision_option (decision, place, label, cost)` WITHOUT ROWID,
@@ -208,7 +208,8 @@ Server (work-server):
   operator's own included (decision 1), so there is no new refusal. Tests: one
   decided by an agent, one by the operator, an open one, `NotFound`.
 - [ ] 15. **Remove a ticket with decisions.** `store.tickets.remove` takes the
-  ticket's own totals off each ticket above it and the board. Its decisions,
+  ticket's own totals off each ticket above it and the board, and deletes its
+  own `decision_total` rows (that table has no foreign key). Its decisions,
   options and roll-up rows go by the cascades. Tests: at depth 1 and 32, then
   the counts check.
 - [ ] 16. **`store.levels.list_decisions`.** The open or the decided decisions
@@ -442,3 +443,15 @@ their counts without another request (items 16, 21, 33).
   plain reading). TIGER_STYLE.md: a 101-column test row (applied). Two
   `test-api`/`test-mcp` runs failed once while other agents built in the same
   tree, then passed (18/18 steps) with no change.
+- **M21b.7 migration 6** (branch `m21b`, from `m21a` at M21a.1). The test
+  failed, then passed. A further test ties the option CHECKs to
+  `board.limits`. mr-review: `decision_total` had no word on who deletes a
+  removed ticket's rows (applied: a comment, and item 15 names the delete);
+  the cascade plan used a stand-in delete by number (applied: by ticket, the
+  form the cascade runs). Kept: the names `recommended` and `chosen` (they
+  match the JSON and the plan). A comment now says why `option_count` is
+  stored. STYLE.md: no findings. TIGER_STYLE.md: an 80-line test (split in
+  two, with a shared board); valid rows at each edge (added: 6 options, place
+  5, the last option chosen by the operator); compound CHECKs (split); the
+  name `columns` (now `test_insert_decision`). All applied. `zig build test`:
+  26/26 steps, 317 tests.

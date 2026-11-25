@@ -4,6 +4,12 @@ CREATE INDEX comment_rollup_comment ON comment_rollup (comment)
 index comment_ticket
 CREATE INDEX comment_ticket ON comment (ticket)
 
+index decision_rollup_decision
+CREATE INDEX decision_rollup_decision ON decision_rollup (decision)
+
+index decision_ticket
+CREATE INDEX decision_ticket ON decision (ticket)
+
 index ticket_parent
 CREATE INDEX ticket_parent ON ticket (parent)
 
@@ -23,6 +29,56 @@ CREATE TABLE comment_rollup (
   ancestor INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
   comment  INTEGER NOT NULL REFERENCES comment(number) ON DELETE CASCADE,
   PRIMARY KEY (ancestor, comment)
+) WITHOUT ROWID
+
+table decision
+CREATE TABLE decision (
+  number           INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket           INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  question         TEXT NOT NULL,
+  -- How many `decision_option` rows it has, so a read knows when its options
+  -- end and the CHECKs below can bound `recommended` and `chosen`.
+  option_count     INTEGER NOT NULL CHECK (option_count BETWEEN 2 AND 6),
+  recommended      INTEGER NOT NULL,
+  asked_by         TEXT NOT NULL,
+  asked_at         TEXT NOT NULL,
+  decided_at       TEXT,
+  chosen           INTEGER,
+  other            TEXT,
+  decided_by_agent TEXT,
+  note             TEXT NOT NULL DEFAULT '',
+  CHECK (recommended >= 0),
+  CHECK (recommended < option_count),
+  CHECK (chosen IS NULL OR chosen >= 0),
+  CHECK (chosen IS NULL OR chosen < option_count),
+  CHECK (CASE WHEN decided_at IS NULL
+    THEN chosen IS NULL AND other IS NULL AND decided_by_agent IS NULL AND note = ''
+    ELSE (chosen IS NULL) <> (other IS NULL) END)
+)
+
+table decision_option
+CREATE TABLE decision_option (
+  decision INTEGER NOT NULL REFERENCES decision(number) ON DELETE CASCADE,
+  place    INTEGER NOT NULL CHECK (place BETWEEN 0 AND 5),
+  label    TEXT NOT NULL,
+  cost     TEXT NOT NULL,
+  PRIMARY KEY (decision, place)
+) WITHOUT ROWID
+
+table decision_rollup
+CREATE TABLE decision_rollup (
+  ancestor INTEGER NOT NULL,
+  open     INTEGER NOT NULL CHECK (open IN (0, 1)),
+  decision INTEGER NOT NULL REFERENCES decision(number) ON DELETE CASCADE,
+  PRIMARY KEY (ancestor, open, decision)
+) WITHOUT ROWID
+
+table decision_total
+CREATE TABLE decision_total (
+  ticket INTEGER NOT NULL,
+  open   INTEGER NOT NULL CHECK (open IN (0, 1)),
+  count  INTEGER NOT NULL CHECK (count >= 0),
+  PRIMARY KEY (ticket, open)
 ) WITHOUT ROWID
 
 table sqlite_sequence
