@@ -712,3 +712,37 @@ their counts without another request (items 16, 21, 33).
   - The split doc comments are back above their functions; the `Worker`
     comment names the decision page; `page_count` names are
     `page_decision_count`; ragged comments rewrapped.
+
+### Round 2 (over d124f36 and f4e95ca)
+
+- mr-review (should fix): two new list checks had no test that reached them
+  (the state check in `read_rows`, as the open page never reads a decided
+  roll-up row; the "more follow" check, as every damage case had one
+  decision). Fixed in chunk 1 (e79b539): the state case also turns TL-1's
+  total to decided and lists the decided page; a new case asks 21 decisions
+  against a total of 20. Removing either check now fails the suite (checked).
+  Nits: the limit as a literal (now `comptimePrint`); two `totals_read` checks
+  the sum check covers (removed); `Totals.of` for the switch written twice.
+- STYLE.md: 3.4, `handle_route_decision`'s `else => unreachable` (now every
+  other route by name, so a new route fails to compile); 1.3, the MCP
+  `DecisionState.State` alias (gone); 5.2, `answer_bind` switched twice (once);
+  5.4, nested list checks (flat simple guards).
+- TIGER_STYLE.md: `blank_check` and `not_blank` without asserts (asserts added;
+  `not_blank` is `blank_check_text`); `fill`'s lost postconditions
+  (`filled_check`); compound and negated list checks (guards with captures);
+  a two-booleans compare (`activeTag`); a comment above the wrong line, a
+  comment after `});`, a ragged doc comment (fixed); an always-true assert in
+  `Text.read` (now the rest of the buffer is zero); the pair in `Decided.read`
+  (put back). `handle_route_decision` renamed `handle_route_api_decision`.
+- Decided, not changed:
+  - `handle_route` keeps `else =>` into `handle_route_api`: that switch names
+    every route, so a new route already fails to compile there.
+  - `handle_route_api` keeps its three asserts beside the `unreachable` arm
+    (STYLE.md 5.2 against Tiger's assertion density; the asserts state the
+    precondition at the top).
+  - `blank_check` keeps its own list of texts beside `fill`: round 1 chose it
+    to drop the "" placeholder and the `too_long` flag. A text left out of
+    `blank_check` is still refused as `Blank` by `fill`; only its order
+    against another text that is too long would be wrong.
+  - `totals_read` keeps the last of two rows of one state: the primary key
+    (ticket, open) makes two impossible (before this milestone's gate).
