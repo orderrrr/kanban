@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { fly, slide } from 'svelte/transition';
 	import Board from '../lib/board/Board.svelte';
 	import type { CommentPages } from '../lib/board/comment-pages';
@@ -8,8 +8,11 @@
 	import { levelFrom, parentOf, withPage } from '../lib/board/level';
 	import { reloadPage } from '../lib/board/reload';
 	import DecisionsButton from '../lib/board/DecisionsButton.svelte';
-	import type { DecisionPane } from '../lib/board/decisions';
-	import { paneOpened } from '../lib/board/decisions';
+	import type { DecisionPaneState } from '../lib/board/decisions';
+	import { decisionsPaneId, paneOpened, withDecisionPage, withTab } from '../lib/board/decisions';
+	import { escapeIsFree, focusIfLost } from '../lib/board/sidebar-keys';
+	import DecisionPane from '../lib/board/DecisionPane.svelte';
+	import type { DecisionTab } from '../lib/types';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
@@ -33,7 +36,7 @@
 	let load = $state<Load>({ status: 'loading' });
 	// It says where a message came from: a kind of read that failed, which a
 	// later read of the same kind takes away, or anything else, which stays.
-	type MessageSource = 'comments read' | 'column read' | 'other';
+	type MessageSource = 'comments read' | 'column read' | 'decisions read' | 'other';
 	// It holds the last refusal, failure or notice. A change that works takes
 	// away an edit's refusal or a notice. A read that works takes away a failed
 	// read of its kind (see `clearReadFailure`), and a failed read of comments
@@ -57,17 +60,39 @@
 	let commentsOpen = $state(false);
 	// The decisions pane, or null while it is closed. It and the comments
 	// sidebar lie in one place over the board, so one opening closes the other.
-	let decisionPane = $state<DecisionPane | null>(null);
+	let decisionPane = $state<DecisionPaneState | null>(null);
 
 	// It is true while the decisions pane shows the open level, as the header's
 	// button opened it (a card opens it on its own ticket).
 	const levelDecisionsOpen = $derived(decisionPane?.scope.of === 'level');
 
+	// It is the pane's width beside the board, and the distance it slides in by.
+	const decisionsWidth = 440;
+
+	// Closes the decisions pane, and takes away what a failed read of it said.
+	function closeDecisions(): void {
+		decisionPane = null;
+		clearReadFailure('decisions read');
+	}
+
+	// Closes the pane from inside it, and gives focus back to the header's
+	// button.
+	async function closeDecisionsToButton(): Promise<void> {
+		closeDecisions();
+		await tick();
+		document.querySelector<HTMLElement>(`button[aria-controls="${decisionsPaneId}"]`)?.focus();
+	}
+
+	// Escape closes the pane when nothing else uses it.
+	function closeDecisionsOnEscape(event: KeyboardEvent): void {
+		if (decisionPane !== null && escapeIsFree(event)) void closeDecisionsToButton();
+	}
+
 	// Opens the decisions pane on the open level, or closes it when it shows
 	// the open level already. A pane on a card's ticket gives way to the level.
 	function toggleDecisions(): void {
 		if (levelDecisionsOpen || load.status !== 'loaded') {
-			decisionPane = null;
+			closeDecisions();
 			return;
 		}
 		decisionPane = paneOpened({ of: 'level', ticketId: parentOf(load.data.level) });
@@ -83,9 +108,11 @@
 			openId = location.hash.slice(1);
 			// Back on all tickets, the next ticket opens without its comments.
 			if (openId === '') commentsOpen = false;
-			// A pane on the level follows to the level now open, read afresh.
-			if (decisionPane?.scope.of === 'level') {
-				decisionPane = paneOpened({ of: 'level', ticketId: openId === '' ? null : openId });
+			// A pane on the level follows to another level now open, read afresh,
+			// on the tab it showed.
+			const levelId = openId === '' ? null : openId;
+			if (decisionPane?.scope.of === 'level' && decisionPane.scope.ticketId !== levelId) {
+				decisionPane = withTab(paneOpened({ of: 'level', ticketId: levelId }), decisionPane.tab);
 			}
 			// A failed read of comments is about the sidebar as it was. It goes,
 			// but the sidebar is marked, so it is read again if the address comes
@@ -353,6 +380,60 @@
 			: null
 	);
 
+	// The decisions pane reads the first page of the tab it shows when it has
+	// none: when it opens, and the first time each tab shows.
+	$effect(() => {
+		const pane = decisionPane;
+		if (pane === null || pane.lists[pane.tab] !== null) return;
+		untrack(() => void readDecisions(pane, pane.tab, null));
+	});
+
+	// These name the decision pages under way for one scope, as `tab after`,
+	// so a second ask for one of them asks for nothing more.
+	let decisionsUnderWay: { scope: DecisionPaneState['scope']; keys: Set<string> } | null = null;
+
+	// Reads the page of `tab` after `after` (null for the first) for the pane
+	// `pane`, and adds it. An answer is dropped when the pane closed, opened on
+	// another scope, or no longer ends at the cursor it was asked for (a page
+	// landed meanwhile, or the tab was read again).
+	async function readDecisions(
+		pane: DecisionPaneState,
+		tab: DecisionTab,
+		after: string | null
+	): Promise<void> {
+		if (decisionsUnderWay?.scope !== pane.scope) {
+			decisionsUnderWay = { scope: pane.scope, keys: new Set() };
+		}
+		const underWay = decisionsUnderWay;
+		const key = `${tab} ${after ?? ''}`;
+		if (underWay.keys.has(key)) return;
+		underWay.keys.add(key);
+		const fits = (shown: DecisionPaneState | null): shown is DecisionPaneState => {
+			if (shown === null || shown.scope !== pane.scope) return false;
+			const list = shown.lists[tab];
+			return after === null ? list === null : list?.next === after;
+		};
+		try {
+			const page = await api.listDecisions(pane.scope.ticketId, tab, after);
+			if (!fits(decisionPane)) return;
+			decisionPane = withDecisionPage(decisionPane, tab, page);
+			clearReadFailure('decisions read');
+		} catch (error) {
+			if (!fits(decisionPane)) return;
+			showReadFailure(error, 'The decisions could not be read.', 'decisions read');
+		} finally {
+			underWay.keys.delete(key);
+		}
+	}
+
+	// Asks for the shown tab's next page.
+	function loadMoreDecisions(): void {
+		if (decisionPane === null) return;
+		const next = decisionPane.lists[decisionPane.tab]?.next ?? null;
+		if (next === null) return;
+		void readDecisions(decisionPane, decisionPane.tab, next);
+	}
+
 	// The sidebar reads its first page each time it opens; the pages it shows
 	// from an earlier opening stay until that read lands.
 	$effect(() => {
@@ -538,6 +619,7 @@
 	<title>{openTicket === undefined ? 'Ticket Board' : `${openTicket.name} · Ticket Board`}</title>
 </svelte:head>
 
+<svelte:window onkeydown={closeDecisionsOnEscape} />
 <main>
 	{#if load.status === 'failed'}
 		<p class="status" role="alert">{load.why}</p>
@@ -578,8 +660,11 @@
 						/>
 					{/snippet}
 				</PageHeader>
-				<div class="board-area">
-					<Board level={load.data.level} {today} onEdit={edit} onOpen={open} onMore={loadMore} />
+				<div class="over-board">
+					<div class="board-area">
+						<Board level={load.data.level} {today} onEdit={edit} onOpen={open} onMore={loadMore} />
+					</div>
+					{@render decisionsSidebar()}
 				</div>
 			</div>
 		{:else}
@@ -596,11 +681,12 @@
 						{commentsOpen}
 						onComments={(next) => {
 							commentsOpen = next;
-							if (next) decisionPane = null;
+							if (next) closeDecisions();
 							clearReadFailure('comments read');
 						}}
 						decisionsOpen={levelDecisionsOpen}
 						onDecisions={toggleDecisions}
+						decisions={decisionsSidebar}
 						onMore={loadMore}
 						onMoreComments={loadOlderComments}
 					/>
@@ -610,7 +696,66 @@
 	{/if}
 </main>
 
+<!-- The decisions pane lies over the board's right side, below the header, as
+     the comments sidebar does, at the top level and on a ticket's level. -->
+{#snippet decisionsSidebar()}
+	{#if decisionPane !== null}
+		<aside
+			id={decisionsPaneId}
+			class="decisions-sidebar"
+			aria-labelledby="decisions-title"
+			{@attach focusIfLost}
+			style:--sidebar-width="{decisionsWidth}px"
+			transition:fly={{ x: decisionsWidth, duration: motion(durationLong), easing }}
+		>
+			<DecisionPane
+				pane={decisionPane}
+				onTab={(tab) => {
+					if (decisionPane !== null) decisionPane = withTab(decisionPane, tab);
+				}}
+				onMore={loadMoreDecisions}
+				onClose={() => void closeDecisionsToButton()}
+			/>
+		</aside>
+	{/if}
+{/snippet}
+
 <style>
+	/* It holds the top level's board and the pane over it. */
+	.over-board {
+		position: relative;
+		/* The pane slides in from past the right edge without widening the page. */
+		overflow: clip;
+		flex: 1;
+		min-height: 0;
+		display: flex;
+	}
+
+	.decisions-sidebar {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 20;
+		box-sizing: border-box;
+		width: min(var(--sidebar-width), 100%);
+		border-left: 1px solid #d8dee4;
+		background: #fff;
+		box-shadow: -8px 0 24px rgb(31 35 40 / 0.12);
+	}
+
+	/* On a phone the page scrolls as a whole, so the pane takes the screen. It
+	   comes after the rule above, which it overrides. */
+	@media (max-width: 699px) {
+		.decisions-sidebar {
+			position: fixed;
+			top: 0;
+			bottom: auto;
+			width: 100vw;
+			height: 100dvh;
+		}
+	}
+
 	/* The page is as high as the window; the views inside scroll their own
 	   parts, so the header stays in place. */
 	main {

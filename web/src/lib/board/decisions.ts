@@ -6,6 +6,9 @@ import type { Decision, DecisionCounts, DecisionPage, DecisionTab } from '../typ
 export type DecisionScope =
 	{ of: 'level'; ticketId: string | null } | { of: 'card'; ticketId: string; ticketName: string };
 
+// The pane's element ID, which the header's button controls.
+export const decisionsPaneId = 'decisions-pane';
+
 // A tab's loaded pages hold its decisions in the tab's order, with the cursor
 // for more, or null when all are loaded.
 export interface DecisionList {
@@ -18,7 +21,7 @@ export interface DecisionList {
 // them). Opening another scope starts from empty pages. A decide or a reopen
 // changes nothing here: the read after the server's change event brings it
 // (Web 4.1).
-export interface DecisionPane {
+export interface DecisionPaneState {
 	scope: DecisionScope;
 	tab: DecisionTab;
 	lists: Record<DecisionTab, DecisionList | null>;
@@ -26,12 +29,12 @@ export interface DecisionPane {
 }
 
 // Gives a pane opened on `scope`: the open tab, with nothing read yet.
-export function paneOpened(scope: DecisionScope): DecisionPane {
+export function paneOpened(scope: DecisionScope): DecisionPaneState {
 	return { scope, tab: 'open', lists: { open: null, decided: null }, counts: null };
 }
 
 // Gives the pane showing `tab`. Both tabs keep their loaded pages.
-export function withTab(pane: DecisionPane, tab: DecisionTab): DecisionPane {
+export function withTab(pane: DecisionPaneState, tab: DecisionTab): DecisionPaneState {
 	return { ...pane, tab };
 }
 
@@ -39,10 +42,10 @@ export function withTab(pane: DecisionPane, tab: DecisionTab): DecisionPane {
 // decision already shown is skipped, as a read again can bring one twice. The
 // page's counts replace the pane's.
 export function withDecisionPage(
-	pane: DecisionPane,
+	pane: DecisionPaneState,
 	tab: DecisionTab,
 	page: DecisionPage
-): DecisionPane {
+): DecisionPaneState {
 	const loaded = pane.lists[tab]?.decisions ?? [];
 	const known = new Set(loaded.map((decision) => decision.id));
 	const added = page.decisions.filter((decision) => !known.has(decision.id));
@@ -56,10 +59,10 @@ export function withDecisionPage(
 // decision decided or reopened elsewhere leaves or joins the tab. The scope
 // and the tab shown stay. The last page's counts replace the pane's.
 export function withTabRead(
-	pane: DecisionPane,
+	pane: DecisionPaneState,
 	tab: DecisionTab,
 	pages: [DecisionPage, ...DecisionPage[]]
-): DecisionPane {
+): DecisionPaneState {
 	return pages.reduce((read, page) => withDecisionPage(read, tab, page), {
 		...pane,
 		lists: { ...pane.lists, [tab]: null }

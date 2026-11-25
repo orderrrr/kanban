@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Decision, DecisionPage, DecisionTab } from '../types';
-import type { DecisionPane } from './decisions';
+import type { DecisionPaneState } from './decisions';
 import { paneOpened, withDecisionPage, withTab, withTabRead } from './decisions';
 
 // Gives an open decision numbered `number` on TL-1.
@@ -43,7 +43,7 @@ function page(
 	return { decisions, next, counts: { open: openCount, decided: decidedCount } };
 }
 
-function ids(pane: DecisionPane, tab: DecisionTab): string[] | null {
+function ids(pane: DecisionPaneState, tab: DecisionTab): string[] | null {
 	return pane.lists[tab]?.decisions.map((decision) => decision.id) ?? null;
 }
 

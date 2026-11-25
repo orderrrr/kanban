@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
 	import type { Column, IsoDate, Ticket } from '../types';
@@ -12,6 +13,7 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import DecisionsButton from './DecisionsButton.svelte';
+	import { escapeIsFree, focusIfLost } from './sidebar-keys';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery } from './layout';
@@ -40,6 +42,8 @@
 		decisionsOpen: boolean;
 		// Asks the page to open the decisions pane on this level, or close it.
 		onDecisions: () => void;
+		// It is the page's decisions pane, shown over the board as the comments are.
+		decisions: Snippet;
 		// Asks for the next page of a column of the board.
 		onMore: (column: Column) => void;
 		// Asks for the sidebar's next older page of comments.
@@ -56,6 +60,7 @@
 		onComments,
 		decisionsOpen,
 		onDecisions,
+		decisions,
 		onMore,
 		onMoreComments
 	}: Props = $props();
@@ -147,19 +152,7 @@
 	// (where it gives up what was typed), and not when a carry or a box used it
 	// (they hear it first and mark it so).
 	function closeOnEscape(event: KeyboardEvent): void {
-		if (event.key !== 'Escape' || !commentsOpen || event.defaultPrevented) return;
-		if (event.target instanceof Element && event.target.closest('input, textarea, select, form')) {
-			return;
-		}
-		void closeComments();
-	}
-
-	// When the sidebar opens with focus nowhere (back open on another ticket
-	// after a tag opened it, or opened from its toggle in a browser that
-	// doesn't focus a clicked button), focus goes to its close button.
-	function focusIfLost(opened: HTMLElement): void {
-		if (document.activeElement !== document.body) return;
-		opened.querySelector<HTMLElement>('button')?.focus();
+		if (commentsOpen && escapeIsFree(event)) void closeComments();
 	}
 
 	// When the view opens with focus nowhere (the link or button that opened
@@ -326,6 +319,7 @@
 				/>
 			</aside>
 		{/if}
+		{@render decisions()}
 	</div>
 </section>
 
