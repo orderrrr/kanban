@@ -160,7 +160,7 @@ Server (work-server):
 - [x] 5. **`board.decision.check_options`.** 2 to 6 options, exactly one
   recommended, no two labels the same (after the trim). Tests: 1, 2, 6 and 7
   options; none and two recommended; a repeated label.
-- [ ] 6. **`board.decision.Answer` and `check_answer`.** A sum type: an
+- [x] 6. **`board.decision.Answer` and `Answer.check`.** A sum type: an
   option number, or "Other" text. An option number past the last option is
   `BadAnswer`. Tests: the first and the last option, one past, an "Other"
   answer.
@@ -424,3 +424,8 @@ their counts without another request (items 16, 21, 33).
   TIGER_STYLE.md (optional, applied): nothing asserted the labels were
   trimmed, so `board.text.is_trimmed` is new and `check_options` asserts it
   for each label and cost.
+- **M21b.6 Answer.** mr-review: a milestone name in a test string (applied).
+  STYLE.md 2.3: `check_answer` was a method in disguise (applied:
+  `Answer.check`). TIGER_STYLE.md: the field holds an index, not an option
+  (applied: `option_index`; the JSON stays `{ option: n }`), and the edges at
+  2 and 6 options were not tested (applied).

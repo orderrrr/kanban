@@ -1,4 +1,5 @@
-//! A decision's rules, apart from any storage: the options an agent offers.
+//! A decision's rules, apart from any storage: the options an agent offers
+//! and the answer that decides it.
 
 const std = @import("std");
 const limits = @import("limits.zig");
@@ -36,6 +37,31 @@ pub fn check_options(options: []const Option) error{BadOptions}!void {
     }
     if (recommended_count != 1) return error.BadOptions;
 }
+
+/// What decides a decision: one of its options, by its place from 0, or an
+/// "Other" answer in the decider's own words, already cleaned
+/// (`text.clean_other_answer`).
+pub const Answer = union(enum) {
+    option_index: u8,
+    other: []const u8,
+
+    /// Refuses the answer as `BadAnswer` when it names an option past the last
+    /// of the decision's `option_count` options. An "Other" answer always fits.
+    pub fn check(answer: Answer, option_count: u8) error{BadAnswer}!void {
+        std.debug.assert(option_count >= limits.decision_option_count_min);
+        std.debug.assert(option_count <= limits.decision_option_count_max);
+        switch (answer) {
+            .option_index => |option_index| {
+                if (option_index >= option_count) return error.BadAnswer;
+            },
+            .other => |words| {
+                std.debug.assert(text.is_trimmed(words));
+                std.debug.assert(words.len >= 1);
+                std.debug.assert(words.len <= limits.other_answer_bytes_max);
+            },
+        }
+    }
+};
 
 /// Options for the tests: `count` of them, with distinct labels, the first
 /// recommended.
@@ -79,4 +105,27 @@ test "no two options have the same label" {
     cased[0].label = "Keep it";
     cased[1].label = "keep it";
     try check_options(&cased);
+}
+
+test "an answer is one of the options or an Other answer" {
+    // The edges at the fewest and at the most options.
+    const Case = struct { option_index: u8, option_count: u8, fits: bool };
+    const cases = [_]Case{
+        .{ .option_index = 0, .option_count = 2, .fits = true },
+        .{ .option_index = 1, .option_count = 2, .fits = true },
+        .{ .option_index = 2, .option_count = 2, .fits = false },
+        .{ .option_index = 5, .option_count = 6, .fits = true },
+        .{ .option_index = 6, .option_count = 6, .fits = false },
+        .{ .option_index = 255, .option_count = 6, .fits = false },
+    };
+    for (cases) |case| {
+        const answer: Answer = .{ .option_index = case.option_index };
+        if (case.fits) {
+            try answer.check(case.option_count);
+        } else {
+            try std.testing.expectError(error.BadAnswer, answer.check(case.option_count));
+        }
+    }
+    const other: Answer = .{ .other = "Neither: wait a week." };
+    try other.check(2);
 }
