@@ -41,7 +41,8 @@
 
 	// It is true once the sidebar is closing: while it slides out it still
 	// lies over the board, but no longer hears presses or keys, so the next
-	// click goes where it was meant.
+	// click goes where it was meant. Opened again while it slides out, the same
+	// sidebar slides back in and hears them again.
 	let leaving = false;
 
 	// Closing gives focus to the opening button, so a keyboard user carries on
@@ -90,6 +91,7 @@
 	{@attach focusIfLost}
 	transition:fly={{ x: width, duration: motion(durationLong), easing }}
 	onoutrostart={() => (leaving = true)}
+	onintrostart={() => (leaving = false)}
 >
 	<div class="top" class:with-below={below !== undefined}>
 		<div class="title-row">

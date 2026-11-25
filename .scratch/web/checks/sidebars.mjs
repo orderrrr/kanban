@@ -148,6 +148,27 @@ try {
 		await within(`location.hash === '#${sub.id}'`)
 	);
 
+	// Closed and opened again while it slides out, a sidebar still closes on a
+	// press outside.
+	await page.navigate('about:blank');
+	await page.navigate(`${origin}/#${top.id}`);
+	await page.evaluate('window.__sameTab = true');
+	await clickOn(commentsButton);
+	await within(`!!document.getElementById('comments-panel')`);
+	await pause(400);
+	const toggle = await centre(commentsButton);
+	await page.press(toggle.x, toggle.y);
+	await page.release(toggle.x, toggle.y);
+	await page.press(toggle.x, toggle.y);
+	await page.release(toggle.x, toggle.y);
+	await pause(400);
+	check('a sidebar closed and opened again quickly is open', await within(`!!document.getElementById('comments-panel')`));
+	await clickOn(button('Sidebar sub'));
+	check(
+		'it still closes on a press outside, which opens no ticket',
+		await within(`!document.getElementById('comments-panel') && location.hash === '#${top.id}'`)
+	);
+
 	// A comment's ticket link with the comments open leaves one sidebar.
 	await page.navigate('about:blank');
 	await page.navigate(`${origin}/#${top.id}`);
