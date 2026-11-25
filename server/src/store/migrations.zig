@@ -24,6 +24,7 @@ pub const all = [_]Migration{
     embedded(2, "0002_rekey_count.sql"),
     embedded(3, "0003_comment_rollup_comment.sql"),
     embedded(4, "0004_comment_total.sql"),
+    embedded(5, "0005_stage_total.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -893,6 +894,66 @@ test "migration 4 fills each ticket's comment total from the roll-up" {
     // A total below zero is refused.
     const below_zero = "UPDATE ticket SET comment_total = -1 WHERE number = 4";
     try std.testing.expectError(error.Constraint, database.exec(below_zero));
+}
+
+// A board made before migration 5: TL-1 in Backlog; TL-2 under it in To do;
+// TL-3 under TL-2 in Done; TL-4 under TL-1 in Done. Migration 5 counts, for
+// each ticket, every ticket below it by stage: TL-1 has 1 To do and 2 Done,
+// TL-2 has 1 Done, and TL-3 and TL-4 have none (no rows). A count below zero
+// and a stage outside 0 to 3 are refused, and a ticket's rows go with it.
+test "migration 5 fills each ticket's stage totals from the tree" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    var diagnostics: Diagnostics = .{};
+    const version_before = 4;
+    try migrate(&database, all[0..version_before], &diagnostics);
+    try database.exec(
+        \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
+        \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 1, 'V', 'Form', 't', 't'),
+        \\  (3, 2, 3, 3, 'V', 'Field', 't', 't'), (4, 1, 2, 3, 'V', 'Notes', 't', 't');
+    );
+    try migrate(&database, &all, &diagnostics);
+    try std.testing.expectEqual(all.len, try schema_version(&database));
+
+    var rows = try database.prepare(
+        "SELECT ticket, stage, count FROM stage_total ORDER BY ticket, stage",
+    );
+    defer rows.finalize();
+    const Expected = struct { ticket: i64, stage: i64, count: i64 };
+    const totals = [_]Expected{
+        .{ .ticket = 1, .stage = 1, .count = 1 },
+        .{ .ticket = 1, .stage = 3, .count = 2 },
+        .{ .ticket = 2, .stage = 3, .count = 1 },
+    };
+    for (totals) |expected| {
+        try std.testing.expectEqual(.row, try rows.step());
+        try std.testing.expectEqual(expected.ticket, rows.column_integer(0));
+        try std.testing.expectEqual(expected.stage, rows.column_integer(1));
+        try std.testing.expectEqual(expected.count, rows.column_integer(2));
+    }
+    try std.testing.expectEqual(.done, try rows.step());
+    // A count below zero, and a stage outside 0 to 3, are refused.
+    const below_zero = "UPDATE stage_total SET count = -1 WHERE ticket = 2";
+    try std.testing.expectError(error.Constraint, database.exec(below_zero));
+    const past_done = "INSERT INTO stage_total (ticket, stage, count) VALUES (1, 4, 1)";
+    try std.testing.expectError(error.Constraint, database.exec(past_done));
+    // A bare `Database.open` does not apply the store's settings, so the
+    // cascade is turned on here. TL-3 goes first: a ticket with a sub-ticket
+    // cannot be removed. TL-2's row goes with it, by the cascade.
+    try database.exec("PRAGMA foreign_keys = ON");
+    try database.exec("DELETE FROM ticket WHERE number = 3");
+    try database.exec("DELETE FROM ticket WHERE number = 2");
+    var left = try database.prepare("SELECT count(*) FROM stage_total WHERE ticket = 2");
+    defer left.finalize();
+    try std.testing.expectEqual(.row, try left.step());
+    try std.testing.expectEqual(0, left.column_integer(0));
 }
 
 test "a migration that fails leaves the file at its old version" {

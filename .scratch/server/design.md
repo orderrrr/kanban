@@ -102,7 +102,7 @@ At open, the server sets:
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
-### Schema (migrations 1 to 4)
+### Schema (migrations 1 to 5)
 
 ```sql
 CREATE TABLE ticket (
@@ -133,6 +133,15 @@ CREATE TABLE stage_count (
   count       INTEGER NOT NULL,
   rekey_count INTEGER NOT NULL DEFAULT 0,  -- migration 2: the column's re-keys, for cursors
   PRIMARY KEY (parent, stage)
+) WITHOUT ROWID;
+
+-- Migration 5: how many tickets are below each ticket, at any depth, in each
+-- stage: the progress on its card and its header. A missing row is 0.
+CREATE TABLE stage_total (
+  ticket INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  stage  INTEGER NOT NULL CHECK (stage BETWEEN 0 AND 3),
+  count  INTEGER NOT NULL CHECK (count >= 0),
+  PRIMARY KEY (ticket, stage)
 ) WITHOUT ROWID;
 
 CREATE TABLE comment (
