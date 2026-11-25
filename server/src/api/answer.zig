@@ -16,6 +16,8 @@ const Comment = store.Comment;
 const PageComment = store.PageComment;
 const Trail = store.Trail;
 const levels = store.levels;
+const Decision = store.Decision;
+const decisions = store.decisions;
 
 /// The options every answer is written with, each set here, as the shapes
 /// depend on them: no whitespace, `null` written out, text as strings (never
@@ -91,10 +93,12 @@ fn progress(json: *Json, given: *const store.TicketCard.Progress) Json.Error!voi
     try json.endObject();
 }
 
-/// `{ trail, parent, parentCommentCount, parentProgress, columns }`:
+/// `{ trail, parent, parentCommentCount, parentProgress, decisions, columns }`:
 /// `parent`, `parentCommentCount` (the comments on the parent and on every
 /// ticket below it) and `parentProgress` (the tickets below it, at any depth,
-/// by stage) are null at the top, and `columns` holds each stage as
+/// by stage) are null at the top; `decisions` (`{ open, decided }`, the
+/// decisions on the parent and every ticket below it, or on the whole board
+/// at the top) is never null; and `columns` holds each stage as
 /// `{ count, cards, next }`.
 pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
     // The trail runs down to and including the parent, and is empty at the top.
@@ -122,11 +126,17 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
         try json.objectField("parentProgress");
         try json.write(null);
     }
+    try json.objectField("decisions");
+    try decision_totals(json, &given.decisions);
     try json.objectField("columns");
     try json.beginObject();
     for (std.enums.values(board.Stage)) |stage| {
         const column = given.columns.getPtrConst(stage);
         std.debug.assert(column.page.card_count <= column.count);
+        // Every card is in the level's scope.
+        for (column.page.slice()) |*each| {
+            std.debug.assert(each.decision_open_count <= given.decisions.open);
+        }
         try json.objectField(stage.name());
         try json.beginObject();
         try json.objectField("count");
@@ -178,6 +188,132 @@ fn comment_page_comment(json: *Json, given: *const PageComment) Json.Error!void 
     try json.endObject();
 }
 
+/// `{ open, decided }`: how many decisions are in each state.
+fn decision_totals(json: *Json, given: *const decisions.Totals) Json.Error!void {
+    std.debug.assert(given.open <= board.limits.decision_count_max);
+    std.debug.assert(given.decided <= board.limits.decision_count_max);
+    const decision_count = @as(u64, given.open) + given.decided;
+    std.debug.assert(decision_count <= board.limits.decision_count_max);
+    try json.beginObject();
+    try json.objectField("open");
+    try json.write(given.open);
+    try json.objectField("decided");
+    try json.write(given.decided);
+    try json.endObject();
+}
+
+/// A decision: `{ id, ticketId, ticketName, question, options, askedBy,
+/// askedAt, state }`. Each option is `{ label, cost, recommended }`. `state` is
+/// `{ open: true }`, or `{ open: false, answer, decidedBy, decidedAt, note }`
+/// with `answer` as `{ option: n }` or `{ other: "text" }` and `decidedBy` as
+/// `{ operator: true }` or `{ agent: "name" }`.
+pub fn decision(json: *Json, given: *const Decision) Json.Error!void {
+    std.debug.assert(given.ticket >= 1);
+    std.debug.assert(given.option_count >= board.limits.decision_option_count_min);
+    std.debug.assert(given.option_count <= board.limits.decision_option_count_max);
+    std.debug.assert(given.recommended < given.option_count);
+    switch (given.state) {
+        .open => {},
+        .decided => |*decided| switch (decided.answer) {
+            .option_index => |index| std.debug.assert(index < given.option_count),
+            .other => {},
+        },
+    }
+    try json.beginObject();
+    try json.objectField("id");
+    try decision_id(json, given.number);
+    try json.objectField("ticketId");
+    try ticket_id(json, given.ticket);
+    try json.objectField("ticketName");
+    try text(json, given.ticket_name.slice());
+    try json.objectField("question");
+    try text(json, given.question.slice());
+    try json.objectField("options");
+    try json.beginArray();
+    for (given.options_slice(), 0..) |*option, index| {
+        try json.beginObject();
+        try json.objectField("label");
+        try text(json, option.label.slice());
+        try json.objectField("cost");
+        try text(json, option.cost.slice());
+        try json.objectField("recommended");
+        try json.write(index == given.recommended);
+        try json.endObject();
+    }
+    try json.endArray();
+    try json.objectField("askedBy");
+    try text(json, given.asked_by.slice());
+    try json.objectField("askedAt");
+    try text(json, &given.asked_at);
+    try json.objectField("state");
+    try decision_state(json, &given.state);
+    try json.endObject();
+}
+
+/// A decision's `state`, as `decision` describes it.
+fn decision_state(json: *Json, given: *const Decision.State) Json.Error!void {
+    try json.beginObject();
+    try json.objectField("open");
+    switch (given.*) {
+        .open => try json.write(true),
+        .decided => |*decided| {
+            try json.write(false);
+            try json.objectField("answer");
+            try json.beginObject();
+            switch (decided.answer) {
+                .option_index => |index| {
+                    try json.objectField("option");
+                    try json.write(index);
+                },
+                .other => |*words| {
+                    try json.objectField("other");
+                    try text(json, words.slice());
+                },
+            }
+            try json.endObject();
+            try json.objectField("decidedBy");
+            try json.beginObject();
+            switch (decided.by) {
+                .operator => {
+                    try json.objectField("operator");
+                    try json.write(true);
+                },
+                .agent => |*name| {
+                    try json.objectField("agent");
+                    try text(json, name.slice());
+                },
+            }
+            try json.endObject();
+            try json.objectField("decidedAt");
+            try text(json, &decided.at);
+            try json.objectField("note");
+            try text(json, decided.note.slice());
+        },
+    }
+    try json.endObject();
+}
+
+/// `{ decisions, next, counts }`: `next` is the last decision's ID, for
+/// `after=`, or null at the end; `counts` is the scope's `{ open, decided }`.
+pub fn decision_page(json: *Json, page: *const decisions.Page) Json.Error!void {
+    const given = page.slice();
+    // A page with more after it is full, and `next` is its last decision.
+    if (page.next) |next| {
+        std.debug.assert(page.decision_count == board.limits.decision_page_decision_count);
+        std.debug.assert(next == given[given.len - 1].number);
+    }
+    try json.beginObject();
+    try json.objectField("decisions");
+    try json.beginArray();
+    for (given) |*each| try decision(json, each);
+    try json.endArray();
+    try json.objectField("next");
+    if (page.next) |next| try decision_id(json, next) else try json.write(null);
+    try json.objectField("counts");
+    try decision_totals(json, &page.totals);
+    try json.endObject();
+}
+
 /// The fields a ticket writes, inside its object.
 fn ticket_fields(json: *Json, given: *const Ticket) Json.Error!void {
     std.debug.assert(given.number >= 1);
@@ -195,7 +331,8 @@ fn ticket_fields(json: *Json, given: *const Ticket) Json.Error!void {
     try text(json, given.description());
 }
 
-/// `{ id, name, column, schedule, parent, progress, commentCount, rank }`.
+/// `{ id, name, column, schedule, parent, progress, commentCount, openDecisions,
+/// rank }`.
 fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     std.debug.assert(given.number >= 1);
     std.debug.assert(board.rank.is_key(given.rank()));
@@ -214,6 +351,9 @@ fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     try progress(json, &given.progress);
     try json.objectField("commentCount");
     try json.write(given.comment_count);
+    try json.objectField("openDecisions");
+    std.debug.assert(given.decision_open_count <= board.limits.decision_count_max);
+    try json.write(given.decision_open_count);
     try json.objectField("rank");
     try text(json, given.rank());
     try json.endObject();
@@ -291,6 +431,13 @@ fn ticket_id(json: *Json, number: u32) Json.Error!void {
     try json.write(board.ticket_id.format(number, &buffer));
 }
 
+fn decision_id(json: *Json, number: u32) Json.Error!void {
+    std.debug.assert(number >= 1);
+    std.debug.assert(number <= board.limits.generated_number_max);
+    var buffer: [board.decision_id.id_bytes_max]u8 = undefined;
+    try json.write(board.decision_id.format(number, &buffer));
+}
+
 fn comment_id(json: *Json, number: u32) Json.Error!void {
     std.debug.assert(number >= 1);
     std.debug.assert(number <= board.limits.generated_number_max);
@@ -338,7 +485,7 @@ const testing = struct {
             .rank_bytes = @intCast(rank.len),
             .comment_count = 2,
             .progress = .init(.{ .backlog = 1, .todo = 0, .in_progress = 3, .done = 0 }),
-            .decision_open_count = 0,
+            .decision_open_count = 1,
         };
         @memcpy(made.name_buffer[0..name.len], name);
         @memcpy(made.rank_buffer[0..rank.len], rank);
@@ -379,6 +526,34 @@ const testing = struct {
     }
 
     /// Writes with `write_answer` into a fixed buffer and checks the text.
+    /// D-`number`, open on TL-80 "Disk", asking with two options, the
+    /// second recommended.
+    fn decision_make(made: *Decision, number: u32) void {
+        made.number = number;
+        made.ticket = 80;
+        made.ticket_name.set("Disk");
+        made.question.set(text_raw);
+        made.option_count = 2;
+        made.recommended = 1;
+        made.options[0].label.set("Here");
+        made.options[0].cost.set("Needs 15 GB.");
+        made.options[1].label.set("There");
+        made.options[1].cost.set("Slower.");
+        made.asked_by.set("work-server");
+        made.asked_at = "2026-11-25T09:12:00.000Z".*;
+        made.state = .open;
+    }
+
+    /// The JSON of `decision_make`'s decision D-`number` up to its state.
+    fn decision_head(comptime number: u32) []const u8 {
+        return std.fmt.comptimePrint("{{\"id\":\"D-{d}\",", .{number}) ++
+            "\"ticketId\":\"TL-80\",\"ticketName\":\"Disk\"," ++
+            "\"question\":" ++ text_json ++ ",\"options\":[" ++
+            "{\"label\":\"Here\",\"cost\":\"Needs 15 GB.\",\"recommended\":false}," ++
+            "{\"label\":\"There\",\"cost\":\"Slower.\",\"recommended\":true}]," ++
+            "\"askedBy\":\"work-server\",\"askedAt\":\"2026-11-25T09:12:00.000Z\",\"state\":";
+    }
+
     fn expect_json(expected: []const u8, context: anytype, comptime write_answer: anytype) !void {
         var buffer: [16 * 1024]u8 = undefined;
         var writer: std.Io.Writer = .fixed(&buffer);
@@ -436,7 +611,7 @@ test "a column page gives its cards and the cursor past them" {
     const card_json = "{\"id\":\"TL-7\",\"name\":\"Card\",\"column\":\"backlog\"," ++
         "\"schedule\":{\"start\":\"2026-11-23\",\"due\":\"2026-12-01\"},\"parent\":\"TL-4\"," ++
         "\"progress\":{\"backlog\":1,\"todo\":0,\"in_progress\":3,\"done\":0}," ++
-        "\"commentCount\":2,\"rank\":\"V0V\"}";
+        "\"commentCount\":2,\"openDecisions\":1,\"rank\":\"V0V\"}";
     try testing.expect_json("{\"cards\":[" ++ card_json ++ "],\"next\":null}", &page, column_page);
     page.next = .{
         .number = 7,
@@ -494,7 +669,8 @@ test "a level gives its trail, its parent and each column in stage order" {
     }
     const empty = "{\"count\":0,\"cards\":[],\"next\":null}";
     const top_json = "{\"trail\":[],\"parent\":null,\"parentCommentCount\":null," ++
-        "\"parentProgress\":null,\"columns\":{\"backlog\":" ++ empty ++
+        "\"parentProgress\":null,\"decisions\":{\"open\":0,\"decided\":0}," ++
+        "\"columns\":{\"backlog\":" ++ empty ++
         ",\"todo\":" ++ empty ++ ",\"in_progress\":" ++ empty ++ ",\"done\":" ++ empty ++ "}}";
     try testing.expect_json(top_json, &given, level);
 
@@ -507,12 +683,70 @@ test "a level gives its trail, its parent and each column in stage order" {
     testing.ticket_make(&given.parent.?.ticket, 4, null, "Page", "");
     testing.trail_make(&given.trail, &.{.{ 4, "Page" }});
     given.columns.getPtr(.done).count = 120;
+    given.decisions = .{ .open = 2, .decided = 5 };
     const parent_json = "{\"id\":\"TL-4\",\"name\":\"Page\",\"column\":\"todo\"," ++
         "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
     const sub_json = "{\"trail\":[{\"id\":\"TL-4\",\"name\":\"Page\"}],\"parent\":" ++
         parent_json ++ ",\"parentCommentCount\":7,\"parentProgress\":{\"backlog\":1," ++
-        "\"todo\":0,\"in_progress\":2,\"done\":3},\"columns\":{\"backlog\":" ++ empty ++
+        "\"todo\":0,\"in_progress\":2,\"done\":3},\"decisions\":{\"open\":2,\"decided\":5}," ++
+        "\"columns\":{\"backlog\":" ++ empty ++
         ",\"todo\":" ++ empty ++
         ",\"in_progress\":" ++ empty ++ ",\"done\":{\"count\":120,\"cards\":[],\"next\":null}}}";
     try testing.expect_json(sub_json, &given, level);
+}
+
+test "a decision is written in each state and each kind of answer, its text escaped" {
+    var given: Decision = undefined;
+    testing.decision_make(&given, 3);
+    const head = comptime testing.decision_head(3);
+    try testing.expect_json(head ++ "{\"open\":true}}", &given, decision);
+
+    given.state = .{ .decided = undefined };
+    given.state.decided.answer = .{ .option_index = 1 };
+    given.state.decided.by = .operator;
+    given.state.decided.at = "2026-11-25T09:41:00.000Z".*;
+    given.state.decided.note.set("");
+    try testing.expect_json(head ++ "{\"open\":false,\"answer\":{\"option\":1}," ++
+        "\"decidedBy\":{\"operator\":true},\"decidedAt\":\"2026-11-25T09:41:00.000Z\"," ++
+        "\"note\":\"\"}}", &given, decision);
+
+    given.state.decided.answer = .{ .other = undefined };
+    given.state.decided.answer.other.set(testing.text_raw);
+    given.state.decided.by = .{ .agent = undefined };
+    given.state.decided.by.agent.set("work-kanban");
+    given.state.decided.note.set("Why\nso");
+    try testing.expect_json(head ++ "{\"open\":false,\"answer\":{\"other\":" ++
+        testing.text_json ++ "},\"decidedBy\":{\"agent\":\"work-kanban\"}," ++
+        "\"decidedAt\":\"2026-11-25T09:41:00.000Z\",\"note\":\"Why\\nso\"}}", &given, decision);
+}
+
+test "a decision page gives its decisions, the cursor past them and the scope's counts" {
+    var page: decisions.Page = undefined;
+    page.decision_count = 0;
+    page.next = null;
+    page.totals = .{ .open = 0, .decided = 4 };
+    try testing.expect_json("{\"decisions\":[],\"next\":null,\"counts\":{\"open\":0," ++
+        "\"decided\":4}}", &page, decision_page);
+
+    // A full page, with more after it: every decision in order, and `next`
+    // is the last one.
+    const count = board.limits.decision_page_decision_count;
+    page.decision_count = count;
+    for (page.decisions[0..count], 1..) |*made, number| {
+        testing.decision_make(made, @intCast(number));
+    }
+    page.next = count;
+    page.totals = .{ .open = 30, .decided = 0 };
+    const expected = comptime full: {
+        var json: []const u8 = "{\"decisions\":[";
+        for (1..count + 1) |number| {
+            if (number >= 2) json = json ++ ",";
+            json = json ++ testing.decision_head(number) ++ "{\"open\":true}}";
+        }
+        break :full json ++ std.fmt.comptimePrint(
+            "],\"next\":\"D-{d}\",\"counts\":{{\"open\":30,\"decided\":0}}}}",
+            .{count},
+        );
+    };
+    try testing.expect_json(expected, &page, decision_page);
 }

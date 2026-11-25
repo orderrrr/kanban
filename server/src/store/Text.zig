@@ -20,6 +20,15 @@ pub fn Text(comptime bytes_max: u16) type {
             return text.buffer[0..text.bytes];
         }
 
+        /// Sets the text to `value`, which fits: the rest of the buffer is
+        /// zeroed, as a read leaves it.
+        pub fn set(text: *TextOf, value: []const u8) void {
+            std.debug.assert(value.len <= bytes_max);
+            @memcpy(text.buffer[0..value.len], value);
+            @memset(text.buffer[value.len..], 0);
+            text.bytes = @intCast(value.len);
+        }
+
         /// Copies the text in `column` of `statement`, refused as `Corrupt`
         /// unless `clean` would keep it as it is.
         pub fn read(

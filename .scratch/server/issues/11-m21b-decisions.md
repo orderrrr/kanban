@@ -237,7 +237,7 @@ Server (work-server):
   each damage is found by its own check.
 - [x] 20. **Query-plan test.** The new statements are in it. Test: a decide, a
   reopen and a ticket removal with decisions read no whole table.
-- [ ] 21. **The JSON.** `answer.decision` and `answer.decision_page` (with
+- [x] 21. **The JSON.** `answer.decision` and `answer.decision_page` (with
   the scope's counts), and the level's two new fields. Tests: the exact JSON of each state and each answer
   kind.
 - [ ] 22. **Ask and record routes.** `POST /api/tickets/{id}/decisions` and
@@ -279,8 +279,8 @@ Web (work-3256):
 - [ ] 33. **The pane's state.** `lib/board/decisions.ts`: the scope (the open
   level's ticket, or the top, or a card's ticket with its name, decision 3),
   the open tab, each tab's loaded pages, cursor and count, and one pure
-  function per change (a scope opened, a page added, a decision decided, one
-  reopened). Opening another scope starts from empty pages. Tests for each.
+  function per change (a scope opened, a page added). Opening another scope
+  starts from empty pages. Tests for each.
 - [ ] 34. **The header button.** `PageHeader` gets "Decisions" with the
   orange count from `Level.decisions.open`, plain at 0, `aria-expanded` for
   the pane. Opening it closes the comments sidebar, and the other way round.
@@ -354,6 +354,10 @@ Web (work-3256):
 - **Option labels are compared byte for byte** after the trim (M21b.5), so
   "Keep it" and "keep it" are two labels, as ticket names are. The fake (item
   31) does the same.
+- **Web 4.1 unchanged** (operator, 25/11/2026, through work-3256): after a
+  decide or a reopen, the pane changes nothing locally; the read after the
+  server's change event (about 50 ms) moves the decision between the tabs
+  and updates the counts. Items 33, 36 and 37 have no local-move functions.
 - **Limits as in "The shapes".** The mockup's longest texts fit well inside
   them.
 
@@ -593,3 +597,13 @@ their counts without another request (items 16, 21, 33).
   "PRIMARY KEY" check also matched the joins, so it could not fail (applied:
   it matches the roll-up's own line, and names the statement on failure).
   STYLE.md: no findings.
+- **M21b.21 the JSON.** `answer.decision`, `answer.decision_page` (with the
+  scope's `counts`), `decisions` on a level (never null) and `openDecisions`
+  on a card, as in "The shapes"; mr-review checked them against the page's
+  `types.ts` on `m21b-web`. mr-review: the test helpers sat outside the file's
+  `testing` struct (moved); the full-page test checked only its ends (now the
+  exact JSON of all 20). STYLE.md 2.2: a helper wrote a `Text`'s fields from
+  outside (applied: `Text.set`). TIGER_STYLE.md: no asserts on a decision's
+  options and answer before writing (added); the two totals not asserted
+  together against the limit (added); a card's count not checked against its
+  level's (added); the card's doc comment (fixed).
