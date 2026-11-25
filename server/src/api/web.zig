@@ -16,10 +16,10 @@ const Request = std.http.Server.Request;
 
 /// Answers `GET path` with the file at `path` in the web build: `/` is
 /// `index.html`. A path with `..`, `\\`, `%`, a NUL byte or a part starting
-/// with `.`, a name too long for the file system, a missing file, or no web
-/// build at all is `WebNotFound`. The file is read through the worker's body
-/// buffer and written through its parse buffer, a piece at a time, never
-/// whole.
+/// with `.`, a name too long for the file system, a missing file, a link to a
+/// file outside the build (macOS, FreeBSD), or no web build at all is
+/// `WebNotFound`. The file is read through the worker's body buffer and
+/// written through its parse buffer, a piece at a time, never whole.
 pub fn serve(
     site: *const Site,
     worker: *Worker,
@@ -70,9 +70,9 @@ pub fn serve(
     try body_writer.end();
 }
 
-/// Opens the web build's file `name`: a file that is not there, or a
-/// directory, is `WebNotFound`; one that is there but cannot be opened is
-/// `WebFileUnreadable`.
+/// Opens the web build's file `name`: a file that is not there, a directory,
+/// or a link that leads out of the build is `WebNotFound`; one that is there
+/// but cannot be opened is `WebFileUnreadable`.
 fn serve_open(
     site: *const Site,
     directory: std.Io.Dir,
@@ -101,8 +101,54 @@ fn serve_open(
         error.NameTooLong,
         error.BadPathName,
         => return error.WebNotFound,
+        // macOS and FreeBSD refuse a link that leads out of the build
+        // (`ENOTCAPABLE`), which Zig 0.17 gives as `Unexpected`; a Debug
+        // build first prints the errno with a stack trace. Only a file that
+        // is there, outside the build, is not found: any other unexpected
+        // failure stays a fault, as does a link out to a target that is
+        // missing or unreadable (a broken build). If the real paths cannot be
+        // read, the open's failure stays a fault too.
+        error.Unexpected => {
+            const leads_out = serve_open_leads_out(site.io, directory, name) catch
+                return error.WebFileUnreadable;
+            if (leads_out) return error.WebNotFound;
+            return error.WebFileUnreadable;
+        },
         else => return error.WebFileUnreadable,
     };
+}
+
+/// Whether `name` resolves to a file outside `directory`, the web build: a
+/// file whose real path is not the build's own or below it. A real path that
+/// cannot be read is its error, for the caller to decide.
+fn serve_open_leads_out(
+    io: std.Io,
+    directory: std.Io.Dir,
+    name: []const u8,
+) std.Io.Dir.RealPathFileError!bool {
+    std.debug.assert(name.len >= 1);
+    // A name as `serve_name` makes it: relative, because `realPathFile`
+    // ignores the directory for an absolute one, and with no hidden first
+    // part.
+    std.debug.assert(name[0] != '/');
+    std.debug.assert(name[0] != '.');
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var file_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = root_buffer[0..try directory.realPath(io, &root_buffer)];
+    const file = file_buffer[0..try directory.realPathFile(io, name, &file_buffer)];
+    std.debug.assert(root.len >= 1);
+    std.debug.assert(root[0] == '/');
+    std.debug.assert(file.len >= 1);
+    std.debug.assert(file[0] == '/');
+    // Only the real path `/` ends with a slash.
+    if (root[root.len - 1] == '/') std.debug.assert(root.len == 1);
+    if (!std.mem.startsWith(u8, file, root)) return true;
+    // Inside: the root itself, a root of `/`, or a name below it. A sibling
+    // such as `/web-old` starts with `/web` too, but its next byte is no `/`.
+    if (file.len == root.len) return false;
+    if (root[root.len - 1] == '/') return false;
+    std.debug.assert(file.len > root.len);
+    return file[root.len] != '/';
 }
 
 /// The name in the web build that `path` asks for: `/` is `index.html`. A
@@ -359,7 +405,9 @@ test "a name with a NUL byte is refused" {
     try std.testing.expectError(error.WebNotFound, serve_name("/a\x00b.js"));
 }
 
-// A file in the build that cannot be read is the server's fault: `500`.
+// A file in the build that cannot be read is the server's fault: `500`. Its
+// open fails as `AccessDenied`, so the narrow `404` for a link out does not
+// reach it.
 test "a web file that cannot be read is a server fault" {
     const build = try test_web.Build.create();
     defer build.destroy();
@@ -374,9 +422,11 @@ test "a web file that cannot be read is a server fault" {
     try std.testing.expectEqualStrings("", got.body);
 }
 
-// A symlink inside the build is served; one that leads out of it is not, on
+// A symlink inside the build is served; one that leads out of it is `404`, on
 // the systems whose kernel can refuse it (macOS, FreeBSD). The outside file
-// is the test's own store, beside the build.
+// is the test's own store, beside the build. A Debug build prints "unexpected
+// errno: 107" with a stack trace here: Zig 0.17's open does not name the
+// kernel's refusal, so it reports it before `serve_open` sees it.
 test "a symlink out of the web build is not followed" {
     const build = try test_web.Build.create();
     defer build.destroy();
@@ -395,7 +445,71 @@ test "a symlink out of the web build is not followed" {
     try std.testing.expectEqualStrings("export {};", inside.body);
     const escaped = try build.get_served("/outside.js");
     switch (@import("builtin").os.tag) {
-        .macos, .freebsd => try std.testing.expect(escaped.status != 200),
+        .macos, .freebsd => try std.testing.expectEqual(404, escaped.status),
         else => {},
+    }
+}
+
+// The check behind a refused open: only a name whose real path is outside the
+// build leads out. A file, a link inside and a link to the build itself do
+// not, and a name not there is the real path's error; a link out, a link to
+// the folder above (a shorter path), and a link into a sibling whose name
+// starts with the build's own, do.
+test "only a name whose real path is outside the web build leads out" {
+    const build = try test_web.Build.create();
+    defer build.destroy();
+
+    try build.write("_app/start.js", "export {};");
+    const link_file: std.Io.Dir.SymLinkFlags = .{ .is_directory = false };
+    const link_directory: std.Io.Dir.SymLinkFlags = .{ .is_directory = true };
+    try build.directory.dir.symLink(std.testing.io, "_app/start.js", "inside.js", link_file);
+    try build.directory.dir.symLink(std.testing.io, ".", "self.js", link_directory);
+    try build.directory.dir.symLink(std.testing.io, "..", "parent.js", link_directory);
+    var target_buffer: [128]u8 = undefined;
+    const outside = try std.fmt.bufPrint(&target_buffer, "../{s}/board.db", .{
+        &build.store_directory.sub_path,
+    });
+    try build.directory.dir.symLink(std.testing.io, outside, "outside.js", link_file);
+
+    var sibling_buffer: [64]u8 = undefined;
+    const sibling = try std.fmt.bufPrint(&sibling_buffer, "{s}-old", .{&build.directory.sub_path});
+    try build.directory.parent_dir.createDir(std.testing.io, sibling, .default_dir);
+    // It is beside the build's own directory, so `destroy` leaves it.
+    defer build.directory.parent_dir.deleteTree(std.testing.io, sibling) catch |cause| {
+        std.debug.print("sibling {s} left behind: {t}\n", .{ sibling, cause });
+    };
+
+    var sibling_file_buffer: [128]u8 = undefined;
+    const sibling_file = try std.fmt.bufPrint(&sibling_file_buffer, "{s}/old.js", .{sibling});
+    const old: std.Io.Dir.WriteFileOptions = .{
+        .sub_path = sibling_file,
+        .data = "old",
+        .flags = .{
+            .read = false,
+            .truncate = true,
+            .exclusive = false,
+            .lock = .none,
+            .lock_nonblocking = false,
+            .permissions = .default_file,
+        },
+    };
+    try build.directory.parent_dir.writeFile(std.testing.io, old);
+    var sibling_link_buffer: [128]u8 = undefined;
+    const sibling_link = try std.fmt.bufPrint(&sibling_link_buffer, "../{s}", .{sibling_file});
+    try build.directory.dir.symLink(std.testing.io, sibling_link, "sibling.js", link_file);
+
+    const names_in = [_][]const u8{ "_app/start.js", "inside.js", "self.js" };
+    for (names_in) |name| {
+        const leads_out = try serve_open_leads_out(std.testing.io, build.directory.dir, name);
+        if (leads_out) std.debug.print("leads out: {s}\n", .{name});
+        try std.testing.expect(!leads_out);
+    }
+    const missing = serve_open_leads_out(std.testing.io, build.directory.dir, "missing.js");
+    try std.testing.expectError(error.FileNotFound, missing);
+    const names_out = [_][]const u8{ "outside.js", "parent.js", "sibling.js" };
+    for (names_out) |name| {
+        const leads_out = try serve_open_leads_out(std.testing.io, build.directory.dir, name);
+        if (!leads_out) std.debug.print("stays inside: {s}\n", .{name});
+        try std.testing.expect(leads_out);
     }
 }
