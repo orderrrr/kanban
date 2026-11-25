@@ -37,6 +37,7 @@ pub const Result = union {
     ticket_trail: TicketTrail,
     ticket: store.Ticket,
     comment: store.Comment,
+    decision: store.Decision,
 };
 
 /// A ticket and the tickets above it, as `get_ticket` reads them.

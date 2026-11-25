@@ -255,6 +255,58 @@ pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError
     }
 }
 
+/// Asks the question `request` describes, and gives the new open decision.
+pub fn ask_decision(
+    changes: *Changes,
+    result_slot: *Worker.Result,
+    request: *const store.decisions.Ask,
+) store.decisions.AskError!*const store.Decision {
+    std.debug.assert(request.ticket >= 1);
+    result_slot.* = .{ .decision = undefined };
+    const result = &result_slot.decision;
+    {
+        const now = changes.begin();
+        errdefer changes.end_refused();
+
+        try store.decisions.ask(changes.store, request, &now, result);
+        changes.end_committed();
+    }
+    std.debug.assert(result.number >= 1);
+    std.debug.assert(result.ticket == request.ticket);
+    std.debug.assert(result.state == .open);
+    return result;
+}
+
+/// Records an agent's own decision, `request`, decided by it, and gives it.
+pub fn record_decision(
+    changes: *Changes,
+    result_slot: *Worker.Result,
+    request: *const store.decisions.Record,
+) store.decisions.RecordError!*const store.Decision {
+    std.debug.assert(request.ask.ticket >= 1);
+    result_slot.* = .{ .decision = undefined };
+    const result = &result_slot.decision;
+    {
+        const now = changes.begin();
+        errdefer changes.end_refused();
+
+        try store.decisions.record(changes.store, request, &now, result);
+        changes.end_committed();
+    }
+    std.debug.assert(result.number >= 1);
+    std.debug.assert(result.ticket == request.ask.ticket);
+    std.debug.assert(result.state.decided.by == .agent);
+    // The answer kept is of the kind given.
+    switch (request.answer) {
+        .option_index => std.debug.assert(result.state.decided.answer == .option_index),
+        .other => std.debug.assert(result.state.decided.answer == .other),
+    }
+    return result;
+}
+
+// Each change that commits counts once, so each one reaches the open streams:
+// the eight changes, one after another.
+
 const test_operations = struct {
     const test_http = @import("test_http.zig");
     const Streams = @import("Streams.zig");
@@ -295,8 +347,6 @@ const test_operations = struct {
     };
 };
 
-// Each change that commits counts once, so each one reaches the open streams:
-// the eight changes, one after another.
 test "each committed change counts once" {
     const board_test = try test_operations.Board.create();
     defer board_test.destroy();

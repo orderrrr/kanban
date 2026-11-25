@@ -240,7 +240,7 @@ Server (work-server):
 - [x] 21. **The JSON.** `answer.decision` and `answer.decision_page` (with
   the scope's counts), and the level's two new fields. Tests: the exact JSON of each state and each answer
   kind.
-- [ ] 22. **Ask and record routes.** `POST /api/tickets/{id}/decisions` and
+- [x] 22. **Ask and record routes.** `POST /api/tickets/{id}/decisions` and
   `…/decisions/recorded`, each body read field by field (`400` for a
   malformed one). Route tests: `201` with the decision; a refusal of each
   kind.
@@ -358,6 +358,11 @@ Web (work-3256):
   decide or a reopen, the pane changes nothing locally; the read after the
   server's change event (about 50 ms) moves the decision between the tabs
   and updates the counts. Items 33, 36 and 37 have no local-move functions.
+- **An `options` array of more than 32 is malformed (400)** (M21b.22): the
+  server reads options into a fixed array, so a full body of small escaped
+  options cannot outgrow the parse buffer (a review found that crash). From
+  7 to 32 the store still checks every text, then refuses `bad_options`.
+  work-3256 told.
 - **Limits as in "The shapes".** The mockup's longest texts fit well inside
   them.
 
@@ -607,3 +612,12 @@ their counts without another request (items 16, 21, 33).
   options and answer before writing (added); the two totals not asserted
   together against the limit (added); a card's count not checked against its
   level's (added); the card's doc comment (fixed).
+- **M21b.22 ask and record routes.** mr-review: a blocker, a full 64 KiB body
+  of escaped options ran the parse buffer out of memory and reached
+  `unreachable` (fixed: at most 32 options in a fixed array, more is 400,
+  with a route test of that body; a focused re-review confirmed the bound for
+  any body); the operations sat after the tests (moved above the test
+  helpers). STYLE.md: no findings; an unused `body.Decide` (moved to item 24).
+  TIGER_STYLE.md: no input asserts in the operations (added); the kept
+  answer's kind unchecked (asserted); `Answer.beyond` untied to the limit (a
+  comptime assert); no asserts in the parsers (added).

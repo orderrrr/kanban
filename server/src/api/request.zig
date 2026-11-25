@@ -135,6 +135,14 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             try routes.comment_add(served.changes, served.worker, request, query, &change);
         },
         .comment_remove => |id| try routes.comment_remove(served.changes, request, query, id),
+        .decision_ask => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.decision_ask(served.changes, served.worker, request, query, &change);
+        },
+        .decision_record => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.decision_record(served.changes, served.worker, request, query, &change);
+        },
         .events => return handle_route_events(served.changes, request, query, served.stream),
         .web => |path| try web.serve(served.site, served.worker, request, path),
         .mcp => try handle_route_mcp(served.site, query, &.{

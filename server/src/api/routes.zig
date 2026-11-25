@@ -13,6 +13,7 @@ const Changes = @import("Changes.zig");
 const Streams = @import("Streams.zig");
 const operations = @import("operations.zig");
 const body = @import("body.zig");
+const limits = @import("limits.zig");
 const status = @import("status.zig");
 const test_http = @import("test_http.zig");
 const respond = @import("respond.zig");
@@ -245,6 +246,52 @@ pub fn comment_remove(
     const number = try board.comment_id.parse(id);
     try operations.remove_comment(changes, number);
     try respond_empty(request);
+}
+
+/// `POST /api/tickets/{id}/decisions`: asks `{ question, options, askedBy }`
+/// on the ticket.
+pub fn decision_ask(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) RouteError!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Ask, change.body_text, &worker.parse_buffer);
+    const ask: store.decisions.Ask = .{
+        .ticket = try board.ticket_id.parse(change.id),
+        .question = given.question.value,
+        .options = given.options.items(),
+        .asked_by = given.askedBy.value,
+    };
+    const result = try operations.ask_decision(changes, &worker.result, &ask);
+    try respond_json(request, .created, result, answer.decision);
+}
+
+/// `POST /api/tickets/{id}/decisions/recorded`: records `{ question, options,
+/// agent, answer, note }`, an agent's own decision, on the ticket.
+pub fn decision_record(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) RouteError!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Record, change.body_text, &worker.parse_buffer);
+    const record: store.decisions.Record = .{
+        .ask = .{
+            .ticket = try board.ticket_id.parse(change.id),
+            .question = given.question.value,
+            .options = given.options.items(),
+            .asked_by = given.agent.value,
+        },
+        .answer = given.answer.value,
+        .note = given.note.value,
+    };
+    const result = try operations.record_decision(changes, &worker.result, &record);
+    try respond_json(request, .created, result, answer.decision);
 }
 
 /// The ticket `id` names, or null for no ID (the top level).
@@ -925,5 +972,130 @@ test "the comment routes refuse in the error order" {
     );
     try expect_refusals(board_test, &.{
         .{ .POST, "/api/tickets/TL-1/comments", "{\"text\":\"A\"}", 422, "comment_limit" },
+    });
+}
+
+// A decision asked on TL-2 and one an agent records there each answer `201`
+// with the decision, as the store keeps it: trimmed, numbered, and its
+// ticket's name.
+test "a decision is asked and one recorded, each answering with the decision" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
+    const options = "[{\"label\":\" Here\",\"cost\":\"Slow.\",\"recommended\":false}," ++
+        "{\"label\":\"There\",\"cost\":\"Costs more.\",\"recommended\":true}]";
+    const option_json = "\"options\":[" ++
+        "{\"label\":\"Here\",\"cost\":\"Slow.\",\"recommended\":false}," ++
+        "{\"label\":\"There\",\"cost\":\"Costs more.\",\"recommended\":true}]";
+    const ask = "{\"question\":\"Where? \",\"options\":" ++ options ++
+        ",\"askedBy\":\"work-server\"}";
+    const asked = try board_test.send(.POST, "/api/tickets/TL-2/decisions", ask);
+    try std.testing.expectEqual(201, asked.status);
+    try std.testing.expect(asked.has_header("content-type: application/json"));
+    const asked_json = "{\"id\":\"D-1\",\"ticketId\":\"TL-2\",\"ticketName\":\"Form\"," ++
+        "\"question\":\"Where?\"," ++ option_json ++ ",\"askedBy\":\"work-server\"," ++
+        "\"askedAt\":\"2026-11-23T10:00:00.000Z\",\"state\":{\"open\":true}}";
+    try std.testing.expectEqualStrings(asked_json, asked.body);
+
+    const record = "{\"question\":\"How?\",\"options\":" ++ options ++
+        ",\"agent\":\"work-kanban\",\"answer\":{\"other\":\" Wait \"},\"note\":\"Why\"}";
+    const recorded = try board_test.send(.POST, "/api/tickets/TL-2/decisions/recorded", record);
+    try std.testing.expectEqual(201, recorded.status);
+    const recorded_json = "{\"id\":\"D-2\",\"ticketId\":\"TL-2\",\"ticketName\":\"Form\"," ++
+        "\"question\":\"How?\"," ++ option_json ++ ",\"askedBy\":\"work-kanban\"," ++
+        "\"askedAt\":\"2026-11-23T10:00:00.000Z\",\"state\":{\"open\":false," ++
+        "\"answer\":{\"other\":\"Wait\"},\"decidedBy\":{\"agent\":\"work-kanban\"}," ++
+        "\"decidedAt\":\"2026-11-23T10:00:00.000Z\",\"note\":\"Why\"}}";
+    try std.testing.expectEqualStrings(recorded_json, recorded.body);
+}
+
+// The order on an ask and a record: a malformed body or query, then a bad
+// ID, then a missing ticket, then the texts, the options and the answer, then
+// the limit.
+test "the ask and record routes refuse in the error order" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const two = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}," ++
+        "{\"label\":\"B\",\"cost\":\"C\",\"recommended\":false}]";
+    const one = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}]";
+    const blank = "{\"question\":\" \",\"options\":" ++ one ++ ",\"askedBy\":\"a\"}";
+    const ask = "{\"question\":\"Q\",\"options\":" ++ two ++ ",\"askedBy\":\"a\"}";
+    const record_head = "{\"question\":\"Q\",\"options\":" ++ two ++ ",\"agent\":\"a\",\"answer\":";
+    // A label sent as an array of numbers, and an answer with both fields:
+    // each malformed.
+    const label_numbers = "{\"question\":\"Q\",\"options\":[{\"label\":[65]," ++
+        "\"cost\":\"C\",\"recommended\":true}],\"askedBy\":\"a\"}";
+    const two_answers = record_head ++ "{\"option\":1,\"other\":\"x\"},\"note\":\"\"}";
+    try expect_refusals(board_test, &.{
+        .{ .POST, "/api/tickets/TL-1/decisions?x=1", ask, 400, "" },
+        .{ .POST, "/api/tickets/TL-1/decisions", "{\"question\":\"Q\"}", 400, "" },
+        .{ .POST, "/api/tickets/TL-1/decisions", label_numbers, 400, "" },
+        .{ .GET, "/api/tickets/TL-1/decisions/recorded", null, 400, "" },
+        .{ .POST, "/api/tickets/TL-1/decisions/other", ask, 400, "" },
+        .{ .POST, "/api/tickets/tl-1/decisions", blank, 422, "invalid_id" },
+        .{ .POST, "/api/tickets/TL-9/decisions", blank, 404, "not_found" },
+        .{ .POST, "/api/tickets/TL-1/decisions", blank, 422, "blank" },
+        .{ .POST, "/api/tickets/TL-1/decisions", "{\"question\":\"Q\",\"options\":" ++ one ++
+            ",\"askedBy\":\"a\"}", 422, "bad_options" },
+        .{ .POST, "/api/tickets/TL-1/decisions/recorded", two_answers, 400, "" },
+        .{ .POST, "/api/tickets/TL-1/decisions/recorded", record_head ++ "{\"option\":2}," ++
+            "\"note\":\"\"}", 422, "bad_answer" },
+        .{ .POST, "/api/tickets/TL-1/decisions/recorded", record_head ++ "{\"option\":-1}," ++
+            "\"note\":\"\"}", 422, "bad_answer" },
+        .{ .POST, "/api/tickets/TL-1/decisions/recorded", record_head ++ "{\"other\":\" \"}," ++
+            "\"note\":\"\"}", 422, "blank" },
+    });
+    // The board full of decisions, set by SQL with the last number to match,
+    // after one decision so the decision sequence has its row.
+    const asked = try board_test.send(.POST, "/api/tickets/TL-1/decisions", ask);
+    try std.testing.expectEqual(201, asked.status);
+    try board_test.store.writer.database.exec(
+        "UPDATE decision_total SET count = 1000000 WHERE ticket = 0 AND open = 1; " ++
+            "UPDATE sqlite_sequence SET seq = 1000000 WHERE name = 'decision'",
+    );
+    try expect_refusals(board_test, &.{
+        .{ .POST, "/api/tickets/TL-1/decisions", ask, 422, "decision_limit" },
+    });
+}
+
+// Options with escapes, as many as fit a full body, once crashed the parse
+// buffer. More than `body.Options.count_max` is malformed; that many, each
+// with its texts kept, is the store's `bad_options`.
+test "a body of many escaped options is malformed past the most, and bad_options within it" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const option = "{\"label\":\"\\n\",\"cost\":\"\",\"recommended\":true}";
+    const options_full = comptime many: {
+        @setEvalBranchQuota(100_000);
+        var json: []const u8 = "";
+        const count = (limits.body_bytes_max - 64) / (option.len + 1);
+        for (0..count) |index| {
+            if (index >= 1) json = json ++ ",";
+            json = json ++ option;
+        }
+        break :many json;
+    };
+    const full = "{\"question\":\"Q\",\"options\":[" ++ options_full ++ "],\"askedBy\":\"a\"}";
+    comptime std.debug.assert(full.len <= limits.body_bytes_max);
+    const most_options = comptime most: {
+        var json: []const u8 = "";
+        for (0..body.Options.count_max) |index| {
+            if (index >= 1) json = json ++ ",";
+            const recommended = if (index == 0) "true" else "false";
+            json = json ++ "{\"label\":\"\\nL" ++ std.fmt.comptimePrint("{d}", .{index}) ++
+                "\",\"cost\":\"C\",\"recommended\":" ++ recommended ++ "}";
+        }
+        break :most json;
+    };
+    const most = "{\"question\":\"Q\",\"options\":[" ++ most_options ++ "],\"askedBy\":\"a\"}";
+    try expect_refusals(board_test, &.{
+        .{ .POST, "/api/tickets/TL-1/decisions", full, 400, "" },
+        .{ .POST, "/api/tickets/TL-1/decisions", most, 422, "bad_options" },
     });
 }

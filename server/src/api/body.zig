@@ -40,6 +40,112 @@ pub const Comment = struct { text: Text };
 /// `PUT /api/tickets/{id}/place`: `{ column, index }`.
 pub const Place = struct { column: Column, index: Index };
 
+/// `POST /api/tickets/{id}/decisions`: `{ question, options, askedBy }`.
+/// `askedBy` is named as the JSON names it.
+pub const Ask = struct {
+    question: Text,
+    options: Options,
+    askedBy: Text,
+};
+/// `POST /api/tickets/{id}/decisions/recorded`: `{ question, options, agent,
+/// answer, note }`, an agent's own decision, recorded decided by it.
+pub const Record = struct {
+    question: Text,
+    options: Options,
+    agent: Text,
+    answer: Answer,
+    note: Text,
+};
+
+/// A decision's options, `[{ label, cost, recommended }, ...]`, each as the
+/// board takes it. How many there are, up to `count_max`, and which is
+/// recommended, is the store's call (`bad_options`). An array longer than
+/// `count_max` is malformed: the options sit in a fixed array, so a body of
+/// many small options cannot outgrow the parse buffer.
+pub const Options = struct {
+    items_buffer: [count_max]board.decision.Option,
+    count: u8,
+
+    /// The most options a body may send: well past the most a decision has,
+    /// so the store still refuses a few too many as `bad_options`.
+    pub const count_max: u8 = 32;
+
+    comptime {
+        std.debug.assert(count_max > board.limits.decision_option_count_max);
+    }
+
+    /// One option as JSON: every field present, each of its own type.
+    const Item = struct { label: Text, cost: Text, recommended: bool };
+
+    /// The options given.
+    pub fn items(options: *const Options) []const board.decision.Option {
+        std.debug.assert(options.count <= count_max);
+        return options.items_buffer[0..options.count];
+    }
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        parse_options: std.json.ParseOptions,
+    ) std.json.ParseError(@TypeOf(source.*))!Options {
+        if (try source.next() != .array_begin) return error.UnexpectedToken;
+        var options: Options = .{ .items_buffer = undefined, .count = 0 };
+        // Each pass reads one option or the array's end; one pass past the
+        // most is a body too long.
+        for (0..count_max + 1) |_| {
+            if (try source.peekNextTokenType() == .array_end) {
+                _ = try source.next();
+                break;
+            }
+            if (options.count == count_max) return error.UnexpectedToken;
+            const item = try std.json.innerParse(Item, allocator, source, parse_options);
+            options.items_buffer[options.count] = .{
+                .label = item.label.value,
+                .cost = item.cost.value,
+                .recommended = item.recommended,
+            };
+            options.count += 1;
+        } else unreachable; // The count check returns before a pass past the end.
+        std.debug.assert(options.count <= count_max);
+        return options;
+    }
+};
+
+/// An answer, `{ option: n }` or `{ other: "text" }`, exactly one field. An
+/// option's index is a safe integer as `Index` reads it; one past any option
+/// a decision can have is the store's call (`bad_answer`), not malformed.
+pub const Answer = struct {
+    value: board.decision.Answer,
+
+    /// One past the most options, for an index no option has.
+    const beyond: u8 = board.limits.decision_option_count_max;
+
+    comptime {
+        std.debug.assert(beyond >= board.limits.decision_option_count_max);
+    }
+
+    const Given = union(enum) { option: Index, other: Text };
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        options: std.json.ParseOptions,
+    ) std.json.ParseError(@TypeOf(source.*))!Answer {
+        const given = try std.json.innerParse(Given, allocator, source, options);
+        const answer: Answer = .{ .value = switch (given) {
+            .option => |index| .{
+                .option_index = std.math.cast(u8, index.value) orelse beyond,
+            },
+            .other => |words| .{ .other = words.value },
+        } };
+        switch (answer.value) {
+            .option_index => {},
+            .other => |words| std.debug.assert(words.len <= limits.body_bytes_max),
+        }
+        return answer;
+    }
+};
+
 /// A string, only as a JSON string: `std.json` alone would also take an
 /// array of numbers as a string's bytes.
 pub const Text = struct {

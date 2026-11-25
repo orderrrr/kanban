@@ -32,6 +32,10 @@ pub const Route = union(enum) {
     comment_add: []const u8,
     /// `DELETE /api/comments/{id}`.
     comment_remove: []const u8,
+    /// `POST /api/tickets/{id}/decisions`.
+    decision_ask: []const u8,
+    /// `POST /api/tickets/{id}/decisions/recorded`.
+    decision_record: []const u8,
     /// `GET /api/events`: the event stream, handed to the stream pool.
     events,
     /// `GET` of any path outside `/api`: a file of the web build.
@@ -146,8 +150,15 @@ fn match_ticket(method: std.http.Method, parts: []const Part) error{Malformed}!R
         .DELETE => .{ .ticket_remove = id },
         else => error.Malformed,
     };
-    if (parts.len != 2) return error.Malformed;
     const field = parts[1];
+    if (std.mem.eql(u8, field, "decisions")) {
+        if (method != .POST) return error.Malformed;
+        if (parts.len == 2) return .{ .decision_ask = id };
+        if (parts.len != 3) return error.Malformed;
+        if (!std.mem.eql(u8, parts[2], "recorded")) return error.Malformed;
+        return .{ .decision_record = id };
+    }
+    if (parts.len != 2) return error.Malformed;
     if (std.mem.eql(u8, field, "comments")) return switch (method) {
         .GET => .{ .comment_list = id },
         .POST => .{ .comment_add = id },
