@@ -721,7 +721,10 @@ describe("the fake's watch", () => {
 	it('calls nothing, even after a change, and stops quietly', async () => {
 		const api = createFakeApi(new MemoryStorage(), today, clock);
 		let calls = 0;
-		const stop = api.watch(() => calls++);
+		const stop = api.watch(
+			() => calls++,
+			() => calls++
+		);
 		await api.createTicket('Watched', null, null);
 		expect(calls).toBe(0);
 		expect(() => stop()).not.toThrow();

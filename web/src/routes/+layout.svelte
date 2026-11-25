@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { version } from '$app/env';
 	import type { Snippet } from 'svelte';
 	import { localToday } from '../lib/board/dates';
 	import { setApi, setToday } from '../lib/context';
@@ -20,7 +21,8 @@
 	setApi(
 		createHttpApi(
 			(path, options) => fetch(path, options),
-			(path) => new EventSource(path)
+			(path) => new EventSource(path),
+			version
 		)
 	);
 </script>

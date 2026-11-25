@@ -238,7 +238,7 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 		},
 
 		// The fake keeps the board in this page alone, so nothing changes it
-		// elsewhere and there is never a change to report.
+		// elsewhere and there is never a change, nor a new build, to report.
 		watch() {
 			return () => {};
 		}

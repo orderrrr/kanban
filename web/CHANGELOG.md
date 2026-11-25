@@ -64,6 +64,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   goes to all tickets.
   `Api.watch` listens to `/api/events`; when the browser closes the stream for good, the page
   opens a new one after 3 s.
+- An open tab loads a new build of the page when the server restarts with one, so it never keeps
+  code the server no longer answers. When a field holds text, it says "A new version of the board
+  is ready." with a Reload button instead.
 - Markdown in descriptions and comments: bold, italic, inline code, code blocks, headings,
   lists (two levels) and links (http, https and mailto only), drawn as elements, never as HTML.
 - An open ticket's details sit in a panel beside its board, 400px by default; a handle between

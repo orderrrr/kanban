@@ -5,6 +5,9 @@ import { createHttpApi, streamClosed, streamConnecting } from './http-api';
 import type { Ticket, TicketComment } from './types';
 import { ApiError, commentPageComments, levelPageCards } from './types';
 
+// The build the page runs in these tests.
+const builtVersion = '100';
+
 interface SentRequest {
 	path: string;
 	options: RequestInit;
@@ -19,7 +22,7 @@ function stubFetch(answer: () => Response, failure: Error | null = null) {
 		if (failure !== null) throw failure;
 		return answer();
 	};
-	return { api: createHttpApi(fetch, noEvents), sent };
+	return { api: createHttpApi(fetch, noEvents, builtVersion), sent };
 }
 
 // A stand-in for the browser's `EventSource`: the test sends its events.
@@ -466,21 +469,76 @@ describe('watching the board', () => {
 		vi.useRealTimers();
 	});
 
-	function watched() {
+	// Watches with a server that serves the build `served`, and records each
+	// call back and each request for the served version.
+	function watched(served: () => Response = json(200, { version: builtVersion })) {
 		const streams: StubStream[] = [];
+		const asked: string[] = [];
+		const options: RequestInit[] = [];
 		const api = createHttpApi(
-			async () => new Response(null, { status: 204 }),
+			async (path, sent) => {
+				asked.push(path);
+				options.push(sent);
+				return served();
+			},
 			(path) => {
 				const stream = new StubStream();
 				stream.path = path;
 				streams.push(stream);
 				return stream;
-			}
+			},
+			builtVersion
 		);
 		const calls: unknown[][] = [];
-		const stop = api.watch((...received: unknown[]) => calls.push(received));
-		return { streams, stop, calls };
+		let newVersions = 0;
+		const stop = api.watch(
+			(...received: unknown[]) => calls.push(received),
+			() => (newVersions += 1)
+		);
+		return { streams, stop, calls, asked, options, newVersions: () => newVersions };
 	}
+
+	it('asks for the served build each time the stream opens, never from a cache', async () => {
+		const { streams, asked, options } = watched();
+		streams[0]?.send('open');
+		streams[0]?.send('open');
+		await vi.waitFor(() => expect(asked).toEqual(['/_app/version.json', '/_app/version.json']));
+		expect(options[0]?.cache).toBe('no-store');
+	});
+
+	it('says nothing once it has stopped watching, though the answer comes later', async () => {
+		const { streams, stop, newVersions, asked } = watched(json(200, { version: '101' }));
+		streams[0]?.send('open');
+		stop();
+		await vi.waitFor(() => expect(asked).toHaveLength(1));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(newVersions()).toBe(0);
+	});
+
+	it('says when the served build is not the one the page runs', async () => {
+		const { streams, newVersions } = watched(json(200, { version: '101' }));
+		streams[0]?.send('open');
+		await vi.waitFor(() => expect(newVersions()).toBe(1));
+	});
+
+	it('says nothing when the served build is the one the page runs', async () => {
+		const { streams, asked, newVersions } = watched();
+		streams[0]?.send('open');
+		await vi.waitFor(() => expect(asked).toHaveLength(1));
+		// Long enough for the answer to be read and compared.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(newVersions()).toBe(0);
+	});
+
+	it('says nothing when the served build cannot be read, as the next opening asks again', async () => {
+		for (const served of [empty(404), json(200, { other: 1 }), () => new Response('not json')]) {
+			const { streams, asked, newVersions } = watched(served);
+			streams[0]?.send('open');
+			await vi.waitFor(() => expect(asked).toHaveLength(1));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(newVersions()).toBe(0);
+		}
+	});
 
 	it('opens the event stream at /api/events', () => {
 		expect(watched().streams.map((stream) => stream.path)).toEqual(['/api/events']);

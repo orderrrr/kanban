@@ -8,7 +8,10 @@ describe('watching the server', () => {
 	it('hears a change made by another client within a second', async () => {
 		const board = await serverTarget.start();
 		let calls = 0;
-		const stop = board.api.watch(() => calls++);
+		const stop = board.api.watch(
+			() => calls++,
+			() => {}
+		);
 		try {
 			// The first open counts as a change, as a change may come before it.
 			await vi.waitFor(() => expect(calls).toBe(1), { timeout: 1000 });
@@ -22,7 +25,10 @@ describe('watching the server', () => {
 	it('hears of the server again after it restarts', async () => {
 		const board = await serverTarget.start();
 		let calls = 0;
-		const stop = board.api.watch(() => calls++);
+		const stop = board.api.watch(
+			() => calls++,
+			() => {}
+		);
 		try {
 			await vi.waitFor(() => expect(calls).toBe(1), { timeout: 1000 });
 			await board.reload();

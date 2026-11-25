@@ -176,7 +176,8 @@ export const serverTarget: ContractTarget = {
 		const open = () =>
 			createHttpApi(
 				(path, options) => fetch(`${address}${path}`, options),
-				(path) => new FetchEventStream(`${address}${path}`)
+				(path) => new FetchEventStream(`${address}${path}`),
+				'contract'
 			);
 		return {
 			api: open(),

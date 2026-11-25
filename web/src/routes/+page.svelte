@@ -6,6 +6,7 @@
 	import { commentPagesFrom, withOlderPage } from '../lib/board/comment-pages';
 	import type { LevelState } from '../lib/board/level';
 	import { levelFrom, parentOf, withPage } from '../lib/board/level';
+	import { reloadPage } from '../lib/board/reload';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
@@ -269,13 +270,48 @@
 	let commentsStale = false;
 
 	// A change elsewhere reads the open level again, with the pages it has
-	// loaded, and the open sidebar's comments.
+	// loaded, and the open sidebar's comments. A new build of the page, served
+	// after the server restarted, is loaded (see `loadNewVersion`).
 	$effect(() =>
 		api.watch(() => {
 			commentsStale = true;
 			void requestRead();
-		})
+		}, loadNewVersion)
 	);
+
+	// It is true when a new build of the page is ready but a field held text,
+	// so the page offers to load it. It shows apart from the message, so no
+	// other message can hide it; only a reload, or Dismiss, takes it away.
+	let newVersionReady = $state(false);
+
+	// Loads the new build of the page at once, so an old tab never keeps code
+	// the server no longer answers. When a field holds text, it would be lost,
+	// so the page says a new version is ready and offers to load it.
+	function loadNewVersion(): void {
+		if (fieldsHoldText()) {
+			newVersionReady = true;
+			return;
+		}
+		reloadPage();
+	}
+
+	// The kinds of field a person types text into. Others, such as a check box
+	// or a hidden field, hold a value nobody typed.
+	const textFieldTypes = ['text', 'search', 'date', 'url', 'email', 'number'];
+
+	// It is true when a text field on the page holds text: a name, a date, a
+	// description or a comment being written. The page reads the fields, which
+	// their editors own, only to know whether a reload would lose anything; an
+	// open name editor counts, as its field holds the name, so the page asks.
+	function fieldsHoldText(): boolean {
+		const fields = document.querySelectorAll('input, textarea');
+		return [...fields].some((field) => {
+			const typed =
+				field instanceof HTMLTextAreaElement ||
+				(field instanceof HTMLInputElement && textFieldTypes.includes(field.type));
+			return typed && 'value' in field && field.value.trim() !== '';
+		});
+	}
 
 	// The ticket whose comments the open sidebar shows, or null when it is closed.
 	const sidebarTicket = $derived(commentsOpen && openTicket !== undefined ? openTicket.id : null);
@@ -481,6 +517,17 @@
 	{:else if load.status === 'loading'}
 		<p class="status">Loading the board…</p>
 	{:else}
+		{#if newVersionReady}
+			<div
+				class="message"
+				role="alert"
+				transition:slide={{ duration: motion(durationShort), easing }}
+			>
+				<p>A new version of the board is ready.</p>
+				<button type="button" onclick={reloadPage}>Reload</button>
+				<button type="button" onclick={() => (newVersionReady = false)}>Dismiss</button>
+			</div>
+		{/if}
 		{#if shownMessage !== null}
 			<div
 				class="message"

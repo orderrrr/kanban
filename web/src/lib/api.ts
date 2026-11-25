@@ -70,6 +70,8 @@ export interface Api {
 
 	// Calls `onChange` whenever the board may have changed, by this page or
 	// any other client, so the page can read it again; the call carries no
-	// data. Gives a function that stops watching.
-	watch(onChange: () => void): () => void;
+	// data. Calls `onNewVersion` when the server serves a build of the page
+	// other than the one running, so an old tab can load the new one. Gives a
+	// function that stops watching.
+	watch(onChange: () => void, onNewVersion: () => void): () => void;
 }

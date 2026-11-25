@@ -50,7 +50,9 @@ const refusalStatuses = [404, 409, 422];
 // request for each method. A refusal with a known code rejects with an
 // `ApiError`; any other failure (another status, an answer that is not the
 // shape asked for, a lost connection) rejects with another error.
-export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
+// `pageVersion` is the build of the page that runs, which the server's served
+// build is compared with.
+export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVersion: string): Api {
 	// Sends one request, with `body` as JSON when given, and gives the
 	// answer's JSON body, or null for a 204.
 	async function send(method: string, path: string, body?: object): Promise<unknown> {
@@ -71,6 +73,23 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 			if (code !== null) throw new ApiError(code);
 		}
 		throw new Error(`${request}: ${response.status}`);
+	}
+
+	// Gives the build the server serves now, as SvelteKit writes it, or null
+	// when it cannot be read: the stream's next opening asks again, so
+	// nothing is lost.
+	async function servedVersion(): Promise<string | null> {
+		try {
+			// Never from a cache, which could hide a new build.
+			const answer = await fetch('/_app/version.json', { method: 'GET', cache: 'no-store' });
+			if (!answer.ok) return null;
+			const body: unknown = await answer.json();
+			if (typeof body !== 'object' || body === null || !('version' in body)) return null;
+			return typeof body.version === 'string' ? body.version : null;
+		} catch {
+			// A lost connection: the stream's next opening asks again.
+			return null;
+		}
 	}
 
 	// Sends a change and gives the ticket the server answers with.
@@ -143,14 +162,21 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents): Api {
 		// while the stream was away, so an open counts as a change too. The
 		// browser reconnects by itself after a lost connection, but gives a
 		// stream up for good after an answer that is not one; then a new one
-		// opens after a pause, until watching stops.
-		watch(onChange) {
+		// opens after a pause, until watching stops. Each time it opens, the
+		// server may have been started on a new build, so the served build is
+		// read too.
+		watch(onChange, onNewVersion) {
 			let stopped = false;
 			let reopening: ReturnType<typeof setTimeout> | undefined;
 			const open = (): EventStream => {
 				const stream = openEvents('/api/events');
 				stream.addEventListener('changed', () => onChange());
-				stream.addEventListener('open', () => onChange());
+				stream.addEventListener('open', () => {
+					onChange();
+					void servedVersion().then((served) => {
+						if (!stopped && served !== null && served !== pageVersion) onNewVersion();
+					});
+				});
 				stream.addEventListener('error', () => {
 					if (stopped || stream.readyState !== streamClosed) return;
 					reopening = setTimeout(() => {
