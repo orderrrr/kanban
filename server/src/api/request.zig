@@ -115,8 +115,8 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
     return .answered;
 }
 
-/// Serves an `/api` route other than `/api/events`, once `handle_route` has checked
-/// the request and read its body.
+/// Serves an `/api` route other than `/api/events`, once `handle_route` has
+/// checked the request and read its body.
 fn handle_route_api(
     served: *const Served,
     request: *std.http.Server.Request,
@@ -207,7 +207,7 @@ fn handle_route_api_decision(
             const change: routes.Change = .{ .id = id, .body_text = body };
             try routes.decision_record(served.changes, served.worker, request, query, &change);
         },
-        // `handle_route_api` serves the other routes.
+        // `handle_route` serves these three, `handle_route_api` the rest.
         .events,
         .web,
         .mcp,

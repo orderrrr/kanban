@@ -746,3 +746,17 @@ their counts without another request (items 16, 21, 33).
     against another text that is too long would be wrong.
   - `totals_read` keeps the last of two rows of one state: the primary key
     (ticket, open) makes two impossible (before this milestone's gate).
+
+### Round 3 (over e79b539 and 3ef43bc)
+
+- mr-review: a line of 113 columns in `mcp/arguments.zig` after the alias went
+  (broken after `orelse`); an uneven doc comment wrap; `filled_check`'s doc
+  promised trimmed texts it did not assert. Tests pass; both new list checks
+  re-proven by mutation.
+- STYLE.md: no findings. Two stale comments noted for Tiger: the
+  `unreachable` arm's comment named the wrong function for `.events`, `.web`
+  and `.mcp`; `filled_check`'s doc (both fixed).
+- TIGER_STYLE.md: the same long line; `filled_check` now asserts every text
+  trimmed, as its doc says; braces on two multi-line `if`s (`filled_check`,
+  `read_rows`); `Totals.of` asserts the totals and the result within the
+  limit; the test field `asks` is `ask_count`; the wraps.

@@ -120,7 +120,8 @@ pub const DecisionState = struct {
         options: std.json.ParseOptions,
     ) std.json.ParseError(@TypeOf(source.*))!DecisionState {
         const text = try std.json.innerParse(Text, allocator, source, options);
-        const state = std.meta.stringToEnum(board.decision.State, text.value) orelse return error.InvalidEnumTag;
+        const state = std.meta.stringToEnum(board.decision.State, text.value) orelse
+            return error.InvalidEnumTag;
         std.debug.assert(std.mem.eql(u8, @tagName(state), text.value));
         std.debug.assert(text.value.len >= 1);
         return .{ .state = state };

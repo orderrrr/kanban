@@ -503,10 +503,13 @@ pub const Totals = struct {
 
     /// The total of the decisions in `state`.
     pub fn of(totals: *const Totals, state: board.decision.State) u32 {
-        return switch (state) {
+        std.debug.assert(@as(u64, totals.open) + totals.decided <= board.limits.decision_count_max);
+        const total = switch (state) {
             .open => totals.open,
             .decided => totals.decided,
         };
+        std.debug.assert(total <= board.limits.decision_count_max);
+        return total;
     }
 };
 
@@ -609,13 +612,20 @@ const Cleaned = struct {
         std.debug.assert(board.text.is_trimmed(cleaned.asked_by));
         for (cleaned.options[0..cleaned.option_count]) |option| {
             std.debug.assert(option.label.len >= 1);
+            std.debug.assert(board.text.is_trimmed(option.label));
             std.debug.assert(option.cost.len >= 1);
+            std.debug.assert(board.text.is_trimmed(option.cost));
         }
         std.debug.assert(cleaned.recommended() < cleaned.option_count);
-        if (cleaned.answered) |given| switch (given.answer) {
-            .option_index => |index| std.debug.assert(index < cleaned.option_count),
-            .other => |words| std.debug.assert(words.len >= 1),
-        };
+        if (cleaned.answered) |given| {
+            switch (given.answer) {
+                .option_index => |index| std.debug.assert(index < cleaned.option_count),
+                .other => |words| {
+                    std.debug.assert(words.len >= 1);
+                    std.debug.assert(board.text.is_trimmed(words));
+                },
+            }
+        }
     }
 
     /// The index of the one recommended option, which `check_options` made
@@ -756,10 +766,12 @@ pub const Page = struct {
                 page.decisions[page.decision_count - 1].number
             else
                 cursor.after;
-            if (before) |number| switch (cursor.state) {
-                .open => std.debug.assert(decision.number > number),
-                .decided => std.debug.assert(decision.number < number),
-            };
+            if (before) |number| {
+                switch (cursor.state) {
+                    .open => std.debug.assert(decision.number > number),
+                    .decided => std.debug.assert(decision.number < number),
+                }
+            }
             page.decision_count += 1;
         }
     }
@@ -1957,12 +1969,12 @@ test "the counts check finds each decision count that disagrees" {
     }
 }
 
-/// One damage to a file with `asks` open decisions on TL-1 (D-1 first), and
-/// the read that must find it `Corrupt`.
+/// One damage to a file with `ask_count` open decisions on TL-1 (D-1 first),
+/// and the read that must find it `Corrupt`.
 const TestDamage = struct {
     sql: [:0]const u8,
     read: enum { list_open, list_decided, list_board, level_top },
-    asks: u32 = 1,
+    ask_count: u32 = 1,
 };
 
 /// A file's decision rows that disagree, which only damage makes: each
@@ -1985,7 +1997,7 @@ const test_damages = [_]TestDamage{
             .{board.limits.decision_page_decision_count},
         ),
         .read = .list_open,
-        .asks = board.limits.decision_page_decision_count + 1,
+        .ask_count = board.limits.decision_page_decision_count + 1,
     },
     // The board's open total past the limit.
     .{
@@ -2011,7 +2023,7 @@ test "decision reads refuse rows that disagree as Corrupt" {
         try testing.chain_make(&store, 1);
 
         var decision: Decision = undefined;
-        for (0..damage.asks) |_| try ask(&store, &test_question, &testing.now, &decision);
+        for (0..damage.ask_count) |_| try ask(&store, &test_question, &testing.now, &decision);
         try store.writer.database.exec(damage.sql);
         const reader = &store.readers[0];
         var page: Page = undefined;
