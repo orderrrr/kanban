@@ -1,5 +1,6 @@
-//! Writes a `Shape`'s board into a new file by SQL, in batched transactions:
-//! the rows and every kept count the store's own changes would have written.
+//! Writes the bench's boards into new files by SQL, in batched transactions:
+//! a `Shape`'s board, and the one-level board. Each gets the rows and every
+//! kept count the store's own changes would have written.
 
 const std = @import("std");
 const board = @import("board");
@@ -10,6 +11,10 @@ const Shape = @import("Shape.zig");
 /// The tickets below one ticket, at any depth, by stage: its stage totals.
 /// The seed counts them for every ticket before it writes any.
 pub const Tally = std.enums.EnumArray(board.Stage, u32);
+
+/// The sub-tickets of the one-level board at full size: with their parent,
+/// the board's whole limit.
+pub const one_level_sub_ticket_count_full: u32 = board.limits.ticket_count_max - 1;
 
 /// The rows each transaction writes, so no transaction holds the whole board.
 const batch_row_count: u32 = 100_000;
@@ -52,13 +57,9 @@ comptime {
 /// for each ticket.
 pub fn write(path: [:0]const u8, shape: *const Shape, tallies: []Tally) !void {
     std.debug.assert(tallies.len == shape.ticket_count);
-    try file_create(path);
-
-    var database = try sqlite.Database.open(path, .read_write_create);
+    var database = try seed_open(path);
     // Closing undoes a transaction a failure left open.
     defer database.close();
-    try database.exec(seed_settings);
-    try expect_empty(&database);
 
     tallies_fill(shape, tallies);
     var batch: Batch = .{ .database = &database };
@@ -73,6 +74,97 @@ pub fn write(path: [:0]const u8, shape: *const Shape, tallies: []Tally) !void {
         &.{ .{ .integer = shape.ticket_count }, .{ .integer = shape.comment_count() } },
     );
     try database.commit();
+}
+
+/// Writes the one-level board into the new file at `path`, as `write` does:
+/// TL-1 at the top, and `sub_ticket_count` sub-tickets in its Backlog, with
+/// no comments. It holds the longest column the board allows (design
+/// section 4), for the moves and the re-key that grow with a column.
+pub fn write_one_level(path: [:0]const u8, sub_ticket_count: u32) !void {
+    std.debug.assert(sub_ticket_count >= 1);
+    std.debug.assert(sub_ticket_count <= one_level_sub_ticket_count_full);
+    var database = try seed_open(path);
+    // Closing undoes a transaction a failure left open.
+    defer database.close();
+
+    var batch: Batch = .{ .database = &database };
+    try batch.begin();
+    // No comments, so both comment counts are 0.
+    var statement = try database.prepare(
+        "INSERT INTO ticket (number, parent, depth, stage, rank, name, comment_count, " ++
+            "comment_total, created_at, updated_at) " ++
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?7)",
+    );
+    defer statement.finalize();
+    const top_number: u32 = 1;
+    const top_depth: u8 = 1;
+    const backlog_number = board.Stage.backlog.number();
+    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    var name_buffer: [name_bytes_max]u8 = undefined;
+    {
+        const rank = board.rank.key_even(.{ .index = 0, .ticket_count = 1 }, &rank_buffer);
+        try batch.step(&statement, &.{
+            .{ .integer = top_number }, .null,
+            .{ .integer = top_depth },  .{ .integer = backlog_number },
+            .{ .text = rank },          .{ .text = ticket_name(&name_buffer, top_number) },
+            .{ .text = &seed_time },
+        });
+    }
+    var index: u32 = 0;
+    while (index < sub_ticket_count) : (index += 1) {
+        const number = top_number + 1 + index;
+        std.debug.assert(number <= board.limits.ticket_count_max);
+        const rank = board.rank.key_even(.{
+            .index = index,
+            .ticket_count = sub_ticket_count,
+        }, &rank_buffer);
+        try batch.step(&statement, &.{
+            .{ .integer = number },        .{ .integer = top_number },
+            .{ .integer = top_depth + 1 }, .{ .integer = backlog_number },
+            .{ .text = rank },             .{ .text = ticket_name(&name_buffer, number) },
+            .{ .text = &seed_time },
+        });
+    }
+    std.debug.assert(index == sub_ticket_count);
+    const stage_count_insert = "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3)";
+    try batch.run(stage_count_insert, &.{
+        .{ .integer = store.Statements.parent_top },
+        .{ .integer = backlog_number },
+        .{ .integer = 1 },
+    });
+    try batch.run(stage_count_insert, &.{
+        .{ .integer = top_number },
+        .{ .integer = backlog_number },
+        .{ .integer = sub_ticket_count },
+    });
+    try batch.run("INSERT INTO stage_total (ticket, stage, count) VALUES (?1, ?2, ?3)", &.{
+        .{ .integer = top_number },
+        .{ .integer = backlog_number },
+        .{ .integer = sub_ticket_count },
+    });
+    try batch.run(
+        "UPDATE totals SET tickets = ?1, comments = 0",
+        &.{.{ .integer = sub_ticket_count + 1 }},
+    );
+    try database.commit();
+}
+
+/// Makes and migrates the file at `path` through the store, then opens it
+/// for the seed with its settings. A file that holds a ticket is `NotEmpty`.
+fn seed_open(path: [:0]const u8) !sqlite.Database {
+    try file_create(path);
+    var database = try sqlite.Database.open(path, .read_write_create);
+    errdefer database.close();
+    try database.exec(seed_settings);
+    try expect_empty(&database);
+    return database;
+}
+
+/// Ticket `number`'s name, written into `buffer`.
+fn ticket_name(buffer: *[name_bytes_max]u8, number: u32) []const u8 {
+    std.debug.assert(number >= 1);
+    // The buffer holds "Ticket " and any `u32` (comptime above).
+    return std.fmt.bufPrint(buffer, "Ticket {d}", .{number}) catch unreachable;
 }
 
 /// Makes and migrates the file at `path` through the store, as the server
@@ -148,8 +240,7 @@ fn tickets_write(batch: *Batch, shape: *const Shape, tallies: []const Tally) !vo
             .index = place.column_index,
             .ticket_count = column_tickets,
         }, &rank_buffer);
-        // The buffer holds "Ticket " and any `u32` (comptime above).
-        const name = std.fmt.bufPrint(&name_buffer, "Ticket {d}", .{number}) catch unreachable;
+        const name = ticket_name(&name_buffer, number);
         const subtree_count = 1 + tally_sum(&tallies[number - 1]);
         std.debug.assert(subtree_count <= shape.ticket_count);
         try batch.step(&statement, &.{
@@ -381,4 +472,51 @@ test "a seed into a file that holds a board is NotEmpty" {
     var tallies: [12]Tally = undefined;
     try write(path, &shape, &tallies);
     try std.testing.expectError(error.NotEmpty, write(path, &shape, &tallies));
+}
+
+// TL-1 with 200 sub-tickets in its Backlog and no comments, so there is no
+// comment page to read. The counts check passes; TL-1's card counts 200
+// below it; under TL-1 the Backlog holds 200, its first page TL-2 to TL-51
+// and the next page TL-52 to TL-151, with a cursor after it.
+test "a one-level board passes the counts check and reads back through the store" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
+    try write_one_level(path, 200);
+
+    var board_store: store.Store = undefined;
+    var diagnostics: store.Diagnostics = .{};
+    try board_store.open(path, 1, &diagnostics);
+    defer board_store.close();
+    try store.testing.expect_counts(&board_store);
+
+    const reader = &board_store.readers[0];
+    var level: store.levels.Level = undefined;
+    try store.levels.get_level(reader, null, &level);
+    const top = level.columns.getPtr(.backlog);
+    try std.testing.expectEqual(1, top.count);
+    try std.testing.expectEqual(200, top.page.cards[0].progress.get(.backlog));
+    try store.levels.get_level(reader, 1, &level);
+    const backlog = level.columns.getPtr(.backlog);
+    try std.testing.expectEqual(200, backlog.count);
+    try std.testing.expectEqual(0, level.columns.getPtr(.done).count);
+    try std.testing.expectEqual(2, backlog.page.cards[0].number);
+    try std.testing.expectEqual(51, backlog.page.next.?.number);
+    var page: store.levels.ColumnPage = undefined;
+    const column: store.levels.Column = .{ .parent = 1, .stage = .backlog };
+    try store.levels.list_column(reader, column, &backlog.page.next.?, &page);
+    try std.testing.expectEqual(100, page.card_count);
+    try std.testing.expectEqual(52, page.cards[0].number);
+    try std.testing.expectEqual(151, page.next.?.number);
+}
+
+// A second one-level seed into a file that already holds a board is refused.
+test "a one-level seed into a file that holds a board is NotEmpty" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
+    try write_one_level(path, 2);
+    try std.testing.expectError(error.NotEmpty, write_one_level(path, 2));
 }
