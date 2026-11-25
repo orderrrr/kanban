@@ -1,8 +1,10 @@
-//! The board's rules, apart from any storage: ticket and comment IDs, text,
-//! dates, stages, limits and the position keys that order tickets.
+//! The board's rules, apart from any storage: ticket, comment and decision
+//! IDs, text, dates, stages, limits and the position keys that order tickets.
 
 /// A comment's ID as the API writes it: "C-" and its number.
 pub const comment_id = @import("Id.zig").Id("C-");
+/// A decision's ID as the API writes it: "D-" and its number.
+pub const decision_id = @import("Id.zig").Id("D-");
 pub const limits = @import("limits.zig");
 pub const rank = @import("rank.zig");
 pub const refusal = @import("refusal.zig");

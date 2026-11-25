@@ -1,6 +1,6 @@
 //! An ID as the API writes it: a prefix and a number from 1 to the largest
-//! generated number, with no leading zero. Tickets and comments share the
-//! number rule and differ only in the prefix.
+//! generated number, with no leading zero. Tickets, comments and decisions
+//! share the number rule and differ only in the prefix.
 
 const std = @import("std");
 const limits = @import("limits.zig");
@@ -59,9 +59,10 @@ pub fn Id(comptime prefix: []const u8) type {
     };
 }
 
-/// The two IDs the board writes, for the tests.
+/// The three IDs the board writes, for the tests.
 const ticket = Id("TL-");
 const comment = Id("C-");
+const decision = Id("D-");
 
 // The cases of `web/src/lib/types.test.ts`, plus the edges of the number's
 // range and other near misses.
@@ -119,5 +120,34 @@ test "a number is written as its comment ID and reads back as itself" {
     try std.testing.expectEqualStrings("C-99999999", comment.format(99_999_999, &buffer));
     for ([_]u32{ 1, 12, 99_999_999 }) |number| {
         try std.testing.expectEqual(number, try comment.parse(comment.format(number, &buffer)));
+    }
+}
+
+// A decision's ID follows the same number rule with its own prefix, so the
+// cases are the comment ID's edges and near misses with "D-", plus the other
+// two prefixes.
+test "a decision ID reads back as its number, from 1 to the largest" {
+    try std.testing.expectEqual(1, try decision.parse("D-1"));
+    try std.testing.expectEqual(3, try decision.parse("D-3"));
+    try std.testing.expectEqual(99_999_999, try decision.parse("D-99999999"));
+}
+
+test "a malformed decision ID is refused as InvalidId" {
+    const malformed = [_][]const u8{
+        "D-0",  "D-01", "D-123456789", "D-100000000", "d-4",
+        "D-",   "D-1 ", " D-1",        "C-1",         "TL-1",
+        "D-1a", "D--1", "D-+1",        "",            "D",
+    };
+    for (malformed) |text| {
+        try std.testing.expectError(error.InvalidId, decision.parse(text));
+    }
+}
+
+test "a number is written as its decision ID and reads back as itself" {
+    var buffer: [decision.id_bytes_max]u8 = undefined;
+    try std.testing.expectEqualStrings("D-1", decision.format(1, &buffer));
+    try std.testing.expectEqualStrings("D-99999999", decision.format(99_999_999, &buffer));
+    for ([_]u32{ 1, 3, 99_999_999 }) |number| {
+        try std.testing.expectEqual(number, try decision.parse(decision.format(number, &buffer)));
     }
 }

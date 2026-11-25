@@ -148,7 +148,7 @@ Server (work-server):
   limits (2 to 6), `decision_count_max` (1,000,000) and
   `decision_page_decision_count` (50), with comptime checks against the
   others.
-- [ ] 2. **`board.decision_id`.** `Id("D-")`, as `ticket_id` and
+- [x] 2. **`board.decision_id`.** `Id("D-")`, as `ticket_id` and
   `comment_id` are. Tests: the ID cases of `types.test.ts` with `D-`.
 - [ ] 3. **The refusal codes.** `BadOptions`, `BadAnswer`, `AlreadyDecided`
   and `DecisionLimit` join the end of `board.refusal.order`. Test: the codes
@@ -403,3 +403,7 @@ their counts without another request (items 16, 21, 33).
   as for tickets; the `min >= 2` check guards the rule that a decision is a
   choice). STYLE.md: no findings (the same comment noted, applied).
   TIGER_STYLE.md: the same comment (applied).
+- **M21b.2 decision_id.** mr-review: no findings (the page has no decision ID
+  rule yet, so the cases follow the comment ID's). STYLE.md: no findings; noted
+  the test comment did not match its cases. TIGER_STYLE.md: the same comment
+  (applied: it names the added near misses).
