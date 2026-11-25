@@ -1,0 +1,195 @@
+//! When one client sends each request, and whether it is a read or a change:
+//! fixed times, the same in every run. A slow answer moves no later send's
+//! due time, and each time counts from when its send was due (open loop).
+
+const std = @import("std");
+const Arguments = @import("Arguments.zig");
+
+/// This client's place among the clients, 0 first.
+client_index: u8,
+/// How many clients share the run; each one's phase is its share of one gap.
+client_count: u8,
+
+/// Each client's rates (design section 4: 50 clients send 2,000 reads and 200
+/// changes a second).
+const reads_per_second: u32 = 40;
+const changes_per_second: u32 = 4;
+/// Every send, read or change, is due at a fixed slot.
+const sends_per_second = reads_per_second + changes_per_second;
+/// One send in this many is a change.
+const slots_per_change = @divExact(sends_per_second, changes_per_second);
+/// The time between one client's sends, rounded down.
+const gap_nanoseconds: u64 = @divFloor(std.time.ns_per_s, sends_per_second);
+/// The sends one client makes in the longest run.
+const slot_count_max = slot_count(Arguments.duration_seconds_max);
+
+comptime {
+    std.debug.assert(changes_per_second >= 1);
+    std.debug.assert(reads_per_second > changes_per_second);
+    std.debug.assert(@as(u32, Arguments.client_count_default) * reads_per_second == 2_000);
+    std.debug.assert(@as(u32, Arguments.client_count_default) * changes_per_second == 200);
+}
+
+/// What one send is.
+pub const Kind = enum { read, change };
+
+const Pacing = @This();
+
+/// The sends one client makes in a run of `duration_seconds`.
+pub fn slot_count(duration_seconds: u16) u32 {
+    std.debug.assert(duration_seconds >= 1);
+    std.debug.assert(duration_seconds <= Arguments.duration_seconds_max);
+    const count = @as(u32, duration_seconds) * sends_per_second;
+    std.debug.assert(count >= sends_per_second);
+    return count;
+}
+
+/// Whether send `slot_index` is a read or a change. Each client's changes are
+/// one slot later than the client before it, so the clients' changes are
+/// spread over the second and do not come in bursts.
+pub fn kind(pacing: *const Pacing, slot_index: u32) Kind {
+    pacing.assert_valid();
+    std.debug.assert(slot_index < slot_count_max);
+    const place = (slot_index + pacing.client_index) % slots_per_change;
+    std.debug.assert(place < slots_per_change);
+    if (place == slots_per_change - 1) return .change;
+    return .read;
+}
+
+/// When send `slot_index` is due, from the run's start: its slot's time, plus
+/// this client's phase, a share of one gap, so the clients' sends are spread.
+pub fn offset_nanoseconds(pacing: *const Pacing, slot_index: u32) u64 {
+    pacing.assert_valid();
+    std.debug.assert(slot_index < slot_count_max);
+    const slot_offset_nanoseconds = @divFloor(
+        @as(u64, slot_index) * std.time.ns_per_s,
+        sends_per_second,
+    );
+    const phase_nanoseconds = @divFloor(
+        @as(u64, pacing.client_index) * std.time.ns_per_s,
+        @as(u64, sends_per_second) * pacing.client_count,
+    );
+    // The phase is under one gap, and the first client has none.
+    std.debug.assert(phase_nanoseconds * sends_per_second < std.time.ns_per_s);
+    if (pacing.client_index == 0) std.debug.assert(phase_nanoseconds == 0);
+    const due_nanoseconds = slot_offset_nanoseconds + phase_nanoseconds;
+    std.debug.assert(due_nanoseconds >= slot_offset_nanoseconds);
+    return due_nanoseconds;
+}
+
+/// How long to wait before send `slot_index`, `elapsed_nanoseconds` after the
+/// run's start: until it is due, or not at all when it is already due. A late
+/// send keeps its due time, so its wait still counts (open loop).
+pub fn wait_nanoseconds(pacing: *const Pacing, slot_index: u32, elapsed_nanoseconds: u64) u64 {
+    const due_nanoseconds = pacing.offset_nanoseconds(slot_index);
+    if (elapsed_nanoseconds < due_nanoseconds) {
+        const wait = due_nanoseconds - elapsed_nanoseconds;
+        std.debug.assert(wait <= due_nanoseconds);
+        std.debug.assert(elapsed_nanoseconds + wait == due_nanoseconds);
+        return wait;
+    }
+    return 0;
+}
+
+fn assert_valid(pacing: *const Pacing) void {
+    std.debug.assert(pacing.client_count >= 1);
+    std.debug.assert(pacing.client_count <= Arguments.client_count_max);
+    std.debug.assert(pacing.client_index < pacing.client_count);
+}
+
+// One client alone: its sends are 1/44 s apart, the 45th at 1 s exactly;
+// slots 10, 21, 32 and 43 are changes, 4 of the first 44, and the rest reads.
+// A 60 s run is 2,640 sends: 2,400 reads and 240 changes.
+test "one client's times and kinds, worked by hand" {
+    const pacing: Pacing = .{ .client_index = 0, .client_count = 1 };
+    try std.testing.expectEqual(0, pacing.offset_nanoseconds(0));
+    try std.testing.expectEqual(22_727_272, pacing.offset_nanoseconds(1));
+    try std.testing.expectEqual(1_000_000_000, pacing.offset_nanoseconds(44));
+    var change_count: u32 = 0;
+    for (0..44) |slot_index| {
+        if (pacing.kind(@intCast(slot_index)) == .change) change_count += 1;
+    }
+    try std.testing.expectEqual(4, change_count);
+    try std.testing.expectEqual(.change, pacing.kind(10));
+    try std.testing.expectEqual(.read, pacing.kind(11));
+    try std.testing.expectEqual(2_640, slot_count(60));
+}
+
+// The second of two clients sends half a gap after the first, 1/88 s, and
+// its changes are one slot earlier: 9, 20, 31 and 42.
+test "each client starts at its own phase" {
+    const pacing: Pacing = .{ .client_index = 1, .client_count = 2 };
+    try std.testing.expectEqual(11_363_636, pacing.offset_nanoseconds(0));
+    try std.testing.expectEqual(11_363_636 + 22_727_272, pacing.offset_nanoseconds(1));
+    try std.testing.expectEqual(.change, pacing.kind(9));
+    try std.testing.expectEqual(.read, pacing.kind(10));
+}
+
+// 50 clients for 1 s send 2,000 reads and 200 changes in all, and no slot
+// has more than 5 changes (50 clients over 11 places), so no burst.
+test "fifty clients send the load mix's rates, spread over the second" {
+    var read_count: u32 = 0;
+    var change_count: u32 = 0;
+    var slot_change_counts: [sends_per_second]u32 = @splat(0);
+    for (0..50) |client_index| {
+        const pacing: Pacing = .{ .client_index = @intCast(client_index), .client_count = 50 };
+        for (0..slot_count(1)) |slot_index| {
+            switch (pacing.kind(@intCast(slot_index))) {
+                .read => read_count += 1,
+                .change => {
+                    change_count += 1;
+                    slot_change_counts[slot_index] += 1;
+                },
+            }
+        }
+    }
+    try std.testing.expectEqual(2_000, read_count);
+    try std.testing.expectEqual(200, change_count);
+    for (slot_change_counts) |count| {
+        try std.testing.expect(count >= 4);
+        try std.testing.expect(count <= 5);
+    }
+}
+
+// For every client count up to the largest, the phase starts at 0, rises
+// with each client and stays under one gap, so the clients' sends interleave.
+test "every client count spreads its clients within one gap" {
+    for (1..Arguments.client_count_max + 1) |client_count| {
+        var phase_before_nanoseconds: ?u64 = null;
+        for (0..client_count) |client_index| {
+            const pacing: Pacing = .{
+                .client_index = @intCast(client_index),
+                .client_count = @intCast(client_count),
+            };
+            const phase_nanoseconds = pacing.offset_nanoseconds(0);
+            try std.testing.expect(phase_nanoseconds < gap_nanoseconds);
+            if (phase_before_nanoseconds) |before| {
+                try std.testing.expect(phase_nanoseconds > before);
+            } else {
+                try std.testing.expectEqual(0, phase_nanoseconds);
+            }
+            phase_before_nanoseconds = phase_nanoseconds;
+        }
+    }
+}
+
+// The last send of the longest run (3,600 s, 158,400 sends) is due at
+// 158,399 / 44 s, rounded down to the nanosecond.
+test "the last send of the longest run" {
+    const pacing: Pacing = .{ .client_index = 0, .client_count = 1 };
+    try std.testing.expectEqual(158_400, slot_count_max);
+    try std.testing.expectEqual(3_599_977_272_727, pacing.offset_nanoseconds(slot_count_max - 1));
+}
+
+// A send that is due or overdue waits for nothing; one ahead of time waits
+// until it is due. At 200 ms, slot 5 (due at 113.6 ms) is overdue, and slot 9
+// keeps its due time of 204.5 ms: a late answer moves no later send.
+test "a send waits only until it is due" {
+    const pacing: Pacing = .{ .client_index = 0, .client_count = 1 };
+    try std.testing.expectEqual(22_727_272, pacing.wait_nanoseconds(1, 0));
+    try std.testing.expectEqual(0, pacing.wait_nanoseconds(1, 22_727_272));
+    try std.testing.expectEqual(0, pacing.wait_nanoseconds(1, 30_000_000));
+    try std.testing.expectEqual(45_454_545 - 30_000_000, pacing.wait_nanoseconds(2, 30_000_000));
+    try std.testing.expectEqual(0, pacing.wait_nanoseconds(5, 200_000_000));
+    try std.testing.expectEqual(204_545_454 - 200_000_000, pacing.wait_nanoseconds(9, 200_000_000));
+}
