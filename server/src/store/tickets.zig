@@ -328,16 +328,45 @@ fn move_locked(
     std.debug.assert(ticket.number == number);
     std.debug.assert(std.meta.eql(ticket.parent, from.parent));
     std.debug.assert(ticket.stage == position.stage);
-    if (from.stage != position.stage) {
-        try writer.run(.stage_count_add, &.{
-            .{ .integer = from.parent orelse Statements.parent_top },
-            .{ .integer = from.stage.number() },
-            .{ .integer = -1 },
+    // A move within its column changes no count and no total.
+    if (from.stage == position.stage) return;
+    try writer.run(.stage_count_add, &.{
+        .{ .integer = from.parent orelse Statements.parent_top },
+        .{ .integer = from.stage.number() },
+        .{ .integer = -1 },
+    });
+    try writer.run(.stage_count_add, &.{
+        .{ .integer = from.parent orelse Statements.parent_top },
+        .{ .integer = position.stage.number() },
+        .{ .integer = 1 },
+    });
+    const depth = try lookup.depth_of(writer, number) orelse return error.Corrupt;
+    var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
+    const ancestors = try lookup.ancestors_of(writer, from.parent, depth, &ancestor_buffer);
+    try move_totals_above(writer, ancestors, from.stage, position.stage);
+}
+
+/// Moves a ticket from stage `from` to stage `to` in the totals of each of
+/// its `ancestors`: 1 off the old stage's, 1 onto the new one's. A total that
+/// is not there, or is 0, means a damaged file.
+fn move_totals_above(
+    writer: *Connection,
+    ancestors: []const u32,
+    from: board.Stage,
+    to: board.Stage,
+) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(from != to);
+    std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
+    for (ancestors) |ancestor| {
+        const taken = try writer.count_or_null(.stage_total_take, &.{
+            .{ .integer = ancestor },
+            .{ .integer = from.number() },
         });
-        try writer.run(.stage_count_add, &.{
-            .{ .integer = from.parent orelse Statements.parent_top },
-            .{ .integer = position.stage.number() },
-            .{ .integer = 1 },
+        if (taken != ancestor) return error.Corrupt;
+        try writer.run(.stage_total_add, &.{
+            .{ .integer = ancestor },
+            .{ .integer = to.number() },
         });
     }
 }
@@ -721,6 +750,79 @@ test "a create under a damaged chain is Corrupt and changes no total" {
         try testing.expect_stage_totals(&store.writer.database, &expected);
     }
     try create(&store, &under, &testing.now, &made);
+    try testing.expect_counts(&store);
+}
+
+// A chain 3 deep, all in Backlog. TL-3 moved to Done takes 1 from the Backlog
+// total of TL-1 and TL-2 and adds 1 to their Done totals; the rows taken to 0
+// stay. A move within a column, and a refused move, change no total; TL-2
+// moved to To do then does the same on TL-1.
+test "a move to another stage takes 1 from the old total and adds 1 to the new" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    var made: Ticket = undefined;
+    try move(&store, 3, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
+    const after_done = [_]testing.StageTotal{
+        .{ .ticket = 1, .stage = .backlog, .count = 1 },
+        .{ .ticket = 1, .stage = .done, .count = 1 },
+        .{ .ticket = 2, .stage = .backlog, .count = 0 },
+        .{ .ticket = 2, .stage = .done, .count = 1 },
+    };
+    try testing.expect_stage_totals(&store.writer.database, &after_done);
+    try move(&store, 3, .{ .stage = .done, .index = .bottom }, &testing.now, &made);
+    try std.testing.expectError(
+        error.BadPosition,
+        move(&store, 3, .{ .stage = .todo, .index = .{ .at = 5 } }, &testing.now, &made),
+    );
+    try testing.expect_stage_totals(&store.writer.database, &after_done);
+    try move(&store, 2, .{ .stage = .todo, .index = .{ .at = 0 } }, &testing.now, &made);
+    try testing.expect_stage_totals(&store.writer.database, &.{
+        .{ .ticket = 1, .stage = .backlog, .count = 0 },
+        .{ .ticket = 1, .stage = .todo, .count = 1 },
+        .{ .ticket = 1, .stage = .done, .count = 1 },
+        .{ .ticket = 2, .stage = .backlog, .count = 0 },
+        .{ .ticket = 2, .stage = .done, .count = 1 },
+    });
+    try testing.expect_counts(&store);
+}
+
+// The total where the moved ticket counts, damaged by SQL: at 0, then gone.
+// Each move out of that stage is `Corrupt`, twice: the second try proves the
+// first wrote nothing, as a kept move would make it one within Done, which
+// succeeds. With the total sound again, the move succeeds and every count
+// agrees, so the ticket's stage and column counts were rolled back too.
+test "a move out of a stage whose total is damaged is Corrupt and changes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 2);
+    const damaged = [_][:0]const u8{
+        "UPDATE stage_total SET count = 0 WHERE ticket = 1",
+        "DELETE FROM stage_total WHERE ticket = 1",
+    };
+    var made: Ticket = undefined;
+    const to_done: Position = .{ .stage = .done, .index = .{ .at = 0 } };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        try std.testing.expectError(error.Corrupt, move(&store, 2, to_done, &testing.now, &made));
+        try std.testing.expectError(error.Corrupt, move(&store, 2, to_done, &testing.now, &made));
+    }
+    try store.writer.database.exec(
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (1, 0, 1)",
+    );
+    try move(&store, 2, to_done, &testing.now, &made);
+    try testing.expect_stage_totals(&store.writer.database, &.{
+        .{ .ticket = 1, .stage = .backlog, .count = 0 },
+        .{ .ticket = 1, .stage = .done, .count = 1 },
+    });
     try testing.expect_counts(&store);
 }
 
