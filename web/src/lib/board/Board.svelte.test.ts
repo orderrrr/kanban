@@ -32,7 +32,7 @@ function levelUnder(
 	parent: string | null
 ): LevelState {
 	const ticket = parent === null ? null : (tickets.find((each) => each.id === parent) ?? null);
-	return levelFrom(levelOf(tickets, comments, ticket));
+	return levelFrom(levelOf(tickets, comments, [], ticket));
 }
 
 // Matches the innermost element whose whole text is `text`, read as a screen

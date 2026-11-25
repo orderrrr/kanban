@@ -11,6 +11,7 @@ const card = {
 	parent: 'TL-3',
 	progress: { backlog: 2, todo: 2, in_progress: 1, done: 3 },
 	commentCount: 2,
+	openDecisions: 1,
 	rank: 'V002'
 };
 const parent = {
@@ -31,6 +32,7 @@ const level = {
 	parentCommentCount: 4,
 	// The 120 in progress under it, and what its one loaded card counts below it.
 	parentProgress: { backlog: 2, todo: 2, in_progress: 121, done: 3 },
+	decisions: { open: 2, decided: 5 },
 	columns: {
 		backlog: emptyColumn,
 		todo: emptyColumn,
@@ -43,6 +45,7 @@ const top = {
 	parent: null,
 	parentCommentCount: null,
 	parentProgress: null,
+	decisions: { open: 0, decided: 0 },
 	columns: { backlog: emptyColumn, todo: emptyColumn, in_progress: emptyColumn, done: emptyColumn }
 };
 const comment = {
@@ -75,6 +78,8 @@ describe('isTicketCard', () => {
 			{ backlog: -1, todo: 0, in_progress: 0, done: 0 }
 		],
 		['a count that is not whole', 'progress', { backlog: 0.5, todo: 0, in_progress: 0, done: 0 }],
+		['no count of open decisions', 'openDecisions', undefined],
+		['a negative count of open decisions', 'openDecisions', -1],
 		['no comment count', 'commentCount', undefined],
 		['a negative comment count', 'commentCount', -1],
 		['no rank', 'rank', undefined],
@@ -96,6 +101,27 @@ describe('isLevel', () => {
 		expect(isLevel(top)).toBe(true);
 	});
 
+	it('takes a card with exactly as many open decisions as its level', () => {
+		expect(isLevel(changed(level, 'decisions', { open: 1, decided: 5 }))).toBe(true);
+	});
+
+	it("takes two cards whose open decisions together are exactly their level's", () => {
+		const both = {
+			...level,
+			parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
+			decisions: { open: 2, decided: 5 },
+			columns: {
+				...level.columns,
+				in_progress: {
+					count: 120,
+					cards: [card, { ...card, id: 'TL-8', rank: 'V003' }],
+					next: '1.0.V003'
+				}
+			}
+		};
+		expect(isLevel(both)).toBe(true);
+	});
+
 	it('takes a column whose count is exactly the cards it gives', () => {
 		const whole = { ...level.columns, in_progress: { count: 1, cards: [card], next: null } };
 		expect(isLevel(changed(level, 'columns', whole))).toBe(true);
@@ -112,6 +138,37 @@ describe('isLevel', () => {
 		['no parent field', changed(level, 'parent', undefined)],
 		['no comment count field', changed(level, 'parentCommentCount', undefined)],
 		['no comment count under a parent', changed(level, 'parentCommentCount', null)],
+		['no decision counts', changed(level, 'decisions', undefined)],
+		['decision counts that are null', changed(level, 'decisions', null)],
+		['a negative decided count', changed(level, 'decisions', { open: 2, decided: -1 })],
+		[
+			'a card with more open decisions than its level',
+			changed(level, 'decisions', { open: 0, decided: 5 })
+		],
+		[
+			"two cards with more open decisions together than their level's",
+			{
+				...level,
+				// The progress leaves room for both cards, so only the decisions refuse it.
+				parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
+				decisions: { open: 1, decided: 5 },
+				columns: {
+					...level.columns,
+					in_progress: {
+						count: 120,
+						cards: [card, { ...card, id: 'TL-8', rank: 'V003' }],
+						next: '1.0.V003'
+					}
+				}
+			}
+		],
+		[
+			'a top-level card with more open decisions than the board',
+			changed(top, 'columns', {
+				...top.columns,
+				in_progress: { count: 1, cards: [{ ...card, parent: null }], next: null }
+			})
+		],
 		['no progress field', changed(level, 'parentProgress', undefined)],
 		['no progress under a parent', changed(level, 'parentProgress', null)],
 		[

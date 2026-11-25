@@ -89,6 +89,7 @@ const top = {
 	parent: null,
 	parentCommentCount: null,
 	parentProgress: null,
+	decisions: { open: 0, decided: 0 },
 	columns: { backlog: emptyColumn, todo: emptyColumn, in_progress: emptyColumn, done: emptyColumn }
 };
 
@@ -299,6 +300,7 @@ describe('the level request', () => {
 			parent: null,
 			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
 			commentCount: 0,
+			openDecisions: 0,
 			rank: 'V'
 		};
 		const full = Array.from({ length: levelPageCards }, () => card);
@@ -355,6 +357,7 @@ describe('the column request', () => {
 			parent: 'TL-7',
 			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
 			commentCount: 0,
+			openDecisions: 0,
 			rank: 'V'
 		};
 		const { api } = stubFetch(json(200, { cards: [card], next: null }));

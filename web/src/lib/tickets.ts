@@ -1,10 +1,12 @@
 import type {
-	Progress,
 	Column,
 	ColumnPage,
-	Schedule,
+	DecisionCounts,
 	Level,
 	LevelColumn,
+	Progress,
+	Schedule,
+	StoredDecision,
 	Ticket,
 	TicketCard,
 	TicketComment
@@ -73,12 +75,14 @@ export function placeAt(
 export function levelOf(
 	tickets: Ticket[],
 	comments: TicketComment[],
+	decisions: StoredDecision[],
 	parent: Ticket | null
 ): Level {
 	const levelColumn = (column: Column): LevelColumn => {
 		const under = parent === null ? null : parent.id;
 		const count = childrenOf(tickets, under).filter((ticket) => ticket.column === column).length;
-		return { count, ...columnPage(tickets, comments, under, column, 0, levelPageCards) };
+		const page = columnPage(tickets, comments, decisions, under, column, 0, levelPageCards);
+		return { count, ...page };
 	};
 	const levelColumns = {
 		backlog: levelColumn('backlog'),
@@ -92,6 +96,7 @@ export function levelOf(
 			parent: null,
 			parentCommentCount: null,
 			parentProgress: null,
+			decisions: decisionCounts(decisions, null),
 			columns: levelColumns
 		};
 	}
@@ -101,6 +106,7 @@ export function levelOf(
 		parent: { ...parent, schedule: copySchedule(parent.schedule) },
 		parentCommentCount: comments.filter((comment) => family.has(comment.ticketId)).length,
 		parentProgress: progressBelow(tickets, parent.id, family),
+		decisions: decisionCounts(decisions, family),
 		columns: levelColumns
 	};
 }
@@ -110,6 +116,7 @@ export function levelOf(
 export function columnPage(
 	tickets: Ticket[],
 	comments: TicketComment[],
+	decisions: StoredDecision[],
 	parent: string | null,
 	column: Column,
 	start: number,
@@ -118,7 +125,7 @@ export function columnPage(
 	const inColumn = childrenOf(tickets, parent).filter((ticket) => ticket.column === column);
 	const cards = inColumn
 		.slice(start, start + size)
-		.map((ticket, index) => cardOf(tickets, comments, ticket, start + index));
+		.map((ticket, index) => cardOf(tickets, comments, decisions, ticket, start + index));
 	const end = start + cards.length;
 	return { cards, next: end < inColumn.length ? String(end) : null };
 }
@@ -133,14 +140,24 @@ function progressBelow(tickets: Ticket[], id: string, family: Set<string>): Prog
 	return progress;
 }
 
+// Gives how many `decisions` are open and decided on the tickets of `family`,
+// or on the whole board when `family` is null.
+function decisionCounts(decisions: StoredDecision[], family: Set<string> | null): DecisionCounts {
+	const inScope = decisions.filter((decision) => family === null || family.has(decision.ticketId));
+	const open = inScope.filter((decision) => decision.state.open).length;
+	return { open, decided: inScope.length - open };
+}
+
 // The card of `ticket`, at `index` in its column.
 function cardOf(
 	tickets: Ticket[],
 	comments: TicketComment[],
+	decisions: StoredDecision[],
 	ticket: Ticket,
 	index: number
 ): TicketCard {
-	const progress = progressBelow(tickets, ticket.id, familyOf(tickets, ticket.id));
+	const family = familyOf(tickets, ticket.id);
+	const progress = progressBelow(tickets, ticket.id, family);
 	return {
 		id: ticket.id,
 		name: ticket.name,
@@ -149,6 +166,7 @@ function cardOf(
 		parent: ticket.parent,
 		progress,
 		commentCount: comments.filter((comment) => comment.ticketId === ticket.id).length,
+		openDecisions: decisionCounts(decisions, family).open,
 		rank: String(index).padStart(8, '0')
 	};
 }

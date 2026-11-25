@@ -110,7 +110,7 @@ describe('loading', () => {
 		const { api, storage } = freshApi();
 		const tickets = seedTickets(today);
 		const comments = seedComments(today);
-		expect(await api.getLevel(null)).toEqual(levelOf(tickets, comments, null));
+		expect(await api.getLevel(null)).toEqual(levelOf(tickets, comments, [], null));
 		expect(savedBoard(storage)).toMatchObject({ tickets, comments });
 	});
 
@@ -200,7 +200,7 @@ describe('loading', () => {
 		await expect(api.removeTicket('TL-17')).rejects.toThrow('storage full');
 		expect(savedBoard(storage).tickets).toEqual(seedTickets(today));
 		expect(await api.getLevel(null)).toEqual(
-			levelOf(seedTickets(today), seedComments(today), null)
+			levelOf(seedTickets(today), seedComments(today), [], null)
 		);
 		storage.failSaves = false;
 		// The failed create took no number.

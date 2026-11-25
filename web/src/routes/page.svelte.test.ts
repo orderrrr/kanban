@@ -66,6 +66,7 @@ describe('the board page', () => {
 			...fields,
 			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
 			commentCount: 0,
+			openDecisions: 0,
 			rank: 'V'
 		};
 		const empty = { count: 0, cards: [], next: null };
@@ -74,6 +75,7 @@ describe('the board page', () => {
 			parent: null,
 			parentCommentCount: null,
 			parentProgress: null,
+			decisions: { open: 0, decided: 0 },
 			columns: {
 				backlog: empty,
 				todo: empty,

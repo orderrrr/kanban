@@ -58,11 +58,12 @@ export function levelFrom(level: Level): LevelState {
 			parent: null,
 			parentCommentCount: null,
 			parentProgress: null,
+			decisions: level.decisions,
 			columns: levelColumns
 		};
 	}
-	const { trail, parent, parentCommentCount, parentProgress } = level;
-	return { trail, parent, parentCommentCount, parentProgress, columns: levelColumns };
+	const { trail, parent, parentCommentCount, parentProgress, decisions } = level;
+	return { trail, parent, parentCommentCount, parentProgress, decisions, columns: levelColumns };
 }
 
 // A new ticket goes to the end of Backlog. Its card shows only when Backlog
@@ -76,7 +77,7 @@ export function withCreated(state: LevelState, ticket: Ticket): LevelState {
 }
 
 // A renamed, rescheduled or described ticket: its card takes the new fields
-// and keeps its progress and comment count. The parent is replaced whole, and
+// and keeps its progress, comment count and open decisions. The parent is replaced whole, and
 // the trail, which ends at it, takes its name.
 export function withChanged(state: LevelState, ticket: Ticket): LevelState {
 	if (state.parent !== null && state.parent.id === ticket.id) {
@@ -111,8 +112,8 @@ export function withMoved(state: LevelState, ticket: Ticket, index: number): Lev
 }
 
 // A removed ticket: its card goes, if loaded, and its column counts one less.
-// Its comments go with it; the re-read after every change corrects the
-// parent's comment count.
+// Its comments and decisions go with it; the re-read after every change
+// corrects the parent's comment count and the level's decision counts.
 export function withRemoved(state: LevelState, ticket: Pick<Ticket, 'id' | 'column'>): LevelState {
 	const column = state.columns[ticket.column];
 	const cards = column.cards.filter((card) => card.id !== ticket.id);
@@ -139,8 +140,9 @@ export function withPage(state: LevelState, column: Column, page: ColumnPage): L
 	});
 }
 
-// The level with `column` replaced. The parent's progress stays as read: the
-// server's change event after every change starts the read that corrects it.
+// The level with `column` replaced. The parent's progress and the decision
+// counts stay as read: the server's change event after every change starts
+// the read that corrects them.
 function withColumn(state: LevelState, column: Column, loaded: ShownColumn): LevelState {
 	return { ...state, columns: { ...state.columns, [column]: loaded } };
 }
@@ -161,12 +163,13 @@ function cardFields(ticket: Ticket): Omit<Ticket, 'description'> {
 }
 
 // The card of a ticket the page has no card for yet: a new ticket has no
-// sub-tickets and no comments.
+// sub-tickets, no comments and no decisions.
 function newCard(ticket: Ticket): ShownCard {
 	return {
 		...cardFields(ticket),
 		progress: noProgress(),
-		commentCount: 0
+		commentCount: 0,
+		openDecisions: 0
 	};
 }
 

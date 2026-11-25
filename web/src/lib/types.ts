@@ -309,6 +309,8 @@ export type Progress = Record<Column, number>;
 export type TicketCard = Omit<Ticket, 'description'> & {
 	progress: Progress;
 	commentCount: number;
+	// This is how many open decisions are on the ticket and every ticket below it.
+	openDecisions: number;
 	rank: string;
 };
 
@@ -325,15 +327,18 @@ export interface TrailStep {
 export type Level = LevelHead & { columns: Record<Column, LevelColumn> };
 
 // A level's head: the top level has no trail, no parent, no comment count and
-// no progress; a ticket's level has all four.
-export type LevelHead =
+// no progress; a ticket's level has all four. Every level gives the open and
+// decided decisions on its scope: the parent and every ticket below it, or the
+// whole board at the top.
+export type LevelHead = (
 	| { trail: []; parent: null; parentCommentCount: null; parentProgress: null }
 	| {
 			trail: TrailStep[];
 			parent: Ticket;
 			parentCommentCount: number;
 			parentProgress: Progress;
-	  };
+	  }
+) & { decisions: DecisionCounts };
 
 // A page of one column's cards, and the cursor for the next page, or null at
 // the column's end.
@@ -365,6 +370,7 @@ export function isTicketCard(value: unknown): value is TicketCard {
 	if ('description' in value) return false;
 	if (!('progress' in value) || !isProgress(value.progress)) return false;
 	if (!('commentCount' in value) || !isCount(value.commentCount)) return false;
+	if (!('openDecisions' in value) || !isCount(value.openDecisions)) return false;
 	if (!('rank' in value) || typeof value.rank !== 'string' || value.rank === '') return false;
 	return isTicket({ ...value, description: '' });
 }
@@ -386,6 +392,8 @@ export function isLevel(value: unknown): value is Level {
 		if (!isTicket(parent) || !isCount(count) || !isProgress(progress)) return false;
 		if (trail.at(-1)?.id !== parent.id) return false;
 	}
+	if (!('decisions' in value) || !isDecisionCounts(value.decisions)) return false;
+	const openDecisions = value.decisions.open;
 	if (!('columns' in value) || typeof value.columns !== 'object' || value.columns === null) {
 		return false;
 	}
@@ -397,10 +405,14 @@ export function isLevel(value: unknown): value is Level {
 		if (!isLevelColumn(levelColumn, column, parentId)) return false;
 		checked.push({ column, levelColumn });
 	}
+	const cards = checked.flatMap(({ levelColumn }) => levelColumn.cards);
+	// Each card's open decisions are in its level's scope too, and two cards'
+	// tickets do not overlap, so together they are at most the level's.
+	const cardsOpen = cards.reduce((sum, card) => sum + card.openDecisions, 0);
+	if (cardsOpen > openDecisions) return false;
 	if (progress === null) return true;
 	// The tickets below the parent include its sub-tickets and the tickets below
 	// each loaded card. Those sets do not overlap, so their sum is a lower bound.
-	const cards = checked.flatMap(({ levelColumn }) => levelColumn.cards);
 	return checked.every(({ column, levelColumn }) => {
 		const below = cards.reduce((sum, card) => sum + card.progress[column], 0);
 		return progress[column] >= levelColumn.count + below;

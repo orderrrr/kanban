@@ -30,6 +30,7 @@ function card(id: string, column: Column = 'todo'): TicketCard {
 		...rest,
 		progress: { backlog: 1, todo: 0, in_progress: 0, done: 2 },
 		commentCount: 3,
+		openDecisions: 1,
 		rank: `rank-${id}`
 	};
 }
@@ -41,6 +42,7 @@ const level: Level = {
 	parent,
 	parentCommentCount: 4,
 	parentProgress: { backlog: 1, todo: 7, in_progress: 0, done: 2 },
+	decisions: { open: 2, decided: 4 },
 	columns: {
 		backlog: { count: 1, cards: [card('TL-4', 'backlog')], next: null },
 		todo: { count: 5, cards: [card('TL-2'), card('TL-3')], next: '2' },
@@ -59,6 +61,7 @@ describe('levelFrom', () => {
 		expect(state.trail).toEqual(level.trail);
 		expect(state.parent).toEqual(parent);
 		expect(state.parentCommentCount).toBe(4);
+		expect(state.decisions).toEqual({ open: 2, decided: 4 });
 		expect(state.parentProgress).toEqual({ backlog: 1, todo: 7, in_progress: 0, done: 2 });
 		expect(state.columns.todo.count).toBe(5);
 		expect(state.columns.todo.next).toBe('2');

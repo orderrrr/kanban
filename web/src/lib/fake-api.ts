@@ -156,9 +156,9 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 
 	return {
 		async getLevel(parent) {
-			if (parent === null) return levelOf(board.tickets, board.comments, null);
+			if (parent === null) return levelOf(board.tickets, board.comments, board.decisions, null);
 			requireString(parent, 'parent');
-			return levelOf(board.tickets, board.comments, findTicket(board, parent));
+			return levelOf(board.tickets, board.comments, board.decisions, findTicket(board, parent));
 		},
 
 		async listColumn(parent, column, after) {
@@ -171,6 +171,7 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			return columnPage(
 				board.tickets,
 				board.comments,
+				board.decisions,
 				parent,
 				column,
 				Number(after),

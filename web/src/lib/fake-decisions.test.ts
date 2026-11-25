@@ -543,6 +543,43 @@ describe('malformed decision requests', () => {
 	});
 });
 
+describe("a level's decision counts", () => {
+	it("counts the level's open and decided decisions, and each card's open ones below it", async () => {
+		const { api } = emptyApi();
+		await nested(api);
+		await ask(api, 'TL-3');
+		await ask(api, 'TL-2');
+		await api.decide(await ask(api, 'TL-4'), { option: 0 });
+		const top = await api.getLevel(null);
+		expect(top.decisions).toEqual({ open: 2, decided: 1 });
+		const cards = top.columns.backlog.cards.map((card) => [card.id, card.openDecisions]);
+		expect(cards).toEqual([
+			['TL-1', 2],
+			['TL-4', 0]
+		]);
+		expect((await api.getLevel('TL-2')).decisions).toEqual({ open: 2, decided: 0 });
+		expect((await api.getLevel('TL-3')).decisions).toEqual({ open: 1, decided: 0 });
+	});
+
+	it("counts a card's own open decisions, on every level, and on a column page", async () => {
+		const { api } = emptyApi();
+		await nested(api);
+		await ask(api, 'TL-1');
+		await ask(api, 'TL-2');
+		await ask(api, 'TL-3');
+		const openOn = async (parent: string | null, id: string) => {
+			const level = await api.getLevel(parent);
+			const cards = Object.values(level.columns).flatMap((column) => column.cards);
+			return cards.find((card) => card.id === id)?.openDecisions;
+		};
+		expect(await openOn(null, 'TL-1')).toBe(3);
+		expect(await openOn('TL-1', 'TL-2')).toBe(2);
+		expect(await openOn('TL-2', 'TL-3')).toBe(1);
+		const page = await api.listColumn(null, 'backlog', '0');
+		expect(page.cards.find((card) => card.id === 'TL-1')?.openDecisions).toBe(3);
+	});
+});
+
 describe('removing a ticket with decisions', () => {
 	it('takes its decisions with it', async () => {
 		const { api } = emptyApi();
