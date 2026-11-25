@@ -77,10 +77,12 @@
 		location.hash = id ?? '';
 	}
 
-	// The ticket whose level is shown, or undefined at the top level.
-	const openTicket = $derived(
-		load.status === 'loaded' ? (load.data.level.parent ?? undefined) : undefined
+	// The ticket's level that is shown, and its ticket, or undefined at the top
+	// level.
+	const openLevel = $derived(
+		load.status === 'loaded' && load.data.level.parent !== null ? load.data.level : undefined
 	);
+	const openTicket = $derived(openLevel?.parent);
 
 	// This is what a first read that fails says, unless it was refused.
 	const loadFailed = 'Something went wrong loading the board.';
@@ -538,7 +540,7 @@
 				<button type="button" onclick={dismiss}>Dismiss</button>
 			</div>
 		{/if}
-		{#if openTicket === undefined}
+		{#if openLevel === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 				<PageHeader steps={[]} current={null} actions={null} />
 				<div class="board-area">
@@ -548,11 +550,10 @@
 		{:else}
 			<!-- A fresh view for each ticket, so nothing typed for one (an open editor,
 			     a half-filled form) carries over to the next. -->
-			{#key openTicket.id}
+			{#key openLevel.parent.id}
 				<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 					<TicketView
-						ticket={openTicket}
-						level={load.data.level}
+						level={openLevel}
 						comments={sidebarPages}
 						{today}
 						onEdit={edit}

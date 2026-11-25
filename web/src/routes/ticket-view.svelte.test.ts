@@ -643,18 +643,18 @@ describe('a ticket view', () => {
 			window.innerWidth = 1024;
 		});
 
-		it('shows in the header, counting its sub-tickets by stage and how many are done', async () => {
+		it('shows in the header, counting every ticket below it by stage and how many are done', async () => {
 			await openTicket('Login page');
 			const header = within(screen.getByRole('banner'));
 			const group = header.getByRole('group', { name: 'Progress of Login page' });
 			const bar = within(group).getByRole('progressbar', {
-				name: '2 done, 1 in progress, 1 to do, 1 in backlog'
+				name: '3 done, 1 in progress, 2 to do, 1 in backlog'
 			});
 			// It comes before the Comments button.
 			const toggle = header.getByRole('button', { name: /^Comments/ });
 			expect(bar.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-			expect(bar.getAttribute('title')).toBe('2 done, 1 in progress, 1 to do, 1 in backlog');
-			expect(header.getByText('2/5 done')).toBeTruthy();
+			expect(bar.getAttribute('title')).toBe('3 done, 1 in progress, 2 to do, 1 in backlog');
+			expect(header.getByText('3/7 done')).toBeTruthy();
 		});
 
 		it('shows for a ticket with a single sub-ticket', async () => {
@@ -672,15 +672,27 @@ describe('a ticket view', () => {
 			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
 		});
 
+		it('draws no empty bar while a first sub-ticket waits for the re-read to count it', async () => {
+			await openTicket('Disk space alert');
+			await fireEvent.click(screen.getByRole('button', { name: '+ New ticket' }));
+			const line = screen.getByLabelText('New ticket');
+			await fireEvent.input(line, { target: { value: 'Write the rule' } });
+			await fireEvent.keyDown(line, { key: 'Enter' });
+			await screen.findByRole('article', { name: 'TL-120 Write the rule' });
+			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
+			expect(screen.queryByText('0/0 done')).toBeNull();
+		});
+
 		it('sits under the name on a phone', async () => {
 			window.innerWidth = 699;
 			await openTicket('Login page');
 			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
 			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
 			const bar = details.getByRole('progressbar', {
-				name: '2 done, 1 in progress, 1 to do, 1 in backlog'
+				name: '3 done, 1 in progress, 2 to do, 1 in backlog'
 			});
-			// Under the name, before the line about the ticket.
+			// Under the name, before the line about the ticket, which counts
+			// only the sub-tickets directly under it.
 			const name = details.getByRole('heading', { level: 1 });
 			const meta = details.getByText('5 sub-tickets');
 			expect(name.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

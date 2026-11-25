@@ -5,7 +5,7 @@
 	import type { Column, IsoDate, Ticket } from '../types';
 	import type { CommentPages } from './comment-pages';
 	import { isOverdue } from '../types';
-	import type { LevelState } from './level';
+	import type { TicketLevelState } from './level';
 	import { columnCounts } from './level';
 	import { stageTotal } from './stages';
 	import Board from './Board.svelte';
@@ -23,9 +23,8 @@
 	import TicketEditor from './TicketEditor.svelte';
 
 	interface Props {
-		ticket: Ticket;
-		// The level under the ticket: its trail and its sub-tickets.
-		level: LevelState;
+		// The level under the ticket: its trail, the ticket and its sub-tickets.
+		level: TicketLevelState;
 		// The comment pages the open sidebar has loaded, or null while none are.
 		comments: CommentPages | null;
 		today: IsoDate;
@@ -43,7 +42,6 @@
 	}
 
 	let {
-		ticket,
 		level,
 		comments,
 		today,
@@ -55,10 +53,16 @@
 		onMoreComments
 	}: Props = $props();
 
-	// These count the sub-tickets in each stage, and in all: only the tickets
-	// directly under this one, not those further down.
-	const progress = $derived(columnCounts(level));
-	const subTicketCount = $derived(stageTotal(progress));
+	// The open ticket, which the level is under.
+	const ticket = $derived(level.parent);
+
+	// The progress counts every ticket below this one, at any depth, in each
+	// stage, as last read: a new sub-ticket counts from the re-read after it.
+	// The sub-ticket count is only of the tickets directly under it, those its
+	// level shows.
+	const progress = $derived(level.parentProgress);
+	const hasProgress = $derived(stageTotal(progress) > 0);
+	const subTicketCount = $derived(stageTotal(columnCounts(level)));
 
 	// This is the window's width, which bounds the details panel.
 	let windowWidth = $state(window.innerWidth);
@@ -111,7 +115,7 @@
 
 	// The comments on this ticket and on every ticket below it, as the level
 	// counts them.
-	const commentCount = $derived(level.parentCommentCount ?? 0);
+	const commentCount = $derived(level.parentCommentCount);
 
 	// Closing puts focus on the toggle, so a keyboard user carries on from
 	// there instead of the top of the page; but focus in an editor outside the
@@ -196,7 +200,7 @@
 	{/snippet}
 	<PageHeader steps={above} current={ticket}>
 		{#snippet actions()}
-			{#if !narrow && subTicketCount > 0}
+			{#if !narrow && hasProgress}
 				<!-- Named for its ticket, as the cards' bars are named by their cards. -->
 				<div class="header-progress" role="group" aria-label="Progress of {ticket.name}">
 					<ProgressBar {progress} />
@@ -241,7 +245,7 @@
 								</svg>
 							</button>
 						</div>
-						{#if narrow && subTicketCount > 0}
+						{#if narrow && hasProgress}
 							<div class="details-progress"><ProgressBar {progress} /></div>
 						{/if}
 					{/if}
