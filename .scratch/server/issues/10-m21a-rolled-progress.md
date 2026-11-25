@@ -170,9 +170,9 @@ The server items are built on branch `m21a` (worktree `~/wrk/devex/kanban-worktr
   - Migration 5 cannot change (it is live, with a checksum). Two tests now tie its literal walk cap and its stage CHECK to `lookup.ancestor_count_max` and `board.Stage` (TIGER_STYLE.md, mr-review).
   - `create_locked` was 75 lines. A new `stage_totals_add` (the pair of `stage_totals_take`) serves create and move (TIGER_STYLE.md must-fix, mr-review). The depth is computed once in create (TIGER_STYLE.md).
   - `ancestors_of`: the parent-and-depth guard is gone, as the count check after the walk refuses the same cases (STYLE.md 5.2; this also settles TIGER_STYLE.md's compound-condition nit). There is a postcondition assert `count == depth - 1` (TIGER_STYLE.md).
-  - `comments.add_rollup` now uses `ancestors_of` in place of its own walk, with one helper, `add_rollup_row`, for each row (mr-review reuse).
+  - `comments.add_rollup` now uses `ancestors_of` in place of its own walk, with one helper, `add_rollup_row`, for each row (mr-review reuse); round 2 replaced it, see below.
   - A remove calls `remove_comment_totals_above` with no guard for 0 comments, as the general path handles 0 (STYLE.md 5.2).
   - The level read checks the parent's totals against the column counts once, before the column loop. It no longer copies `LevelParent` for each stage (TIGER_STYLE.md, mr-review).
   - The blank line between two functions in `tickets.zig` is back (mr-review).
   - Not changed: `stage_counts_of` returns `TicketCard.Progress` ("ticket counts, by stage" fits both uses), and the three file-local `expect_json` helpers (different shapes). mr-review noted both as judgement calls, not findings.
-
+- **Round 2** (the three reviews over aa54684). mr-review and STYLE.md: no findings. TIGER_STYLE.md: two should and one nit, all applied. `add_rollup_row` took two `u32` arguments by position and looped one level up. It is now `add_rollup_rows(writer, comment_number, ticket_numbers)`, which takes a slice and loops inside, as `stage_totals_add` does. `add_rollup` asserts that `ancestors_of` gave `ticket_depth - 1` tickets, so the postcondition of the old walk is kept.

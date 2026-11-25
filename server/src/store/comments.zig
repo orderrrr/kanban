@@ -192,25 +192,32 @@ fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void 
         rollup.ticket_depth,
         &ancestor_buffer,
     );
-    try add_rollup_row(writer, rollup.ticket_number, rollup.comment_number);
-    for (ancestors) |ancestor| try add_rollup_row(writer, ancestor, rollup.comment_number);
+    std.debug.assert(ancestors.len == rollup.ticket_depth - 1);
+    try add_rollup_rows(writer, rollup.comment_number, &.{rollup.ticket_number});
+    try add_rollup_rows(writer, rollup.comment_number, ancestors);
 }
 
-/// Writes the roll-up row of comment `comment_number` on ticket `ticket`, and
-/// counts the comment in that ticket's comment total.
-fn add_rollup_row(writer: *Connection, ticket: u32, comment_number: u32) Connection.Error!void {
+/// Writes the roll-up row of comment `comment_number` on each of
+/// `ticket_numbers`, and counts the comment in each of their comment totals.
+fn add_rollup_rows(
+    writer: *Connection,
+    comment_number: u32,
+    ticket_numbers: []const u32,
+) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(ticket >= 1);
     std.debug.assert(comment_number >= 1);
-    try writer.run(.comment_rollup_insert, &.{
-        .{ .integer = ticket },
-        .{ .integer = comment_number },
-    });
-    const added = try writer.count_or_null(.ticket_comment_total_add, &.{
-        .{ .integer = ticket },
-        .{ .integer = 1 },
-    });
-    if (added != ticket) return error.Corrupt;
+    std.debug.assert(ticket_numbers.len <= lookup.ancestor_count_max);
+    for (ticket_numbers) |ticket_number| {
+        try writer.run(.comment_rollup_insert, &.{
+            .{ .integer = ticket_number },
+            .{ .integer = comment_number },
+        });
+        const added = try writer.count_or_null(.ticket_comment_total_add, &.{
+            .{ .integer = ticket_number },
+            .{ .integer = 1 },
+        });
+        if (added != ticket_number) return error.Corrupt;
+    }
 }
 
 /// A ticket on a level, for a test: its number, and its parent (null at the
