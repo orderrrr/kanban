@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: in progress (plan approved by the operator, 25/11/2026)
+Status: resolved (signed off by the operator, 25/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-112 (under TL-2)
@@ -935,4 +935,15 @@ clean worktree of 66a1516.
 
 The web half of M21b has passed the gate. M21b is resolved only after the
 operator signs it off.
+
+## Sign-off (25/11/2026)
+
+The operator signed off M21b and approved its deploy to the board on 4180,
+through work-3256. The sign-off covers the items listed for confirmation:
+the Other box grows with its text as the comment box does; the five small
+behaviours the plan did not ask for (the Decided tab's empty text, Escape
+closes the pane, the arrow keys move between the tabs, a card's pane closes
+and says why when its ticket is removed, a level's pane follows to a newly
+opened level); and a card's pane keeps the ticket's name from the click. M21b
+is resolved.
 
