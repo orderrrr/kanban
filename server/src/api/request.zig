@@ -115,7 +115,7 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
     return .answered;
 }
 
-/// Serves an `/api` route but `/api/events`, once `handle_route` has checked
+/// Serves an `/api` route other than `/api/events`, once `handle_route` has checked
 /// the request and read its body.
 fn handle_route_api(
     served: *const Served,
@@ -170,14 +170,14 @@ fn handle_route_api(
         .decision_reopen,
         .decision_ask,
         .decision_record,
-        => try handle_route_decision(served, request, route, query, body),
+        => try handle_route_api_decision(served, request, route, query, body),
         // `handle_route` serves these itself.
         .events, .web, .mcp => unreachable,
     }
 }
 
 /// Serves a decision route, for `handle_route_api`.
-fn handle_route_decision(
+fn handle_route_api_decision(
     served: *const Served,
     request: *std.http.Server.Request,
     route: *const Route,
@@ -208,7 +208,22 @@ fn handle_route_decision(
             try routes.decision_record(served.changes, served.worker, request, query, &change);
         },
         // `handle_route_api` serves the other routes.
-        else => unreachable,
+        .events,
+        .web,
+        .mcp,
+        .level,
+        .column,
+        .ticket_get,
+        .ticket_create,
+        .ticket_name,
+        .ticket_schedule,
+        .ticket_description,
+        .ticket_place,
+        .ticket_remove,
+        .comment_list,
+        .comment_add,
+        .comment_remove,
+        => unreachable,
     }
 }
 

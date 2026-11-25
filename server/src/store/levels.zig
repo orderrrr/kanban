@@ -362,8 +362,9 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             .parent = parent,
             .stage = stage,
             .count = column.count,
-        }); // A card's open decisions are on the level's ticket or below it, so
-        // a sound file never counts more on a card than on the level.
+        });
+        // A card's open decisions are on the level's ticket or below it, so a
+        // sound file never counts more on a card than on the level.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             if (card.decision_open_count > level.decisions.open) return error.Corrupt;
         }

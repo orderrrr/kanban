@@ -41,7 +41,7 @@ pub fn Text(comptime bytes_max: u16) type {
             const bytes = try row.clean_text(statement, column, clean, &text.buffer);
             std.debug.assert(bytes <= bytes_max);
             text.bytes = bytes;
-            std.debug.assert(text.slice().len == text.bytes);
+            std.debug.assert(std.mem.allEqual(u8, text.buffer[text.bytes..], 0));
         }
     };
 }

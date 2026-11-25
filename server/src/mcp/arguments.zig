@@ -112,10 +112,7 @@ pub const GetDecision = struct { id: Text };
 /// A decision's state as a tool names it (`open` or `decided`), only as a
 /// JSON string: `std.json` alone would also take an enum's number.
 pub const DecisionState = struct {
-    state: State,
-
-    /// The state the store's list takes.
-    pub const State = board.decision.State;
+    state: board.decision.State,
 
     pub fn jsonParse(
         allocator: std.mem.Allocator,
@@ -123,7 +120,7 @@ pub const DecisionState = struct {
         options: std.json.ParseOptions,
     ) std.json.ParseError(@TypeOf(source.*))!DecisionState {
         const text = try std.json.innerParse(Text, allocator, source, options);
-        const state = std.meta.stringToEnum(State, text.value) orelse return error.InvalidEnumTag;
+        const state = std.meta.stringToEnum(board.decision.State, text.value) orelse return error.InvalidEnumTag;
         std.debug.assert(std.mem.eql(u8, @tagName(state), text.value));
         std.debug.assert(text.value.len >= 1);
         return .{ .state = state };

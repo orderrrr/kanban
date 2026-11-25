@@ -62,6 +62,7 @@ pub const Decided = struct {
             try decided.answer.other.read(statement, 9, board.text.clean_other_answer);
         } else {
             decided.answer = .{ .option_index = try option_index(statement, 8, option_count) };
+            std.debug.assert(decided.answer.option_index < option_count);
         }
         if (statement.column_type(10) == .null) {
             decided.by = .operator;

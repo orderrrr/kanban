@@ -181,16 +181,13 @@ const AnswerValues = struct { chosen: sqlite.Statement.Value, other: sqlite.Stat
 
 /// The values `answer` binds to the `chosen` and `other` columns.
 fn answer_bind(answer: *const board.decision.Answer) AnswerValues {
-    switch (answer.*) {
-        .option_index => {},
-        .other => |words| {
-            std.debug.assert(words.len >= 1);
-            std.debug.assert(board.text.is_trimmed(words));
-        },
-    }
     return switch (answer.*) {
         .option_index => |index| .{ .chosen = .{ .integer = index }, .other = .null },
-        .other => |words| .{ .chosen = .null, .other = .{ .text = words } },
+        .other => |words| other: {
+            std.debug.assert(words.len >= 1);
+            std.debug.assert(board.text.is_trimmed(words));
+            break :other .{ .chosen = .null, .other = .{ .text = words } };
+        },
     };
 }
 
@@ -600,7 +597,25 @@ const Cleaned = struct {
         cleaned.option_count = @intCast(request.options.len);
         try board.decision.check_options(cleaned.options[0..cleaned.option_count]);
         if (cleaned.answered) |given| try given.answer.check(cleaned.option_count);
+        cleaned.filled_check();
+    }
+
+    /// Asserts what `fill` made sure of: every text but the note filled and
+    /// trimmed, and one option recommended.
+    fn filled_check(cleaned: *const Cleaned) void {
+        std.debug.assert(cleaned.question.len >= 1);
+        std.debug.assert(board.text.is_trimmed(cleaned.question));
+        std.debug.assert(cleaned.asked_by.len >= 1);
+        std.debug.assert(board.text.is_trimmed(cleaned.asked_by));
+        for (cleaned.options[0..cleaned.option_count]) |option| {
+            std.debug.assert(option.label.len >= 1);
+            std.debug.assert(option.cost.len >= 1);
+        }
         std.debug.assert(cleaned.recommended() < cleaned.option_count);
+        if (cleaned.answered) |given| switch (given.answer) {
+            .option_index => |index| std.debug.assert(index < cleaned.option_count),
+            .other => |words| std.debug.assert(words.len >= 1),
+        };
     }
 
     /// The index of the one recommended option, which `check_options` made
@@ -617,27 +632,30 @@ const Cleaned = struct {
 /// Refuses `request` and `answered` as `Blank` when any of their texts is
 /// blank, whatever their lengths. The note may be empty, so it is not checked.
 fn blank_check(request: *const Ask, answered: ?*const Answered) error{Blank}!void {
-    try not_blank(board.text.clean_question(request.question));
-    try not_blank(board.text.clean_name(request.asked_by));
+    std.debug.assert(request.ticket >= 1);
+    try blank_check_text(board.text.clean_question(request.question));
+    try blank_check_text(board.text.clean_name(request.asked_by));
     for (request.options) |option| {
-        try not_blank(board.text.clean_option_label(option.label));
-        try not_blank(board.text.clean_option_cost(option.cost));
+        try blank_check_text(board.text.clean_option_label(option.label));
+        try blank_check_text(board.text.clean_option_cost(option.cost));
     }
     if (answered) |given| {
         switch (given.answer) {
             .option_index => {},
-            .other => |words| try not_blank(board.text.clean_other_answer(words)),
+            .other => |words| try blank_check_text(board.text.clean_other_answer(words)),
         }
     }
 }
 
 /// Refuses a cleaned text's `result` only when it is blank: a long one is
 /// refused later, after every text is checked for `Blank`.
-fn not_blank(result: error{ Blank, TooLong }![]const u8) error{Blank}!void {
-    _ = result catch |refused| switch (refused) {
+fn blank_check_text(result: error{ Blank, TooLong }![]const u8) error{Blank}!void {
+    const text = result catch |refused| switch (refused) {
         error.Blank => return error.Blank,
-        error.TooLong => {},
+        error.TooLong => return,
     };
+    std.debug.assert(text.len >= 1);
+    std.debug.assert(board.text.is_trimmed(text));
 }
 
 /// Which decisions a page of them starts at: those in `state` rolled up under
@@ -676,8 +694,9 @@ pub const Page = struct {
     }
 
     /// Reads the decisions `cursor` names on `reader`, inside its read
-    /// transaction, each with its options. It asks for one decision past the page: when
-    /// that one is there, more follow, and `next` is the last one given.
+    /// transaction, each with its options. It asks for one decision past the
+    /// page: when that one is there, more follow, and `next` is the last one
+    /// given.
     fn read(
         page: *Page,
         reader: *Connection,
