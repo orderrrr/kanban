@@ -241,7 +241,6 @@
 				text={commentDraft}
 				onText={(typed) => (commentDraft = typed)}
 				{onEdit}
-				{onOpen}
 				onClose={() => onComments(false)}
 			/>
 		{/if}

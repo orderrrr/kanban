@@ -176,7 +176,7 @@ try {
 	await within(`!!document.querySelector('#comments-panel li')`);
 	await pause(400);
 	const link = await centre(
-		`[...document.querySelectorAll('#comments-panel button')].find((b) => b.textContent.trim() === 'Sidebar sub')`
+		`[...document.querySelectorAll('#comments-panel a')].find((a) => a.textContent.trim() === 'Sidebar sub')`
 	);
 	await page.press(link.x, link.y);
 	await page.release(link.x, link.y);

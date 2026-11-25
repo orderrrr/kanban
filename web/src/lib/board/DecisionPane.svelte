@@ -10,8 +10,9 @@
 	import type { DecisionPaneState } from './decisions';
 	import { decisionsPaneId, decisionsSidebarWidth } from './decisions';
 	import Sidebar from './Sidebar.svelte';
-	import { displayTime } from './dates';
 	import SendBox from './SendBox.svelte';
+	import Moment from './Moment.svelte';
+	import TicketLink from './TicketLink.svelte';
 	import { tabFor } from './tabs';
 	import { whenShown } from './when-shown';
 
@@ -164,11 +165,10 @@
 			>
 				<div class="asked">
 					<p class="meta">
-						on <a href="#{decision.ticketId}">{decision.ticketName}</a>
-						{decision.ticketId}
+						<TicketLink id={decision.ticketId} name={decision.ticketName} />
 						{#if decision.state.open}
 							· asked by {decision.askedBy} ·
-							<time datetime={decision.askedAt}>{displayTime(decision.askedAt)}</time>
+							<Moment at={decision.askedAt} />
 						{/if}
 					</p>
 					<h3 id="question-{decision.id}">{decision.question}</h3>
@@ -215,9 +215,7 @@
 					<div class="decided-by">
 						<p>
 							Decided by {deciderText(decision.state)} ·
-							<time datetime={decision.state.decidedAt}
-								>{displayTime(decision.state.decidedAt)}</time
-							>
+							<Moment at={decision.state.decidedAt} />
 						</p>
 						<button
 							type="button"
@@ -309,15 +307,6 @@
 		margin: 0;
 		font-size: 12px;
 		color: #59636e;
-	}
-
-	.meta a {
-		color: #0969da;
-		text-decoration: none;
-	}
-
-	.meta a:hover {
-		text-decoration: underline;
 	}
 
 	h3 {

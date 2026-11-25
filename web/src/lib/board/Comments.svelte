@@ -9,6 +9,8 @@
 	import type { OnEdit } from './edits';
 	import Markdown from './Markdown.svelte';
 	import SendBox from './SendBox.svelte';
+	import Moment from './Moment.svelte';
+	import TicketLink from './TicketLink.svelte';
 	import Sidebar from './Sidebar.svelte';
 
 	interface Props {
@@ -25,11 +27,10 @@
 		text: string;
 		onText: (text: string) => void;
 		onEdit: OnEdit;
-		onOpen: (id: string) => void;
 		onClose: () => void;
 	}
 
-	let { ticket, pages, count, onMore, text, onText, onEdit, onOpen, onClose }: Props = $props();
+	let { ticket, pages, count, onMore, text, onText, onEdit, onClose }: Props = $props();
 
 	// The loaded comments, oldest first, with the newest next to the box.
 	const shown = $derived(pages === null ? [] : oldestFirst(pages));
@@ -122,17 +123,10 @@
 				{#each shown as comment (comment.id)}
 					<li class="comment" data-comment={comment.id}>
 						<p class="meta">
-							<time datetime={comment.at}>{displayTime(comment.at)}</time>
+							<Moment at={comment.at} />
 							{#if comment.ticketId !== ticket.id}
 								<!-- Written on a ticket below this one: its name opens it. -->
-								<span class="on"
-									>on <button
-										type="button"
-										class="sub-ticket"
-										onclick={() => onOpen(comment.ticketId)}>{comment.ticketName}</button
-									>
-									<span class="id">{comment.ticketId}</span></span
-								>
+								<TicketLink id={comment.ticketId} name={comment.ticketName} />
 							{/if}
 							<button
 								type="button"
@@ -210,24 +204,6 @@
 		margin: 0 0 4px;
 		font-size: 12px;
 		color: #59636e;
-	}
-
-	/* The time stays on one line; a long name wraps instead. */
-	time {
-		flex: none;
-	}
-
-	.sub-ticket {
-		padding: 0;
-		border: none;
-		background: none;
-		font: inherit;
-		color: #0969da;
-		cursor: pointer;
-	}
-
-	.sub-ticket:hover {
-		text-decoration: underline;
 	}
 
 	/* The trash icon shows only while the comment is hovered or it has focus. */

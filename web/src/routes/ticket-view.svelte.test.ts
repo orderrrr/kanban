@@ -628,7 +628,7 @@ describe('a ticket view', () => {
 	it("shows only a sub-ticket's own comments and those below it, and opens a tagged one", async () => {
 		await openTicket('Login page');
 		const panel = await openComments();
-		await fireEvent.click(panel.getByRole('button', { name: 'Develop with tests' }));
+		await fireEvent.click(panel.getByRole('link', { name: 'Develop with tests' }));
 		await screen.findByRole('heading', { level: 1, name: 'Develop with tests' });
 		// The sidebar stays open on the ticket it opened.
 		expect(screen.getByRole('complementary', { name: /^Comments/ })).toBeTruthy();
