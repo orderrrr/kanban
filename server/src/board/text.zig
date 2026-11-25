@@ -84,6 +84,12 @@ pub fn clean_decision_note(text: []const u8) error{TooLong}![]const u8 {
     return note;
 }
 
+/// Whether `text` has none of the white space the API trims at either end: true
+/// for any text a `clean_` function gave back.
+pub fn is_trimmed(text: []const u8) bool {
+    return std.mem.trim(u8, text, trimmed_bytes).len == text.len;
+}
+
 /// `text` trimmed, refused as `Blank` when nothing is left and as `TooLong`
 /// when more than `chars_max` code points are.
 fn trim_filled(text: []const u8, chars_max: u32) error{ Blank, TooLong }![]const u8 {
@@ -116,6 +122,13 @@ fn trim_within(text: []const u8, chars_max: u32) error{TooLong}![]const u8 {
         // Nothing was left after the trim.
     }
     return trimmed;
+}
+
+test "cleaned text is trimmed, and text with white space at an end is not" {
+    try std.testing.expect(is_trimmed(try clean_option_label(" Keep it\n")));
+    try std.testing.expect(is_trimmed(""));
+    try std.testing.expect(!is_trimmed("Keep it "));
+    try std.testing.expect(!is_trimmed("\tKeep it"));
 }
 
 test "a name is trimmed of ASCII white space only" {

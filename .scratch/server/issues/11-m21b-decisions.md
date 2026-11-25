@@ -157,7 +157,7 @@ Server (work-server):
   cost, an "Other" answer, a note (may be empty) and an agent's name, each
   with the shared trim and its limit. Tests: each at its limit and one past
   it, blank, line breaks kept where the limit allows them.
-- [ ] 5. **`board.decision.check_options`.** 2 to 6 options, exactly one
+- [x] 5. **`board.decision.check_options`.** 2 to 6 options, exactly one
   recommended, no two labels the same (after the trim). Tests: 1, 2, 6 and 7
   options; none and two recommended; a repeated label.
 - [ ] 6. **`board.decision.Answer` and `check_answer`.** A sum type: an
@@ -339,6 +339,9 @@ Web (work-3256):
 - **The `Api` gets `askDecision` and `recordDecision`** though the page does
   not ask: the contract suite must make open and agent-made decisions on both
   targets.
+- **Option labels are compared byte for byte** after the trim (M21b.5), so
+  "Keep it" and "keep it" are two labels, as ticket names are. The fake (item
+  31) does the same.
 - **Limits as in "The shapes".** The mockup's longest texts fit well inside
   them.
 
@@ -415,3 +418,9 @@ their counts without another request (items 16, 21, 33).
   plan has no line-break rule). STYLE.md: no findings. TIGER_STYLE.md: a
   102-column line, the same sizing, `trim_filled` without asserts, and no
   trim-before-count case (all applied).
+- **M21b.5 check_options.** mr-review: the test helper's name broke the
+  `test_` prefix pattern (applied: `test_options`); case in labels (decided:
+  byte for byte, recorded under Decided). STYLE.md: no findings.
+  TIGER_STYLE.md (optional, applied): nothing asserted the labels were
+  trimmed, so `board.text.is_trimmed` is new and `check_options` asserts it
+  for each label and cost.

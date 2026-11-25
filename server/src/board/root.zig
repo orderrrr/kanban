@@ -3,6 +3,7 @@
 
 /// A comment's ID as the API writes it: "C-" and its number.
 pub const comment_id = @import("Id.zig").Id("C-");
+pub const decision = @import("decision.zig");
 /// A decision's ID as the API writes it: "D-" and its number.
 pub const decision_id = @import("Id.zig").Id("D-");
 pub const limits = @import("limits.zig");
