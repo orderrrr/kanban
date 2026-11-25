@@ -773,3 +773,8 @@ their counts without another request (items 16, 21, 33).
 - mr-review and STYLE.md: nothing new.
 - TIGER_STYLE.md: the new comment wrapped with "the rest." alone, though it
   fits in 100 columns ("Use it up"): now one line of 91 columns.
+
+### Round 6 (over 53fe58a)
+
+- mr-review, STYLE.md and TIGER_STYLE.md: nothing new. The server half of
+  the M21b gate has passed.
