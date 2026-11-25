@@ -165,4 +165,64 @@ describe('the pane, when decisions change elsewhere', () => {
 		).toBeTruthy();
 		expect(screen.queryByRole('complementary', { name: /^Decisions/ })).toBeNull();
 	});
+
+	it('fills a pane whose first read failed once the board changes', async () => {
+		let failing = true;
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { changed } = await renderWatched((working) => ({
+			listDecisions: async (scope, tab, after) => {
+				if (failing) throw new Error('offline');
+				return working.listDecisions(scope, tab, after);
+			}
+		}));
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		expect(await screen.findByText('The decisions could not be read.')).toBeTruthy();
+		failing = false;
+		changed();
+		const pane = await openPane();
+		expect(await pane.findByRole('article', { name: 'Which threshold?' })).toBeTruthy();
+	});
+
+	it('drops a first page asked for before a change, and shows the read after it', async () => {
+		const late = { held: false, release: () => {} };
+		const { working, changed } = await renderWatched((working) => ({
+			listDecisions: async (scope, tab, after) => {
+				const page = await working.listDecisions(scope, tab, after);
+				if (!late.held) {
+					late.held = true;
+					await new Promise<void>((go) => (late.release = go));
+				}
+				return page;
+			}
+		}));
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		await vi.waitFor(() => expect(late.held).toBe(true));
+		await working.decide('D-1', { option: 0 });
+		await working.decide('D-2', { option: 0 });
+		changed();
+		const pane = await openPane();
+		expect(await pane.findByText('Nothing is waiting on you.')).toBeTruthy();
+		late.release();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(pane.queryByRole('article', { name: 'Which threshold?' })).toBeNull();
+		expect(pane.getByText('Nothing is waiting on you.')).toBeTruthy();
+	});
+
+	it('stops at a page that names a next page but adds nothing', async () => {
+		let reads = 0;
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await renderWatched(() => ({
+			listDecisions: async () => {
+				reads += 1;
+				return { decisions: [], next: 'D-1', counts: { open: 2, decided: 0 } };
+			}
+		}));
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		expect(await screen.findByText('The decisions could not be read.')).toBeTruthy();
+		expect(reads).toBe(1);
+		expect(logged).toHaveBeenCalled();
+	});
 });

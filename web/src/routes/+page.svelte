@@ -19,7 +19,7 @@
 	} from '../lib/board/decisions';
 	import { escapeIsFree, focusIfLost } from '../lib/board/sidebar-keys';
 	import DecisionPane from '../lib/board/DecisionPane.svelte';
-	import type { Answer, Decision, DecisionPage, DecisionTab } from '../lib/types';
+	import type { DecisionPage, DecisionTab } from '../lib/types';
 	import { decisionTabs } from '../lib/types';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
@@ -233,6 +233,12 @@
 					await readComments(sidebarTicket, sidebarPages);
 				}
 			}
+			// The decisions pane is read again in the same way (see
+			// `decisionsStale`), so its counts follow the header's.
+			if (decisionsStale) {
+				decisionsStale = false;
+				await readDecisionsAgain();
+			}
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
 			// Its address leaves the history, so the back button never returns to it.
@@ -312,19 +318,25 @@
 
 	// At most one read is under way. A request meanwhile asks for one more
 	// read after it, so a burst of changes costs two reads, and the last one
-	// starts after the last change.
-	let reading: 'idle' | 'under way' | 'under way, then again' = 'idle';
+	// starts after the last change. The promise settles once the read that
+	// covers the request has landed.
+	let reading: { done: Promise<void>; again: boolean } | null = null;
 
-	async function requestRead(): Promise<void> {
-		if (reading !== 'idle') {
-			reading = 'under way, then again';
-			return;
+	function requestRead(): Promise<void> {
+		if (reading !== null) {
+			reading.again = true;
+			return reading.done;
 		}
-		do {
-			reading = 'under way';
-			if (await readPage()) reading = 'under way, then again';
-		} while (reading === 'under way, then again');
-		reading = 'idle';
+		const read = { done: Promise.resolve(), again: false };
+		reading = read;
+		read.done = (async () => {
+			do {
+				read.again = false;
+				if (await readPage()) read.again = true;
+			} while (read.again);
+			reading = null;
+		})();
+		return read.done;
 	}
 
 	// The page reads the open level each time one opens, and again whenever
@@ -339,6 +351,17 @@
 	// was taken away, while the address named another ticket.
 	let commentsStale = false;
 
+	// Whether the decisions pane must be read again with the next level read:
+	// after a change to the board, here or elsewhere. Each such change counts,
+	// so a page of decisions asked for before it is dropped when it lands.
+	let decisionsStale = false;
+	let decisionChanges = 0;
+
+	function decisionsChanged(): void {
+		decisionsStale = true;
+		decisionChanges += 1;
+	}
+
 	// A change elsewhere reads the open level again, with the pages it has
 	// loaded, the open sidebar's comments and the decisions pane's loaded tabs.
 	// A new build of the page, served after the server restarted, is loaded
@@ -346,8 +369,8 @@
 	$effect(() =>
 		api.watch(() => {
 			commentsStale = true;
+			decisionsChanged();
 			void requestRead();
-			void requestDecisionsRead();
 		}, loadNewVersion)
 	);
 
@@ -426,23 +449,41 @@
 		const key = `${tab} ${after ?? ''}`;
 		if (underWay.keys.has(key)) return;
 		underWay.keys.add(key);
+		// A page asked for before a change may hold the board as it was; the
+		// read again that the change asked for reads it instead.
+		const changesBefore = decisionChanges;
 		const fits = (shown: DecisionPaneState | null): shown is DecisionPaneState => {
 			if (shown === null || shown.scope !== pane.scope) return false;
+			if (decisionChanges !== changesBefore) return false;
 			const list = shown.lists[tab];
 			return after === null ? list === null : list?.next === after;
 		};
 		try {
 			const page = await api.listDecisions(pane.scope.ticketId, tab, after);
+			if (stuck(page, after)) throw new Error(noProgressFault);
 			if (!fits(decisionPane)) return;
 			decisionPane = withDecisionPage(decisionPane, tab, page);
 			clearReadFailure('decisions read');
 		} catch (error) {
 			if (!fits(decisionPane)) return;
-			closeIfGone(error, pane);
-			showReadFailure(error, 'The decisions could not be read.', 'decisions read');
+			decisionsReadFailed(error, pane);
 		} finally {
 			underWay.keys.delete(key);
 		}
+	}
+
+	// A page of decisions that adds nothing but names a next page, or gives
+	// back the cursor it was asked with, is a fault in the server, as for a
+	// column page.
+	function stuck(page: DecisionPage, after: string | null): boolean {
+		return page.next !== null && (page.decisions.length === 0 || page.next === after);
+	}
+
+	// Says why a read of the pane failed, and closes a card's pane whose ticket
+	// is gone.
+	function decisionsReadFailed(error: unknown, pane: DecisionPaneState): void {
+		closeIfGone(error, pane);
+		showReadFailure(error, 'The decisions could not be read.', 'decisions read');
 	}
 
 	// A read for a card's pane finds no ticket once that ticket is removed,
@@ -466,76 +507,46 @@
 		void readDecisions(decisionPane, decisionPane.tab, next);
 	}
 
-	// Decides `decision` with `answer` as the operator. The pane moves nothing
-	// itself (Web 4.1): the level and the pane's tabs are read again, and the
-	// server's change event reads them too. It gives what the pane says when
-	// the decide is refused or fails, or null once the pane's read again has
-	// landed, so the decision stays disabled until it leaves Open.
-	async function decide(decision: Decision, answer: Answer): Promise<string | null> {
+	// Makes a change to a decision, the operator's decide or reopen. The pane
+	// moves nothing itself (Web 4.1): the level and the pane's tabs are read
+	// again, and the server's change event reads them too. It gives what the
+	// pane says when the change is refused or fails, with `failed` for a
+	// failure that is not a refusal, or null once that read has landed, so the
+	// decision stays disabled until it leaves its tab.
+	async function changeDecision(
+		change: () => Promise<unknown>,
+		failed: string
+	): Promise<string | null> {
 		try {
-			await api.decide(decision.id, answer);
+			await change();
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
-			return failureText(error, 'The decision was not saved.');
+			return failureText(error, failed);
 		}
-		void requestRead();
-		await requestDecisionsRead();
+		decisionsChanged();
+		await requestRead();
 		return null;
-	}
-
-	// Opens `decision` again. As for a decide, the pane moves nothing itself:
-	// it gives what the pane says when the reopen is refused or fails, or null
-	// once the pane's read again has landed.
-	async function reopen(decision: Decision): Promise<string | null> {
-		try {
-			await api.reopen(decision.id);
-		} catch (error) {
-			if (isPageFault(error)) console.error(error);
-			return failureText(error, 'The decision was not reopened.');
-		}
-		void requestRead();
-		await requestDecisionsRead();
-		return null;
-	}
-
-	// At most one read again of the pane is under way, as for the level: a
-	// request meanwhile asks for one more after it, so an older read never
-	// lands over a newer one. The promise settles when the read that covers
-	// the request has landed.
-	let decisionsReading: { done: Promise<void>; again: boolean } | null = null;
-
-	function requestDecisionsRead(): Promise<void> {
-		if (decisionsReading !== null) {
-			decisionsReading.again = true;
-			return decisionsReading.done;
-		}
-		const reading = { done: Promise.resolve(), again: false };
-		decisionsReading = reading;
-		reading.done = (async () => {
-			do {
-				reading.again = false;
-				await readDecisionsAgain();
-			} while (reading.again);
-			decisionsReading = null;
-		})();
-		return reading.done;
 	}
 
 	// Reads the pane's loaded tabs again, each as far as it was loaded, and puts
-	// them in place of the pages shown, so what the server gives wins. A read
-	// for a pane closed or moved to another scope meanwhile is dropped.
+	// them in place of the pages shown, so what the server gives wins. The tab
+	// shown is read too when it has no pages yet, as its first read failed or
+	// was dropped. A read for a pane closed or moved to another scope
+	// meanwhile is dropped.
 	async function readDecisionsAgain(): Promise<void> {
 		const pane = decisionPane;
 		if (pane === null) return;
 		for (const tab of decisionTabs) {
 			const loaded = pane.lists[tab];
-			if (loaded === null) continue;
+			if (loaded === null && tab !== pane.tab) continue;
 			try {
 				const first = await api.listDecisions(pane.scope.ticketId, tab, null);
+				if (stuck(first, null)) throw new Error(noProgressFault);
 				const pages: [DecisionPage, ...DecisionPage[]] = [first];
-				let after = first.next;
-				while (after !== null && !reachesCursor(after, loaded.next, tab)) {
+				let after = loaded === null ? null : first.next;
+				while (after !== null && !reachesCursor(after, loaded?.next ?? null, tab)) {
 					const page = await api.listDecisions(pane.scope.ticketId, tab, after);
+					if (stuck(page, after)) throw new Error(noProgressFault);
 					pages.push(page);
 					after = page.next;
 				}
@@ -544,8 +555,7 @@
 				clearReadFailure('decisions read');
 			} catch (error) {
 				if (decisionPane?.scope !== pane.scope) return;
-				closeIfGone(error, pane);
-				showReadFailure(error, 'The decisions could not be read.', 'decisions read');
+				decisionsReadFailed(error, pane);
 				return;
 			}
 		}
@@ -839,8 +849,10 @@
 					if (decisionPane !== null) decisionPane = withTab(decisionPane, tab);
 				}}
 				onMore={loadMoreDecisions}
-				onDecide={decide}
-				onReopen={reopen}
+				onDecide={(decision, answer) =>
+					changeDecision(() => api.decide(decision.id, answer), 'The decision was not saved.')}
+				onReopen={(decision) =>
+					changeDecision(() => api.reopen(decision.id), 'The decision was not reopened.')}
 				onClose={() => void closeDecisionsToButton()}
 			/>
 		</aside>
