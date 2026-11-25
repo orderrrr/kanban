@@ -507,12 +507,12 @@
 		position: relative;
 	}
 
-	/* The carried card lifts off the board as it is picked up. */
+	/* The carried card lifts off the board as it is picked up. It is fully
+	   opaque, so the cards it passes over never show through it. */
 	.carried {
 		position: fixed;
 		z-index: 10;
 		pointer-events: none;
-		opacity: 0.95;
 		border-radius: 6px;
 		box-shadow: 0 8px 24px rgb(31 35 40 / 0.18);
 		transform: rotate(var(--tilt)) scale(1.03);

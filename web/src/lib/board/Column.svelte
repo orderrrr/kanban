@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { whenShown } from './when-shown';
 	import { flip } from 'svelte/animate';
 	import { fade } from 'svelte/transition';
@@ -94,6 +95,37 @@
 		const watched = list.querySelector(`:scope > [data-ticket="${card.id}"]:not([inert])`);
 		if (watched === null) return;
 		return whenShown(watched, list, onMore);
+	});
+
+	// When a card or the gap leaves the list, the list takes its new, shorter
+	// height at once, but the cards below glide up from where they were; the
+	// list scrolls, so it cut the lowest card off until they settled. So while
+	// they glide, the list keeps at least the height it had before the change.
+	// The glides start a frame or two after the change, so the hold lasts
+	// `glideStartMargin` longer than a glide. This runs before the list is drawn
+	// again, to measure the old height. `rows` is a new array on every pointer
+	// move of a carry, so it follows `shape`, which changes only when a row
+	// comes, goes or moves.
+	const glideStartMargin = 50;
+	const shape = $derived(
+		rows.map((row) => (isGap(row) ? `gap ${row.gapHeight}` : row.id)).join(' ')
+	);
+	$effect.pre(() => {
+		void shape; // Runs again on each change of the rows' shape.
+		const element = untrack(() => list);
+		if (element === null) return;
+		const glide = motion(durationLong);
+		// With motion turned off mid-hold, the hold ends at once.
+		if (glide === 0) {
+			element.style.removeProperty('min-height');
+			return;
+		}
+		element.style.minHeight = `${element.offsetHeight}px`;
+		const timer = setTimeout(
+			() => element.style.removeProperty('min-height'),
+			glide + glideStartMargin
+		);
+		return () => clearTimeout(timer);
 	});
 
 	function grabbableFor(ticket: ShownCard): (element: HTMLElement) => () => void {

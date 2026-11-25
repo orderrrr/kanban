@@ -7,8 +7,10 @@ import { join } from 'node:path';
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // What a check calls: evaluate, navigate, setViewport, screenshot, pointerTo,
-// quickPointerTo, clickAt, pressMoveRelease, and close. A failure seen during a press is put in
-// `page.failures`.
+// quickPointerTo, clickAt, pressMoveRelease, press, release, and close.
+// `press` and `release` hold the left button down between them, so a check
+// can move with `quickPointerTo` and look at the page while a card is
+// carried. A failure seen during a press is put in `page.failures`.
 export const page = { failures: [] };
 
 async function connect(url) {
@@ -82,14 +84,26 @@ async function openChromium(scratch) {
 		await pause(300);
 		if (during) page.failures.push('a carry started during the press on the controls');
 	};
-	page.quickPointerTo = async (x, y) => {
-		await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-		await pause(15);
-	};
 	page.clickAt = async (x, y) => {
 		await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
 		await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 		await pause(800);
+	};
+	// While the button is held, a move must say so, or Chromium sends a move
+	// with no button.
+	let held = false;
+	page.press = async (x, y) => {
+		await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+		await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+		held = true;
+	};
+	page.quickPointerTo = async (x, y) => {
+		await send('Input.dispatchMouseEvent', held ? { type: 'mouseMoved', x, y, button: 'left', buttons: 1 } : { type: 'mouseMoved', x, y });
+		await pause(15);
+	};
+	page.release = async (x, y) => {
+		await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+		held = false;
 	};
 }
 
@@ -161,6 +175,18 @@ async function openZen(scratch) {
 			{ type: 'pointerUp', button: 0 }
 		]);
 		await pause(800);
+	};
+	page.press = async (x, y) => {
+		await act([
+			{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 0 },
+			{ type: 'pointerDown', button: 0 }
+		]);
+	};
+	page.release = async (x, y) => {
+		await act([
+			{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 0 },
+			{ type: 'pointerUp', button: 0 }
+		]);
 	};
 }
 

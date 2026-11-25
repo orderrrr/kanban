@@ -126,3 +126,6 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   "Something went wrong loading the board." The fake `Api` stays for the component tests and
   the contract suite.
 - Node 22.22.2, 24.15 or 26 and later, which jsdom needs for component tests.
+- A carried card is fully opaque, so the cards it passes over never show through it. While the
+  cards of a column glide after a card or the gap leaves it, the column keeps its height, so it
+  never cuts off its lowest card.
