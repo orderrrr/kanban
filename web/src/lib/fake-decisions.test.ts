@@ -55,8 +55,8 @@ function emptyApi(now: () => Date = clock): { api: Api; storage: MemoryStorage }
 	return { api: createFakeApi(storage, today, now), storage };
 }
 
-// This many decisions fill two pages of a tab and part of a third.
-const decisionCount = 120;
+// This many decisions fill two pages of a tab and half of a third.
+const decisionCount = decisionPageDecisions * 2 + decisionPageDecisions / 2;
 
 // Gives `count` more options, none recommended, each with its own label.
 function moreOptions(count: number): DecisionOption[] {
@@ -384,10 +384,12 @@ describe('listDecisions', () => {
 		const first = await api.listDecisions(null, 'open', null);
 		// One ahead of the cursor is decided, one behind it reopened after a
 		// decide, and the cursor's own decision is decided.
-		await api.decide('D-70', { option: 0 });
-		await api.decide('D-10', { option: 0 });
-		await api.reopen('D-10');
-		await api.decide('D-50', { option: 0 });
+		const ahead = `D-${decisionPageDecisions + 5}`;
+		const behind = `D-${decisionPageDecisions - 5}`;
+		await api.decide(ahead, { option: 0 });
+		await api.decide(behind, { option: 0 });
+		await api.reopen(behind);
+		await api.decide(`D-${decisionPageDecisions}`, { option: 0 });
 		const seen = first.decisions.map((decision) => decision.id);
 		let after = first.next;
 		while (after !== null) {
@@ -398,7 +400,7 @@ describe('listDecisions', () => {
 		const stayed = Array.from(
 			{ length: decisionCount },
 			(_unused, index) => `D-${index + 1}`
-		).filter((id) => id !== 'D-70');
+		).filter((id) => id !== ahead);
 		expect(seen).toEqual(stayed);
 	});
 

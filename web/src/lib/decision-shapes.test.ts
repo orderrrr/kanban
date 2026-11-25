@@ -88,7 +88,7 @@ describe('the decision limits', () => {
 			optionsMin: 2,
 			optionsMax: 6,
 			decisionsMax: 1_000_000,
-			decisionPageDecisions: 50
+			decisionPageDecisions: 20
 		});
 	});
 });
