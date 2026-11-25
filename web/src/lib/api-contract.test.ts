@@ -588,6 +588,33 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(level.parentCommentCount).toBe(0);
 		});
 
+		it('counts every ticket below, at any depth, as tickets are created, moved and removed', async () => {
+			const { api } = await target.start();
+			// TL-1, with TL-2 under it, TL-3 under that and TL-4 at depth 4.
+			await chain(api, 4);
+			const none = { backlog: 0, todo: 0, in_progress: 0, done: 0 };
+			const topProgress = async () => (await api.getLevel(null)).columns.backlog.cards[0]?.progress;
+			const below = async (id: string) => (await api.getLevel(id)).parentProgress;
+			expect(await topProgress()).toEqual({ ...none, backlog: 3 });
+			await api.moveTicket('TL-4', 'done', 0);
+			await api.moveTicket('TL-3', 'in_progress', 0);
+			expect(await topProgress()).toEqual({ ...none, backlog: 1, in_progress: 1, done: 1 });
+			expect(await below('TL-1')).toEqual({ ...none, backlog: 1, in_progress: 1, done: 1 });
+			expect(await below('TL-2')).toEqual({ ...none, in_progress: 1, done: 1 });
+			expect(await below('TL-3')).toEqual({ ...none, done: 1 });
+			expect((await api.getLevel('TL-1')).columns.backlog.cards[0]?.progress).toEqual({
+				...none,
+				in_progress: 1,
+				done: 1
+			});
+			// A move within its stage changes nothing.
+			await api.moveTicket('TL-4', 'done', 0);
+			expect(await below('TL-1')).toEqual({ ...none, backlog: 1, in_progress: 1, done: 1 });
+			await api.removeTicket('TL-4');
+			expect(await topProgress()).toEqual({ ...none, backlog: 1, in_progress: 1 });
+			expect(await below('TL-3')).toEqual(none);
+		});
+
 		it(`pages a column of 260 to its end, ${levelPageCards} then ${columnPageCards} at a time, ranks rising`, async () => {
 			const { api } = await target.start();
 			await topLevelTickets(api, 260);
