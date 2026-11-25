@@ -342,7 +342,7 @@ fn comments_write(batch: *Batch, shape: *const Shape) !void {
 
 /// Each comment's roll-up rows: one on its ticket and one on each ticket
 /// above it, at most `level_count` in all. At full size that is about 165
-/// million rows (10 comments on each of 1,000,000 tickets, 16.5 levels deep
+/// million rows (10 comments on each of 999,680 tickets, 16.5 levels deep
 /// on average), written in comment order, so each comment's rows land in up
 /// to 32 places in the table's key order: its time is the seed's largest.
 fn rollups_write(batch: *Batch, shape: *const Shape) !void {

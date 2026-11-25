@@ -20,7 +20,7 @@ its target. The numbers go on this ticket and into the design.
 Done when (design section 10):
 - `zig build test` passes, with tests for each bench part at small size.
 - `zig build bench` on the full-size file (1,000,000 tickets over 32 levels,
-  10,000,000 comments) meets every target in section 4 under the load mix
+  10,000,000 comments; 999,680 and 9,996,800, see Decisions) meets every target in section 4 under the load mix
   (50 clients, 2,000 reads/s and 200 changes/s, 60 s, no errors):
   - a level read, a next page and a comment page: p99 ≤ 10 ms;
   - each change: p99 ≤ 5 ms;
@@ -138,6 +138,15 @@ and the cause to the operator: a fix is work beyond this plan.
   client over loopback against the real binary; the full-size file seeded
   by SQL, proved by the counts check at small size; the files kept and
   reused.
+- The full board (decided by the communication agent, 25/11/2026, from
+  M21.6's note): 31,240 tickets a level (999,680 tickets, 9,996,800
+  comments), not 31,250. `Shape.full` at the board's limit would make every
+  create in the load mix a `TicketLimit`; the 320 tickets and 3,200 comments
+  under the limits leave room for the mix's creates and comment adds.
+  `Shape.full` changes with M21.11.
+- The bench measures a ReleaseSafe server (M21.8). The full-size run
+  (M21.17) waits until M21b has landed on main; the bench then takes
+  migration 6 and checks the seed and the counts check still pass.
 
 The questions as asked
 
@@ -237,6 +246,23 @@ The questions as asked
 - **M21.9** (mr-review, STYLE.md, TIGER_STYLE.md):
   - `bench.Client.send` sends one request on a new connection with `Connection: close` and the Host the server answers, reads the whole answer into the caller's 512 KiB buffer until the server closes the connection (some answers have no length), and gives the status, the body (for the mix's cursors and IDs) and the time from the planned send to the last byte, in `u32` microseconds, saturating. Tests: a parse table (a whole answer, one with no length, an empty one, one cut short, and five that are not answers); against a real server on a small file, a read (200), a create (201), a missing ticket (404), and a request planned 20 ms early counting those 20 ms.
   - Applied: an answer shorter than its `content-length` (a connection the server closed early) is `AnswerShort`, never a success with a short time (mr-review); the plan must be on the awake clock and not in the future, asserted before the connect (mr-review); one `socket.read_timeout_set` for the client and the server process (mr-review); the parse tests (mr-review, TIGER_STYLE.md); no one-field `Timing` struct (STYLE.md 5.1); the status must be three digits and a space (mr-review); comptime asserts that the buffer holds a comment page and fits `u32`, and that the longest head fits the writer's buffer (TIGER_STYLE.md); asserts in each function; `u32` passes, not `usize`; why the connect and the write need no limit of their own; helper names prefixed with `send_`; `answer_wait_seconds_max` (units then qualifier).
+- **M21.10** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - `bench.Pacing` gives one client's send times: 44 slots a second (40 reads, 4 changes), each due at `slot × 1/44 s` plus the client's phase, a share of one gap. `wait_nanoseconds` gives 0 for a send already due, so a late send keeps its due time and its time counts from then. The fixed times come from the slot number, so they do not drift.
+  - mr-review (must-fix): every client sent its changes in the same slot, so 50 changes came within 23 ms four times a second (about 2,200 a second at the peak). Each client's change slot is now one place on from the client before it, so each slot carries 4 or 5 changes. Test: 50 clients over one second, no slot over 5.
+  - Decided: the type is `Pacing` (the plan's word), not `Schedule`, which is `board.Schedule` (a ticket's dates) and one of the mix's changes (mr-review nit).
+  - TIGER_STYLE.md (must-fix): each function asserts the slot is under the longest run's count and checks its result; the phase assert is exact (`phase × 44 < 1 s`, and 0 for the first client); units in every nanosecond name; tests of every client count up to 64 (the phase starts at 0, rises and stays under one gap) and of the last send of a 3,600 s run.
+  - Nits applied: typed, private rate constants; comptime asserts that 50 clients make 2,000 reads and 200 changes; no assert that `@divExact` already makes; `client_count` documented; the module doc says a slow answer moves no due time (it can still make a send late); tests of a send exactly on time and one several slots overdue.
+  - Kept: the branch in `wait_nanoseconds`, with the subtraction under its check (TIGER_STYLE.md), not STYLE.md's `-|` nit, as STYLE.md 5.2 keeps a guard that reads more clearly.
+- **M21.11** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - `bench.Mix.choose(random, kind, held)` gives each send's `Choice`: the operation (a `targets.Operation`) and its subject. Reads, a third each: a level read on a random level (the top, or a parent with sub-tickets on levels 1 to 31, each level as likely), a next page of a random top-level column, and the comment page of a random ticket. Changes, a tenth each: moves to index 0, near and the end, rename, schedule, description, a comment add or remove, a ticket create or remove. It is pure: the requests, the cursors and the IDs from the answers belong to M21.12.
+  - `Shape.full` is now 31,240 tickets a level (999,680 tickets, 9,996,800 comments, 164,947,200 roll-up rows), as decided; the full board's tests, the file name (`board-v5-t999680-l32-p50-c10.db`) and a seed comment follow. `Shape.level_parent_count` gives the 625 tickets a level that have sub-tickets.
+  - The board keeps its size: a client creates or adds only when it holds none, and removes only what it holds (`Held`, the numbers). Moves stay in the ticket's own column, and creates go under level-31 tickets with no sub-tickets, so no column the mix moves in changes size, and each move's index is within its column.
+  - STYLE.md 3.1 (must-fix): `Held` held two flags, which M21.12 would have mirrored beside the IDs. It now holds the numbers (`?u32`, null by default), and the removes carry them.
+  - mr-review (should-fix): about half the clients still hold a ticket or a comment when a run ends, and a create or add whose answer is lost leaves one behind; then `files.ensure` finds the totals changed and rebuilds the 6.8 GB file. The module doc and the room assert now say the board keeps its size only when every client removes what it holds. **For M21.12:** each client removes what it holds at the end of the run, and the report names any create or add with no 2xx answer read, as the next run rebuilds the file.
+  - Decided (mr-review, design question): a near move picks a top-level ticket. Below the top a column holds 13 at most, so a uniform pick gave 31 of 32 near moves an index of 12 or less, while design section 4's target is "an index up to 1,000", whose cost grows with the index (`OFFSET`). This follows M21.4's choice for next pages. A comptime assert checks the top columns reach past 1,000. Moves to 0 and the end stay on random tickets.
+  - TIGER_STYLE.md (must-fix): a comptime assert ties the 3 read kinds and 10 change kinds to `Choice`'s 13 tags; `choose` asserts the choice's kind (`Choice.kind`) matches the slot's; `column_ticket_count` for the count; the three "every level read" checks split.
+  - Nits applied: `Target` with the types; `choose_move` and `choose_top_ticket`; `level_parent_count` calls `assert_valid` and asserts the exact rounded-up division; each `catch unreachable` names its guarantee (STYLE.md 4.3); no unexplained `1_000` in `Shape`'s comptime block (the room is asserted in `Mix`); the balance test checks creates ≥ removes before subtracting; hand-worked moves on the small board (TL-5's last index is 2; TL-23 is alone in its column, so every move is to 0). The count tolerance is 5% (over 5 standard deviations), as a 3% bound failed on a fixed seed by chance (10,327).
+  - Kept: `child_count` keeps its own block arithmetic beside `level_parent_count` (STYLE.md reviewer's remark, no rule); both are checked against each other on the full board.
 
 ## Fixes outside the plan
 

@@ -29,12 +29,14 @@ const stage_count: u32 = std.enums.values(board.Stage).len;
 
 const Shape = @This();
 
-/// The full-size board of design section 4: 1,000,000 tickets over 32 levels
-/// (31,250 a level) and 10 comments on each, 10,000,000 in all. 50 children
-/// for each parent fill a level's four columns as a real board does, so a
-/// level read below the top loads cards in each.
+/// The full-size board of design section 4: 31,240 tickets on each of the 32
+/// levels (999,680) and 10 comments on each (9,996,800). The 320 tickets and
+/// 3,200 comments under the board's limits leave room for the load mix's
+/// creates and comment adds. 50 children for each parent fill a level's four
+/// columns as a real board does, so a level read below the top loads cards in
+/// each.
 pub const full: Shape = .{
-    .ticket_count = 1_000_000,
+    .ticket_count = 999_680,
     .level_count = 32,
     .children_per_parent = 50,
     .comments_per_ticket = 10,
@@ -43,10 +45,11 @@ pub const full: Shape = .{
 comptime {
     full.assert_valid();
     std.debug.assert(stage_count == 4);
-    // The full board is the board's own limits.
-    std.debug.assert(full.ticket_count == board.limits.ticket_count_max);
+    // The full board is every level, under the counts' limits: the load
+    // mix's room is asserted where the mix is.
     std.debug.assert(full.level_count == board.limits.depth_max);
-    std.debug.assert(full.comment_count() == board.limits.comment_count_max);
+    std.debug.assert(full.ticket_count < board.limits.ticket_count_max);
+    std.debug.assert(full.comment_count() < board.limits.comment_count_max);
 }
 
 /// The tickets on each level.
@@ -98,6 +101,21 @@ pub fn place(shape: *const Shape, number: u32) Place {
     return result;
 }
 
+/// The tickets of a level, the deepest excepted, that have sub-tickets: its
+/// first ones, a block of `children_per_parent` each and one with the rest.
+pub fn level_parent_count(shape: *const Shape) u32 {
+    shape.assert_valid();
+    const level_tickets = shape.level_ticket_count();
+    const count = std.math.divCeil(u32, level_tickets, shape.children_per_parent) catch {
+        unreachable; // `assert_valid` holds `children_per_parent >= 1`.
+    };
+    std.debug.assert(count >= 1);
+    // The fewest parents whose blocks hold the level.
+    std.debug.assert((count - 1) * shape.children_per_parent < level_tickets);
+    std.debug.assert(count * shape.children_per_parent >= level_tickets);
+    return count;
+}
+
 /// The sub-tickets of ticket `parent`, or the top level's tickets when it is
 /// null. Below the top, the first parents of a level each have a block of
 /// `children_per_parent`, the next one the rest, and the others none; the
@@ -126,7 +144,7 @@ pub fn column_ticket_count(shape: *const Shape, parent: ?u32, stage: board.Stage
     std.debug.assert(stage_index < stage_count);
     if (sibling_count <= stage_index) return 0;
     const size = std.math.divCeil(u32, sibling_count - stage_index, stage_count) catch {
-        unreachable; // The divisor is not 0.
+        unreachable; // `stage_count` is 4, asserted at comptime.
     };
     std.debug.assert(size >= 1);
     std.debug.assert(size <= sibling_count);
@@ -280,28 +298,32 @@ test "every ticket's parent is one level up and its column has no gap" {
     try test_expect_places(&full);
 }
 
-// The full board: 31,250 tickets a level; the last ticket is at depth 32,
-// under TL-938,125 (the 625th parent of level 31, as 31,249 / 50 is 624);
-// 10,000,000 comments, the last on the last ticket; and the two sides of a
-// block's edge on level 2.
+// The full board: 31,240 tickets a level; the last ticket is at depth 32,
+// under TL-937,825 (the 625th parent of level 31, as 31,239 / 50 is 624),
+// which has the last 40 (31,240 is 624 blocks of 50 and 40); 9,996,800
+// comments, the last on the last ticket; and the two sides of a block's edge
+// on level 2.
 test "the full board's numbers, worked by hand" {
     const shape = Shape.full;
-    try std.testing.expectEqual(31_250, shape.level_ticket_count());
-    const last = shape.place(1_000_000);
+    try std.testing.expectEqual(31_240, shape.level_ticket_count());
+    const last = shape.place(999_680);
     try std.testing.expectEqual(32, last.depth);
-    try std.testing.expectEqual(938_125, last.parent);
-    try std.testing.expectEqual(31, shape.place(938_125).depth);
-    try std.testing.expectEqual(10_000_000, shape.comment_count());
-    // 10 comments on each of 31,250 tickets a level, at depths 1 to 32 (528
+    try std.testing.expectEqual(937_825, last.parent);
+    try std.testing.expectEqual(31, shape.place(937_825).depth);
+    try std.testing.expectEqual(40, shape.child_count(937_825));
+    try std.testing.expectEqual(0, shape.child_count(937_826));
+    try std.testing.expectEqual(625, shape.level_parent_count());
+    try std.testing.expectEqual(9_996_800, shape.comment_count());
+    // 10 comments on each of 31,240 tickets a level, at depths 1 to 32 (528
     // in all).
-    try std.testing.expectEqual(165_000_000, shape.rollup_row_count());
-    try std.testing.expectEqual(1_000_000, shape.comment_ticket(10_000_000));
-    try std.testing.expectEqual(null, shape.place(31_250).parent);
-    const block_end = shape.place(31_300);
+    try std.testing.expectEqual(164_947_200, shape.rollup_row_count());
+    try std.testing.expectEqual(999_680, shape.comment_ticket(9_996_800));
+    try std.testing.expectEqual(null, shape.place(31_240).parent);
+    const block_end = shape.place(31_290);
     try std.testing.expectEqual(1, block_end.parent);
     try std.testing.expectEqual(.todo, block_end.stage);
     try std.testing.expectEqual(12, block_end.column_index);
-    const block_start = shape.place(31_301);
+    const block_start = shape.place(31_291);
     try std.testing.expectEqual(2, block_start.parent);
     try std.testing.expectEqual(.backlog, block_start.stage);
     try std.testing.expectEqual(0, block_start.column_index);
@@ -334,7 +356,7 @@ test "a small board's sub-ticket counts and column sizes, worked by hand" {
 
 // 7 children for each parent on levels of 20: TL-1 and TL-2 have 7, TL-3 the
 // last 6, TL-4 none. 7 fill the columns 2, 2, 2 and 1; 6 fill 2, 2, 1 and 1.
-// On the full board, a top column holds 7,813 or 7,812 (31,250 over 4) and
+// On the full board, a top column holds 7,810 (31,240 over 4) and
 // TL-1's 50 fill 13, 13, 12 and 12.
 test "an uneven block and the full board's column sizes, worked by hand" {
     const uneven: Shape = .{
@@ -346,16 +368,17 @@ test "an uneven block and the full board's column sizes, worked by hand" {
     try std.testing.expectEqual(7, uneven.child_count(2));
     try std.testing.expectEqual(6, uneven.child_count(3));
     try std.testing.expectEqual(0, uneven.child_count(4));
+    try std.testing.expectEqual(3, uneven.level_parent_count());
     const seven = [_]u32{ 2, 2, 2, 1 };
     const six = [_]u32{ 2, 2, 1, 1 };
     for (std.enums.values(board.Stage), seven, six) |stage, size_seven, size_six| {
         try std.testing.expectEqual(size_seven, uneven.column_ticket_count(1, stage));
         try std.testing.expectEqual(size_six, uneven.column_ticket_count(3, stage));
     }
-    try std.testing.expectEqual(7_813, full.column_ticket_count(null, .backlog));
-    try std.testing.expectEqual(7_812, full.column_ticket_count(null, .done));
+    try std.testing.expectEqual(7_810, full.column_ticket_count(null, .backlog));
+    try std.testing.expectEqual(7_810, full.column_ticket_count(null, .done));
     try std.testing.expectEqual(50, full.child_count(1));
     try std.testing.expectEqual(13, full.column_ticket_count(1, .todo));
     try std.testing.expectEqual(12, full.column_ticket_count(1, .done));
-    try std.testing.expectEqual(0, full.child_count(1_000_000));
+    try std.testing.expectEqual(0, full.child_count(999_680));
 }

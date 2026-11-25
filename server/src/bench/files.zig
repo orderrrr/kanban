@@ -297,7 +297,7 @@ test "a file's name gives the schema version and the seed's sizes" {
     const version = std.fmt.comptimePrint("v{d}", .{schema_version});
     const full: Board = .{ .shape = Shape.full };
     try std.testing.expectEqualStrings(
-        "board-" ++ version ++ "-t1000000-l32-p50-c10.db",
+        "board-" ++ version ++ "-t999680-l32-p50-c10.db",
         full.name(&buffer),
     );
     const one_level: Board = .{ .one_level = seed.one_level_sub_ticket_count_full };
