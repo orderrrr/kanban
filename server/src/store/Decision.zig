@@ -31,7 +31,7 @@ pub const Option = struct {
 };
 
 /// Open, or decided: then it has an answer, who decided and when, and a note.
-pub const State = union(enum) {
+pub const State = union(board.decision.State) {
     open,
     decided: Decided,
 };
@@ -70,9 +70,6 @@ pub const Decided = struct {
             try decided.by.agent.read(statement, 10, board.text.clean_name);
         }
         try decided.note.read(statement, 11, board.text.clean_decision_note);
-        if (decided.answer == .option_index) {
-            std.debug.assert(decided.answer.option_index < option_count);
-        }
     }
 };
 
@@ -171,11 +168,14 @@ fn option_index(
     column: u16,
     option_count: u8,
 ) error{Corrupt}!u8 {
+    std.debug.assert(option_count >= board.limits.decision_option_count_min);
     std.debug.assert(option_count <= board.limits.decision_option_count_max);
     const index = try row.integer(statement, column);
     if (index < 0) return error.Corrupt;
     if (index >= option_count) return error.Corrupt;
-    return @intCast(index);
+    const found: u8 = @intCast(index);
+    std.debug.assert(found < option_count);
+    return found;
 }
 
 /// Fills the decision's options from `statement`, a `SELECT` of

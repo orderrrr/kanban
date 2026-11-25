@@ -5,6 +5,10 @@ const std = @import("std");
 const limits = @import("limits.zig");
 const text = @import("text.zig");
 
+/// A decision's state: open while it waits on an answer, then decided. A
+/// path, a tool's argument and the store name it with this one type.
+pub const State = enum { open, decided };
+
 /// One option of a decision, its texts already cleaned (`text.clean_option_label`
 /// and `text.clean_option_cost`).
 pub const Option = struct {

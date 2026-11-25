@@ -1,7 +1,7 @@
 //! Reading the columns of a ticket, comment or decision row, checked against
-//! what the store writes. SQLite does not enforce declared types, and another program may
-//! write the file, so a value the store could not have written, of any type,
-//! means a damaged file: `Corrupt`.
+//! what the store writes. SQLite does not enforce declared types, and another
+//! program may write the file, so a value the store could not have written, of
+//! any type, means a damaged file: `Corrupt`.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -88,7 +88,7 @@ pub fn description(
     column: u16,
     buffer: *[board.limits.description_bytes_max]u8,
 ) error{Corrupt}!u16 {
-    return @intCast(try clean_text(statement, column, board.text.clean_description, buffer));
+    return try clean_text(statement, column, board.text.clean_description, buffer);
 }
 
 /// The position key in `column` copied into `buffer`, if it is a key the
@@ -111,7 +111,7 @@ pub fn comment_text(
     column: u16,
     buffer: *[board.limits.comment_bytes_max]u8,
 ) error{Corrupt}!u16 {
-    return @intCast(try clean_text(statement, column, board.text.clean_comment, buffer));
+    return try clean_text(statement, column, board.text.clean_comment, buffer);
 }
 
 /// The text in `column` copied into `buffer`, kept only if `clean`, one of
@@ -121,12 +121,14 @@ pub fn clean_text(
     column: u16,
     comptime clean: anytype,
     buffer: []u8,
-) error{Corrupt}!usize {
+) error{Corrupt}!u16 {
+    std.debug.assert(buffer.len <= std.math.maxInt(u16));
     const value = try text(statement, column);
     const kept = clean(value) catch return error.Corrupt;
     if (kept.len != value.len) return error.Corrupt;
     copy(value, buffer);
-    return value.len;
+    std.debug.assert(value.len <= buffer.len);
+    return @intCast(value.len);
 }
 
 /// A UTC time in `column`, written as `Date.toISOString` writes it:

@@ -27,6 +27,7 @@ pub fn Text(comptime bytes_max: u16) type {
             @memcpy(text.buffer[0..value.len], value);
             @memset(text.buffer[value.len..], 0);
             text.bytes = @intCast(value.len);
+            std.debug.assert(std.mem.eql(u8, text.slice(), value));
         }
 
         /// Copies the text in `column` of `statement`, refused as `Corrupt`
@@ -37,8 +38,10 @@ pub fn Text(comptime bytes_max: u16) type {
             column: u16,
             comptime clean: anytype,
         ) error{Corrupt}!void {
-            text.bytes = @intCast(try row.clean_text(statement, column, clean, &text.buffer));
-            std.debug.assert(text.bytes <= bytes_max);
+            const bytes = try row.clean_text(statement, column, clean, &text.buffer);
+            std.debug.assert(bytes <= bytes_max);
+            text.bytes = bytes;
+            std.debug.assert(text.slice().len == text.bytes);
         }
     };
 }

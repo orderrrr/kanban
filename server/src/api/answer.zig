@@ -525,7 +525,6 @@ const testing = struct {
         }
     }
 
-    /// Writes with `write_answer` into a fixed buffer and checks the text.
     /// D-`number`, open on TL-80 "Disk", asking with two options, the
     /// second recommended.
     fn decision_make(made: *Decision, number: u32) void {
@@ -554,6 +553,7 @@ const testing = struct {
             "\"askedBy\":\"work-server\",\"askedAt\":\"2026-11-25T09:12:00.000Z\",\"state\":";
     }
 
+    /// Writes with `write_answer` into a fixed buffer and checks the text.
     fn expect_json(expected: []const u8, context: anytype, comptime write_answer: anytype) !void {
         var buffer: [16 * 1024]u8 = undefined;
         var writer: std.Io.Writer = .fixed(&buffer);

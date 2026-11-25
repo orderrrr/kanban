@@ -262,15 +262,14 @@ const count_checks = [_][:0]const u8{
 };
 
 /// How many counts disagree with the tickets, comments and decisions: the
-/// column counts,
-/// the count rows of removed parents, the board's totals, each ticket's own
-/// comment count, each comment's roll-up rows, each ticket's comment total,
-/// each ticket's stage totals, each decision's roll-up rows, the decision
-/// totals of each ticket and the board, and the decision total rows of
-/// removed tickets. `rekey_count` counts no tickets, so no
-/// ticket row says what it should be, and it is not checked. It reads on the
-/// writer, so it also sees a test's own open changes. It is one of the tests'
-/// own SQL reads: no store read gives the real counts.
+/// column counts, the count rows of removed parents, the board's totals, each
+/// ticket's own comment count, each comment's roll-up rows, each ticket's
+/// comment total, each ticket's stage totals, each decision's roll-up rows, the
+/// decision totals of each ticket and the board, and the decision total rows of
+/// removed tickets. `rekey_count` counts no tickets, so no ticket row says what
+/// it should be, and it is not checked. It reads on the writer, so it also sees
+/// a test's own open changes. It is one of the tests' own SQL reads: no store
+/// read gives the real counts.
 pub fn mismatch_count(store: *Store) !u32 {
     var mismatches: u32 = 0;
     for (count_checks) |sql| {
@@ -284,8 +283,8 @@ pub fn mismatch_count(store: *Store) !u32 {
     return mismatches;
 }
 
-/// Checks that every count agrees with the tickets, comments and decisions. Each change test ends
-/// with it.
+/// Checks that every count agrees with the tickets, comments and decisions.
+/// Each change test ends with it.
 pub fn expect_counts(store: *Store) !void {
     try std.testing.expectEqual(0, try mismatch_count(store));
 }

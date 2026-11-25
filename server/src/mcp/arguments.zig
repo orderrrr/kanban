@@ -5,6 +5,7 @@
 //! ID that is not one, dates out of order) the tool refuses the same way.
 
 const std = @import("std");
+const board = @import("board");
 const store = @import("store");
 const api = @import("api");
 const Envelope = @import("Envelope.zig");
@@ -114,7 +115,7 @@ pub const DecisionState = struct {
     state: State,
 
     /// The state the store's list takes.
-    pub const State = @FieldType(store.decisions.ListCursor, "state");
+    pub const State = board.decision.State;
 
     pub fn jsonParse(
         allocator: std.mem.Allocator,
@@ -300,72 +301,75 @@ test "each tool's arguments are read into its struct" {
 /// One option as a decision tool takes it, for the tests.
 const test_option = "{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}";
 
+/// For each tool, its arguments with a member missing, an unknown one, and a
+/// mistyped one.
+const test_bad_shapes = .{
+    .{ GetLevel, "{\"parents\":\"TL-1\"}" },
+    .{ GetLevel, "{\"parent\":4}" },
+    .{ GetLevel, "[]" },
+    .{ ListColumn, "{\"column\":\"done\"}" },
+    .{ ListColumn, "{\"column\":\"later\",\"after\":\"x\"}" },
+    .{ ListColumn, "{\"column\":3,\"after\":\"x\"}" },
+    .{ ListColumn, "{\"column\":\"done\",\"after\":\"x\",\"page\":2}" },
+    .{ GetTicket, "{}" },
+    .{ GetTicket, "{\"id\":1}" },
+    .{ GetTicket, "{\"id\":\"TL-1\",\"trail\":true}" },
+    .{ CreateTicket, "{\"parent\":\"TL-1\"}" },
+    .{ CreateTicket, "{\"name\":[\"A\"]}" },
+    .{ CreateTicket, "{\"name\":\"A\",\"owner\":\"me\"}" },
+    .{ CreateTicket, "{\"name\":[65]}" },
+    .{ CreateTicket, "{\"name\":\"A\",\"start\":\"2026-11-24\"}" },
+    .{ CreateTicket, "{\"name\":\"A\",\"due\":\"2026-11-24\"}" },
+    .{ RenameTicket, "{\"id\":\"TL-1\"}" },
+    .{ RenameTicket, "{\"id\":\"TL-1\",\"name\":null}" },
+    .{ RenameTicket, "{\"id\":\"TL-1\",\"name\":\"B\",\"title\":\"B\"}" },
+    .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":null}" },
+    .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":1,\"due\":null}" },
+    .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":null,\"due\":null,\"at\":0}" },
+    .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":null,\"due\":\"2026-11-24\"}" },
+    .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":\"2026-11-24\",\"due\":null}" },
+    .{ SetDescription, "{\"description\":\"x\"}" },
+    .{ SetDescription, "{\"id\":\"TL-1\",\"description\":false}" },
+    .{ SetDescription, "{\"id\":\"TL-1\",\"description\":\"x\",\"text\":\"x\"}" },
+    .{ MoveTicket, "{\"id\":\"TL-1\"}" },
+    .{ MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":1.5}" },
+    .{ MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":\"1\"}" },
+    .{ MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\",\"at\":1}" },
+    .{ RemoveTicket, "{}" },
+    .{ RemoveTicket, "{\"id\":[]}" },
+    .{ RemoveTicket, "{\"id\":\"TL-1\",\"force\":true}" },
+    .{ ListComments, "{\"before\":\"C-1\"}" },
+    .{ ListComments, "{\"ticket_id\":\"TL-1\",\"before\":2}" },
+    .{ ListComments, "{\"ticket_id\":\"TL-1\",\"after\":\"C-1\"}" },
+    .{ AddComment, "{\"ticket_id\":\"TL-1\"}" },
+    .{ AddComment, "{\"ticket_id\":\"TL-1\",\"text\":{}}" },
+    .{ AddComment, "{\"ticket_id\":\"TL-1\",\"text\":\"x\",\"author\":\"x\"}" },
+    .{ RemoveComment, "{}" },
+    .{ RemoveComment, "{\"id\":true}" },
+    .{ RemoveComment, "{\"id\":\"C-1\",\"ticket_id\":\"TL-1\"}" },
+    .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]}" },
+    .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":{}," ++
+        "\"asked_by\":\"a\"}" },
+    .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+        "\"asked_by\":\"a\",\"askedBy\":\"a\"}" },
+    .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+        "\"agent\":\"a\"}" },
+    .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+        "\"agent\":\"a\",\"answer\":{\"option\":1,\"other\":\"x\"}}" },
+    .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
+        "\"agent\":\"a\",\"answer\":{\"option\":1},\"by\":\"a\"}" },
+    .{ ListDecisions, "{\"parent\":\"TL-1\"}" },
+    .{ ListDecisions, "{\"state\":\"closed\"}" },
+    .{ ListDecisions, "{\"state\":0}" },
+    .{ ListDecisions, "{\"state\":\"open\",\"before\":\"D-1\"}" },
+    .{ GetDecision, "{}" },
+    .{ GetDecision, "{\"id\":3}" },
+    .{ GetDecision, "{\"id\":\"D-1\",\"open\":true}" },
+};
+
 // For each tool: a missing member, an unknown one, and a mistyped one.
 test "arguments not of the tool's shape are bad arguments" {
-    const cases = .{
-        .{ GetLevel, "{\"parents\":\"TL-1\"}" },
-        .{ GetLevel, "{\"parent\":4}" },
-        .{ GetLevel, "[]" },
-        .{ ListColumn, "{\"column\":\"done\"}" },
-        .{ ListColumn, "{\"column\":\"later\",\"after\":\"x\"}" },
-        .{ ListColumn, "{\"column\":3,\"after\":\"x\"}" },
-        .{ ListColumn, "{\"column\":\"done\",\"after\":\"x\",\"page\":2}" },
-        .{ GetTicket, "{}" },
-        .{ GetTicket, "{\"id\":1}" },
-        .{ GetTicket, "{\"id\":\"TL-1\",\"trail\":true}" },
-        .{ CreateTicket, "{\"parent\":\"TL-1\"}" },
-        .{ CreateTicket, "{\"name\":[\"A\"]}" },
-        .{ CreateTicket, "{\"name\":\"A\",\"owner\":\"me\"}" },
-        .{ CreateTicket, "{\"name\":[65]}" },
-        .{ CreateTicket, "{\"name\":\"A\",\"start\":\"2026-11-24\"}" },
-        .{ CreateTicket, "{\"name\":\"A\",\"due\":\"2026-11-24\"}" },
-        .{ RenameTicket, "{\"id\":\"TL-1\"}" },
-        .{ RenameTicket, "{\"id\":\"TL-1\",\"name\":null}" },
-        .{ RenameTicket, "{\"id\":\"TL-1\",\"name\":\"B\",\"title\":\"B\"}" },
-        .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":null}" },
-        .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":1,\"due\":null}" },
-        .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":null,\"due\":null,\"at\":0}" },
-        .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":null,\"due\":\"2026-11-24\"}" },
-        .{ SetSchedule, "{\"id\":\"TL-1\",\"start\":\"2026-11-24\",\"due\":null}" },
-        .{ SetDescription, "{\"description\":\"x\"}" },
-        .{ SetDescription, "{\"id\":\"TL-1\",\"description\":false}" },
-        .{ SetDescription, "{\"id\":\"TL-1\",\"description\":\"x\",\"text\":\"x\"}" },
-        .{ MoveTicket, "{\"id\":\"TL-1\"}" },
-        .{ MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":1.5}" },
-        .{ MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":\"1\"}" },
-        .{ MoveTicket, "{\"id\":\"TL-1\",\"column\":\"done\",\"at\":1}" },
-        .{ RemoveTicket, "{}" },
-        .{ RemoveTicket, "{\"id\":[]}" },
-        .{ RemoveTicket, "{\"id\":\"TL-1\",\"force\":true}" },
-        .{ ListComments, "{\"before\":\"C-1\"}" },
-        .{ ListComments, "{\"ticket_id\":\"TL-1\",\"before\":2}" },
-        .{ ListComments, "{\"ticket_id\":\"TL-1\",\"after\":\"C-1\"}" },
-        .{ AddComment, "{\"ticket_id\":\"TL-1\"}" },
-        .{ AddComment, "{\"ticket_id\":\"TL-1\",\"text\":{}}" },
-        .{ AddComment, "{\"ticket_id\":\"TL-1\",\"text\":\"x\",\"author\":\"x\"}" },
-        .{ RemoveComment, "{}" },
-        .{ RemoveComment, "{\"id\":true}" },
-        .{ RemoveComment, "{\"id\":\"C-1\",\"ticket_id\":\"TL-1\"}" },
-        .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]}" },
-        .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":{}," ++
-            "\"asked_by\":\"a\"}" },
-        .{ AskDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
-            "\"asked_by\":\"a\",\"askedBy\":\"a\"}" },
-        .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
-            "\"agent\":\"a\"}" },
-        .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
-            "\"agent\":\"a\",\"answer\":{\"option\":1,\"other\":\"x\"}}" },
-        .{ RecordDecision, "{\"ticket_id\":\"TL-1\",\"question\":\"Q\",\"options\":[]," ++
-            "\"agent\":\"a\",\"answer\":{\"option\":1},\"by\":\"a\"}" },
-        .{ ListDecisions, "{\"parent\":\"TL-1\"}" },
-        .{ ListDecisions, "{\"state\":\"closed\"}" },
-        .{ ListDecisions, "{\"state\":0}" },
-        .{ ListDecisions, "{\"state\":\"open\",\"before\":\"D-1\"}" },
-        .{ GetDecision, "{}" },
-        .{ GetDecision, "{\"id\":3}" },
-        .{ GetDecision, "{\"id\":\"D-1\",\"open\":true}" },
-    };
-    inline for (cases) |case| {
+    inline for (test_bad_shapes) |case| {
         std.testing.expectEqual(null, test_parse(case[0], case[1])) catch |failure| {
             std.debug.print("case: {s}\n", .{case[1]});
             return failure;

@@ -224,10 +224,9 @@ pub fn Page(comptime card_count_max: u32) type {
         }
 
         /// Reads the cards of `column` after `after_key` on `reader`, inside
-        /// its read transaction, each with its progress and its open
-        /// decisions. It asks for one card
-        /// past the page: when that one is there, more follow, and the cursor
-        /// is set past the last card given.
+        /// its read transaction, each with its progress and its open decisions.
+        /// It asks for one card past the page: when that one is there, more
+        /// follow, and the cursor is set past the last card given.
         pub fn read_after(
             page: *PageSized,
             reader: *Connection,
@@ -384,7 +383,6 @@ fn ticket_read(reader: *Connection, number: u32, ticket: *Ticket) ReadError!void
     std.debug.assert(ticket.number == number);
 }
 
-/// The tickets below ticket `number`, at any depth, counted by stage, from
 /// Fills `card` from the current row of `statement`, a `SELECT` of
 /// `TicketCard.columns`, inside `reader`'s read transaction, with its
 /// progress and its open decisions: one lookup by key each.
@@ -400,6 +398,7 @@ fn card_read(
     std.debug.assert(card.number == number);
 }
 
+/// The tickets below ticket `number`, at any depth, counted by stage, from
 /// its stage totals: a card's progress and a level's parent's.
 fn progress_of(reader: *Connection, number: u32) Connection.Error!TicketCard.Progress {
     std.debug.assert(number >= 1);

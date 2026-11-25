@@ -100,6 +100,35 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
     std.debug.assert(body.len <= limits.body_bytes_max);
     const query = &parsed.query;
     switch (parsed.route) {
+        .events => return handle_route_events(served.changes, request, query, served.stream),
+        .web => |path| try web.serve(served.site, served.worker, request, path),
+        .mcp => try handle_route_mcp(served.site, query, &.{
+            .request = request,
+            .headers = &mcp_headers,
+            .body = body,
+            .changes = served.changes,
+            .reader = served.reader,
+            .worker = served.worker,
+        }),
+        else => try handle_route_api(served, request, &parsed.route, query, body),
+    }
+    return .answered;
+}
+
+/// Serves an `/api` route but `/api/events`, once `handle_route` has checked
+/// the request and read its body.
+fn handle_route_api(
+    served: *const Served,
+    request: *std.http.Server.Request,
+    route: *const Route,
+    query: *const Query,
+    body: []const u8,
+) Error!void {
+    std.debug.assert(body.len <= limits.body_bytes_max);
+    std.debug.assert(route.* != .events);
+    std.debug.assert(route.* != .web);
+    std.debug.assert(route.* != .mcp);
+    switch (route.*) {
         .level => |level| {
             try routes.level(served.reader, served.worker, request, query, level.parent);
         },
@@ -107,19 +136,6 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             try routes.column(served.reader, served.worker, request, query, &column);
         },
         .ticket_get => |id| try routes.ticket_get(served.reader, served.worker, request, query, id),
-        .decision_list => |list| {
-            try routes.decision_list(served.reader, served.worker, request, query, &list);
-        },
-        .decision_get => |id| {
-            try routes.decision_get(served.reader, served.worker, request, query, id);
-        },
-        .decision_decide => |id| {
-            const change: routes.Change = .{ .id = id, .body_text = body };
-            try routes.decision_decide(served.changes, served.worker, request, query, &change);
-        },
-        .decision_reopen => |id| {
-            try routes.decision_reopen(served.changes, served.worker, request, query, id);
-        },
         .ticket_create => {
             try routes.ticket_create(served.changes, served.worker, request, query, body);
         },
@@ -148,6 +164,41 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             try routes.comment_add(served.changes, served.worker, request, query, &change);
         },
         .comment_remove => |id| try routes.comment_remove(served.changes, request, query, id),
+        .decision_list,
+        .decision_get,
+        .decision_decide,
+        .decision_reopen,
+        .decision_ask,
+        .decision_record,
+        => try handle_route_decision(served, request, route, query, body),
+        // `handle_route` serves these itself.
+        .events, .web, .mcp => unreachable,
+    }
+}
+
+/// Serves a decision route, for `handle_route_api`.
+fn handle_route_decision(
+    served: *const Served,
+    request: *std.http.Server.Request,
+    route: *const Route,
+    query: *const Query,
+    body: []const u8,
+) Error!void {
+    std.debug.assert(body.len <= limits.body_bytes_max);
+    switch (route.*) {
+        .decision_list => |list| {
+            try routes.decision_list(served.reader, served.worker, request, query, &list);
+        },
+        .decision_get => |id| {
+            try routes.decision_get(served.reader, served.worker, request, query, id);
+        },
+        .decision_decide => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.decision_decide(served.changes, served.worker, request, query, &change);
+        },
+        .decision_reopen => |id| {
+            try routes.decision_reopen(served.changes, served.worker, request, query, id);
+        },
         .decision_ask => |id| {
             const change: routes.Change = .{ .id = id, .body_text = body };
             try routes.decision_ask(served.changes, served.worker, request, query, &change);
@@ -156,18 +207,9 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             const change: routes.Change = .{ .id = id, .body_text = body };
             try routes.decision_record(served.changes, served.worker, request, query, &change);
         },
-        .events => return handle_route_events(served.changes, request, query, served.stream),
-        .web => |path| try web.serve(served.site, served.worker, request, path),
-        .mcp => try handle_route_mcp(served.site, query, &.{
-            .request = request,
-            .headers = &mcp_headers,
-            .body = body,
-            .changes = served.changes,
-            .reader = served.reader,
-            .worker = served.worker,
-        }),
+        // `handle_route_api` serves the other routes.
+        else => unreachable,
     }
-    return .answered;
 }
 
 /// `GET /api/events`: hands the socket to the stream pool, which writes the

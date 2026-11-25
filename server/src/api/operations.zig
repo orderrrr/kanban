@@ -388,9 +388,6 @@ pub fn reopen_decision(
     return result;
 }
 
-// Each change that commits counts once, so each one reaches the open streams:
-// the ticket and comment changes, then the decision changes.
-
 const test_operations = struct {
     const test_http = @import("test_http.zig");
     const Streams = @import("Streams.zig");
@@ -437,6 +434,8 @@ const test_operations = struct {
     };
 };
 
+// Each change that commits counts once, so each one reaches the open streams:
+// the ticket and comment changes, one after another.
 test "each committed change counts once" {
     const board_test = try test_operations.Board.create();
     defer board_test.destroy();

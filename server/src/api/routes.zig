@@ -268,10 +268,7 @@ pub fn decision_list(
         null;
     const cursor: store.decisions.ListCursor = .{
         .ticket = try ticket_number(given.parent),
-        .state = switch (given.state) {
-            .open => .open,
-            .decided => .decided,
-        },
+        .state = given.state,
         .after = after,
     };
     const result = try operations.list_decisions(reader, &worker.result, &cursor);
@@ -1198,13 +1195,13 @@ test "decisions are listed a page at a time on a level and the top, and read by 
 
     const first = try board_test.get("/api/levels/TL-1/decisions/open");
     try std.testing.expectEqual(200, first.status);
-    const page_count = board.limits.decision_page_decision_count;
-    const next_text = std.fmt.comptimePrint("\"next\":\"D-{d}\"", .{page_count});
+    const page_decision_count = board.limits.decision_page_decision_count;
+    const next_text = std.fmt.comptimePrint("\"next\":\"D-{d}\"", .{page_decision_count});
     try std.testing.expect(std.mem.indexOf(u8, first.body, next_text) != null);
     const counts = ",\"counts\":{\"open\":24,\"decided\":1}}";
     try std.testing.expect(std.mem.endsWith(u8, first.body, counts));
     const rest_format = "/api/levels/TL-1/decisions/open?after=D-{d}";
-    const rest_target = std.fmt.comptimePrint(rest_format, .{page_count});
+    const rest_target = std.fmt.comptimePrint(rest_format, .{page_decision_count});
     const rest = try board_test.get(rest_target);
     try std.testing.expect(std.mem.indexOf(u8, rest.body, "\"next\":null") != null);
     try std.testing.expect(std.mem.indexOf(u8, rest.body, "\"id\":\"D-24\"") != null);

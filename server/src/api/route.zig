@@ -56,9 +56,7 @@ pub const Route = union(enum) {
     /// One column of a level.
     pub const Column = struct { parent: ?[]const u8, stage: board.Stage };
     /// The open or the decided decisions on a level's ticket and below it.
-    pub const DecisionList = struct { parent: ?[]const u8, state: DecisionState };
-    /// A decision's state as a path names it.
-    pub const DecisionState = enum { open, decided };
+    pub const DecisionList = struct { parent: ?[]const u8, state: board.decision.State };
     /// A request's route and its query.
     pub const Parsed = struct { route: Route, query: Query };
 
@@ -145,7 +143,7 @@ fn match_level(method: std.http.Method, parts: []const Part) error{Malformed}!Ro
     if (parts.len == 1) return .{ .level = .{ .parent = parent } };
     if (parts.len != 3) return error.Malformed;
     if (std.mem.eql(u8, parts[1], "decisions")) {
-        const state = std.meta.stringToEnum(Route.DecisionState, parts[2]) orelse {
+        const state = std.meta.stringToEnum(board.decision.State, parts[2]) orelse {
             return error.Malformed;
         };
         return .{ .decision_list = .{ .parent = parent, .state = state } };

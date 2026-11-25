@@ -696,3 +696,19 @@ their counts without another request (items 16, 21, 33).
   assertion density in `Decision.zig`, `Text.zig` and a few functions;
   `Page.read`'s `scope` unchecked against the cursor; `page_count` naming;
   an `else if`; a three-line assert `if`; ragged comment wraps.
+- Chunk 2 applied every other finding:
+  - `Cleaned.fill` checks every text for `Blank` first (`blank_check`), then
+    cleans with `try`, so no "" placeholder and no `too_long` flag;
+    `Cleaned.recommended()` works the index out from the options.
+  - One state type, `board.decision.State`, for the path, the MCP argument,
+    the store's cursor and `Decision.State`'s tag; the route's own enum, its
+    mapping and the store's alias are gone.
+  - `handle_route` is split: `handle_route_api` and `handle_route_decision`
+    (30, 58 and 34 lines). The three long tests' case tables are file-level
+    constants.
+  - `ListCursor.scope()` replaces `Page.read`'s second `scope` argument.
+  - `row.clean_text` gives `u16`, with asserts; asserts added in
+    `answer_bind`, `limits_check`, `Decision.option_index` and `Text`.
+  - The split doc comments are back above their functions; the `Worker`
+    comment names the decision page; `page_count` names are
+    `page_decision_count`; ragged comments rewrapped.

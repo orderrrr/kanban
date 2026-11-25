@@ -1,7 +1,7 @@
 //! The fixed memory of one request thread: its buffers and its space for one
 //! store call's result. The server makes one worker for each reader at
-//! start-up and keeps them off the threads' stacks: a page of 50 comments
-//! alone is about 400 KB.
+//! start-up and keeps them off the threads' stacks: a page of 20 decisions
+//! alone is about 512 KB, and a page of 50 comments about 400 KB.
 
 const std = @import("std");
 const store = @import("store");
