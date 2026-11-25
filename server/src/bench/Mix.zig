@@ -55,7 +55,29 @@ pub const Choice = union(enum) {
             else => .change,
         };
     }
+
+    /// How it changes the board's size: a create or an add makes what the
+    /// client then holds, and a remove takes it away.
+    pub fn size_change(choice: Choice) SizeChange {
+        return switch (choice) {
+            .comment_add, .ticket_create => .makes,
+            .comment_remove, .ticket_remove => .removes,
+            .level_read,
+            .column_page,
+            .comment_page,
+            .move_first,
+            .move_near,
+            .move_last,
+            .rename,
+            .schedule,
+            .description,
+            => .none,
+        };
+    }
 };
+
+/// How a choice changes the board's size.
+pub const SizeChange = enum { none, makes, removes };
 
 /// A move of a ticket within its own column, to an index among the column's
 /// other tickets: 0 is the top, their count the end.

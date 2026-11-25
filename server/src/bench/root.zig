@@ -12,6 +12,7 @@ pub const ServerProcess = @import("ServerProcess.zig");
 pub const Client = @import("Client.zig");
 pub const Pacing = @import("Pacing.zig");
 pub const Mix = @import("Mix.zig");
+pub const load = @import("load.zig");
 pub const main = @import("main.zig").main;
 
 // Pulls the tests of every declaration in this module into its test step.

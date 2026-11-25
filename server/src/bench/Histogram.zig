@@ -55,24 +55,6 @@ pub fn record(histogram: *Histogram, duration_microseconds: u32) void {
     std.debug.assert(histogram.over_count <= histogram.total_count);
 }
 
-/// Adds `other`'s times to this one's, as when each client thread kept its
-/// own.
-pub fn merge(histogram: *Histogram, other: *const Histogram) void {
-    std.debug.assert(histogram != other);
-    std.debug.assert(histogram.total_count <= std.math.maxInt(u32) - other.total_count);
-    for (&histogram.counts, other.counts) |*bucket, other_bucket| bucket.* += other_bucket;
-    histogram.over_count += other.over_count;
-    histogram.total_count += other.total_count;
-    histogram.duration_microseconds_max = @max(
-        histogram.duration_microseconds_max,
-        other.duration_microseconds_max,
-    );
-    std.debug.assert(histogram.over_count <= histogram.total_count);
-    if (histogram.over_count >= 1) {
-        std.debug.assert(histogram.duration_microseconds_max > buckets_microseconds_max);
-    }
-}
-
 /// The time at the `percent` percentile, by nearest rank: the smallest time
 /// that at least `percent` of the times are at or below, given as the top of
 /// its bucket (or the longest time, if that is less). A rank past the last
@@ -178,23 +160,4 @@ test "an empty histogram has no percentile" {
     defer std.testing.allocator.destroy(histogram);
     histogram.* = .{};
     try std.testing.expectEqual(null, histogram.percentile(99));
-}
-
-// Two threads' histograms merge to the one a single thread would have kept.
-test "merged histograms count every time and keep the longest" {
-    const histograms = try std.testing.allocator.alloc(Histogram, 2);
-    defer std.testing.allocator.free(histograms);
-    histograms[0] = .{};
-    histograms[1] = .{};
-    histograms[0].record(3);
-    histograms[0].record(1_200_000);
-    histograms[1].record(3);
-    histograms[1].record(27);
-    histograms[0].merge(&histograms[1]);
-    try std.testing.expectEqual(4, histograms[0].total_count);
-    try std.testing.expectEqual(2, histograms[0].counts[1]);
-    try std.testing.expectEqual(1, histograms[0].counts[3]);
-    try std.testing.expectEqual(1, histograms[0].over_count);
-    try std.testing.expectEqual(1_200_000, histograms[0].duration_microseconds_max);
-    try std.testing.expectEqual(30, histograms[0].percentile(75));
 }
