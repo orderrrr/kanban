@@ -193,7 +193,7 @@ Server (work-server):
 - [x] 11. **`ask` limit tests.** The 1,000,000th decision passes and the next
   is `DecisionLimit` (total set by SQL); number 99,999,999 passes and the
   next is `DecisionLimit`.
-- [ ] 12. **`store.decisions.record`.** As `ask`, with an answer, the agent's
+- [x] 12. **`store.decisions.record`.** As `ask`, with an answer, the agent's
   name and a note: the decision starts decided by that agent. It shares
   `ask`'s insert. Tests: decided by the agent; `BadAnswer`; the decided
   totals.
@@ -515,3 +515,8 @@ their counts without another request (items 16, 21, 33).
   blank line after `errdefer`; ticket 0 written as a literal (now
   `Statements.ticket_board`). Item 19 adds the counts check to the number
   test, whose counts agree.
+- **M21b.12 decisions.record.** Through ask's shared insert. mr-review:
+  pass; no too-long "Other" text in the refusal test (added, with a single
+  option, so it shows the text comes before `BadOptions`). STYLE.md: no
+  findings; the shared insert spelled out `RecordError` (applied).
+  TIGER_STYLE.md: the same two points (applied).

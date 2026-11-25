@@ -59,6 +59,39 @@ pub fn ask(
     std.debug.assert(decision.state == .open);
 }
 
+/// What an agent gives to record a decision it made itself: the question as
+/// it would ask it, whose `asked_by` is also the agent that decided, its
+/// answer and a note, all as given.
+pub const Record = struct {
+    ask: Ask,
+    /// An option's index, or "Other" text as given.
+    answer: board.decision.Answer,
+    /// May be empty.
+    note: []const u8,
+};
+
+/// What `record` can refuse, and its failures.
+pub const RecordError = AskError || error{BadAnswer};
+
+/// Records the decision `request` describes, decided at once by its agent at
+/// time `now`, and gives it back in `decision`. Refused as `ask` is, with the
+/// answer's and the note's texts among the texts, and an answer naming an
+/// option past the last (`BadAnswer`) after the options. The decision is
+/// rolled up, as decided, to its ticket, every ticket above it and the board.
+pub fn record(
+    store: *Store,
+    request: *const Record,
+    now: *const time.Time,
+    decision: *Decision,
+) RecordError!void {
+    std.debug.assert(request.ask.ticket >= 1);
+    std.debug.assert(time.is_time(now));
+    const answered: Answered = .{ .answer = request.answer, .note = request.note };
+    try store.writer.change(insert_locked, .{ &request.ask, &answered, now, decision });
+    std.debug.assert(decision.state == .decided);
+    std.debug.assert(decision.state.decided.by == .agent);
+}
+
 /// An agent's own decision, as `record` takes it: the answer and the note.
 const Answered = struct {
     answer: board.decision.Answer,
@@ -73,7 +106,7 @@ fn insert_locked(
     answered: ?*const Answered,
     now: *const time.Time,
     decision: *Decision,
-) (AskError || error{BadAnswer})!void {
+) RecordError!void {
     std.debug.assert(writer.database.in_transaction());
     var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const location = try lookup.location_of(writer, request.ticket, &rank_buffer) orelse {
@@ -738,4 +771,114 @@ test "decision number 99,999,999 is given and the next is refused, after its tex
     try ask(&store, &last, &testing.now, &decision);
     try std.testing.expectEqual(board.limits.generated_number_max, decision.number);
     try test_expect_limit(&store);
+}
+
+// An agent records two decisions on TL-2, one by its second option and one by
+// an "Other" answer with a note: each is decided by that agent, at once,
+// with its texts trimmed, and counts as decided on TL-2, TL-1 and the board.
+test "an agent's own decision is recorded decided, and counts as decided up its trail" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 2);
+
+    var decision: Decision = undefined;
+    const by_option: Record = .{
+        .ask = .{
+            .ticket = 2,
+            .question = "Which?",
+            .options = &test_options,
+            .asked_by = " work-kanban",
+        },
+        .answer = .{ .option_index = 1 },
+        .note = "",
+    };
+    try record(&store, &by_option, &testing.now, &decision);
+    const decided = decision.state.decided;
+    try std.testing.expectEqual(1, decided.answer.option_index);
+    try std.testing.expectEqualStrings("work-kanban", decided.by.agent.slice());
+    try std.testing.expectEqualStrings(&testing.now, &decided.at);
+    try std.testing.expectEqualStrings("", decided.note.slice());
+
+    const by_other: Record = .{
+        .ask = .{
+            .ticket = 2,
+            .question = "How?",
+            .options = &test_options,
+            .asked_by = "work-kanban",
+        },
+        .answer = .{ .other = " Neither: wait\n" },
+        .note = " Chosen for speed. ",
+    };
+    try record(&store, &by_other, &testing.now, &decision);
+    var read_back: Decision = undefined;
+    try get(&store.readers[0], decision.number, &read_back);
+    const other = read_back.state.decided;
+    try std.testing.expectEqualStrings("Neither: wait", other.answer.other.slice());
+    try std.testing.expectEqualStrings("Chosen for speed.", other.note.slice());
+
+    for ([_]i64{ Statements.ticket_board, 1, 2 }) |ticket| {
+        const totals = try test_totals(&store, ticket);
+        try std.testing.expectEqual(0, totals.open);
+        try std.testing.expectEqual(2, totals.decided);
+    }
+}
+
+// A record breaks one or more rules; the refusal is the first in the order,
+// with the answer's text among the texts and a bad answer after the options.
+test "a refused record is refused for its first broken rule, and writes nothing" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 1);
+
+    const note_long = comptime testing.repeated("x", board.limits.decision_note_chars_max + 1);
+    const other_long = comptime testing.repeated("x", board.limits.other_answer_chars_max + 1);
+    const one = [_]board.decision.Option{.{ .label = "A", .cost = "C", .recommended = true }};
+    const question: Ask = .{
+        .ticket = 1,
+        .question = "Q",
+        .options = &test_options,
+        .asked_by = "a",
+    };
+    var single = question;
+    single.options = &one;
+    const Case = struct { request: Record, broken: []const board.refusal.Refusal };
+    const cases = [_]Case{
+        .{
+            .request = .{ .ask = question, .answer = .{ .other = " " }, .note = note_long },
+            .broken = &.{ error.Blank, error.TooLong },
+        },
+        .{
+            .request = .{ .ask = question, .answer = .{ .option_index = 2 }, .note = note_long },
+            .broken = &.{ error.TooLong, error.BadAnswer },
+        },
+        .{
+            .request = .{ .ask = single, .answer = .{ .other = other_long }, .note = "" },
+            .broken = &.{ error.TooLong, error.BadOptions },
+        },
+        .{
+            .request = .{ .ask = single, .answer = .{ .option_index = 2 }, .note = "" },
+            .broken = &.{ error.BadOptions, error.BadAnswer },
+        },
+        .{
+            .request = .{ .ask = question, .answer = .{ .option_index = 2 }, .note = "" },
+            .broken = &.{error.BadAnswer},
+        },
+    };
+    var decision: Decision = undefined;
+    for (&cases) |*case| {
+        const refusal = testing.first_in_order(case.broken);
+        const recorded = record(&store, &case.request, &testing.now, &decision);
+        try std.testing.expectError(refusal, recorded);
+    }
+    const board_totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(0, board_totals.decided);
+    const last: Record = .{ .ask = question, .answer = .{ .option_index = 1 }, .note = "" };
+    try record(&store, &last, &testing.now, &decision);
+    try std.testing.expectEqual(1, decision.number);
 }
