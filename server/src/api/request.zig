@@ -207,7 +207,8 @@ fn handle_route_api_decision(
             const change: routes.Change = .{ .id = id, .body_text = body };
             try routes.decision_record(served.changes, served.worker, request, query, &change);
         },
-        // `handle_route` serves these three, `handle_route_api` the rest.
+        // `handle_route` serves `.events`, `.web` and `.mcp`; `handle_route_api`
+        // the rest.
         .events,
         .web,
         .mcp,

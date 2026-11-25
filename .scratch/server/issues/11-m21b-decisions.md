@@ -760,3 +760,10 @@ their counts without another request (items 16, 21, 33).
   trimmed, as its doc says; braces on two multi-line `if`s (`filled_check`,
   `read_rows`); `Totals.of` asserts the totals and the result within the
   limit; the test field `asks` is `ask_count`; the wraps.
+
+### Round 4 (over fed5568)
+
+- STYLE.md and TIGER_STYLE.md: no findings.
+- mr-review: pass, one nit: the `unreachable` arm's comment said "these
+  three", which a reorder of the arm would make wrong (now names `.events`,
+  `.web` and `.mcp`).
