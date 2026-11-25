@@ -69,25 +69,45 @@ export const columnPageCards = 100;
 // How many comments each page of comments gives.
 export const commentPageComments = 50;
 export const ticketCommentsMax = 10_000; // on one ticket itself, not counting its sub-tickets'
+// A decision's texts are trimmed as a name is. A question, an option's label
+// and its cost may not be blank; a note may be empty. An agent's name follows
+// the ticket name rules, `textCharsMax` included.
+export const questionCharsMax = 500;
+export const optionLabelCharsMax = 100;
+export const optionCostCharsMax = 200;
+// These limits apply to an "Other" answer and to a note on a decided decision.
+export const answerCharsMax = 2000;
+export const noteCharsMax = 2000;
+// A decision offers a choice: at least two options, at most six.
+export const optionsMin = 2;
+export const optionsMax = 6;
+export const decisionsMax = 1_000_000; // on the whole board
+// Each page of a pane's tab gives this many decisions.
+export const decisionPageDecisions = 50;
 
 // A refusal carries one of these codes; the list lets a client check an
 // answer's code.
+// It is in the error order (see `api.ts`), as the server's own list is.
 export const apiErrorCodes = [
 	'invalid_id',
+	'not_found',
 	'blank',
 	'too_long',
 	'bad_schedule',
 	'bad_position',
+	'bad_options',
+	'bad_answer',
 	'has_sub_tickets',
+	'already_decided',
 	'ticket_limit',
 	'depth_limit',
 	'comment_limit',
-	'not_found'
+	'decision_limit'
 ] as const;
 export type ApiErrorCode = (typeof apiErrorCodes)[number];
 
 // What the server sends for a refused request: 404 for `not_found`, 409 for
-// `has_sub_tickets`, 422 for every other code. `http-api.ts` turns it
+// `has_sub_tickets` and `already_decided`, 422 for every other code. `http-api.ts` turns it
 // into an `ApiError`.
 //
 // A malformed request is a fault in the client, not the user's input: an
@@ -129,6 +149,18 @@ export function isCommentId(id: string): boolean {
 
 // The number in a comment's ID.
 export function commentNumber(id: string): number {
+	return Number(id.slice(2));
+}
+
+// A decision's ID is "D-" and a number from one count across the board.
+const decisionIdPattern = /^D-[1-9][0-9]{0,7}$/;
+
+export function isDecisionId(id: string): boolean {
+	return decisionIdPattern.test(id);
+}
+
+// Gives the number in a decision's ID.
+export function decisionNumber(id: string): number {
 	return Number(id.slice(2));
 }
 
@@ -189,12 +221,70 @@ export function isComment(value: unknown): value is TicketComment {
 	if (!('id' in value) || typeof value.id !== 'string' || !isCommentId(value.id)) return false;
 	if (!('ticketId' in value) || typeof value.ticketId !== 'string' || !isTicketId(value.ticketId))
 		return false;
-	if (!('text' in value) || typeof value.text !== 'string') return false;
-	const text = value.text;
-	if (trimText(text) !== text || text === '' || charCount(text) > commentCharsMax) return false;
-	if (!('at' in value) || typeof value.at !== 'string') return false;
-	const at = new Date(value.at);
-	return !Number.isNaN(at.getTime()) && at.toISOString() === value.at;
+	if (!('text' in value) || !isCleanText(value.text, commentCharsMax)) return false;
+	return 'at' in value && isTime(value.at);
+}
+
+// A question an agent asks on a ticket, for the operator to decide. Its
+// options are fixed when it is asked; exactly one is recommended.
+export interface Decision {
+	id: string;
+	ticketId: string;
+	ticketName: string;
+	question: string;
+	options: DecisionOption[];
+	askedBy: string;
+	// This is when the agent asked it, as UTC in the form `Date.toISOString` gives.
+	askedAt: string;
+	state: DecisionState;
+}
+
+// An option is one choice a decision offers, with what it costs in one line.
+export interface DecisionOption {
+	label: string;
+	cost: string;
+	recommended: boolean;
+}
+
+// A decision is open, or decided with one answer: who decided, when, and a
+// note, which may be empty.
+export type DecisionState =
+	| { open: true }
+	| { open: false; answer: Answer; decidedBy: DecidedBy; decidedAt: string; note: string };
+
+// An answer is one of the options, by its place from 0, or a written "Other"
+// answer.
+export type Answer = { option: number } | { other: string };
+
+// The page decides as the operator; an agent records its own decisions by name.
+export type DecidedBy = { operator: true } | { agent: string };
+
+// These counts give how many decisions are open and how many are decided, on
+// a ticket and every ticket below it, or on the whole board.
+export interface DecisionCounts {
+	open: number;
+	decided: number;
+}
+
+// A page holds one tab's decisions: open ones oldest first, decided ones
+// newest first. `next` is the last decision's ID, for the page after it, or null at
+// the end. `counts` are the scope's totals, for the tabs.
+export interface DecisionPage {
+	decisions: Decision[];
+	next: string | null;
+	counts: DecisionCounts;
+}
+
+// Gives the code the API would refuse `answer` with, for a decision of
+// `optionCount` options, or null when the API would take it. An "Other" answer is trimmed first.
+export function answerRefusal(answer: Answer, optionCount: number): ApiErrorCode | null {
+	if ('option' in answer) {
+		return isCount(answer.option) && answer.option < optionCount ? null : 'bad_answer';
+	}
+	const text = trimText(answer.other);
+	if (text === '') return 'blank';
+	if (charCount(text) > answerCharsMax) return 'too_long';
+	return null;
 }
 
 // How many tickets below a ticket, at any depth, are in each stage. The
@@ -332,6 +422,97 @@ function isPagedComment(value: unknown): value is PagedComment {
 	return isCleanName(value.ticketName);
 }
 
+export function isDecision(value: unknown): value is Decision {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('id' in value) || typeof value.id !== 'string' || !isDecisionId(value.id)) return false;
+	if (!('ticketId' in value) || typeof value.ticketId !== 'string' || !isTicketId(value.ticketId))
+		return false;
+	if (!('ticketName' in value) || !isCleanName(value.ticketName)) return false;
+	if (!('question' in value) || !isCleanText(value.question, questionCharsMax)) return false;
+	if (!('options' in value) || !isOptions(value.options)) return false;
+	if (!('askedBy' in value) || !isCleanName(value.askedBy)) return false;
+	if (!('askedAt' in value) || !isTime(value.askedAt)) return false;
+	return 'state' in value && isDecisionState(value.state, value.options.length);
+}
+
+export function isDecisionPage(value: unknown): value is DecisionPage {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('decisions' in value) || !Array.isArray(value.decisions)) return false;
+	const decisions: unknown[] = value.decisions;
+	if (!decisions.every(isDecision)) return false;
+	if (!('counts' in value) || !isDecisionCounts(value.counts)) return false;
+	// `next` is the last decision's ID, or null at the end.
+	return 'next' in value && (value.next === null || value.next === decisions.at(-1)?.id);
+}
+
+function isDecisionCounts(value: unknown): value is DecisionCounts {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('open' in value) || !isCount(value.open)) return false;
+	return 'decided' in value && isCount(value.decided);
+}
+
+// Says whether `value` is a decision's options: 2 to 6, exactly one
+// recommended, no two with one label.
+function isOptions(value: unknown): value is DecisionOption[] {
+	if (!Array.isArray(value)) return false;
+	const options: unknown[] = value;
+	if (options.length < optionsMin || options.length > optionsMax) return false;
+	if (!options.every(isOption)) return false;
+	if (options.filter((option) => option.recommended).length !== 1) return false;
+	return new Set(options.map((option) => option.label)).size === options.length;
+}
+
+function isOption(value: unknown): value is DecisionOption {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('label' in value) || !isCleanText(value.label, optionLabelCharsMax)) return false;
+	if (!('cost' in value) || !isCleanText(value.cost, optionCostCharsMax)) return false;
+	return 'recommended' in value && typeof value.recommended === 'boolean';
+}
+
+function isDecisionState(value: unknown, optionCount: number): value is DecisionState {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('open' in value)) return false;
+	if (value.open === true) return Object.keys(value).length === 1;
+	if (value.open !== false) return false;
+	if (!('answer' in value) || !isAnswer(value.answer, optionCount)) return false;
+	if (!('decidedBy' in value) || !isDecidedBy(value.decidedBy)) return false;
+	if (!('decidedAt' in value) || !isTime(value.decidedAt)) return false;
+	// A note may be empty.
+	return 'note' in value && (value.note === '' || isCleanText(value.note, noteCharsMax));
+}
+
+// Says whether `value` is an answer as the API stores it: an option the
+// decision has, or a clean "Other" text.
+function isAnswer(value: unknown, optionCount: number): value is Answer {
+	if (typeof value !== 'object' || value === null) return false;
+	if (Object.keys(value).length !== 1) return false;
+	if ('option' in value) {
+		return isCount(value.option) && answerRefusal({ option: value.option }, optionCount) === null;
+	}
+	return 'other' in value && isCleanText(value.other, answerCharsMax);
+}
+
+function isDecidedBy(value: unknown): value is DecidedBy {
+	if (typeof value !== 'object' || value === null) return false;
+	if (Object.keys(value).length !== 1) return false;
+	if ('operator' in value) return value.operator === true;
+	return 'agent' in value && isCleanName(value.agent);
+}
+
+// Says whether `value` is a time as UTC in the form `Date.toISOString` gives.
+function isTime(value: unknown): value is string {
+	if (typeof value !== 'string') return false;
+	const at = new Date(value);
+	return !Number.isNaN(at.getTime()) && at.toISOString() === value;
+}
+
+// Says whether `value` is text as the API stores it: already trimmed, not
+// blank, not past `max`.
+function isCleanText(value: unknown, max: number): value is string {
+	if (typeof value !== 'string') return false;
+	return trimText(value) === value && value !== '' && charCount(value) <= max;
+}
+
 function isTrailStep(value: unknown): value is TrailStep {
 	if (typeof value !== 'object' || value === null) return false;
 	if (!('id' in value) || typeof value.id !== 'string' || !isTicketId(value.id)) return false;
@@ -381,9 +562,10 @@ export function trimText(text: string): string {
 	return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
 }
 
-// A name as the API stores it: already trimmed, not blank, not too long.
-function isCleanName(text: string): boolean {
-	return trimText(text) === text && text !== '' && charCount(text) <= textCharsMax;
+// Says whether `text` is a name as the API stores it: already trimmed, not
+// blank, not too long.
+function isCleanName(value: unknown): value is string {
+	return isCleanText(value, textCharsMax);
 }
 
 // A schedule given as an unknown value: null, or two dates `isSchedule` takes.

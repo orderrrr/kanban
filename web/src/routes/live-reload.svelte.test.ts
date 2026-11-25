@@ -661,7 +661,7 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		const sidebar = within(screen.getByRole('region', { name: /^Comments/ }));
 		const remove = sidebar.getAllByRole('button', { name: /^Delete the comment/ }).at(-1)!;
 		await fireEvent.click(remove);
-		const refusal = 'That ticket or comment is no longer on the board.';
+		const refusal = 'That ticket, comment or decision is no longer on the board.';
 		expect((await screen.findByRole('alert')).textContent).toContain(refusal);
 		// A comment added elsewhere shows once the read lands.
 		await api.addComment('TL-1', 'After the refusal');

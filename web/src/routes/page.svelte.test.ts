@@ -596,7 +596,7 @@ describe('a read refused by the Api', () => {
 		await screen.findByRole('heading', { level: 1, name: 'Login page' });
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
 		expect((await screen.findByRole('alert')).textContent).toContain(
-			'That ticket or comment is no longer on the board.'
+			'That ticket, comment or decision is no longer on the board.'
 		);
 	});
 });

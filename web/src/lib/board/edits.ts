@@ -5,10 +5,14 @@ import { parentOf, withChanged, withCreated, withMoved, withoutCard } from './le
 import type { ApiErrorCode, Column, Schedule, Ticket } from '../types';
 import {
 	ApiError,
+	answerCharsMax,
 	commentCharsMax,
 	commentsMax,
+	decisionsMax,
 	depthMax,
 	descriptionCharsMax,
+	optionsMax,
+	optionsMin,
 	textCharsMax,
 	ticketCommentsMax,
 	ticketsMax
@@ -99,15 +103,20 @@ function replaceWith(ticket: Ticket): PageChange {
 
 const messages: Record<ApiErrorCode, string> = {
 	invalid_id: 'That ticket ID is not one the board gives.',
-	not_found: 'That ticket or comment is no longer on the board.',
-	blank: "A name or a comment can't be blank.",
-	too_long: `That is too long: names hold up to ${textCharsMax} characters, descriptions ${descriptionCharsMax}, comments ${commentCharsMax}.`,
+	not_found: 'That ticket, comment or decision is no longer on the board.',
+	blank: "A name, a comment or an answer can't be blank.",
+	too_long: `That is too long: names hold up to ${textCharsMax} characters, descriptions ${descriptionCharsMax}, comments ${commentCharsMax}, answers ${answerCharsMax}.`,
 	bad_schedule: 'Give both dates, with the start on or before the due date.',
 	bad_position: "That move didn't work.",
+	bad_options: `A decision offers ${optionsMin} to ${optionsMax} options, exactly one recommended, each with its own label.`,
+	bad_answer: 'That option is not one this decision offers.',
 	has_sub_tickets: 'That ticket still has sub-tickets: remove or move them first.',
+	already_decided:
+		'That decision was already decided with another answer. Reopen it to change the answer.',
 	ticket_limit: `The board is full: it holds up to ${ticketsMax} tickets.`,
 	depth_limit: `Tickets nest up to ${depthMax} levels deep.`,
-	comment_limit: `Comments are full: the board holds up to ${commentsMax}, and one ticket up to ${ticketCommentsMax}.`
+	comment_limit: `Comments are full: the board holds up to ${commentsMax}, and one ticket up to ${ticketCommentsMax}.`,
+	decision_limit: `Decisions are full: the board holds up to ${decisionsMax}.`
 };
 
 // Says what to tell the user when an edit fails (Web 4.2).

@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { Api } from '../api';
 import { createFakeApi } from '../fake-api';
 import type { ApiErrorCode, Column } from '../types';
-import { ApiError, columns, depthMax, textCharsMax, ticketCommentsMax, ticketsMax } from '../types';
+import {
+	ApiError,
+	columns,
+	decisionsMax,
+	depthMax,
+	textCharsMax,
+	ticketCommentsMax,
+	ticketsMax
+} from '../types';
 import { readSchedule } from './dates';
 import type { Edit, PageData } from './edits';
 import { commentPagesFrom } from './comment-pages';
@@ -205,7 +213,11 @@ describe('failureMessage', () => {
 		too_long: `${textCharsMax} characters`,
 		bad_schedule: 'start on or before the due date',
 		bad_position: "move didn't work",
+		bad_options: 'exactly one recommended',
+		bad_answer: 'not one this decision offers',
 		has_sub_tickets: 'still has sub-tickets',
+		already_decided: 'Reopen it',
+		decision_limit: `${decisionsMax}`,
 		comment_limit: `one ticket up to ${ticketCommentsMax}`,
 		ticket_limit: `${ticketsMax} tickets`,
 		depth_limit: `${depthMax} levels`
@@ -217,10 +229,14 @@ describe('failureMessage', () => {
 		'too_long',
 		'bad_schedule',
 		'bad_position',
+		'bad_options',
+		'bad_answer',
 		'has_sub_tickets',
+		'already_decided',
 		'ticket_limit',
 		'depth_limit',
-		'comment_limit'
+		'comment_limit',
+		'decision_limit'
 	];
 
 	it('lists every code', () => {

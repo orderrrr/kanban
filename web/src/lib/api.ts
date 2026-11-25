@@ -18,10 +18,12 @@ import type {
 // another error, not an `ApiError`, because the request is read before the
 // rules run. Otherwise, when a request breaks several rules, the first in this
 // order wins, here and in the Zig server alike: `invalid_id`, `not_found`,
-// `blank`, `too_long`, `bad_schedule`, `bad_position`, `has_sub_tickets`,
-// `ticket_limit`, `depth_limit`, `comment_limit`. IDs are
-// checked first (well formed, and existing where the call needs it); then the
-// text, the schedule and the position; then the limits.
+// `blank`, `too_long`, `bad_schedule`, `bad_position`, `bad_options`,
+// `bad_answer`, `has_sub_tickets`, `already_decided`, `ticket_limit`,
+// `depth_limit`, `comment_limit`, `decision_limit` (`apiErrorCodes` lists them
+// so). IDs are checked first (well formed, and existing where the call needs
+// it); then the text, the schedule, the position, a decision's options and its
+// answer; then the state of what is changed; then the limits.
 export interface Api {
 	// Returns one level: the top level (`parent` null) or the sub-tickets of
 	// `parent`. Each column gives its count and its first `levelPageCards`
