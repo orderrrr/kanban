@@ -202,7 +202,7 @@ Server (work-server):
   answer again changes nothing; another answer is `AlreadyDecided`. Tests:
   an option, an "Other" answer, the repeat, `AlreadyDecided`, `NotFound`,
   `BadAnswer`.
-- [ ] 14. **`store.decisions.reopen`.** A decided decision goes back to open:
+- [x] 14. **`store.decisions.reopen`.** A decided decision goes back to open:
   its answer, who and note are cleared and its rows and totals move back. An
   open one changes nothing. Any decided decision may be reopened, the
   operator's own included (decision 1), so there is no new refusal. Tests: one
@@ -536,3 +536,10 @@ their counts without another request (items 16, 21, 33).
   `api/web.zig` ("a symlink out of the web build is not followed"); it did not
   show in this item's full run (26/26 steps, 356 tests). Recorded in case it
   shows again.
+- **M21b.14 decisions.reopen.** mr-review: pass. STYLE.md 4.5: the
+  update's row checks could fail only through a programmer error, as the
+  decision was read in the same transaction (applied: asserts on the step
+  results, in `reopen` and `decide`); a doc line read two ways (now "whoever
+  decided it"). TIGER_STYLE.md: `number` not asserted (added, in `decide`
+  too); the `Corrupt` test did not show the decision's own row was rolled
+  back (added: it reads D-1 back, still decided).

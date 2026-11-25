@@ -130,6 +130,7 @@ fn decide_locked(
     decision: *Decision,
 ) DecideError!void {
     std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(number >= 1);
     if (!try read(writer, number, decision)) return error.NotFound;
     const cleaned: board.decision.Answer = switch (answer.*) {
         .option_index => |index| .{ .option_index = index },
@@ -156,8 +157,12 @@ fn decide_locked(
         .null,
         .{ .text = "" },
     });
-    if (try update.step() != .row) return error.Corrupt;
-    if (try update.step() != .done) return error.Corrupt;
+    // The decision was read in this transaction in the other state, and the
+    // update finds it by its number: it changes that one row.
+    const updated = try update.step();
+    std.debug.assert(updated == .row);
+    const ended = try update.step();
+    std.debug.assert(ended == .done);
     try state_move(writer, decision, .decided);
 
     const ticket = decision.ticket;
@@ -199,6 +204,44 @@ fn answer_same(stored: *const Decision.Answer, cleaned: *const board.decision.An
             .other => |cleaned_words| std.mem.eql(u8, words.slice(), cleaned_words),
         },
     };
+}
+
+/// What `reopen` can refuse, and its failures.
+pub const ReopenError = error{NotFound} || Connection.Error;
+
+/// Opens decided decision `number` again, whoever decided it: its answer,
+/// who decided and its note are cleared. Gives it back in
+/// `decision`. Refused for a decision not on the board (`NotFound`). An open
+/// decision stays as it is.
+pub fn reopen(store: *Store, number: u32, decision: *Decision) ReopenError!void {
+    std.debug.assert(number >= 1);
+    try store.writer.change(reopen_locked, .{ number, decision });
+    std.debug.assert(decision.number == number);
+    std.debug.assert(decision.state == .open);
+}
+
+/// The part of `reopen` inside its transaction.
+fn reopen_locked(writer: *Connection, number: u32, decision: *Decision) ReopenError!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(number >= 1);
+    if (!try read(writer, number, decision)) return error.NotFound;
+    if (decision.state == .open) return;
+
+    const update = writer.statements.get(.decision_reopen);
+    defer update.reset();
+    try update.bind_all(&.{.{ .integer = number }});
+    // The decision was read in this transaction in the other state, and the
+    // update finds it by its number: it changes that one row.
+    const updated = try update.step();
+    std.debug.assert(updated == .row);
+    const ended = try update.step();
+    std.debug.assert(ended == .done);
+    try state_move(writer, decision, .open);
+
+    const ticket = decision.ticket;
+    if (!try read(writer, number, decision)) return error.Corrupt;
+    std.debug.assert(decision.ticket == ticket);
+    std.debug.assert(decision.state == .open);
 }
 
 /// The state a decision's roll-up rows and totals move to.
@@ -1188,4 +1231,71 @@ test "a decision missing a roll-up row is Corrupt to decide" {
     const totals = try test_totals(&store, Statements.ticket_board);
     try std.testing.expectEqual(1, totals.open);
     try std.testing.expectEqual(0, totals.decided);
+}
+
+// D-1 decided by the operator and D-2 recorded by an agent, both on TL-2, are
+// each reopened: answer, who and note are cleared, and each moves from
+// decided back to open on TL-2, TL-1 and the board. Reopening an open one
+// changes nothing; then it is decided again with another answer.
+test "a decided decision is reopened, whoever decided it, and moves back to open" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 2);
+
+    var decision: Decision = undefined;
+    var question = test_question;
+    question.ticket = 2;
+    try ask(&store, &question, &testing.now, &decision);
+    try decide(&store, 1, &.{ .option_index = 0 }, &testing.now, &decision);
+    const recorded: Record = .{ .ask = question, .answer = .{ .other = "Wait" }, .note = "Why" };
+    try record(&store, &recorded, &testing.now, &decision);
+
+    try reopen(&store, 1, &decision);
+    try std.testing.expect(decision.state == .open);
+    try reopen(&store, 2, &decision);
+    try std.testing.expect(decision.state == .open);
+    try std.testing.expectEqualStrings("Q", decision.question.slice());
+    try std.testing.expectEqual(2, decision.option_count);
+    for ([_]i64{ Statements.ticket_board, 1, 2 }) |ticket| {
+        const totals = try test_totals(&store, ticket);
+        try std.testing.expectEqual(2, totals.open);
+        try std.testing.expectEqual(0, totals.decided);
+    }
+
+    try reopen(&store, 1, &decision);
+    try std.testing.expect(decision.state == .open);
+    try decide(&store, 1, &.{ .option_index = 1 }, &testing.now, &decision);
+    try std.testing.expectEqual(1, decision.state.decided.answer.option_index);
+    const totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(1, totals.open);
+    try std.testing.expectEqual(1, totals.decided);
+}
+
+// A decision not on the board is `NotFound`; one missing a roll-up row is a
+// damaged file, `Corrupt`, with its totals as they were.
+test "reopening a decision not on the board is NotFound, and a damaged one Corrupt" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 1);
+
+    var decision: Decision = undefined;
+    try std.testing.expectError(error.NotFound, reopen(&store, 1, &decision));
+    try ask(&store, &test_question, &testing.now, &decision);
+    try decide(&store, 1, &.{ .option_index = 0 }, &testing.now, &decision);
+    try std.testing.expectError(error.NotFound, reopen(&store, 2, &decision));
+    try store.writer.database.exec("DELETE FROM decision_rollup WHERE ancestor = 0");
+    try std.testing.expectError(error.Corrupt, reopen(&store, 1, &decision));
+    // The reopen of the decision's own row was rolled back with the rest.
+    try get(&store.readers[0], 1, &decision);
+    try std.testing.expectEqual(0, decision.state.decided.answer.option_index);
+    try std.testing.expect(decision.state.decided.by == .operator);
+    const totals = try test_totals(&store, 1);
+    try std.testing.expectEqual(0, totals.open);
+    try std.testing.expectEqual(1, totals.decided);
 }
