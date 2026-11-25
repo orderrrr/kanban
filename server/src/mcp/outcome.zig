@@ -139,7 +139,8 @@ pub const Outcome = union(enum) {
             const named: Named = .{ .id = &refused.id };
             switch (refused.refusal) {
                 error.InvalidId => try writer.writeAll(
-                    "That is not an ID: a ticket's is like TL-4, a comment's like C-9.",
+                    "That is not an ID: a ticket's is like TL-4, a comment's like C-9, " ++
+                        "a decision's like D-3.",
                 ),
                 error.NotFound => try writer.print("{f} is not on the board.", .{named}),
                 error.Blank => try writer.writeAll("The name or text is blank."),
@@ -158,8 +159,23 @@ pub const Outcome = union(enum) {
                 error.BadPosition => try writer.writeAll(
                     "The index is below 0 or past the bottom of the column.",
                 ),
+                error.BadOptions => try writer.print(
+                    "A decision offers {d} to {d} options, exactly one of them " ++
+                        "recommended, each with its own label.",
+                    .{
+                        board.limits.decision_option_count_min,
+                        board.limits.decision_option_count_max,
+                    },
+                ),
+                error.BadAnswer => try writer.writeAll(
+                    "The answer names an option the decision does not have.",
+                ),
                 error.HasSubTickets => try writer.print(
                     "{f} has sub-tickets, so it can't be removed.",
+                    .{named},
+                ),
+                error.AlreadyDecided => try writer.print(
+                    "{f} is already decided with another answer; reopen it first.",
                     .{named},
                 ),
                 error.TicketLimit => try writer.writeAll(
@@ -172,6 +188,9 @@ pub const Outcome = union(enum) {
                 error.CommentLimit => try writer.print(
                     "The board, or {f}, holds as many comments as it can.",
                     .{named},
+                ),
+                error.DecisionLimit => try writer.writeAll(
+                    "The board holds as many decisions as it can.",
                 ),
             }
             std.debug.assert(writer.end > end_before);
@@ -466,6 +485,7 @@ test "each refusal has a plain sentence that names its ID" {
     const named = [_]board.refusal.Refusal{
         error.NotFound,
         error.HasSubTickets,
+        error.AlreadyDecided,
         error.DepthLimit,
         error.CommentLimit,
     };

@@ -102,7 +102,11 @@ Routes:
 Order: Open lists oldest first (the longest wait at the top, as the mockup
 shows); Decided lists newest first, by number.
 
-New refusal codes, at the end of the error order:
+New refusal codes, placed by the existing rule of the error order (the
+request's rules, then the state of what is changed, then the limits; decided
+in M21b.3, as "at the end" would put a limit before a rule): `bad_options`
+and `bad_answer` after `bad_position`, `already_decided` after
+`has_sub_tickets`, `decision_limit` last.
 - `bad_options`: fewer than 2 or more than 6 options, not exactly one
   recommended, or two labels the same. (422)
 - `bad_answer`: an option number with no option. (422)
@@ -150,8 +154,9 @@ Server (work-server):
   others.
 - [x] 2. **`board.decision_id`.** `Id("D-")`, as `ticket_id` and
   `comment_id` are. Tests: the ID cases of `types.test.ts` with `D-`.
-- [ ] 3. **The refusal codes.** `BadOptions`, `BadAnswer`, `AlreadyDecided`
-  and `DecisionLimit` join the end of `board.refusal.order`. Test: the codes
+- [x] 3. **The refusal codes.** `BadOptions`, `BadAnswer`, `AlreadyDecided`
+  and `DecisionLimit` join `board.refusal.order` by its order rule (see "The
+  shapes"). Test: the codes
   match `types.ts`'s `ApiErrorCode`.
 - [x] 4. **The decision texts.** `board.text` cleans the question, a label, a
   cost, an "Other" answer, a note (may be empty) and an agent's name, each
@@ -429,3 +434,11 @@ their counts without another request (items 16, 21, 33).
   `Answer.check`). TIGER_STYLE.md: the field holds an index, not an option
   (applied: `option_index`; the JSON stays `{ option: n }`), and the edges at
   2 and 6 options were not tested (applied).
+- **M21b.3 refusal codes.** Placed by the order rule, not at the end
+  (recorded under "The shapes"). `already_decided` is `409`. mr-review: a
+  milestone name in a comment (applied); the "names its ID" test missed
+  `AlreadyDecided` (applied); item 3's text still said "the end" (applied).
+  STYLE.md: no findings (merging the two `409` arms is optional; kept apart for
+  plain reading). TIGER_STYLE.md: a 101-column test row (applied). Two
+  `test-api`/`test-mcp` runs failed once while other agents built in the same
+  tree, then passed (18/18 steps) with no change.

@@ -45,7 +45,8 @@ comptime {
 }
 
 /// The answer to `cause`. A refusal gets its code: `404` for `not_found`,
-/// `409` for `has_sub_tickets`, `422` for every other. Any error not in
+/// `409` for `has_sub_tickets` and `already_decided` (the state of what is
+/// changed, not the request, is in the way), `422` for every other. Any error not in
 /// `Known` is `500` with no body; the caller logs it.
 pub fn of(cause: anyerror) Failure {
     inline for (@typeInfo(Known).error_set.error_names.?) |name| {
@@ -63,6 +64,10 @@ fn of_known(cause: Known) Failure {
         error.HasSubTickets => .{
             .status = .conflict,
             .code = board.refusal.code(error.HasSubTickets),
+        },
+        error.AlreadyDecided => .{
+            .status = .conflict,
+            .code = board.refusal.code(error.AlreadyDecided),
         },
         error.Malformed => .{ .status = .bad_request, .code = null },
         error.Forbidden => .{ .status = .forbidden, .code = null },
@@ -101,10 +106,18 @@ test "each refusal has its status and its code" {
         .{ .cause = error.TooLong, .status = .unprocessable_entity, .code = "too_long" },
         .{ .cause = error.BadSchedule, .status = .unprocessable_entity, .code = "bad_schedule" },
         .{ .cause = error.BadPosition, .status = .unprocessable_entity, .code = "bad_position" },
+        .{ .cause = error.BadOptions, .status = .unprocessable_entity, .code = "bad_options" },
+        .{ .cause = error.BadAnswer, .status = .unprocessable_entity, .code = "bad_answer" },
         .{ .cause = error.HasSubTickets, .status = .conflict, .code = "has_sub_tickets" },
+        .{ .cause = error.AlreadyDecided, .status = .conflict, .code = "already_decided" },
         .{ .cause = error.TicketLimit, .status = .unprocessable_entity, .code = "ticket_limit" },
         .{ .cause = error.DepthLimit, .status = .unprocessable_entity, .code = "depth_limit" },
         .{ .cause = error.CommentLimit, .status = .unprocessable_entity, .code = "comment_limit" },
+        .{
+            .cause = error.DecisionLimit,
+            .status = .unprocessable_entity,
+            .code = "decision_limit",
+        },
     };
     try std.testing.expectEqual(board.refusal.order.len, cases.len);
     for (cases, board.refusal.order) |case, refusal| {

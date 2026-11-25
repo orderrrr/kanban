@@ -10,17 +10,22 @@ pub const Refusal = error{
     TooLong,
     BadSchedule,
     BadPosition,
+    BadOptions,
+    BadAnswer,
     HasSubTickets,
+    AlreadyDecided,
     TicketLimit,
     DepthLimit,
     CommentLimit,
+    DecisionLimit,
 };
 
 /// When a request breaks several rules, the first in this order is the one
 /// refused, here and in the page's fake API alike. Checks run in this order: the
-/// IDs (well formed, then present), then the text, the dates and the position,
-/// then whether the ticket has sub-tickets, then the limits. The store's
-/// error-order tests take their cases from this list.
+/// IDs (well formed, then present), then the text, the dates, the position, a
+/// decision's options and its answer, then the state of what is changed (a
+/// ticket with sub-tickets, a decision decided with another answer), then the
+/// limits. The store's error-order tests take their cases from this list.
 pub const order = [_]Refusal{
     error.InvalidId,
     error.NotFound,
@@ -28,10 +33,14 @@ pub const order = [_]Refusal{
     error.TooLong,
     error.BadSchedule,
     error.BadPosition,
+    error.BadOptions,
+    error.BadAnswer,
     error.HasSubTickets,
+    error.AlreadyDecided,
     error.TicketLimit,
     error.DepthLimit,
     error.CommentLimit,
+    error.DecisionLimit,
 };
 
 comptime {
@@ -65,16 +74,21 @@ pub fn code(refused: Refusal) []const u8 {
         error.TooLong => "too_long",
         error.BadSchedule => "bad_schedule",
         error.BadPosition => "bad_position",
+        error.BadOptions => "bad_options",
+        error.BadAnswer => "bad_answer",
         error.HasSubTickets => "has_sub_tickets",
+        error.AlreadyDecided => "already_decided",
         error.TicketLimit => "ticket_limit",
         error.DepthLimit => "depth_limit",
         error.CommentLimit => "comment_limit",
+        error.DecisionLimit => "decision_limit",
     };
 }
 
 // The expected codes are copied from `web/src/lib/types.ts`'s `ApiErrorCode`, in
 // the order `web/src/lib/api.ts` gives, without `sub_ticket_limit` (there is no
-// limit per level any more).
+// limit per level any more). The page's `ApiErrorCode` does not have the four
+// decision codes yet; this list is ahead of it until the page adds them.
 test "each refusal has the page's code, in the API's order" {
     const expected = [_][]const u8{
         "invalid_id",
@@ -83,10 +97,14 @@ test "each refusal has the page's code, in the API's order" {
         "too_long",
         "bad_schedule",
         "bad_position",
+        "bad_options",
+        "bad_answer",
         "has_sub_tickets",
+        "already_decided",
         "ticket_limit",
         "depth_limit",
         "comment_limit",
+        "decision_limit",
     };
     try std.testing.expectEqual(expected.len, order.len);
     for (expected, order) |expected_code, refused| {
