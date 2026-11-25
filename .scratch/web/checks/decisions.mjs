@@ -11,7 +11,7 @@
 // main page opens (the server refuses to be framed), with its own event
 // stream. It exits with 1 when a check fails.
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -140,22 +140,28 @@ const decisionIn = (question) =>
 	`[...document.querySelectorAll('#decisions-pane article')].find((a) => a.querySelector('h3')?.textContent.trim() === ${JSON.stringify(question)})`;
 
 async function startServer(database) {
-	for (const suffix of ['', '-wal', '-shm']) rmSync(database + suffix, { force: true });
+	for (const suffix of ['', '-wal', '-shm', '.log']) rmSync(database + suffix, { force: true });
 	const server = spawn(binary, ['--db', database, '--port', port, '--web', build], {
 		stdio: ['ignore', 'ignore', 'pipe']
 	});
+	server.on('exit', (code, signal) => appendFileSync(`${database}.log`, `exit ${code} ${signal}\n`));
 	await new Promise((resolve, reject) => {
 		let text = '';
-		server.stderr.on('data', (chunk) => {
-			text += chunk;
-			if (text.includes('listening on')) resolve();
-		});
-		server.once('error', reject);
-		server.once('exit', (code) => reject(new Error(`the server exited ${code}: ${text}`)));
-		setTimeout(() => {
+		const slow = setTimeout(() => {
 			server.kill();
 			reject(new Error(`the server did not start in 10 s: ${text}`));
 		}, 10000);
+		server.stderr.on('data', (chunk) => {
+			// The whole log stays beside the board, for a failure after the start.
+			appendFileSync(`${database}.log`, chunk);
+			text += chunk;
+			if (!text.includes('listening on')) return;
+			// A server that started must not be stopped by the timer below.
+			clearTimeout(slow);
+			resolve();
+		});
+		server.once('error', reject);
+		server.once('exit', (code) => reject(new Error(`the server exited ${code}: ${text}`)));
 	});
 	return server;
 }
@@ -343,7 +349,7 @@ try {
 	await page.navigate(`file://${join(mockups, 'Decisions.dc.html')}`);
 	await page.screenshot(join(out, `${browserName}-mockup-desktop.png`));
 } catch (error) {
-	report.push(`ERROR ${error.message}`);
+	report.push(`ERROR ${error.message}${error.cause ? ` (${error.cause.code ?? error.cause.message})` : ''}`);
 } finally {
 	console.log(`[${browserName}]\n` + report.join('\n'));
 	if (report.some((line) => !line.startsWith('PASS'))) process.exitCode = 1;
