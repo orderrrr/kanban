@@ -178,7 +178,7 @@ Server (work-server):
   WITHOUT ROWID. Ticket 0 in the last two is the whole board, as parent 0 is
   in `stage_count`. Tests: a new file; a file at version 5 with tickets; the
   schema snapshot.
-- [ ] 8. **`store.Decision`.** What the changes return and the reads give,
+- [x] 8. **`store.Decision`.** What the changes return and the reads give,
   with its state as one union (open, or decided with answer, who, when and
   note) and its options in fixed buffers. A row read back is checked
   (`Corrupt` for any value the store could not have written). Tests: a row
@@ -455,3 +455,16 @@ their counts without another request (items 16, 21, 33).
   5, the last option chosen by the operator); compound CHECKs (split); the
   name `columns` (now `test_insert_decision`). All applied. `zig build test`:
   26/26 steps, 317 tests.
+- **M21b.8 store.Decision.** STYLE.md: reading a decided state belonged to
+  `Decided` (applied: `Decided.read`); the generic `Text(bytes_max)` moved to
+  `store/Text.zig` (Rule 1.2). mr-review: callers had to step option rows
+  themselves and a missing last option went unseen (applied: `read_options`
+  steps the rows and refuses fewer or more); `Text.read` copied `row.zig`'s
+  clean-and-copy rule (applied: `row.clean_text`, which `row.name`,
+  `row.description` and `row.comment_text` now use too); no test of the
+  longest texts or a reused buffer (added). TIGER_STYLE.md: two aliases in one
+  call (gone with `Decided.read`); too few asserts (added); column numbers
+  not tied to names (a comptime block, with the plain-columns check for
+  `RETURNING`); "place" and "index" for one thing (now "index" in Zig, `place`
+  only for the SQL column). Open for item 16: a `Decision` is about 25 KB, so
+  a page of 50 does not fit a request thread's memory.

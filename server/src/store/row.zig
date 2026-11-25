@@ -1,5 +1,5 @@
-//! Reading the columns of a ticket or comment row, checked against what the
-//! store writes. SQLite does not enforce declared types, and another program may
+//! Reading the columns of a ticket, comment or decision row, checked against
+//! what the store writes. SQLite does not enforce declared types, and another program may
 //! write the file, so a value the store could not have written, of any type,
 //! means a damaged file: `Corrupt`.
 
@@ -78,11 +78,7 @@ pub fn name(
     column: u16,
     buffer: *[board.limits.name_bytes_max]u8,
 ) error{Corrupt}!u8 {
-    const value = try text(statement, column);
-    const kept = board.text.clean_name(value) catch return error.Corrupt;
-    if (kept.len != value.len) return error.Corrupt;
-    copy(value, buffer);
-    return @intCast(value.len);
+    return @intCast(try clean_text(statement, column, board.text.clean_name, buffer));
 }
 
 /// The description in `column` copied into `buffer`, kept only if the store's
@@ -92,11 +88,7 @@ pub fn description(
     column: u16,
     buffer: *[board.limits.description_bytes_max]u8,
 ) error{Corrupt}!u16 {
-    const value = try text(statement, column);
-    const kept = board.text.clean_description(value) catch return error.Corrupt;
-    if (kept.len != value.len) return error.Corrupt;
-    copy(value, buffer);
-    return @intCast(value.len);
+    return @intCast(try clean_text(statement, column, board.text.clean_description, buffer));
 }
 
 /// The position key in `column` copied into `buffer`, if it is a key the
@@ -119,11 +111,22 @@ pub fn comment_text(
     column: u16,
     buffer: *[board.limits.comment_bytes_max]u8,
 ) error{Corrupt}!u16 {
+    return @intCast(try clean_text(statement, column, board.text.clean_comment, buffer));
+}
+
+/// The text in `column` copied into `buffer`, kept only if `clean`, one of
+/// `board.text`'s rules, would keep it as it is. Gives its bytes.
+pub fn clean_text(
+    statement: *const sqlite.Statement,
+    column: u16,
+    comptime clean: anytype,
+    buffer: []u8,
+) error{Corrupt}!usize {
     const value = try text(statement, column);
-    const kept = board.text.clean_comment(value) catch return error.Corrupt;
+    const kept = clean(value) catch return error.Corrupt;
     if (kept.len != value.len) return error.Corrupt;
     copy(value, buffer);
-    return @intCast(value.len);
+    return value.len;
 }
 
 /// A UTC time in `column`, written as `Date.toISOString` writes it:

@@ -5,6 +5,7 @@ pub const migrations = @import("migrations.zig");
 pub const settings = @import("settings.zig");
 pub const Diagnostics = @import("Diagnostics.zig");
 pub const Comment = @import("Comment.zig");
+pub const Decision = @import("Decision.zig");
 pub const PageComment = @import("PageComment.zig");
 pub const Connection = @import("Connection.zig");
 pub const Statements = @import("Statements.zig");
