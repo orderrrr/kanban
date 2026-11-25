@@ -953,9 +953,9 @@ const test_insert_decision = "INSERT INTO decision (number, ticket, question, op
 
 /// A board at version 5 with TL-1 and TL-2 under it, migrated to version 6,
 /// with foreign keys on and these decisions on TL-2, all of a shape the rules
-/// allow: D-1 open, with options at places 0 and 1; D-2 decided by an agent
+/// allow: D-1 open, with options at indexes 0 and 1; D-2 decided by an agent
 /// with "Other" text; D-3 decided by the operator with its last option, of 6,
-/// which has an option at place 5. D-1 and D-2 are rolled up to TL-2, TL-1
+/// which has an option at index 5. D-1 and D-2 are rolled up to TL-2, TL-1
 /// and the board, with their totals.
 fn test_board_at_6(database: *sqlite.Database) !void {
     var diagnostics: Diagnostics = .{};
@@ -973,7 +973,7 @@ fn test_board_at_6(database: *sqlite.Database) !void {
         \\(1, 2, 'Where?', 2, 0, 'work-server', 't', NULL, NULL, NULL, NULL, ''),
         \\(2, 2, 'How?', 3, 2, 'work-server', 't', 't', NULL, 'Neither', 'work-kanban', 'Why'),
         \\(3, 2, 'Which?', 6, 0, 'work-server', 't', 't', 5, NULL, NULL, '');
-        \\INSERT INTO decision_option (decision, place, label, cost) VALUES
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
         \\  (1, 0, 'Here', 'Cost'), (1, 1, 'There', 'Cost'), (3, 5, 'Last', 'Cost');
         \\INSERT INTO decision_rollup (ancestor, open, decision) VALUES
         \\  (2, 1, 1), (1, 1, 1), (0, 1, 1), (2, 0, 2), (1, 0, 2), (0, 0, 2);
@@ -1017,9 +1017,9 @@ test "migration 6 adds the decision tables and keeps their rows to the rules" {
         test_insert_decision ++ "(4, 2, 'Q', 7, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
         // A decision on no ticket.
         test_insert_decision ++ "(4, 9, 'Q', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
-        // An option past the sixth place, and one of no decision.
-        "INSERT INTO decision_option (decision, place, label, cost) VALUES (1, 6, 'L', 'C')",
-        "INSERT INTO decision_option (decision, place, label, cost) VALUES (9, 0, 'L', 'C')",
+        // An option past the sixth, and one of no decision.
+        "INSERT INTO decision_option (decision, option_index, label, cost) VALUES (1, 6, 'L', 'C')",
+        "INSERT INTO decision_option (decision, option_index, label, cost) VALUES (9, 0, 'L', 'C')",
         // A state that is neither open nor decided, a roll-up row of no
         // decision, and a total below zero.
         "INSERT INTO decision_rollup (ancestor, open, decision) VALUES (2, 2, 1)",
@@ -1374,7 +1374,7 @@ test "migration 6's option checks are the board's option limits" {
         .{ board.limits.decision_option_count_min, board.limits.decision_option_count_max },
     );
     const place_check = std.fmt.comptimePrint(
-        "CHECK (place BETWEEN 0 AND {d})",
+        "CHECK (option_index BETWEEN 0 AND {d})",
         .{board.limits.decision_option_count_max - 1},
     );
     try std.testing.expect(std.mem.indexOf(u8, all[5].sql, count_check) != null);

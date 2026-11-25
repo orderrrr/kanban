@@ -4,7 +4,7 @@
 --
 -- A decision is open while `decided_at` is NULL. Then it has no answer, no
 -- decider and no note. Once decided it has exactly one answer: an option
--- (`chosen`, its place from 0) or "Other" text (`other`). `decided_by_agent`
+-- (`chosen`, its index from 0) or "Other" text (`other`). `decided_by_agent`
 -- is the agent's name, or NULL when the operator decided.
 CREATE TABLE decision (
   number           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,10 +35,10 @@ CREATE INDEX decision_ticket ON decision (ticket);
 -- A decision's options, in the order the agent gave them.
 CREATE TABLE decision_option (
   decision INTEGER NOT NULL REFERENCES decision(number) ON DELETE CASCADE,
-  place    INTEGER NOT NULL CHECK (place BETWEEN 0 AND 5),
+  option_index INTEGER NOT NULL CHECK (option_index BETWEEN 0 AND 5),
   label    TEXT NOT NULL,
   cost     TEXT NOT NULL,
-  PRIMARY KEY (decision, place)
+  PRIMARY KEY (decision, option_index)
 ) WITHOUT ROWID;
 
 -- One row per decision and per ticket at or above its ticket, and one for the

@@ -16,7 +16,7 @@ question: Text(board.limits.question_bytes_max),
 /// The first `option_count` are the decision's options, in the order asked.
 options: [board.limits.decision_option_count_max]Option,
 option_count: u8,
-/// The recommended option's index, from 0: the `place` of its row.
+/// The recommended option's index, from 0.
 recommended: u8,
 /// The agent that asked.
 asked_by: Text(board.limits.name_bytes_max),
@@ -75,7 +75,7 @@ pub const Decided = struct {
     }
 };
 
-/// The answer as stored: an option's place, or "Other" text.
+/// The answer as stored: an option's index, or "Other" text.
 pub const Answer = union(enum) {
     option_index: u8,
     other: Text(board.limits.other_answer_bytes_max),
@@ -101,8 +101,8 @@ pub const columns_qualified = columns_list("decision.");
 /// after them.
 pub const column_count: u16 = column_names.len;
 /// The columns `read_options` takes, in its order, for a `SELECT` of one
-/// decision's `decision_option` rows in the order of `place`.
-pub const option_columns = "place, label, cost";
+/// decision's `decision_option` rows in the order of `option_index`.
+pub const option_columns = "option_index, label, cost";
 
 const Decision = @This();
 
@@ -177,9 +177,9 @@ fn option_index(
 }
 
 /// Fills the decision's options from `statement`, a `SELECT` of
-/// `option_columns` for this decision only, in the order of `place`, which it
+/// `option_columns` for this decision only, in the order of `option_index`, which it
 /// steps to its end. Fewer or more rows than `option_count`, a row at another
-/// place, or text the store could not have written, is `Corrupt`.
+/// index, or text the store could not have written, is `Corrupt`.
 pub fn read_options(
     decision: *Decision,
     statement: *sqlite.Statement,
@@ -221,7 +221,7 @@ fn test_read(database: *sqlite.Database, decision: *Decision) !void {
     try std.testing.expectEqual(.row, try rows.step());
     try decision.read(&rows);
     var options = try database.prepare(
-        "SELECT " ++ option_columns ++ " FROM decision_option ORDER BY place",
+        "SELECT " ++ option_columns ++ " FROM decision_option ORDER BY option_index",
     );
     defer options.finalize();
     try decision.read_options(&options);
@@ -235,7 +235,7 @@ test "an open decision reads back with its options" {
     try database.exec(test_insert ++
         \\(3, 2, 'Where should the board go?', 2, 1, 'work-server',
         \\ '2026-11-25T09:12:00.000Z', NULL, NULL, NULL, NULL, '');
-        \\INSERT INTO decision_option (decision, place, label, cost) VALUES
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
         \\  (3, 0, 'Default folder', 'Needs 15 GB.'), (3, 1, 'Another disk', 'Slower.');
     );
     var decision: Decision = undefined;
@@ -260,7 +260,7 @@ test "a decided decision reads back with its answer, who and note" {
     try database.exec(test_insert ++
         \\(1, 1, 'Q', 2, 0, 'work-server', '2026-11-25T09:12:00.000Z',
         \\ '2026-11-25T09:41:00.000Z', 1, NULL, NULL, '');
-        \\INSERT INTO decision_option (decision, place, label, cost) VALUES
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
         \\  (1, 0, 'A', 'Cost A'), (1, 1, 'B', 'Cost B');
     );
     var decision: Decision = undefined;
@@ -276,7 +276,7 @@ test "a decided decision reads back with its answer, who and note" {
         \\(1, 1, 'Q', 2, 0, 'work-server', '2026-11-25T09:12:00.000Z',
         \\ '2026-11-25T09:41:00.000Z', NULL, 'Neither' || char(10) || 'for now',
         \\ 'work-kanban', 'Chosen for speed.');
-        \\INSERT INTO decision_option (decision, place, label, cost) VALUES
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
         \\  (1, 0, 'A', 'Cost A'), (1, 1, 'B', 'Cost B');
     );
     try test_read(&database, &decision);
@@ -344,7 +344,7 @@ test "a decision row the store could not have written is Corrupt" {
     }
 }
 
-// Two options are wanted. Rows missing one, with one more, at the wrong place,
+// Two options are wanted. Rows missing one, with one more, at the wrong index,
 // or with a blank, padded or too long label or cost, are `Corrupt`.
 test "decision option rows the store could not have written are Corrupt" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
@@ -371,7 +371,7 @@ test "decision option rows the store could not have written are Corrupt" {
         var insert_buffer: [256]u8 = undefined;
         const insert = try std.fmt.bufPrintSentinel(
             &insert_buffer,
-            "INSERT INTO decision_option (decision, place, label, cost) VALUES {s}",
+            "INSERT INTO decision_option (decision, option_index, label, cost) VALUES {s}",
             .{values},
             0,
         );
@@ -405,12 +405,12 @@ test "a decision's longest texts fill their buffers, and a buffer used again is 
         board.limits.decision_note_chars_max,
     }, 0);
     try database.exec(insert);
-    for (0..board.limits.decision_option_count_max) |place| {
+    for (0..board.limits.decision_option_count_max) |index| {
         const option = try std.fmt.bufPrintSentinel(
             &insert_buffer,
-            "INSERT INTO decision_option (decision, place, label, cost) VALUES (1, {d}, " ++
+            "INSERT INTO decision_option (decision, option_index, label, cost) VALUES (1, {d}, " ++
                 longest ++ ", " ++ longest ++ ")",
-            .{ place, board.limits.option_label_chars_max, board.limits.option_cost_chars_max },
+            .{ index, board.limits.option_label_chars_max, board.limits.option_cost_chars_max },
             0,
         );
         try database.exec(option);
@@ -433,7 +433,7 @@ test "a decision's longest texts fill their buffers, and a buffer used again is 
     try database.exec(test_insert ++
         \\(1, 1, 'Q', 2, 0, 'a', '2026-11-25T09:12:00.000Z',
         \\ '2026-11-25T09:41:00.000Z', NULL, 'x', 'b', 'n');
-        \\INSERT INTO decision_option (decision, place, label, cost) VALUES
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
         \\  (1, 0, 'L', 'C'), (1, 1, 'M', 'C');
     );
     try test_read(&database, &decision);

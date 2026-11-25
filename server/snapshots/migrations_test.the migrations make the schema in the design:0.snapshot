@@ -59,10 +59,10 @@ CREATE TABLE decision (
 table decision_option
 CREATE TABLE decision_option (
   decision INTEGER NOT NULL REFERENCES decision(number) ON DELETE CASCADE,
-  place    INTEGER NOT NULL CHECK (place BETWEEN 0 AND 5),
+  option_index INTEGER NOT NULL CHECK (option_index BETWEEN 0 AND 5),
   label    TEXT NOT NULL,
   cost     TEXT NOT NULL,
-  PRIMARY KEY (decision, place)
+  PRIMARY KEY (decision, option_index)
 ) WITHOUT ROWID
 
 table decision_rollup
