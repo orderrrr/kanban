@@ -141,6 +141,19 @@ pub fn comment_count(shape: *const Shape) u32 {
     return count;
 }
 
+/// The roll-up rows of the board: each comment has one on its ticket and
+/// one on each ticket above it, so a comment at depth d has d. Each level
+/// holds the same count of tickets, at depths 1 to `level_count`.
+pub fn rollup_row_count(shape: *const Shape) u64 {
+    shape.assert_valid();
+    const level_count: u64 = shape.level_count;
+    // n(n + 1) is always even.
+    const depth_sum = @divExact(level_count * (level_count + 1), 2);
+    const count = @as(u64, shape.comments_per_ticket) * shape.level_ticket_count() * depth_sum;
+    std.debug.assert(count >= shape.comment_count());
+    return count;
+}
+
 /// The ticket comment `number` is on: the first `comments_per_ticket`
 /// comments are on ticket 1, and so on.
 pub fn comment_ticket(shape: *const Shape, number: u32) u32 {
@@ -279,6 +292,9 @@ test "the full board's numbers, worked by hand" {
     try std.testing.expectEqual(938_125, last.parent);
     try std.testing.expectEqual(31, shape.place(938_125).depth);
     try std.testing.expectEqual(10_000_000, shape.comment_count());
+    // 10 comments on each of 31,250 tickets a level, at depths 1 to 32 (528
+    // in all).
+    try std.testing.expectEqual(165_000_000, shape.rollup_row_count());
     try std.testing.expectEqual(1_000_000, shape.comment_ticket(10_000_000));
     try std.testing.expectEqual(null, shape.place(31_250).parent);
     const block_end = shape.place(31_300);
