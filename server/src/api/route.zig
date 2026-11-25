@@ -12,6 +12,10 @@ pub const Route = union(enum) {
     level: Level,
     /// `GET /api/levels/{top or id}/columns/{column}`.
     column: Column,
+    /// `GET /api/levels/{top or id}/decisions/{open or decided}`.
+    decision_list: DecisionList,
+    /// `GET /api/decisions/{id}`.
+    decision_get: []const u8,
     /// `GET /api/tickets/{id}`.
     ticket_get: []const u8,
     /// `POST /api/tickets`.
@@ -47,6 +51,10 @@ pub const Route = union(enum) {
     pub const Level = struct { parent: ?[]const u8 };
     /// One column of a level.
     pub const Column = struct { parent: ?[]const u8, stage: board.Stage };
+    /// The open or the decided decisions on a level's ticket and below it.
+    pub const DecisionList = struct { parent: ?[]const u8, state: DecisionState };
+    /// A decision's state as a path names it.
+    pub const DecisionState = enum { open, decided };
     /// A request's route and its query.
     pub const Parsed = struct { route: Route, query: Query };
 
@@ -114,6 +122,7 @@ fn match(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
     if (std.mem.eql(u8, resource, "levels")) return match_level(method, parts[1..]);
     if (std.mem.eql(u8, resource, "tickets")) return match_ticket(method, parts[1..]);
     if (std.mem.eql(u8, resource, "comments")) return match_comment(method, parts[1..]);
+    if (std.mem.eql(u8, resource, "decisions")) return match_decision(method, parts[1..]);
     if (std.mem.eql(u8, resource, "events")) {
         if (parts.len != 1) return error.Malformed;
         if (method != .GET) return error.Malformed;
@@ -131,6 +140,12 @@ fn match_level(method: std.http.Method, parts: []const Part) error{Malformed}!Ro
     const parent: ?[]const u8 = if (std.mem.eql(u8, parts[0], "top")) null else parts[0];
     if (parts.len == 1) return .{ .level = .{ .parent = parent } };
     if (parts.len != 3) return error.Malformed;
+    if (std.mem.eql(u8, parts[1], "decisions")) {
+        const state = std.meta.stringToEnum(Route.DecisionState, parts[2]) orelse {
+            return error.Malformed;
+        };
+        return .{ .decision_list = .{ .parent = parent, .state = state } };
+    }
     if (!std.mem.eql(u8, parts[1], "columns")) return error.Malformed;
     const stage = board.Stage.from_name(parts[2]) orelse return error.Malformed;
     return .{ .column = .{ .parent = parent, .stage = stage } };
@@ -181,6 +196,15 @@ fn match_comment(method: std.http.Method, parts: []const Part) error{Malformed}!
     return .{ .comment_remove = parts[0] };
 }
 
+/// The decision routes, from the parts after `decisions`.
+fn match_decision(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
+    std.debug.assert(parts.len < part_count_max);
+    if (parts.len != 1) return error.Malformed;
+    if (method != .GET) return error.Malformed;
+    std.debug.assert(parts[0].len >= 1);
+    return .{ .decision_get = parts[0] };
+}
+
 fn expect_route(method: std.http.Method, target: []const u8, expected: Route) !void {
     const parsed = try Route.parse(method, target);
     try std.testing.expectEqualDeep(expected, parsed.route);
@@ -206,6 +230,11 @@ test "each API route is read from its method and path" {
     try expect_route(.GET, "/api/tickets/TL-4/comments", .{ .comment_list = "TL-4" });
     try expect_route(.POST, "/api/tickets/TL-4/comments", .{ .comment_add = "TL-4" });
     try expect_route(.DELETE, "/api/comments/C-9", .{ .comment_remove = "C-9" });
+    const top_open: Route.DecisionList = .{ .parent = null, .state = .open };
+    try expect_route(.GET, "/api/levels/top/decisions/open", .{ .decision_list = top_open });
+    const decided: Route.DecisionList = .{ .parent = "TL-4", .state = .decided };
+    try expect_route(.GET, "/api/levels/TL-4/decisions/decided", .{ .decision_list = decided });
+    try expect_route(.GET, "/api/decisions/D-3", .{ .decision_get = "D-3" });
     try expect_route(.GET, "/api/events", .events);
 }
 

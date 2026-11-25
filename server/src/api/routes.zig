@@ -248,6 +248,50 @@ pub fn comment_remove(
     try respond_empty(request);
 }
 
+/// `GET /api/levels/{top or id}/decisions/{open or decided}?after=D-n`: a
+/// page of the level's decisions in that state, after the decision `after`
+/// names (or from the first), with the level's totals.
+pub fn decision_list(
+    reader: *store.Connection,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    given: *const Route.DecisionList,
+) RouteError!void {
+    var after_buffer: [Query.value_bytes_max]u8 = undefined;
+    const after_text = try query.value(.after, &after_buffer);
+    // `after` is a cursor the server gave: one that is not a decision's ID
+    // (`D-0` included) is malformed, not a refused ID.
+    const after: ?u32 = if (after_text) |text|
+        board.decision_id.parse(text) catch return error.Malformed
+    else
+        null;
+    const cursor: store.decisions.ListCursor = .{
+        .ticket = try ticket_number(given.parent),
+        .state = switch (given.state) {
+            .open => .open,
+            .decided => .decided,
+        },
+        .after = after,
+    };
+    const result = try operations.list_decisions(reader, &worker.result, &cursor);
+    try respond_json(request, .ok, result, answer.decision_page);
+}
+
+/// `GET /api/decisions/{id}`: one decision.
+pub fn decision_get(
+    reader: *store.Connection,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    id: []const u8,
+) RouteError!void {
+    try query.expect_empty();
+    const number = try board.decision_id.parse(id);
+    const result = try operations.get_decision(reader, &worker.result, number);
+    try respond_json(request, .ok, result, answer.decision);
+}
+
 /// `POST /api/tickets/{id}/decisions`: asks `{ question, options, askedBy }`
 /// on the ticket.
 pub fn decision_ask(
@@ -1097,5 +1141,68 @@ test "a body of many escaped options is malformed past the most, and bad_options
     try expect_refusals(board_test, &.{
         .{ .POST, "/api/tickets/TL-1/decisions", full, 400, "" },
         .{ .POST, "/api/tickets/TL-1/decisions", most, 422, "bad_options" },
+    });
+}
+
+// 25 decisions on TL-2 under TL-1, the last decided. Each list reads its
+// state a page at a time, with the scope's counts; a decision reads by its ID.
+test "decisions are listed a page at a time on a level and the top, and read by ID" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
+    const ask = "{\"question\":\"Q\",\"options\":[{\"label\":\"A\",\"cost\":\"C\"," ++
+        "\"recommended\":true},{\"label\":\"B\",\"cost\":\"C\",\"recommended\":false}]," ++
+        "\"askedBy\":\"a\"}";
+    for (0..25) |_| {
+        const asked = try board_test.send(.POST, "/api/tickets/TL-2/decisions", ask);
+        try std.testing.expectEqual(201, asked.status);
+    }
+    var decision: store.Decision = undefined;
+    const first_option: board.decision.Answer = .{ .option_index = 0 };
+    const now = &store.testing.now;
+    try store.decisions.decide(&board_test.store, 25, &first_option, now, &decision);
+
+    const first = try board_test.get("/api/levels/TL-1/decisions/open");
+    try std.testing.expectEqual(200, first.status);
+    const page_count = board.limits.decision_page_decision_count;
+    const next_text = std.fmt.comptimePrint("\"next\":\"D-{d}\"", .{page_count});
+    try std.testing.expect(std.mem.indexOf(u8, first.body, next_text) != null);
+    const counts = ",\"counts\":{\"open\":24,\"decided\":1}}";
+    try std.testing.expect(std.mem.endsWith(u8, first.body, counts));
+    const rest_format = "/api/levels/TL-1/decisions/open?after=D-{d}";
+    const rest_target = std.fmt.comptimePrint(rest_format, .{page_count});
+    const rest = try board_test.get(rest_target);
+    try std.testing.expect(std.mem.indexOf(u8, rest.body, "\"next\":null") != null);
+    try std.testing.expect(std.mem.indexOf(u8, rest.body, "\"id\":\"D-24\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, rest.body, "\"id\":\"D-25\"") == null);
+    const decided = try board_test.get("/api/levels/top/decisions/decided");
+    const decided_start = "{\"decisions\":[{\"id\":\"D-25\",";
+    try std.testing.expect(std.mem.startsWith(u8, decided.body, decided_start));
+
+    const one = try board_test.get("/api/decisions/D-1");
+    try std.testing.expectEqual(200, one.status);
+    const one_start = "{\"id\":\"D-1\",\"ticketId\":\"TL-2\",";
+    try std.testing.expect(std.mem.startsWith(u8, one.body, one_start));
+}
+
+test "the decision reads refuse in the error order" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try expect_refusals(board_test, &.{
+        .{ .GET, "/api/levels/tl-1/decisions/open?after=D-0", null, 400, "" },
+        .{ .GET, "/api/levels/tl-1/decisions/open?after=TL-1", null, 400, "" },
+        .{ .GET, "/api/levels/tl-1/decisions/open?before=D-1", null, 400, "" },
+        .{ .GET, "/api/levels/tl-1/decisions/other", null, 400, "" },
+        .{ .POST, "/api/levels/tl-1/decisions/open", null, 400, "" },
+        .{ .GET, "/api/levels/tl-1/decisions/open", null, 422, "invalid_id" },
+        .{ .GET, "/api/levels/TL-9/decisions/decided?after=D-1", null, 404, "not_found" },
+        .{ .GET, "/api/decisions/d-1?x=1", null, 400, "" },
+        .{ .GET, "/api/decisions/d-1/answer", null, 400, "" },
+        .{ .GET, "/api/decisions/d-1", null, 422, "invalid_id" },
+        .{ .GET, "/api/decisions/D-1", null, 404, "not_found" },
     });
 }

@@ -107,6 +107,12 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             try routes.column(served.reader, served.worker, request, query, &column);
         },
         .ticket_get => |id| try routes.ticket_get(served.reader, served.worker, request, query, id),
+        .decision_list => |list| {
+            try routes.decision_list(served.reader, served.worker, request, query, &list);
+        },
+        .decision_get => |id| {
+            try routes.decision_get(served.reader, served.worker, request, query, id);
+        },
         .ticket_create => {
             try routes.ticket_create(served.changes, served.worker, request, query, body);
         },

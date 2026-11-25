@@ -244,7 +244,7 @@ Server (work-server):
   `…/decisions/recorded`, each body read field by field (`400` for a
   malformed one). Route tests: `201` with the decision; a refusal of each
   kind.
-- [ ] 23. **List and get routes.** `GET /api/levels/{top or id}/decisions/
+- [x] 23. **List and get routes.** `GET /api/levels/{top or id}/decisions/
   {open or decided}?after=` and `GET /api/decisions/{id}`. Route tests: the
   pages; a bad cursor is `400`.
 - [ ] 24. **Decide and reopen routes.** `PUT` and `DELETE /api/decisions/
@@ -621,3 +621,10 @@ their counts without another request (items 16, 21, 33).
   TIGER_STYLE.md: no input asserts in the operations (added); the kept
   answer's kind unchecked (asserted); `Answer.beyond` untied to the limit (a
   comptime assert); no asserts in the parsers (added).
+- **M21b.23 list and get routes.** mr-review: the refusal rows used valid
+  IDs, so they could not prove a malformed request comes before
+  `invalid_id` (now each 400 row has a bad ID beside its bad part, as the
+  comment rows do); the route parse table lacked the new routes (added).
+  STYLE.md: no rule broken; the open-or-decided state as a bool (see
+  TIGER). TIGER_STYLE.md: a compound negated condition and a bool for a
+  two-state value (applied: `Route.DecisionState`, parsed by name).

@@ -255,6 +255,39 @@ pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError
     }
 }
 
+/// The page of decisions `cursor` names, with its scope's totals.
+pub fn list_decisions(
+    reader: *store.Connection,
+    result_slot: *Worker.Result,
+    cursor: *const store.decisions.ListCursor,
+) store.decisions.ListError!*const store.decisions.Page {
+    if (cursor.ticket) |ticket| std.debug.assert(ticket >= 1);
+    if (cursor.after) |after| std.debug.assert(after >= 1);
+    result_slot.* = .{ .decision_page = undefined };
+    const result = &result_slot.decision_page;
+    try store.decisions.list(reader, cursor, result);
+    std.debug.assert(result.decision_count <= board.limits.decision_page_decision_count);
+    if (result.next) |next| {
+        std.debug.assert(result.decision_count == board.limits.decision_page_decision_count);
+        std.debug.assert(next == result.slice()[result.decision_count - 1].number);
+    }
+    return result;
+}
+
+/// Decision `number`, with its options and its ticket's name.
+pub fn get_decision(
+    reader: *store.Connection,
+    result_slot: *Worker.Result,
+    number: u32,
+) store.decisions.GetError!*const store.Decision {
+    std.debug.assert(number >= 1);
+    result_slot.* = .{ .decision = undefined };
+    const result = &result_slot.decision;
+    try store.decisions.get(reader, number, result);
+    std.debug.assert(result.number == number);
+    return result;
+}
+
 /// Asks the question `request` describes, and gives the new open decision.
 pub fn ask_decision(
     changes: *Changes,
