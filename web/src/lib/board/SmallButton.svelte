@@ -60,7 +60,7 @@
 		cursor: pointer;
 	}
 
-	.small:hover {
+	.small:hover:not(:disabled) {
 		background: #eceef1;
 	}
 

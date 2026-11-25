@@ -28,7 +28,7 @@
 	let saving = $state(false);
 	let box: HTMLTextAreaElement | null = null;
 	// This is the button that opens the editor again: "Edit", or "Add a description".
-	// It is the button that gives focus back once the editor closes.
+	// Focus goes back to it once the editor closes.
 	let reopen = $state<{ focus: () => void } | null>(null);
 
 	// Whether the editor is closing from the keyboard (Escape, or Cmd or Ctrl
