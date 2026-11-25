@@ -185,7 +185,7 @@ Server (work-server):
   read back; damaged rows.
 - [x] 9. **Decision statements.** Each insert, update, delete and read in
   `store.Statements`. Test: each prepares on the newest schema.
-- [ ] 10. **`store.decisions.ask`.** Checks in the error order: the ticket
+- [x] 10. **`store.decisions.ask`.** Checks in the error order: the ticket
   (`NotFound`), the texts, the options, then the limits. It inserts the
   decision and its options, one roll-up row for the ticket, each ticket above
   it and the board (at most 33), and adds 1 to the same open totals, in one
@@ -495,3 +495,14 @@ their counts without another request (items 16, 21, 33).
   it next. STYLE.md: no findings; two unused imports (removed). TIGER_STYLE.md:
   too few asserts (added), lead comments on two tests (added), a SQL string
   named like an option (renamed `option_delete`).
+- **M21b.10 decisions.ask.** Every text is checked for `Blank` before any for
+  `TooLong`, across the question, the name, every option, the "Other" answer
+  and the note, as `Blank` comes first in the order. mr-review: pass; a bare
+  `catch` on the note (applied: the error is named). STYLE.md: an optional
+  answer beside a note whose "" meant open (applied: one `?Answered`); a
+  two-state `i64` (now `bool`); a trivial test constructor (removed).
+  TIGER_STYLE.md: three numbers of one type in one call (applied: a
+  `Rollup` struct, as `comments.zig` has); a thin read-back check (applied:
+  question, recommended, time and state too); asserts in `kept`; a negative
+  guard (now positive); a copy of "decided" (gone); an unexplained loop bound
+  (now `state_count + 1`, tied to `Decision.State` at comptime).
