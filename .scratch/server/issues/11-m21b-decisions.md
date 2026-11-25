@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written, waiting for the operator's approval (25/11/2026)
+Status: in progress (plan approved by the operator, 25/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-112 (under TL-2)
@@ -38,10 +38,13 @@ What the operator sees:
     "Recommended", with its cost), and an "Other: write an answer" box. A
     click on an option decides it.
   - Decided: the question, the answer with a tick, "Decided by <who> ·
-    <time>", the note when there is one, and Reopen (see decision 1).
+    <time>", the note when there is one, and Reopen on every decided
+    decision (decision 1).
   - Open with none: "Nothing is waiting on you."
-- **Cards:** a card with an open decision shows "Waiting on a decision". A
-  click on it opens the pane (see decision 3).
+- **Cards:** a card with an open decision on its ticket or any ticket below
+  it shows "Waiting on a decision". A click on it opens the pane scoped to
+  that ticket, with the ticket's name in the pane's title (decision 3).
+- Open decisions do not block a move to Done (decision 2).
 
 What agents get (MCP): `ask_decision`, `list_decisions`, `get_decision` and
 `record_decision` (an agent's own decision, recorded already decided). Each
@@ -74,7 +77,8 @@ Decision: {
            decidedBy: { operator: true } | { agent: "work-kanban" },
            decidedAt: "…", note: "" }
 }
-DecisionPage: { decisions: Decision[], next: "D-n" | null }
+DecisionPage: { decisions: Decision[], next: "D-n" | null,
+                counts: { open: number, decided: number } }   (the scope's totals, for the tabs)
 Level, added: decisions: { open: number, decided: number }   (never null; the whole board at the top)
 TicketCard, added: openDecisions: number                      (open decisions on it and below it)
 ```
@@ -110,7 +114,7 @@ New refusal codes, at the end of the error order:
 - Blank and too-long texts use `blank` and `too_long`, as names and comments
   do.
 
-## Test seams (to approve)
+## Test seams (approved 25/11/2026)
 
 - **`board`**, pure functions with no SQLite: `decision_id`, the text rules,
   `check_options`, `check_answer`, the refusal order.
@@ -195,7 +199,8 @@ Server (work-server):
   `BadAnswer`.
 - [ ] 14. **`store.decisions.reopen`.** A decided decision goes back to open:
   its answer, who and note are cleared and its rows and totals move back. An
-  open one changes nothing. (Who may reopen follows decision 1.) Tests: one
+  open one changes nothing. Any decided decision may be reopened, the
+  operator's own included (decision 1), so there is no new refusal. Tests: one
   decided by an agent, one by the operator, an open one, `NotFound`.
 - [ ] 15. **Remove a ticket with decisions.** `store.tickets.remove` takes the
   ticket's own totals off each ticket above it and the board. Its decisions,
@@ -204,9 +209,11 @@ Server (work-server):
 - [ ] 16. **`store.levels.list_decisions`.** The open or the decided decisions
   on a ticket and below it (or the whole board), 50 at a time, from one index
   range of `decision_rollup`, after an optional `D-n`. Each joins its ticket's
-  name. Tests: the roll-up at depth 1 and 32; paging to the end gives each once
-  in order; paging while decisions are decided and reopened skips or repeats
-  none that stayed; `NotFound`.
+  name. The page also gives the scope's open and decided totals, so a pane
+  scoped to a card has its tab counts (decision 3). Tests: the roll-up at
+  depth 1 and 32; paging to the end gives each once in order; paging while
+  decisions are decided and reopened skips or repeats none that stayed; the
+  totals; `NotFound`.
 - [ ] 17. **`store.levels.get_decision`.** One decision by number, with its
   ticket's name. Tests: open, decided, `NotFound`.
 - [ ] 18. **The level gives the counts.** `Level` gets the open level's open
@@ -218,8 +225,8 @@ Server (work-server):
   each damage is found by its own check.
 - [ ] 20. **Query-plan test.** The new statements are in it. Test: a decide, a
   reopen and a ticket removal with decisions read no whole table.
-- [ ] 21. **The JSON.** `answer.decision` and `answer.decision_page`, and the
-  level's two new fields. Tests: the exact JSON of each state and each answer
+- [ ] 21. **The JSON.** `answer.decision` and `answer.decision_page` (with
+  the scope's counts), and the level's two new fields. Tests: the exact JSON of each state and each answer
   kind.
 - [ ] 22. **Ask and record routes.** `POST /api/tickets/{id}/decisions` and
   `…/decisions/recorded`, each body read field by field (`400` for a
@@ -257,9 +264,11 @@ Web (work-3256):
   each level above and at the top; the counts on the level and the cards;
   decide by option and by "Other"; the repeat and `already_decided`; reopen;
   record; paging 120 decisions to the end; the refusals in order.
-- [ ] 33. **The pane's state.** `lib/board/decisions.ts`: the open tab, each
-  tab's loaded pages and cursor, and one pure function per change (a page
-  added, a decision decided, one reopened). Tests for each.
+- [ ] 33. **The pane's state.** `lib/board/decisions.ts`: the scope (the open
+  level's ticket, or the top, or a card's ticket with its name, decision 3),
+  the open tab, each tab's loaded pages, cursor and count, and one pure
+  function per change (a scope opened, a page added, a decision decided, one
+  reopened). Opening another scope starts from empty pages. Tests for each.
 - [ ] 34. **The header button.** `PageHeader` gets "Decisions" with the
   orange count from `Level.decisions.open`, plain at 0, `aria-expanded` for
   the pane. Opening it closes the comments sidebar, and the other way round.
@@ -274,14 +283,18 @@ Web (work-3256):
   sends its text with Cmd+Enter or a "Use this answer" button that shows when
   the box has text. A refusal shows its message in the pane. Tests: an option,
   an "Other" answer, `already_decided` (decided elsewhere).
-- [ ] 37. **Reopen.** The Reopen button (on the decisions decision 1 names)
-  calls `reopen` and the decision moves back to Open. Tests: shown and not
-  shown, and the move.
+- [ ] 37. **Reopen.** The Reopen button, on every decided decision (decision
+  1), calls `reopen` and the decision moves back to Open. Tests: shown on an
+  agent's and on the operator's decision, not on an open one, and the move.
 - [ ] 38. **The card line and live reload.** A card with `openDecisions > 0`
-  shows "Waiting on a decision"; a click on it opens the pane (decision 3).
-  On `changed`, the page re-reads the pane's loaded pages with the level, under
-  the existing one-under-way, one-queued rule. Tests: the line shown and not;
-  the click; a decision made elsewhere leaves Open with a stub `watch`.
+  (its ticket and every ticket below it) shows "Waiting on a decision"; a
+  click on it opens the pane scoped to that card's ticket, titled "Decisions ·
+  <name> <ID>" (decision 3). The header button opens the pane for the open
+  level again. On `changed`, the page re-reads the pane's loaded pages with
+  the level, under the existing one-under-way, one-queued rule. Tests: the
+  line shown and not, with the open decision on the card's ticket and two
+  levels below it; the click and the title; the header button after a card's
+  scope; a decision made elsewhere leaves Open with a stub `watch`.
 - [ ] 39. **The browser check.** `.scratch/web/checks/decisions.mjs` against
   the real binary and a real build, in Chromium and Zen at 1440×900 and
   390×844: an agent asks through MCP and the count, the card line and the
@@ -329,7 +342,20 @@ Web (work-3256):
 - **Limits as in "The shapes".** The mockup's longest texts fit well inside
   them.
 
-## Real decisions for the operator
+## Decisions taken with the approval (25/11/2026)
+
+All three as recommended:
+1. No edit; Reopen on every decided decision, the operator's own included.
+2. Open decisions do not block a move to Done.
+3. The card line covers the card's ticket and every ticket below it; its
+   click opens the pane scoped to that ticket, with the ticket's name in the
+   pane's title.
+
+Following from 3, decided by work-decisions: a decision page carries its
+scope's open and decided totals, so the tabs of a pane scoped to a card have
+their counts without another request (items 16, 21, 33).
+
+## Real decisions for the operator (asked)
 
 1. **After a decision is decided: reopen only, or also edit, and who may
    reopen.** Recommended: no edit; Reopen on every decided decision, the
@@ -363,3 +389,8 @@ Web (work-3256):
 - 25/11/2026: on the live board, TL-112's description holds the plan
   summary, and items 1 to 40 are TL-115 to TL-154 (M21b.n is TL-(114+n)), in
   Backlog until the operator approves the plan.
+- 25/11/2026: the operator approved the plan, the seams and the three
+  decisions as recommended (through work-kanban). Items 14, 16, 33, 37 and
+  38 updated for them. All 40 sub-tickets moved to To do. Server items 1 to
+  28: work-decisions (items touching existing store, levels and route files
+  wait for M21a's server items). Web items 29 to 40: work-3256, after M21a.
