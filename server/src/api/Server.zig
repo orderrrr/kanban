@@ -55,7 +55,8 @@ pub const Options = struct {
     /// One for each of the store's readers.
     workers: []Worker,
     /// Each connection's read and write timeout: `limits.socket_timeout_ms`,
-    /// or a short one in tests.
+    /// or a short one in tests. The first read waits at most
+    /// `limits.first_byte_timeout_ms`.
     socket_timeout_ms: u32 = limits.socket_timeout_ms,
     /// Each served connection's send buffer, or null for the system's own (a
     /// refused connection always keeps the system's own). The system's own

@@ -418,6 +418,52 @@ test "a full queue gives 503" {
     try std.testing.expectEqual(503, try test_http.status_of(answer));
 }
 
+// A connection that sends nothing (a browser's spare connection) holds the
+// one request thread only until the first byte's timeout, not the full socket
+// timeout: the next request waits about that long, and the idle client gets
+// no answer, only a closed connection.
+test "an idle connection frees its request thread after the first byte's timeout" {
+    const test_server = try TestServer.start(1, .{});
+    defer test_server.stop();
+
+    // It connects first, and the queue is first in, first out, so the one
+    // thread takes it before the request below.
+    const idle = try test_server.connect();
+    defer idle.close(io);
+
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
+    var answer_buffer: [4096]u8 = undefined;
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
+    const start = std.Io.Timestamp.now(io, .awake);
+    const answer = try test_server.exchange(text, &answer_buffer);
+    const waited_ms = start.durationTo(std.Io.Timestamp.now(io, .awake)).toMilliseconds();
+    try std.testing.expectEqual(200, try test_http.status_of(answer));
+    try std.testing.expect(waited_ms >= limits.first_byte_timeout_ms / 2);
+    try std.testing.expect(waited_ms < 2 * limits.first_byte_timeout_ms);
+    var idle_buffer: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("", try read_all(idle, &idle_buffer));
+}
+
+// A client whose head starts and then pauses past the first byte's timeout
+// still has the full socket timeout for the rest, so it is served.
+test "a head that pauses after its first byte is still served" {
+    const test_server = try TestServer.start(1, .{});
+    defer test_server.stop();
+
+    const slow = try test_server.connect();
+    defer slow.close(io);
+    var request_buffer: [test_http.request_head_bytes_max]u8 = undefined;
+    const text = try test_server.request_text(&request_buffer, .GET, "/api/levels/top", null);
+    try send(slow, text[0..1]);
+    // The pause outlasts the first byte's timeout but not the full one.
+    comptime std.debug.assert(limits.first_byte_timeout_ms + 500 < limits.socket_timeout_ms);
+    try io.sleep(.fromMilliseconds(limits.first_byte_timeout_ms + 500), .awake);
+    try send(slow, text[1..]);
+    var answer_buffer: [4096]u8 = undefined;
+    const answer = try read_all(slow, &answer_buffer);
+    try std.testing.expectEqual(200, try test_http.status_of(answer));
+}
+
 // A client that sends half a head is cut off after the timeout with no
 // answer, and the one thread then serves the next request.
 test "a client that sends half a head is cut off and its thread serves again" {

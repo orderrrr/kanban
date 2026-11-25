@@ -1,8 +1,9 @@
 //! One client's connection, read and written straight on its socket with the
-//! socket's own timeouts (`SO_RCVTIMEO`, `SO_SNDTIMEO`), so a slow or idle
-//! client holds its thread one timeout (`limits.socket_timeout_ms` in the
-//! server) at most for each read or write. `std.Io`'s socket stream is not
-//! used: it takes the timeout's `EAGAIN` for a bug.
+//! socket's own timeouts (`SO_RCVTIMEO`, `SO_SNDTIMEO`), so a slow client
+//! holds its thread one timeout (`limits.socket_timeout_ms` in the server) at
+//! most for each read or write, and one that sends nothing holds it
+//! `limits.first_byte_timeout_ms`. `std.Io`'s socket stream is not used: it
+//! takes the timeout's `EAGAIN` for a bug.
 
 const std = @import("std");
 const limits = @import("limits.zig");
@@ -16,11 +17,16 @@ writer: std.Io.Writer,
 /// Set when a write timed out or found the client gone: the client is stuck
 /// or has left, so nothing more is sent or read.
 write_failed: bool = false,
+/// The read timeout to set once the first byte has come: until then a read
+/// waits only `limits.first_byte_timeout_ms`, so a connection that sends
+/// nothing frees its thread soon. Null once it is set.
+read_timeout_pending_ms: ?u32,
 
 const Client = @This();
 
-/// A connection's socket settings: its read and write timeout, and its send
-/// buffer (see `Server.Options.send_buffer_bytes`).
+/// A connection's socket settings: its read and write timeout (the first read
+/// waits at most `limits.first_byte_timeout_ms`), and its send buffer (see
+/// `Server.Options.send_buffer_bytes`).
 pub const Settings = struct { timeout_ms: u32, send_buffer_bytes: ?u32 = null };
 
 /// Whether a write must ask not to be signalled when the client has gone:
@@ -58,7 +64,8 @@ comptime {
 
 /// Sets up `client` on `handle` in place, reading through `read_buffer` and
 /// writing through `write_buffer`, and sets the socket's options: the read
-/// and write timeouts (`settings.timeout_ms`), the send buffer when
+/// and write timeouts (`settings.timeout_ms`, but at most
+/// `limits.first_byte_timeout_ms` for the first byte), the send buffer when
 /// `settings.send_buffer_bytes` is set, and on systems that have it, no
 /// `SIGPIPE` when writing to a client that has gone (else it would end the
 /// server). The reader and writer find the client from their own addresses,
@@ -72,7 +79,11 @@ pub fn init(
 ) error{SocketOption}!void {
     std.debug.assert(handle >= 0);
     std.debug.assert(read_buffer.len >= 1);
+    // `options_set` (shared with the stream pool) sets both timeouts; the
+    // read one is then shortened for the first byte, on purpose.
     try options_set(handle, settings.timeout_ms);
+    const first_read_timeout_ms = @min(limits.first_byte_timeout_ms, settings.timeout_ms);
+    try timeout_set(handle, std.c.SO.RCVTIMEO, first_read_timeout_ms);
     if (settings.send_buffer_bytes) |bytes| {
         std.debug.assert(bytes >= 1);
         std.debug.assert(bytes <= std.math.maxInt(c_int));
@@ -83,6 +94,12 @@ pub fn init(
         .handle = handle,
         .reader = .{ .vtable = &reader_vtable, .buffer = read_buffer, .seek = 0, .end = 0 },
         .writer = .{ .vtable = &writer_vtable, .buffer = write_buffer, .end = 0 },
+        // Nothing to set later when the first read already has the full time
+        // (a short timeout, in tests).
+        .read_timeout_pending_ms = if (first_read_timeout_ms < settings.timeout_ms)
+            settings.timeout_ms
+        else
+            null,
     };
 }
 
@@ -173,6 +190,11 @@ fn stream(
     const read_bytes = std.posix.read(client.handle, destination) catch return error.ReadFailed;
     if (read_bytes == 0) return error.EndOfStream;
     std.debug.assert(read_bytes <= destination.len);
+    // The client has begun, so the rest of its request gets the full time.
+    if (client.read_timeout_pending_ms) |timeout_ms| {
+        timeout_set(client.handle, std.c.SO.RCVTIMEO, timeout_ms) catch return error.ReadFailed;
+        client.read_timeout_pending_ms = null;
+    }
     writer.advance(read_bytes);
     return read_bytes;
 }

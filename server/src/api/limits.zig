@@ -30,10 +30,15 @@ pub const target_bytes_max: u32 = 1024;
 pub const thread_stack_bytes: u32 = 1024 * 1024;
 /// The longest request head: the request line and every header.
 pub const head_bytes_max: u32 = 16 * 1024;
-/// How long one read from, or one write to, a client's socket may wait: an
-/// idle client holds a request thread for this long at most (each read gets
-/// its own wait, so one that sends a little at a time can hold it longer).
+/// How long one read from, or one write to, a client's socket may wait, once
+/// its first byte has come (each read gets its own wait, so a client that
+/// sends a little at a time can hold its thread longer). A client that sends
+/// nothing has `first_byte_timeout_ms`.
 pub const socket_timeout_ms: u32 = 10_000;
+/// How long a new connection may wait before its first byte: a browser's
+/// spare connection, which sends nothing, then frees its request thread
+/// within a second, not the full `socket_timeout_ms`.
+pub const first_byte_timeout_ms: u32 = 1_000;
 /// The accepted connections that may wait for a request thread. One more is
 /// answered `503` at once.
 pub const connection_queue_count: u32 = 64;
@@ -94,6 +99,10 @@ comptime {
     std.debug.assert(stream_write_timeout_ms < stream_heartbeat_ms);
     // A stream waits on a stuck client less than a request does.
     std.debug.assert(stream_write_timeout_ms < socket_timeout_ms);
+    // A timeout of 0 would mean none, and a silent connection must free its
+    // thread sooner than a client that has begun.
+    std.debug.assert(first_byte_timeout_ms >= 1);
+    std.debug.assert(first_byte_timeout_ms < socket_timeout_ms);
     std.debug.assert(stream_count_max >= 1);
     // The stream pool is part of the memory beyond the request threads.
     std.debug.assert(streams_kib_max <= other_kib_reserve);

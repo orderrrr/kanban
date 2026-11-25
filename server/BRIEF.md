@@ -24,7 +24,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
   - answers are JSON, written straight to the socket (a page, a ticket, a level);
   - `--web <dir>` serves the web build at `/`;
-  - one accept thread and a queue of 64 (`503` when full); one request thread for each reader, one request each, then the connection closes; changes take turns at the writer under one lock; every request socket read and write times out after 10 s.
+  - one accept thread and a queue of 64 (`503` when full); one request thread for each reader, one request each, then the connection closes; changes take turns at the writer under one lock; every request socket read and write times out after 10 s, but a new connection's first byte has 1 s, so a spare connection that sends nothing frees its thread soon.
 - It serves live reload at `GET /api/events` (M19, `api.Streams`; the design's section 5):
   - after the usual checks, the request thread hands the socket to the stream pool and goes back to its queue; a 65th stream gets `503`;
   - one stream thread writes every stream: the head, then `id: <n>`, `event: changed`, `data: {}` after each committed change (from a route or from MCP), and a `:` line every 15 s; each write waits 1 s at most, and a stuck or closed stream is dropped (one stuck stream holds the others back that long; with every stream stuck, one pass takes about 64 s, up to about three times that for slow readers).
