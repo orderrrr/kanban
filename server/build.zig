@@ -107,6 +107,7 @@ fn build_modules(b: *std.Build, settings: *const Settings) Modules {
         .{ .name = "build_options", .module = build_modules_options(b) },
     });
     const executables = build_modules_executables(b, settings, &.{
+        .board = board,
         .sqlite = sqlite,
         .store = store,
         .api = api,
@@ -126,6 +127,7 @@ fn build_modules(b: *std.Build, settings: *const Settings) Modules {
 
 /// The library modules the executables import.
 const Libraries = struct {
+    board: *std.Build.Module,
     sqlite: *std.Build.Module,
     store: *std.Build.Module,
     api: *std.Build.Module,
@@ -160,6 +162,7 @@ fn build_modules_executables(
         .target = settings.target,
         .optimize = settings.optimize,
         .imports = &.{
+            .{ .name = "board", .module = libraries.board },
             .{ .name = "api", .module = libraries.api },
             .{ .name = "log", .module = libraries.log },
         },
