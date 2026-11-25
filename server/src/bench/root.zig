@@ -16,6 +16,7 @@ pub const Mix = @import("Mix.zig");
 pub const load = @import("load.zig");
 pub const delivery = @import("delivery.zig");
 pub const Rereader = @import("Rereader.zig");
+pub const Report = @import("Report.zig");
 pub const scan = @import("scan.zig");
 pub const one_level = @import("one_level.zig");
 pub const main = @import("main.zig").main;
