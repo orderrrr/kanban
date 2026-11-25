@@ -358,16 +358,31 @@ fn move_totals_above(
     std.debug.assert(writer.database.in_transaction());
     std.debug.assert(from != to);
     std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
+    try stage_totals_take(writer, ancestors, from);
     for (ancestors) |ancestor| {
-        const taken = try writer.count_or_null(.stage_total_take, &.{
-            .{ .integer = ancestor },
-            .{ .integer = from.number() },
-        });
-        if (taken != ancestor) return error.Corrupt;
         try writer.run(.stage_total_add, &.{
             .{ .integer = ancestor },
             .{ .integer = to.number() },
         });
+    }
+}
+
+/// Takes 1 from the `stage` total of each of `ancestors`: a ticket that
+/// leaves the stage, by a move or a remove. A total that is not there, or is
+/// 0, means a damaged file.
+fn stage_totals_take(
+    writer: *Connection,
+    ancestors: []const u32,
+    stage: board.Stage,
+) Connection.Error!void {
+    std.debug.assert(writer.database.in_transaction());
+    std.debug.assert(ancestors.len <= lookup.ancestor_count_max);
+    for (ancestors) |ancestor| {
+        const taken = try writer.count_or_null(.stage_total_take, &.{
+            .{ .integer = ancestor },
+            .{ .integer = stage.number() },
+        });
+        if (taken != ancestor) return error.Corrupt;
     }
 }
 
@@ -579,24 +594,27 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
     });
     if (ticket_comment_total != ticket_comment_count) return error.Corrupt;
     if (ticket_comment_count > board.limits.ticket_comment_count_max) return error.Corrupt;
+    // The tickets above it, read once for both of its totals there.
+    const depth = try lookup.depth_of(writer, number) orelse return error.Corrupt;
+    var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
+    const ancestors = try lookup.ancestors_of(writer, location.parent, depth, &ancestor_buffer);
     if (ticket_comment_count >= 1) {
-        const depth = try lookup.depth_of(writer, number) orelse return error.Corrupt;
-        var ancestor_buffer: [lookup.ancestor_count_max]u32 = undefined;
-        const ancestors = try lookup.ancestors_of(
-            writer,
-            location.parent,
-            depth,
-            &ancestor_buffer,
-        );
-        try remove_totals_above(writer, ancestors, ticket_comment_count);
+        try remove_comment_totals_above(writer, ancestors, ticket_comment_count);
+    }
+    try stage_totals_take(writer, ancestors, location.stage);
+    // With no sub-tickets, its own stage totals are all 0, as are its column
+    // counts: their rows go with it.
+    if (try writer.count(.stage_total_sum, &.{.{ .integer = number }}) != 0) {
+        return error.Corrupt;
     }
 
     // The ticket was found in this transaction, so the delete takes it alone.
     const deleted = try writer.count_or_null(.ticket_delete, &.{.{ .integer = number }});
     if (deleted != number) return error.Corrupt;
     try writer.run(.stage_count_add, &(column ++ [1]sqlite.Statement.Value{.{ .integer = -1 }}));
-    // Its own counts, all 0 now that it has no sub-tickets. Its comments and
-    // their roll-up rows go by the schema's cascades.
+    // Its own counts, all 0 now that it has no sub-tickets. Its comments,
+    // their roll-up rows and its stage totals (all 0, kept from earlier
+    // changes) go by the schema's cascades.
     try writer.run(.stage_counts_delete, &.{.{ .integer = number }});
     try writer.run(.totals_tickets_add, &.{.{ .integer = -1 }});
     try writer.run(.totals_comments_add, &.{.{ .integer = -@as(i64, ticket_comment_count) }});
@@ -605,7 +623,7 @@ fn remove_locked(writer: *Connection, number: u32) RemoveError!void {
 /// Takes a removed ticket's comments, `comment_count`, off the comment
 /// total of each of its `ancestors`. A total below the count means a damaged
 /// file.
-fn remove_totals_above(
+fn remove_comment_totals_above(
     writer: *Connection,
     ancestors: []const u32,
     comment_count: u32,
@@ -791,11 +809,91 @@ test "a move to another stage takes 1 from the old total and adds 1 to the new" 
     try testing.expect_counts(&store);
 }
 
-// The total where the moved ticket counts, damaged by SQL: at 0, then gone.
-// Each move out of that stage is `Corrupt`, twice: the second try proves the
-// first wrote nothing, as a kept move would make it one within Done, which
-// succeeds. With the total sound again, the move succeeds and every count
-// agrees, so the ticket's stage and column counts were rolled back too.
+// A chain 3 deep, TL-3 moved to Done: removing TL-3 takes 1 from the Done
+// total of TL-1 and TL-2; then removing TL-2 takes 1 from TL-1's Backlog
+// total, and TL-2's own rows go with it. A refused remove of TL-2 (it has a
+// sub-ticket) changes no total.
+test "a removed ticket leaves its stage's total of every ticket above it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    var made: Ticket = undefined;
+    try move(&store, 3, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
+    // TL-2 has TL-3 under it, and TL-1 above it: its refused remove takes
+    // nothing from TL-1.
+    try std.testing.expectError(error.HasSubTickets, remove(&store, 2));
+    try testing.expect_stage_totals(&store.writer.database, &.{
+        .{ .ticket = 1, .stage = .backlog, .count = 1 },
+        .{ .ticket = 1, .stage = .done, .count = 1 },
+        .{ .ticket = 2, .stage = .backlog, .count = 0 },
+        .{ .ticket = 2, .stage = .done, .count = 1 },
+    });
+    try remove(&store, 3);
+    // TL-2 keeps its rows at 0 (one from the move, one from the remove) until
+    // it is removed itself, when its rows go by the cascade.
+    try testing.expect_stage_totals(&store.writer.database, &.{
+        .{ .ticket = 1, .stage = .backlog, .count = 1 },
+        .{ .ticket = 1, .stage = .done, .count = 0 },
+        .{ .ticket = 2, .stage = .backlog, .count = 0 },
+        .{ .ticket = 2, .stage = .done, .count = 0 },
+    });
+    try remove(&store, 2);
+    try testing.expect_stage_totals(&store.writer.database, &.{
+        .{ .ticket = 1, .stage = .backlog, .count = 0 },
+        .{ .ticket = 1, .stage = .done, .count = 0 },
+    });
+    try testing.expect_counts(&store);
+}
+
+// A chain 3 deep; TL-1's total where TL-3 counts, damaged by SQL: at 0, then
+// gone. Each remove of TL-3 is `Corrupt`, twice, after its take on TL-2 has
+// run: the second try proves the first removed nothing (else `NotFound`).
+// With the total sound again, the remove succeeds and every count agrees, so
+// TL-2's take was rolled back too. A removed ticket's own totals not at 0 is
+// `Corrupt` as well.
+test "a remove under a damaged stage total is Corrupt and removes nothing" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 3);
+    const damaged = [_][:0]const u8{
+        "UPDATE stage_total SET count = 0 WHERE ticket = 1",
+        "DELETE FROM stage_total WHERE ticket = 1",
+    };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        try std.testing.expectError(error.Corrupt, remove(&store, 3));
+        try std.testing.expectError(error.Corrupt, remove(&store, 3));
+    }
+    try store.writer.database.exec(
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (1, 0, 2)",
+    );
+    try remove(&store, 3);
+    try testing.expect_stage_totals(&store.writer.database, &.{
+        .{ .ticket = 1, .stage = .backlog, .count = 1 },
+        .{ .ticket = 2, .stage = .backlog, .count = 0 },
+    });
+    // TL-2 now has no ticket below it, so a total of 1 on it is damage.
+    try store.writer.database.exec("UPDATE stage_total SET count = 1 WHERE ticket = 2");
+    try std.testing.expectError(error.Corrupt, remove(&store, 2));
+    try store.writer.database.exec("UPDATE stage_total SET count = 0 WHERE ticket = 2");
+    try remove(&store, 2);
+    try testing.expect_counts(&store);
+}
+
+// A chain 3 deep; TL-1's total where TL-3 counts, damaged by SQL: at 0, then
+// gone. Each move of TL-3 out of that stage is `Corrupt`, twice, after its
+// take and add on TL-2 have run: the second try proves the first wrote
+// nothing, as a kept move would make it one within Done, which succeeds. With
+// the total sound again, the move succeeds and every count agrees, so TL-2's
+// totals, the ticket's stage and its column counts were rolled back.
 test "a move out of a stage whose total is damaged is Corrupt and changes nothing" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -803,7 +901,7 @@ test "a move out of a stage whose total is damaged is Corrupt and changes nothin
     try testing.store_open(&store, &directory);
     defer store.close();
 
-    try testing.chain_make(&store, 2);
+    try testing.chain_make(&store, 3);
     const damaged = [_][:0]const u8{
         "UPDATE stage_total SET count = 0 WHERE ticket = 1",
         "DELETE FROM stage_total WHERE ticket = 1",
@@ -812,16 +910,18 @@ test "a move out of a stage whose total is damaged is Corrupt and changes nothin
     const to_done: Position = .{ .stage = .done, .index = .{ .at = 0 } };
     for (damaged) |sql| {
         try store.writer.database.exec(sql);
-        try std.testing.expectError(error.Corrupt, move(&store, 2, to_done, &testing.now, &made));
-        try std.testing.expectError(error.Corrupt, move(&store, 2, to_done, &testing.now, &made));
+        try std.testing.expectError(error.Corrupt, move(&store, 3, to_done, &testing.now, &made));
+        try std.testing.expectError(error.Corrupt, move(&store, 3, to_done, &testing.now, &made));
     }
     try store.writer.database.exec(
-        "INSERT INTO stage_total (ticket, stage, count) VALUES (1, 0, 1)",
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (1, 0, 2)",
     );
-    try move(&store, 2, to_done, &testing.now, &made);
+    try move(&store, 3, to_done, &testing.now, &made);
     try testing.expect_stage_totals(&store.writer.database, &.{
-        .{ .ticket = 1, .stage = .backlog, .count = 0 },
+        .{ .ticket = 1, .stage = .backlog, .count = 1 },
         .{ .ticket = 1, .stage = .done, .count = 1 },
+        .{ .ticket = 2, .stage = .backlog, .count = 0 },
+        .{ .ticket = 2, .stage = .done, .count = 1 },
     });
     try testing.expect_counts(&store);
 }
