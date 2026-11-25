@@ -1,6 +1,8 @@
 //! When one client sends each request, and whether it is a read or a change:
 //! fixed times, the same in every run. A slow answer moves no later send's
-//! due time, and each time counts from when its send was due (open loop).
+//! due time. A send held up by its own previous answer counts from when it
+//! was due (open loop); one the operating system woke late counts from when
+//! it was sent (`timed_from`).
 
 const std = @import("std");
 const Arguments = @import("Arguments.zig");
@@ -86,7 +88,8 @@ pub fn offset_nanoseconds(pacing: *const Pacing, slot_index: u32) u64 {
 
 /// How long to wait before send `slot_index`, `elapsed_nanoseconds` after the
 /// run's start: until it is due, or not at all when it is already due. A late
-/// send keeps its due time, so its wait still counts (open loop).
+/// send keeps its due time; which moment its time counts from is
+/// `timed_from`'s.
 pub fn wait_nanoseconds(pacing: *const Pacing, slot_index: u32, elapsed_nanoseconds: u64) u64 {
     const due_nanoseconds = pacing.offset_nanoseconds(slot_index);
     if (elapsed_nanoseconds < due_nanoseconds) {
@@ -96,6 +99,38 @@ pub fn wait_nanoseconds(pacing: *const Pacing, slot_index: u32, elapsed_nanoseco
         return wait;
     }
     return 0;
+}
+
+/// The moments one send's time can count from, named, as three timestamps
+/// in a row could be swapped.
+pub const Moments = struct {
+    /// When the send was due.
+    due_at: std.Io.Timestamp,
+    /// When the client was free to send: its previous send ended.
+    free_at: std.Io.Timestamp,
+    /// When it really sent.
+    sent_at: std.Io.Timestamp,
+
+    /// Whether the client's own previous answer held the send up: it was
+    /// free only after the send was due.
+    pub fn held_up(moments: *const Moments) bool {
+        std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
+        return moments.free_at.nanoseconds > moments.due_at.nanoseconds;
+    }
+};
+
+/// The moment a send's time counts from. When its own previous answer held
+/// it up, from when it was due: a slow answer delays the next send, and that
+/// delay counts (open loop), with the bench's own work on that answer. When
+/// the client was free by then, from when it really sent: a late wake from
+/// its sleep is the operating system's, not the server's.
+pub fn timed_from(moments: *const Moments) std.Io.Timestamp {
+    std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
+    if (moments.held_up()) {
+        std.debug.assert(moments.due_at.nanoseconds < moments.sent_at.nanoseconds);
+        return moments.due_at;
+    }
+    return moments.sent_at;
 }
 
 fn assert_valid(pacing: *const Pacing) void {
@@ -200,4 +235,39 @@ test "a send waits only until it is due" {
     try std.testing.expectEqual(45_454_545 - 30_000_000, pacing.wait_nanoseconds(2, 30_000_000));
     try std.testing.expectEqual(0, pacing.wait_nanoseconds(5, 200_000_000));
     try std.testing.expectEqual(204_545_454 - 200_000_000, pacing.wait_nanoseconds(9, 200_000_000));
+}
+
+/// A moment `nanoseconds` after a start one second past the clock's 0, for
+/// the tests: away from 0, so no moment is negative.
+fn test_at_nanoseconds(nanoseconds: u64) std.Io.Timestamp {
+    return .fromNanoseconds(@as(i96, nanoseconds) + std.time.ns_per_s);
+}
+
+fn test_at(milliseconds: u32) std.Io.Timestamp {
+    return test_at_nanoseconds(@as(u64, milliseconds) * std.time.ns_per_ms);
+}
+
+fn test_timed_from(
+    due_at: std.Io.Timestamp,
+    free_at: std.Io.Timestamp,
+    sent_at: std.Io.Timestamp,
+) std.Io.Timestamp {
+    return timed_from(&.{ .due_at = due_at, .free_at = free_at, .sent_at = sent_at });
+}
+
+// A send due at 100 ms. Held up by its own previous answer until 120 ms, it
+// is timed from 100 ms, whether sent at 120 ms or a little later, at 125 ms:
+// those 20 or 25 ms count. Free 1 ns after it was due, it is held up too.
+// Free at 90 ms, but woken late and sent at 106 ms, it is timed from 106 ms:
+// the 6 ms are the sleep's. Free at exactly 100 ms is not held up. Woken a
+// tick early, at 99 ms, it is timed from when it was sent.
+test "a send is timed from its due moment only when its own answer held it up" {
+    const due_at = test_at(100);
+    try std.testing.expectEqual(due_at, test_timed_from(due_at, test_at(120), test_at(120)));
+    try std.testing.expectEqual(due_at, test_timed_from(due_at, test_at(120), test_at(125)));
+    const free_late = test_at_nanoseconds(100 * std.time.ns_per_ms + 1);
+    try std.testing.expectEqual(due_at, test_timed_from(due_at, free_late, test_at(101)));
+    try std.testing.expectEqual(test_at(106), test_timed_from(due_at, test_at(90), test_at(106)));
+    try std.testing.expectEqual(test_at(103), test_timed_from(due_at, due_at, test_at(103)));
+    try std.testing.expectEqual(test_at(99), test_timed_from(due_at, test_at(90), test_at(99)));
 }

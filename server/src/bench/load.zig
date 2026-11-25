@@ -44,12 +44,17 @@ pub const Records = struct {
     /// still held at the end and could not remove. Each may have changed the
     /// board's size, so the next run builds a new file.
     changed_count: u32,
+    /// Sends held up by their client's own previous answer, timed from when
+    /// they were due (`Pacing.timed_from`): how often the server's answers
+    /// made the clients fall behind.
+    held_up_count: u32,
     mutex: std.Io.Mutex,
 
     pub fn init(records: *Records) void {
         for (&records.histograms.values) |*histogram| histogram.* = .{};
         records.failure_counts = .initFill(0);
         records.changed_count = 0;
+        records.held_up_count = 0;
         records.mutex = .init;
         std.debug.assert(records.histograms.getPtr(.level_read).total_count == 0);
         std.debug.assert(records.failure_counts.get(.level_read) == 0);
@@ -67,6 +72,14 @@ pub const Records = struct {
         const count_before = histogram.total_count;
         histogram.record(duration_microseconds);
         std.debug.assert(histogram.total_count == count_before + 1);
+    }
+
+    /// Counts a send its client's own previous answer held up.
+    fn held_up_add(records: *Records, io: std.Io) void {
+        records.mutex.lockUncancelable(io);
+        defer records.mutex.unlock(io);
+        std.debug.assert(records.held_up_count < std.math.maxInt(u32));
+        records.held_up_count += 1;
     }
 
     /// Counts `count` failures of `operation` that no send made: changes a
@@ -252,9 +265,10 @@ fn senders_run(
     const senders = try gpa.alloc(Sender, options.client_count);
     defer gpa.free(senders);
 
-    const start = std.Io.Clock.awake.now(io).addDuration(
-        .fromMilliseconds(start_delay_milliseconds),
-    );
+    // Every client is free from before the start: its first send counts from
+    // when it really sent, even if its thread wakes a tick early.
+    const created_at = std.Io.Clock.awake.now(io);
+    const start = created_at.addDuration(.fromMilliseconds(start_delay_milliseconds));
     const slot_count = Pacing.slot_count(options.duration_seconds);
     var threads: [Arguments.client_count_max]std.Thread = undefined;
     var started_count: u8 = 0;
@@ -272,6 +286,7 @@ fn senders_run(
             .pacing = .{ .client_index = started_count, .client_count = options.client_count },
             .mix = .{ .shape = options.shape },
             .pages = .{ .next = cursors_first.*, .first = cursors_first },
+            .free_at = created_at,
         };
         threads[started_count] = try std.Thread.spawn(thread_config, Sender.run, .{sender});
     }
@@ -319,6 +334,9 @@ const Sender = struct {
     mix: Mix,
     held: Mix.Held = .{},
     pages: Pages,
+    /// When the client's last send ended, with an answer or a failure, or
+    /// before the run's start: the moment it was free to send again.
+    free_at: std.Io.Timestamp,
 
     fn run(sender: *Sender) void {
         // Each client draws its own fixed sequence.
@@ -344,18 +362,28 @@ const Sender = struct {
     fn send(sender: *Sender, random: std.Random, slot_index: u32) void {
         std.debug.assert(slot_index < sender.slot_count);
         const kind = sender.pacing.kind(slot_index);
-        const planned_at = sender.wait_until_due(slot_index);
+        const due_at = sender.wait_until_due(slot_index);
         const choice = sender.mix.choose(random, kind, sender.held);
         std.debug.assert(choice.kind() == kind);
         var target_buffer: [api.limits.target_bytes_max]u8 = undefined;
         var body_buffer: [body_bytes_max]u8 = undefined;
         const request = sender.request_build(&choice, slot_index, &target_buffer, &body_buffer);
         const size_change = choice.size_change();
+        const moments: Pacing.Moments = .{
+            .due_at = due_at,
+            .free_at = sender.free_at,
+            .sent_at = std.Io.Clock.awake.now(sender.io),
+        };
+        if (moments.held_up()) sender.records.held_up_add(sender.io);
+        const timed_from = Pacing.timed_from(&moments);
         // Counted before it is sent, so an answer's bound covers it. It takes
         // the answers' lock inside the timed time, which a listener holds for
         // microseconds while it records.
         if (kind == .change) sender.answers.begin(sender.io);
-        const answer = sender.client.send(sender.io, &request, planned_at) catch {
+        const answer_result = sender.client.send(sender.io, &request, timed_from);
+        sender.free_at = std.Io.Clock.awake.now(sender.io);
+        std.debug.assert(moments.sent_at.nanoseconds <= sender.free_at.nanoseconds);
+        const answer = answer_result catch {
             // A create, an add or a remove with no answer may still be made.
             sender.held_forget(&choice);
             sender.records.fail(sender.io, &choice, size_change != .none);
@@ -371,7 +399,7 @@ const Sender = struct {
             sender.records.fail(sender.io, &choice, size_change == .removes);
             return;
         }
-        if (kind == .change) sender.answer_add(planned_at, answer.duration_microseconds);
+        if (kind == .change) sender.answer_add(timed_from, answer.duration_microseconds);
         sender.answer_use(&choice, answer.body) catch {
             // A create or an add whose ID cannot be read is left on the board.
             sender.records.fail(sender.io, &choice, size_change == .makes);
@@ -380,22 +408,22 @@ const Sender = struct {
         sender.records.record(sender.io, choice.operation(), answer.duration_microseconds);
     }
 
-    /// Adds a committed change's answer, planned at `planned_at` and read
-    /// `duration_microseconds` later.
-    fn answer_add(sender: *Sender, planned_at: std.Io.Timestamp, duration_microseconds: u32) void {
-        std.debug.assert(planned_at.nanoseconds <= std.Io.Clock.awake.now(sender.io).nanoseconds);
+    /// Adds a committed change's answer, read `duration_microseconds` after
+    /// `timed_from`, the moment its time counts from.
+    fn answer_add(sender: *Sender, timed_from: std.Io.Timestamp, duration_microseconds: u32) void {
+        std.debug.assert(timed_from.nanoseconds <= std.Io.Clock.awake.now(sender.io).nanoseconds);
         std.debug.assert(sender.answers.entries.len >= 1);
         const duration: std.Io.Duration = .fromMicroseconds(duration_microseconds);
-        sender.answers.add(sender.io, planned_at.addDuration(duration));
+        sender.answers.add(sender.io, timed_from.addDuration(duration));
     }
 
-    /// Sleeps until slot `slot_index` is due, and gives its planned time: when
-    /// it was due, or now if a wake a tick early made it send before then. A
-    /// send already due waits for nothing, so its time counts from when it
-    /// was due.
+    /// Sleeps until slot `slot_index` is due, and gives when it was due. A
+    /// send already due waits for nothing. Which moment its time counts from
+    /// is `Pacing.timed_from`'s.
     fn wait_until_due(sender: *const Sender, slot_index: u32) std.Io.Timestamp {
         const due_nanoseconds = sender.pacing.offset_nanoseconds(slot_index);
         const due_at = sender.start.addDuration(.fromNanoseconds(due_nanoseconds));
+        std.debug.assert(sender.start.nanoseconds <= due_at.nanoseconds);
         for (0..wait_pass_count_max) |_| {
             const elapsed = sender.start.durationTo(std.Io.Clock.awake.now(sender.io));
             // Never under 0 after the sleep to the start, but for a wake a
@@ -406,8 +434,8 @@ const Sender = struct {
             if (wait_nanoseconds == 0) return due_at;
             sender.sleep(.fromNanoseconds(wait_nanoseconds));
         }
-        const now = std.Io.Clock.awake.now(sender.io);
-        if (now.nanoseconds < due_at.nanoseconds) return now;
+        // Woken early on every pass: it sends at once, timed from then.
+        std.debug.assert(due_at.nanoseconds - sender.start.nanoseconds == due_nanoseconds);
         return due_at;
     }
 
@@ -653,6 +681,8 @@ test "the load run drives a real server, and the board keeps its size" {
         total_count += count;
     }
     try std.testing.expectEqual(8 * Pacing.slot_count(2), total_count);
+    // A send its own answer held up is one of those slots.
+    try std.testing.expect(records.held_up_count <= total_count);
     // Every committed change reached both streams: the timed changes, and
     // the removes of what the clients held at the end.
     var change_timed_count: u32 = 0;

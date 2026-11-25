@@ -38,8 +38,8 @@ const operation_name_bytes_max = 21;
 const table_line_bytes_max = 128;
 const other_line_bytes_max = 512;
 /// The report's lines past the table: its head, a blank line, two servers,
-/// the changes, the re-read's two and the result.
-const other_line_count = 8;
+/// the held-up sends, the changes, the re-read's two and the result.
+const other_line_count = 9;
 
 comptime {
     const places_format = std.fmt.comptimePrint("{{d}}.{{d:0>{d}}}", .{places_max});
@@ -183,6 +183,9 @@ pub fn write(report: *const Report, writer: *std.Io.Writer) !void {
     try report.board_server.write(writer, "board");
     try report.one_level_server.write(writer, "one-level");
     const changed_count = report.records.changed_count;
+    try writer.print("Sends held up by their own previous answer: {d}.\n", .{
+        report.records.held_up_count,
+    });
     try writer.print("Sends that may have changed the board's size: {d}", .{changed_count});
     if (changed_count >= 1) try writer.writeAll(", so the next run builds a new file");
     try writer.writeAll(".\n");
@@ -271,6 +274,7 @@ test "a report from known records" {
     records.failure_counts.set(.comment_add, 1);
     records.histograms.getPtr(.re_read).record(50_000);
     records.changed_count = 2;
+    records.held_up_count = 3;
     const report: Report = .{
         .records = records,
         .board_server = .{
@@ -307,6 +311,7 @@ test "a report from known records" {
             " (target 256 MiB): met",
         "one-level server: one.db, 5.5 MiB; start-up 1.500 s (target 1 s): missed; memory 300.0" ++
             " MiB (target 256 MiB): missed",
+        "Sends held up by their own previous answer: 3.",
         "Sends that may have changed the board's size: 2, so the next run builds a new file.",
         "The re-read (re_read) runs during the load run, so the load's times include its requests.",
         "It joins the costliest level and sidebar re-reads, so it is an upper bound on a page's" ++
