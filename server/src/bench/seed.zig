@@ -1,0 +1,384 @@
+//! Writes a `Shape`'s board into a new file by SQL, in batched transactions:
+//! the rows and every kept count the store's own changes would have written.
+
+const std = @import("std");
+const board = @import("board");
+const sqlite = @import("sqlite");
+const store = @import("store");
+const Shape = @import("Shape.zig");
+
+/// The tickets below one ticket, at any depth, by stage: its stage totals.
+/// The seed counts them for every ticket before it writes any.
+pub const Tally = std.enums.EnumArray(board.Stage, u32);
+
+/// The rows each transaction writes, so no transaction holds the whole board.
+const batch_row_count: u32 = 100_000;
+
+/// The time every seeded ticket and comment was made at.
+const seed_time: store.time.Time = "2026-11-25T00:00:00.000Z".*;
+
+/// The seed connection's page cache: 1 GiB, for the pages the roll-up rows
+/// are written into.
+const cache_kib: u32 = 1024 * 1024;
+
+/// The seed connection's settings. A seed that fails leaves a file the
+/// caller deletes, so it skips the syncs. Foreign keys stay off (SQLite's
+/// default): each check would add lookups to every one of the roll-up rows,
+/// and the seed's test proves the references with the counts check.
+const seed_settings = std.fmt.comptimePrint(
+    \\PRAGMA synchronous = OFF;
+    \\PRAGMA cache_size = -{d};
+, .{cache_kib});
+
+/// A comment's text: a filler and its number, as long as a real one.
+const comment_filler = "A comment the bench seeds, about the work, number ";
+/// The bytes of each comment's text: about 60, as the shape decided.
+const comment_text_bytes = comment_filler.len + number_digits_max;
+/// The digits of the largest `u32`, so `bufPrint` always fits.
+const number_digits_max = 10;
+/// A ticket's name: "Ticket " and its number.
+const name_bytes_max = "Ticket ".len + number_digits_max;
+
+comptime {
+    std.debug.assert(comment_text_bytes == 60);
+    std.debug.assert(std.math.maxInt(u32) < std.math.pow(u64, 10, number_digits_max));
+    std.debug.assert(name_bytes_max <= board.limits.name_bytes_max);
+}
+
+/// Writes `shape`'s board into the new file at `path`: the store makes and
+/// migrates it, then the seed writes every row. A file that already holds a
+/// ticket is `NotEmpty`. Only a finished seed writes the board's totals, so a
+/// caller deletes a file whose seed failed. `tallies` is working space, one
+/// for each ticket.
+pub fn write(path: [:0]const u8, shape: *const Shape, tallies: []Tally) !void {
+    std.debug.assert(tallies.len == shape.ticket_count);
+    try file_create(path);
+
+    var database = try sqlite.Database.open(path, .read_write_create);
+    // Closing undoes a transaction a failure left open.
+    defer database.close();
+    try database.exec(seed_settings);
+    try expect_empty(&database);
+
+    tallies_fill(shape, tallies);
+    var batch: Batch = .{ .database = &database };
+    try batch.begin();
+    try tickets_write(&batch, shape, tallies);
+    try stage_counts_write(&batch, shape);
+    try stage_totals_write(&batch, tallies);
+    try comments_write(&batch, shape);
+    try rollups_write(&batch, shape);
+    try batch.run(
+        "UPDATE totals SET tickets = ?1, comments = ?2",
+        &.{ .{ .integer = shape.ticket_count }, .{ .integer = shape.comment_count() } },
+    );
+    try database.commit();
+}
+
+/// Makes and migrates the file at `path` through the store, as the server
+/// would, then closes it.
+fn file_create(path: [:0]const u8) !void {
+    var diagnostics: store.Diagnostics = .{};
+    var board_store: store.Store = undefined;
+    try board_store.open(path, 1, &diagnostics);
+    board_store.close();
+}
+
+/// `NotEmpty` unless the board holds no ticket.
+fn expect_empty(database: *sqlite.Database) !void {
+    var statement = try database.prepare("SELECT count(*) FROM ticket");
+    defer statement.finalize();
+    const step = try statement.step();
+    // A count always gives one row.
+    std.debug.assert(step == .row);
+    if (statement.column_integer(0) != 0) return error.NotEmpty;
+}
+
+/// Fills `tallies` with each ticket's stage totals. A ticket's number is
+/// above its parent's, so one pass from the last ticket up adds each one, and
+/// its own totals, to its parent's before the parent is read.
+fn tallies_fill(shape: *const Shape, tallies: []Tally) void {
+    std.debug.assert(tallies.len == shape.ticket_count);
+    for (tallies) |*tally| tally.* = .initFill(0);
+    var top_total: u64 = 0;
+    var number = shape.ticket_count;
+    while (number >= 1) : (number -= 1) {
+        const place = shape.place(number);
+        const own = &tallies[number - 1];
+        const parent = place.parent orelse {
+            top_total += 1 + tally_sum(own);
+            continue;
+        };
+        std.debug.assert(parent < number);
+        const tally = &tallies[parent - 1];
+        tally.getPtr(place.stage).* += 1;
+        for (std.enums.values(board.Stage)) |stage| {
+            tally.getPtr(stage).* += own.get(stage);
+        }
+    }
+    // The top level's tickets and all below them are the whole board.
+    std.debug.assert(top_total == shape.ticket_count);
+}
+
+/// The tickets a tally counts, in every stage.
+fn tally_sum(tally: *const Tally) u64 {
+    var sum: u64 = 0;
+    for (tally.values) |count| sum += count;
+    return sum;
+}
+
+/// Every ticket, in number order, with its key in its column and its comment
+/// counts: its own, and those on it and on every ticket below it.
+fn tickets_write(batch: *Batch, shape: *const Shape, tallies: []const Tally) !void {
+    std.debug.assert(tallies.len == shape.ticket_count);
+    var statement = try batch.database.prepare(
+        "INSERT INTO ticket (number, parent, depth, stage, rank, name, comment_count, " ++
+            "comment_total, created_at, updated_at) " ++
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+    );
+    defer statement.finalize();
+    var name_buffer: [name_bytes_max]u8 = undefined;
+    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    var number: u32 = 1;
+    while (number <= shape.ticket_count) : (number += 1) {
+        const place = shape.place(number);
+        const column_tickets = shape.column_ticket_count(place.parent, place.stage);
+        std.debug.assert(place.column_index < column_tickets);
+        const rank = board.rank.key_even(.{
+            .index = place.column_index,
+            .ticket_count = column_tickets,
+        }, &rank_buffer);
+        // The buffer holds "Ticket " and any `u32` (comptime above).
+        const name = std.fmt.bufPrint(&name_buffer, "Ticket {d}", .{number}) catch unreachable;
+        const subtree_count = 1 + tally_sum(&tallies[number - 1]);
+        std.debug.assert(subtree_count <= shape.ticket_count);
+        try batch.step(&statement, &.{
+            .{ .integer = number },
+            if (place.parent) |parent| .{ .integer = parent } else .null,
+            .{ .integer = place.depth },
+            .{ .integer = place.stage.number() },
+            .{ .text = rank },
+            .{ .text = name },
+            .{ .integer = shape.comments_per_ticket },
+            .{ .integer = @intCast(shape.comments_per_ticket * subtree_count) },
+            .{ .text = &seed_time },
+        });
+    }
+}
+
+/// One count row for each column that holds tickets: the top level's (as
+/// parent 0) and each ticket's.
+fn stage_counts_write(batch: *Batch, shape: *const Shape) !void {
+    var statement = try batch.database.prepare(
+        "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3)",
+    );
+    defer statement.finalize();
+    try stage_counts_write_under(batch, &statement, shape, null);
+    var number: u32 = 1;
+    while (number <= shape.ticket_count) : (number += 1) {
+        try stage_counts_write_under(batch, &statement, shape, number);
+    }
+}
+
+/// The count rows of the columns under `parent` (null for the top).
+fn stage_counts_write_under(
+    batch: *Batch,
+    statement: *sqlite.Statement,
+    shape: *const Shape,
+    parent: ?u32,
+) !void {
+    const sibling_count = shape.child_count(parent);
+    var written: u32 = 0;
+    for (std.enums.values(board.Stage)) |stage| {
+        const count = shape.column_ticket_count(parent, stage);
+        if (count == 0) continue;
+        written += count;
+        try batch.step(statement, &.{
+            .{ .integer = parent orelse store.Statements.parent_top },
+            .{ .integer = stage.number() },
+            .{ .integer = count },
+        });
+    }
+    // The columns hold every sub-ticket once.
+    std.debug.assert(written == sibling_count);
+}
+
+/// One stage total row for each ticket and stage with tickets below it.
+fn stage_totals_write(batch: *Batch, tallies: []const Tally) !void {
+    std.debug.assert(tallies.len <= board.limits.ticket_count_max);
+    var statement = try batch.database.prepare(
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (?1, ?2, ?3)",
+    );
+    defer statement.finalize();
+    for (tallies, 1..) |*tally, number| {
+        for (std.enums.values(board.Stage)) |stage| {
+            const count = tally.get(stage);
+            if (count == 0) continue;
+            std.debug.assert(count < tallies.len);
+            try batch.step(&statement, &.{
+                .{ .integer = @intCast(number) },
+                .{ .integer = stage.number() },
+                .{ .integer = count },
+            });
+        }
+    }
+}
+
+/// Every comment, in number order, on the ticket the shape puts it on.
+fn comments_write(batch: *Batch, shape: *const Shape) !void {
+    var statement = try batch.database.prepare(
+        "INSERT INTO comment (number, ticket, text, at) VALUES (?1, ?2, ?3, ?4)",
+    );
+    defer statement.finalize();
+    var text_buffer: [comment_text_bytes]u8 = undefined;
+    var number: u32 = 1;
+    while (number <= shape.comment_count()) : (number += 1) {
+        // The buffer holds the filler and any `u32`, zero-padded (comptime
+        // above).
+        const text = std.fmt.bufPrint(&text_buffer, "{s}{d:0>10}", .{
+            comment_filler,
+            number,
+        }) catch unreachable;
+        std.debug.assert(text.len == comment_text_bytes);
+        try batch.step(&statement, &.{
+            .{ .integer = number },
+            .{ .integer = shape.comment_ticket(number) },
+            .{ .text = text },
+            .{ .text = &seed_time },
+        });
+    }
+}
+
+/// Each comment's roll-up rows: one on its ticket and one on each ticket
+/// above it, at most `level_count` in all. At full size that is about 165
+/// million rows (10 comments on each of 1,000,000 tickets, 16.5 levels deep
+/// on average), written in comment order, so each comment's rows land in up
+/// to 32 places in the table's key order: its time is the seed's largest.
+fn rollups_write(batch: *Batch, shape: *const Shape) !void {
+    var statement = try batch.database.prepare(
+        "INSERT INTO comment_rollup (ancestor, comment) VALUES (?1, ?2)",
+    );
+    defer statement.finalize();
+    var comment: u32 = 1;
+    while (comment <= shape.comment_count()) : (comment += 1) {
+        var next: ?u32 = shape.comment_ticket(comment);
+        var row_count: u32 = 0;
+        while (next) |ancestor| : (row_count += 1) {
+            std.debug.assert(row_count < shape.level_count);
+            try batch.step(&statement, &.{ .{ .integer = ancestor }, .{ .integer = comment } });
+            next = shape.place(ancestor).parent;
+        }
+        std.debug.assert(row_count >= 1);
+    }
+}
+
+/// The open transaction of a seed, committed and begun again after each
+/// `batch_row_count` rows.
+const Batch = struct {
+    database: *sqlite.Database,
+    row_count: u32 = 0,
+
+    fn begin(batch: *Batch) !void {
+        try batch.database.begin_immediate();
+        batch.row_count = 0;
+    }
+
+    /// Runs `statement` once with `values`: an INSERT or an UPDATE, which
+    /// gives no row back.
+    fn step(
+        batch: *Batch,
+        statement: *sqlite.Statement,
+        values: []const sqlite.Statement.Value,
+    ) !void {
+        std.debug.assert(batch.database.in_transaction());
+        std.debug.assert(batch.row_count < batch_row_count);
+        try statement.bind_all(values);
+        defer statement.reset();
+        const result = try statement.step();
+        std.debug.assert(result == .done);
+        batch.row_count += 1;
+        if (batch.row_count == batch_row_count) {
+            try batch.database.commit();
+            try batch.begin();
+        }
+    }
+
+    /// Prepares `sql` and runs it once with `values`.
+    fn run(batch: *Batch, sql: [:0]const u8, values: []const sqlite.Statement.Value) !void {
+        var statement = try batch.database.prepare(sql);
+        defer statement.finalize();
+        try batch.step(&statement, values);
+    }
+};
+
+// A small board, seeded then read through the store: 32 levels of 256
+// tickets, 50 children for each parent and 2 comments on each ticket. Its top
+// columns hold 64 tickets, so a column has a next page. The counts check
+// passes; the top level's Backlog holds 64, its first page ends at TL-197
+// (every fourth ticket from TL-1) and the next page holds TL-201 to TL-253.
+// The deepest ticket's comment page holds its two comments, newest first;
+// TL-1's starts with the newest comment of the board, on the deepest ticket.
+test "a seeded board passes the counts check and reads back through the store" {
+    const shape: Shape = .{
+        .ticket_count = 8_192,
+        .level_count = 32,
+        .children_per_parent = 50,
+        .comments_per_ticket = 2,
+    };
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
+    const tallies = try std.testing.allocator.alloc(Tally, shape.ticket_count);
+    defer std.testing.allocator.free(tallies);
+    try write(path, &shape, tallies);
+
+    var board_store: store.Store = undefined;
+    var diagnostics: store.Diagnostics = .{};
+    try board_store.open(path, 1, &diagnostics);
+    defer board_store.close();
+    try store.testing.expect_counts(&board_store);
+
+    const reader = &board_store.readers[0];
+    var level: store.levels.Level = undefined;
+    try store.levels.get_level(reader, null, &level);
+    const backlog = level.columns.getPtr(.backlog);
+    try std.testing.expectEqual(64, backlog.count);
+    try std.testing.expectEqual(1, backlog.page.cards[0].number);
+    try std.testing.expectEqual(197, backlog.page.next.?.number);
+    var page: store.levels.ColumnPage = undefined;
+    const column: store.levels.Column = .{ .parent = null, .stage = .backlog };
+    try store.levels.list_column(reader, column, &backlog.page.next.?, &page);
+    try std.testing.expectEqual(14, page.card_count);
+    try std.testing.expectEqual(201, page.cards[0].number);
+    try std.testing.expectEqual(253, page.cards[13].number);
+    try std.testing.expectEqual(null, page.next);
+
+    var comment_page: store.levels.CommentPage = undefined;
+    const deepest: store.levels.CommentCursor = .{ .ticket = 8_192, .before = null };
+    try store.levels.list_comments(reader, &deepest, &comment_page);
+    try std.testing.expectEqual(2, comment_page.comment_count);
+    try std.testing.expectEqual(16_384, comment_page.comments[0].comment.number);
+    try std.testing.expectEqual(16_383, comment_page.comments[1].comment.number);
+    const top: store.levels.CommentCursor = .{ .ticket = 1, .before = null };
+    try store.levels.list_comments(reader, &top, &comment_page);
+    try std.testing.expectEqual(16_384, comment_page.comments[0].comment.number);
+    try std.testing.expect(comment_page.next != null);
+}
+
+// A second seed into a file that already holds a board is refused.
+test "a seed into a file that holds a board is NotEmpty" {
+    const shape: Shape = .{
+        .ticket_count = 12,
+        .level_count = 3,
+        .children_per_parent = 2,
+        .comments_per_ticket = 1,
+    };
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
+    var tallies: [12]Tally = undefined;
+    try write(path, &shape, &tallies);
+    try std.testing.expectError(error.NotEmpty, write(path, &shape, &tallies));
+}

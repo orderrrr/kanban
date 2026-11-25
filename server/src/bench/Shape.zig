@@ -98,6 +98,41 @@ pub fn place(shape: *const Shape, number: u32) Place {
     return result;
 }
 
+/// The sub-tickets of ticket `parent`, or the top level's tickets when it is
+/// null. Below the top, the first parents of a level each have a block of
+/// `children_per_parent`, the next one the rest, and the others none; the
+/// deepest level's tickets have none.
+pub fn child_count(shape: *const Shape, parent: ?u32) u32 {
+    const level_tickets = shape.level_ticket_count();
+    const number = parent orelse return level_tickets;
+    const parent_place = shape.place(number);
+    if (parent_place.depth == shape.level_count) return 0;
+    const position = (number - 1) % level_tickets;
+    std.debug.assert(position < level_tickets);
+    const block_count = @divFloor(level_tickets, shape.children_per_parent);
+    if (position < block_count) return shape.children_per_parent;
+    if (position > block_count) return 0;
+    // The parent after the full blocks has the rest, which may be none.
+    const rest = level_tickets % shape.children_per_parent;
+    std.debug.assert(rest < shape.children_per_parent);
+    return rest;
+}
+
+/// The tickets in the `stage` column under `parent` (null for the top): the
+/// siblings fill the four columns in turn, so a column holds every fourth.
+pub fn column_ticket_count(shape: *const Shape, parent: ?u32, stage: board.Stage) u32 {
+    const sibling_count = shape.child_count(parent);
+    const stage_index: u32 = stage.number();
+    std.debug.assert(stage_index < stage_count);
+    if (sibling_count <= stage_index) return 0;
+    const size = std.math.divCeil(u32, sibling_count - stage_index, stage_count) catch {
+        unreachable; // The divisor is not 0.
+    };
+    std.debug.assert(size >= 1);
+    std.debug.assert(size <= sibling_count);
+    return size;
+}
+
 /// Every comment on the board.
 pub fn comment_count(shape: *const Shape) u32 {
     shape.assert_valid();
@@ -137,7 +172,7 @@ fn assert_valid(shape: *const Shape) void {
 /// each (parent, stage) column's indexes run from 0 up with no gap, as a
 /// seed's keys need.
 fn test_expect_places(shape: *const Shape) !void {
-    const Column = struct { parent: u32, stage: board.Stage };
+    const Column = struct { parent: ?u32, stage: board.Stage };
     var next_index: std.AutoHashMap(Column, u32) = .init(std.testing.allocator);
     defer next_index.deinit();
     for (1..shape.ticket_count + 1) |number| {
@@ -146,12 +181,20 @@ fn test_expect_places(shape: *const Shape) !void {
             try std.testing.expectEqual(ticket_place.depth - 1, shape.place(parent).depth);
         }
         const column: Column = .{
-            .parent = ticket_place.parent orelse 0,
+            .parent = ticket_place.parent,
             .stage = ticket_place.stage,
         };
         const entry = try next_index.getOrPutValue(column, 0);
         try std.testing.expectEqual(entry.value_ptr.*, ticket_place.column_index);
         entry.value_ptr.* += 1;
+    }
+    // Each column counted holds the tickets its size says.
+    var columns = next_index.iterator();
+    while (columns.next()) |entry| {
+        try std.testing.expectEqual(
+            entry.value_ptr.*,
+            shape.column_ticket_count(entry.key_ptr.parent, entry.key_ptr.stage),
+        );
     }
 }
 
@@ -246,4 +289,57 @@ test "the full board's numbers, worked by hand" {
     try std.testing.expectEqual(2, block_start.parent);
     try std.testing.expectEqual(.backlog, block_start.stage);
     try std.testing.expectEqual(0, block_start.column_index);
+}
+
+// The small board above: TL-1 and TL-2 each have 2 sub-tickets, TL-3 and
+// TL-4 none (level 2 has 4 tickets, two blocks of 2), and the deepest level
+// none. Each of the top level's columns holds 1 ticket; TL-1's Backlog and
+// Todo hold 1 each, and its other two none.
+test "a small board's sub-ticket counts and column sizes, worked by hand" {
+    const shape: Shape = .{
+        .ticket_count = 12,
+        .level_count = 3,
+        .children_per_parent = 2,
+        .comments_per_ticket = 2,
+    };
+    try std.testing.expectEqual(4, shape.child_count(null));
+    const counts = [_]u32{ 2, 2, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0 };
+    for (counts, 1..) |count, number| {
+        try std.testing.expectEqual(count, shape.child_count(@intCast(number)));
+    }
+    for (std.enums.values(board.Stage)) |stage| {
+        try std.testing.expectEqual(1, shape.column_ticket_count(null, stage));
+    }
+    try std.testing.expectEqual(1, shape.column_ticket_count(1, .backlog));
+    try std.testing.expectEqual(1, shape.column_ticket_count(1, .todo));
+    try std.testing.expectEqual(0, shape.column_ticket_count(1, .in_progress));
+    try std.testing.expectEqual(0, shape.column_ticket_count(1, .done));
+}
+
+// 7 children for each parent on levels of 20: TL-1 and TL-2 have 7, TL-3 the
+// last 6, TL-4 none. 7 fill the columns 2, 2, 2 and 1; 6 fill 2, 2, 1 and 1.
+// On the full board, a top column holds 7,813 or 7,812 (31,250 over 4) and
+// TL-1's 50 fill 13, 13, 12 and 12.
+test "an uneven block and the full board's column sizes, worked by hand" {
+    const uneven: Shape = .{
+        .ticket_count = 60,
+        .level_count = 3,
+        .children_per_parent = 7,
+        .comments_per_ticket = 1,
+    };
+    try std.testing.expectEqual(7, uneven.child_count(2));
+    try std.testing.expectEqual(6, uneven.child_count(3));
+    try std.testing.expectEqual(0, uneven.child_count(4));
+    const seven = [_]u32{ 2, 2, 2, 1 };
+    const six = [_]u32{ 2, 2, 1, 1 };
+    for (std.enums.values(board.Stage), seven, six) |stage, size_seven, size_six| {
+        try std.testing.expectEqual(size_seven, uneven.column_ticket_count(1, stage));
+        try std.testing.expectEqual(size_six, uneven.column_ticket_count(3, stage));
+    }
+    try std.testing.expectEqual(7_813, full.column_ticket_count(null, .backlog));
+    try std.testing.expectEqual(7_812, full.column_ticket_count(null, .done));
+    try std.testing.expectEqual(50, full.child_count(1));
+    try std.testing.expectEqual(13, full.column_ticket_count(1, .todo));
+    try std.testing.expectEqual(12, full.column_ticket_count(1, .done));
+    try std.testing.expectEqual(0, full.child_count(1_000_000));
 }
