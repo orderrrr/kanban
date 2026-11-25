@@ -628,3 +628,114 @@ test "a refused question is refused for its first broken rule, and writes nothin
     try ask(&store, &request, &testing.now, &decision);
     try std.testing.expectEqual(1, decision.number);
 }
+
+/// The board's counts a limit test sets by SQL: its decided decisions (D-1,
+/// asked first, stays its one open one) and the last number given.
+const TestCounts = struct {
+    decided_count: u32,
+    number_last: u32,
+
+    /// SQL that sets these counts on the board's totals only.
+    fn sql(comptime counts: TestCounts) [:0]const u8 {
+        // D-1 is open and took a number: every decision took one.
+        std.debug.assert(counts.decided_count + 1 <= counts.number_last);
+        return std.fmt.comptimePrint(
+            \\INSERT INTO decision_total (ticket, open, count) VALUES ({d}, 0, {d});
+            \\UPDATE sqlite_sequence SET seq = {d} WHERE name = 'decision';
+        , .{ Statements.ticket_board, counts.decided_count, counts.number_last });
+    }
+};
+
+/// Opens a store with TL-1 and one open decision, D-1, asked on it, then sets
+/// the board's counts by SQL, for a limit test with no million asks.
+fn test_limit_store_open(
+    store: *Store,
+    directory: *std.testing.TmpDir,
+    comptime counts: TestCounts,
+) !void {
+    try testing.store_open(store, directory);
+    errdefer store.close();
+
+    try testing.chain_make(store, 1);
+    var decision: Decision = undefined;
+    const first: Ask = .{ .ticket = 1, .question = "Q", .options = &test_options, .asked_by = "a" };
+    try ask(store, &first, &testing.now, &decision);
+    try std.testing.expectEqual(1, decision.number);
+    // With decided decisions set on the board but not on TL-1, the counts
+    // check would find the two apart, by design; with none, it passes.
+    try store.writer.database.exec(comptime counts.sql());
+}
+
+/// Checks that a question breaking a limit and a text rule too is refused
+/// for the text, which comes first in the order, then for the limit alone.
+fn test_expect_limit(store: *Store) !void {
+    var decision: Decision = undefined;
+    const blank: Ask = .{ .ticket = 1, .question = " ", .options = &test_options, .asked_by = "a" };
+    const blank_first = testing.first_in_order(&.{ error.DecisionLimit, error.Blank });
+    try std.testing.expectError(blank_first, ask(store, &blank, &testing.now, &decision));
+    const question_long = comptime testing.repeated("x", board.limits.question_chars_max + 1);
+    const long: Ask = .{
+        .ticket = 1,
+        .question = question_long,
+        .options = &test_options,
+        .asked_by = "a",
+    };
+    const long_first = testing.first_in_order(&.{ error.DecisionLimit, error.TooLong });
+    try std.testing.expectError(long_first, ask(store, &long, &testing.now, &decision));
+    const more: Ask = .{
+        .ticket = 1,
+        .question = "More",
+        .options = &test_options,
+        .asked_by = "a",
+    };
+    try std.testing.expectError(error.DecisionLimit, ask(store, &more, &testing.now, &decision));
+}
+
+// The counts are set by SQL. With 999,999 decisions on the board, one open and
+// the rest decided, so both states count, the next is asked, the 1,000,000th,
+// and the one after is refused, after its text.
+test "the 1,000,000th decision is asked and the next is refused, after its text" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    const below = board.limits.decision_count_max - 1;
+    const counts: TestCounts = .{ .decided_count = below - 1, .number_last = below };
+    try test_limit_store_open(&store, &directory, counts);
+    defer store.close();
+
+    var decision: Decision = undefined;
+    const last: Ask = .{
+        .ticket = 1,
+        .question = "Last",
+        .options = &test_options,
+        .asked_by = "a",
+    };
+    try ask(&store, &last, &testing.now, &decision);
+    try std.testing.expectEqual(board.limits.decision_count_max, decision.number);
+    const totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(board.limits.decision_count_max, totals.open + totals.decided);
+    try test_expect_limit(&store);
+}
+
+// The last number is set by SQL: number 99,999,999 is given, and the next
+// question is refused, after its text.
+test "decision number 99,999,999 is given and the next is refused, after its text" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    const number_last = board.limits.generated_number_max - 1;
+    const counts: TestCounts = .{ .decided_count = 0, .number_last = number_last };
+    try test_limit_store_open(&store, &directory, counts);
+    defer store.close();
+
+    var decision: Decision = undefined;
+    const last: Ask = .{
+        .ticket = 1,
+        .question = "Last",
+        .options = &test_options,
+        .asked_by = "a",
+    };
+    try ask(&store, &last, &testing.now, &decision);
+    try std.testing.expectEqual(board.limits.generated_number_max, decision.number);
+    try test_expect_limit(&store);
+}

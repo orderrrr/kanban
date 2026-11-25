@@ -190,7 +190,7 @@ Server (work-server):
   decision and its options, one roll-up row for the ticket, each ticket above
   it and the board (at most 33), and adds 1 to the same open totals, in one
   transaction. Tests: at the top level and at depth 3; each refusal in order.
-- [ ] 11. **`ask` limit tests.** The 1,000,000th decision passes and the next
+- [x] 11. **`ask` limit tests.** The 1,000,000th decision passes and the next
   is `DecisionLimit` (total set by SQL); number 99,999,999 passes and the
   next is `DecisionLimit`.
 - [ ] 12. **`store.decisions.record`.** As `ask`, with an answer, the agent's
@@ -506,3 +506,12 @@ their counts without another request (items 16, 21, 33).
   question, recommended, time and state too); asserts in `kept`; a negative
   guard (now positive); a copy of "decided" (gone); an unexplained loop bound
   (now `state_count + 1`, tied to `Decision.State` at comptime).
+- **M21b.11 ask limit tests.** mr-review: only the open half of the count
+  was tested (applied: the board holds one open and 999,998 decided before
+  the 1,000,000th); the counts-check comment held for one test only
+  (rewritten: it holds when decided decisions are set); no `TooLong` before
+  the limit (added). STYLE.md: no findings. TIGER_STYLE.md: two numbers of
+  one type by position (applied: `TestCounts`, as `comments.zig` has); a
+  blank line after `errdefer`; ticket 0 written as a literal (now
+  `Statements.ticket_board`). Item 19 adds the counts check to the number
+  test, whose counts agree.
