@@ -16,6 +16,7 @@ const Pacing = @import("Pacing.zig");
 const Shape = @import("Shape.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const seed = @import("seed.zig");
+const delivery = @import("delivery.zig");
 const scan = @import("scan.zig");
 const targets = @import("targets.zig");
 const bench_options = @import("bench_options");
@@ -67,6 +68,22 @@ pub const Records = struct {
         std.debug.assert(histogram.total_count == count_before + 1);
     }
 
+    /// Counts `count` failures of `operation` that no send made: changes a
+    /// stream never had an event for.
+    pub fn failures_add(
+        records: *Records,
+        io: std.Io,
+        operation: targets.Operation,
+        count: u32,
+    ) void {
+        records.mutex.lockUncancelable(io);
+        defer records.mutex.unlock(io);
+        const failure_count = records.failure_counts.getPtr(operation);
+        std.debug.assert(count >= 1);
+        std.debug.assert(failure_count.* <= std.math.maxInt(u32) - count);
+        failure_count.* += count;
+    }
+
     /// Counts a failed send of `choice`, and whether the board may have
     /// changed by it, which only a create, an add or a remove can.
     fn fail(records: *Records, io: std.Io, choice: *const Mix.Choice, changed: bool) void {
@@ -86,9 +103,17 @@ pub const Records = struct {
 /// The time from the run's start to the clients' first sends: room to start
 /// every thread, so the first sends are not late.
 const start_delay_milliseconds = 100;
-/// Each client thread's stack: its buffers are small; the answer buffer is
-/// on the heap.
+/// Each thread's stack: a sender's and a listener's buffers are small; a
+/// sender's answer buffer is on the heap.
 const thread_stack_bytes = 1024 * 1024;
+/// Every bench thread's settings: the senders' and the listeners'.
+const thread_config: std.Thread.SpawnConfig = .{
+    .stack_size = thread_stack_bytes,
+    .allocator = null,
+};
+/// What a client can hold at the end: a ticket and a comment, each removed
+/// by one more change.
+const held_count_max = 2;
 /// A sleep ends at or after its time, or a clock tick early; a second pass
 /// covers that tick. After it, the send goes at once.
 const wait_pass_count_max = 2;
@@ -135,10 +160,13 @@ comptime {
 }
 
 /// Runs the load. It reads the top level once, untimed, for each column's
-/// first next-page cursor; then one thread for each client sends the mix at
-/// its times for `duration_seconds` and removes what it still holds. Returns
-/// when every thread has ended. A thread that fails to start ends the run
-/// once the started ones have run their full time.
+/// first next-page cursor, and opens the listening streams. Then one thread
+/// for each client sends the mix at its times for `duration_seconds` and
+/// removes what it still holds. When every client has ended, it waits for
+/// the streams to have every change, and counts as failed each one a stream
+/// never had. A thread that fails to start ends the run once the started
+/// ones have run their full time. The server must make no change but the
+/// run's, as the delivery times rest on its event IDs counting them.
 pub fn run(records: *Records, gpa: std.mem.Allocator, io: std.Io, options: *const Options) !void {
     std.debug.assert(options.port >= 1);
     std.debug.assert(options.client_count >= 1);
@@ -146,12 +174,66 @@ pub fn run(records: *Records, gpa: std.mem.Allocator, io: std.Io, options: *cons
     const answer_buffers = try gpa.alloc([Client.answer_bytes_max]u8, options.client_count);
     defer gpa.free(answer_buffers);
 
-    const senders = try gpa.alloc(Sender, options.client_count);
-    defer gpa.free(senders);
-
     var cursors_first: Cursors = undefined;
     var top_client: Client = .{ .port = options.port, .answer_buffer = &answer_buffers[0] };
     try cursors_first_read(&top_client, io, &cursors_first);
+
+    const change_count_max = options.client_count *
+        (Pacing.run_change_count(options.duration_seconds) + held_count_max);
+    const answer_entries = try gpa.alloc(delivery.Answers.Entry, change_count_max);
+    defer gpa.free(answer_entries);
+    var answers: delivery.Answers = .{ .entries = answer_entries };
+
+    var stop: std.atomic.Value(bool) = .init(false);
+    var listeners: [delivery.stream_count]delivery.Listener = undefined;
+    var opened_count: u8 = 0;
+    defer for (listeners[0..opened_count]) |*listener| listener.close();
+    while (opened_count < delivery.stream_count) : (opened_count += 1) {
+        try listeners[opened_count].open(io, options.port, records, &answers, &stop);
+    }
+    var listener_threads: [delivery.stream_count]std.Thread = undefined;
+    var listening_count: u8 = 0;
+    // On success the run stops and joins them itself, before it reads what
+    // they delivered.
+    errdefer {
+        stop.store(true, .release);
+        for (listener_threads[0..listening_count]) |thread| thread.join();
+    }
+    while (listening_count < delivery.stream_count) : (listening_count += 1) {
+        const listener = &listeners[listening_count];
+        const thread = try std.Thread.spawn(thread_config, delivery.Listener.run, .{listener});
+        listener_threads[listening_count] = thread;
+    }
+
+    try senders_run(records, gpa, io, options, answer_buffers, &cursors_first, &answers);
+    answers.bounds_cap(io);
+    delivery.wait(io, &listeners, &answers);
+    stop.store(true, .release);
+    for (listener_threads[0..listening_count]) |thread| thread.join();
+
+    const committed_count = answers.answered_count_read(io);
+    for (&listeners) |*listener| {
+        const delivered_count = listener.delivered_count_read();
+        if (delivered_count < committed_count) {
+            records.failures_add(io, .sse_delivery, committed_count - delivered_count);
+        }
+    }
+}
+
+/// Starts one sender thread for each client and waits until every one has
+/// ended.
+fn senders_run(
+    records: *Records,
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    options: *const Options,
+    answer_buffers: [][Client.answer_bytes_max]u8,
+    cursors_first: *const Cursors,
+    answers: *delivery.Answers,
+) !void {
+    std.debug.assert(answer_buffers.len == options.client_count);
+    const senders = try gpa.alloc(Sender, options.client_count);
+    defer gpa.free(senders);
 
     const start = std.Io.Clock.awake.now(io).addDuration(
         .fromMilliseconds(start_delay_milliseconds),
@@ -161,20 +243,20 @@ pub fn run(records: *Records, gpa: std.mem.Allocator, io: std.Io, options: *cons
     var started_count: u8 = 0;
     defer for (threads[0..started_count]) |thread| thread.join();
 
-    const config: std.Thread.SpawnConfig = .{ .stack_size = thread_stack_bytes, .allocator = null };
     while (started_count < options.client_count) : (started_count += 1) {
         const sender = &senders[started_count];
         sender.* = .{
             .records = records,
+            .answers = answers,
             .io = io,
             .start = start,
             .slot_count = slot_count,
             .client = .{ .port = options.port, .answer_buffer = &answer_buffers[started_count] },
             .pacing = .{ .client_index = started_count, .client_count = options.client_count },
             .mix = .{ .shape = options.shape },
-            .pages = .{ .next = cursors_first, .first = &cursors_first },
+            .pages = .{ .next = cursors_first.*, .first = cursors_first },
         };
-        threads[started_count] = try std.Thread.spawn(config, Sender.run, .{sender});
+        threads[started_count] = try std.Thread.spawn(thread_config, Sender.run, .{sender});
     }
     std.debug.assert(started_count == options.client_count);
 }
@@ -209,6 +291,8 @@ const Pages = struct {
 /// One client's run: its times, its draws, what it holds, and its pages.
 const Sender = struct {
     records: *Records,
+    /// Where each committed change's answer time goes, for the streams.
+    answers: *delivery.Answers,
     io: std.Io,
     /// When the run's times count from, on the awake clock.
     start: std.Io.Timestamp,
@@ -250,6 +334,10 @@ const Sender = struct {
         var body_buffer: [body_bytes_max]u8 = undefined;
         const request = sender.request_build(&choice, slot_index, &target_buffer, &body_buffer);
         const size_change = choice.size_change();
+        // Counted before it is sent, so an answer's bound covers it. It takes
+        // the answers' lock inside the timed time, which a listener holds for
+        // microseconds while it records.
+        if (kind == .change) sender.answers.begin(sender.io);
         const answer = sender.client.send(sender.io, &request, planned_at) catch {
             // A create, an add or a remove with no answer may still be made.
             sender.held_forget(&choice);
@@ -257,17 +345,31 @@ const Sender = struct {
             return;
         };
         if (!answer.success()) {
-            // A refused remove leaves what it held on the board.
+            // A refused change commits nothing; a refused remove leaves what
+            // it held on the board.
+            if (kind == .change) {
+                if (refused(&answer)) sender.answers.refuse(sender.io);
+            }
             sender.held_forget(&choice);
             sender.records.fail(sender.io, &choice, size_change == .removes);
             return;
         }
+        if (kind == .change) sender.answer_add(planned_at, answer.duration_microseconds);
         sender.answer_use(&choice, answer.body) catch {
             // A create or an add whose ID cannot be read is left on the board.
             sender.records.fail(sender.io, &choice, size_change == .makes);
             return;
         };
         sender.records.record(sender.io, choice.operation(), answer.duration_microseconds);
+    }
+
+    /// Adds a committed change's answer, planned at `planned_at` and read
+    /// `duration_microseconds` later.
+    fn answer_add(sender: *Sender, planned_at: std.Io.Timestamp, duration_microseconds: u32) void {
+        std.debug.assert(planned_at.nanoseconds <= std.Io.Clock.awake.now(sender.io).nanoseconds);
+        std.debug.assert(sender.answers.entries.len >= 1);
+        const duration: std.Io.Duration = .fromMicroseconds(duration_microseconds);
+        sender.answers.add(sender.io, planned_at.addDuration(duration));
     }
 
     /// Sleeps until slot `slot_index` is due, and gives its planned time: when
@@ -401,16 +503,30 @@ const Sender = struct {
                 .method = .DELETE,
                 .target = sender.request_build_target(&choice, &target_buffer),
             };
+            sender.answers.begin(sender.io);
             const now = std.Io.Clock.awake.now(sender.io);
             const answer = sender.client.send(sender.io, &request, now) catch {
                 sender.records.fail(sender.io, &choice, true);
                 continue;
             };
-            if (!answer.success()) sender.records.fail(sender.io, &choice, true);
+            if (!answer.success()) {
+                if (refused(&answer)) sender.answers.refuse(sender.io);
+                sender.records.fail(sender.io, &choice, true);
+                continue;
+            }
+            sender.answer_add(now, answer.duration_microseconds);
         }
         sender.held = .{};
     }
 };
+
+/// Whether the server refused a change, so it committed nothing: a 4xx. A
+/// 5xx may come after a commit, so it is not one.
+fn refused(answer: *const Client.Answer) bool {
+    std.debug.assert(!answer.success());
+    if (answer.status < 400) return false;
+    return answer.status < 500;
+}
 
 fn request_build_method(choice: *const Mix.Choice) Client.Request.Method {
     return switch (choice.*) {
@@ -492,8 +608,8 @@ fn test_expect_size(path: [:0]const u8) !void {
 // Seam 3, at the full rate a client sends: 8 clients for 2 s against a real
 // server on the small board, long enough that every operation of the mix
 // comes up. Every send answers 2xx, every operation is timed, every slot is
-// counted once, and the board ends with the tickets and comments it began
-// with.
+// counted once, every committed change reaches both listening streams, and
+// the board ends with the tickets and comments it began with.
 test "the load run drives a real server, and the board keeps its size" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -519,6 +635,24 @@ test "the load run drives a real server, and the board keeps its size" {
         total_count += count;
     }
     try std.testing.expectEqual(8 * Pacing.slot_count(2), total_count);
+    // Every committed change reached both streams: the timed changes, and
+    // the removes of what the clients held at the end.
+    var change_timed_count: u32 = 0;
+    // The changes follow the three reads.
+    const read_operation_count = 3;
+    std.debug.assert(mix_operations[read_operation_count] == .move_first);
+    for (mix_operations[read_operation_count..]) |operation| {
+        change_timed_count += records.histograms.getPtr(operation).total_count;
+    }
+    // Each stream had every committed change (no delivery failed): the timed
+    // ones and the removes of what the clients held at the end.
+    const deliveries = records.histograms.getPtr(.sse_delivery);
+    try std.testing.expectEqual(0, deliveries.total_count % delivery.stream_count);
+    const committed_count = deliveries.total_count / delivery.stream_count;
+    try std.testing.expect(committed_count >= change_timed_count);
+    try std.testing.expect(committed_count <= change_timed_count + 8 * held_count_max);
+    // Every delivery came well within the run's wait for the streams.
+    try std.testing.expect(deliveries.duration_microseconds_max < 2 * std.time.us_per_s);
     try test_expect_size(path);
 }
 
@@ -541,9 +675,12 @@ test "a send that is not 2xx is a failure, and changes nothing it did not make" 
     var failure_count: u32 = 0;
     var timed_count: u32 = 0;
     for (std.enums.values(targets.Operation)) |operation| {
+        // A delivery is timed for each stream, not for a slot.
+        if (operation == .sse_delivery) continue;
         failure_count += records.failure_counts.get(operation);
         timed_count += records.histograms.getPtr(operation).total_count;
     }
+    try std.testing.expectEqual(0, records.failure_counts.get(.sse_delivery));
     try std.testing.expect(failure_count >= 1);
     try std.testing.expectEqual(0, records.histograms.getPtr(.ticket_create).total_count);
     try std.testing.expectEqual(0, records.changed_count);

@@ -44,6 +44,13 @@ pub fn slot_count(duration_seconds: u16) u32 {
     return count;
 }
 
+/// The changes one client sends in a run of `duration_seconds`.
+pub fn run_change_count(duration_seconds: u16) u32 {
+    const count = @divExact(slot_count(duration_seconds), slots_per_change);
+    std.debug.assert(count == @as(u32, duration_seconds) * changes_per_second);
+    return count;
+}
+
 /// Whether send `slot_index` is a read or a change. Each client's changes are
 /// one slot later than the client before it, so the clients' changes are
 /// spread over the second and do not come in bursts.
@@ -113,6 +120,7 @@ test "one client's times and kinds, worked by hand" {
     try std.testing.expectEqual(.change, pacing.kind(10));
     try std.testing.expectEqual(.read, pacing.kind(11));
     try std.testing.expectEqual(2_640, slot_count(60));
+    try std.testing.expectEqual(240, run_change_count(60));
 }
 
 // The second of two clients sends half a gap after the first, 1/88 s, and
