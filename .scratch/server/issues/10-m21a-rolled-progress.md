@@ -124,3 +124,40 @@ The server items are built on branch `m21a` (worktree `~/wrk/devex/kanban-worktr
 - **M21a.7** (mr-review, STYLE.md, TIGER_STYLE.md): the MCP `get_level` gives the same numbers as the route, as it writes through `api.answer.level`. A contract test on a chain 3 deep, TL-3 moved to Done, checks `parentProgress` (null at the top, rolled up under TL-1) and TL-1's card progress; under the old direct count TL-1 would give Done 0. The tool description names `parentProgress` and card progress at any depth; snapshot updated. Applied: "by column", not "stage", in the tool text, as clients see columns only, and one "at any depth" (mr-review); the JSON compared with `api.answer.options`, the move checked as a success, the card count checked before indexing, and `expected` declared where it is used (TIGER_STYLE.md); ticket IDs in the test comment (mr-review nit). STYLE.md: no findings.
 - **M21a.8** (mr-review, STYLE.md, TIGER_STYLE.md): design sections 3, 4 and 6 now describe `stage_total`: what it holds, how a create, a move and a remove keep it, the migration 5 fill, what is `Corrupt`, the counts check's ninth query, and `progress` and `parentProgress` in the level answer. Applied: the counts check runs in the tests only, not in `--check` (must-fix, mr-review and TIGER_STYLE.md); the migration 5 fill of an existing board (mr-review); the cost as reads of at most 31 tickets and at most 62 rows written (mr-review and TIGER_STYLE.md); the two other `Corrupt` cases (mr-review nit). STYLE.md: no findings (it has no rules for design prose).
 - **For the M21a gate:** the counts check's seventh query (the comment roll-up `chain`) has no bound on its walk, so a damaged parent cycle would hang the test, not fail it (mr-review and TIGER_STYLE.md, pre-existing).
+
+## Item reviews (web, work-3256)
+
+- **M21a.9-10 types and fake** (`ad4e0f0`, one commit: the type does not
+  compile without the fake). WEB_STYLE: Web 4.1 forbids patching
+  `parentProgress` locally (applied: the re-read corrects it); a missing
+  whitespace boundary test (applied). mr-review: a first sub-ticket drew a
+  0/0 bar (applied in M21a.12); the `ProgressBar` comments said direct
+  sub-tickets (applied); a wrong ticket named in a test comment (applied);
+  `isLevel` now checks each stage against the column count plus the loaded
+  cards' progress (applied, with a test); a `Progress` type (applied).
+- **M21a.12 header** (`2a75ad3`). The bar shows when the progress counts
+  any; `TicketView` takes its ticket from the level, so no second prop can
+  disagree with it; a dead `?? 0` gone. Reviews as above (one review round
+  covered 9, 10 and 12).
+- **M21a.11 contract case** (`f2c6325`): passes on the fake and the real
+  binary.
+- **M21a.13 browser check** (`f6f9f06`). mr-review: the bar was not read, only
+  one header, the check could open the operator's board, a fixed wait for the
+  server, no exit code (all applied: it now runs on a board of its own, waits
+  for "listening on", reads the bar and the text on the top card and all three
+  headers, both ways, and exits 1 on a failure). WEB_STYLE: comments, names,
+  a needless branch (applied). Passes in Zen and Chromium, 12 of 12 each.
+- **M21a.14 live check.** 4180 runs `862317d` (migration 5, by work-server,
+  with a backup) and the web `f2c6325`. On a fresh copy of the live board,
+  every `stage_total` row matches a recursive count of the tree (14 rows, none
+  missing or extra). The browser check passes on 4180's binary and build.
+
+## Gate (web, work-3256)
+
+**Round 1** (mr-review and WEB_STYLE.md, of `862317d..f6f9f06`):
+- WEB_STYLE: no findings.
+- mr-review: the contract case's same-stage move was a no-op (now a second
+  ticket in Done and a real reorder behind it); the edits test overwrote
+  `parentProgress` before comparing (now it first checks the page kept it);
+  the `withColumn` comment named the wrong re-read (fixed); the fake walked a
+  family twice (fixed); `isLevel` names and comment (fixed); these records.

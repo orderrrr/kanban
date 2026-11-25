@@ -140,7 +140,7 @@ export function withPage(state: LevelState, column: Column, page: ColumnPage): L
 }
 
 // The level with `column` replaced. The parent's progress stays as read: the
-// re-read after every change corrects it, as it does the comment count.
+// server's change event after every change starts the read that corrects it.
 function withColumn(state: LevelState, column: Column, loaded: ShownColumn): LevelState {
 	return { ...state, columns: { ...state.columns, [column]: loaded } };
 }

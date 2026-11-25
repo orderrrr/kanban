@@ -607,12 +607,18 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				in_progress: 1,
 				done: 1
 			});
-			// A move within its stage changes nothing.
-			await api.moveTicket('TL-4', 'done', 0);
-			expect(await below('TL-1')).toEqual({ ...none, backlog: 1, in_progress: 1, done: 1 });
+			// A second ticket under TL-3 moved to Done counts too; then a move
+			// within Done, behind it, changes nothing.
+			await api.createTicket('Level 4b', null, 'TL-3');
+			await api.moveTicket('TL-5', 'done', 0);
+			const both = { ...none, backlog: 1, in_progress: 1, done: 2 };
+			expect(await below('TL-1')).toEqual(both);
+			await api.moveTicket('TL-4', 'done', 1);
+			expect(await below('TL-1')).toEqual(both);
+			expect(await topProgress()).toEqual(both);
 			await api.removeTicket('TL-4');
-			expect(await topProgress()).toEqual({ ...none, backlog: 1, in_progress: 1 });
-			expect(await below('TL-3')).toEqual(none);
+			expect(await topProgress()).toEqual({ ...none, backlog: 1, in_progress: 1, done: 1 });
+			expect(await below('TL-3')).toEqual({ ...none, done: 1 });
 		});
 
 		it(`pages a column of 260 to its end, ${levelPageCards} then ${columnPageCards} at a time, ranks rising`, async () => {

@@ -100,7 +100,7 @@ export function levelOf(
 		trail: trailTo(tickets, parent.id).map(({ id, name }) => ({ id, name })),
 		parent: { ...parent, schedule: copySchedule(parent.schedule) },
 		parentCommentCount: comments.filter((comment) => family.has(comment.ticketId)).length,
-		parentProgress: progressBelow(tickets, parent.id),
+		parentProgress: progressBelow(tickets, parent.id, family),
 		columns: levelColumns
 	};
 }
@@ -123,9 +123,9 @@ export function columnPage(
 	return { cards, next: end < inColumn.length ? String(end) : null };
 }
 
-// How many tickets below `id`, at any depth, are in each stage.
-function progressBelow(tickets: Ticket[], id: string): Progress {
-	const family = familyOf(tickets, id);
+// How many tickets below `id`, at any depth, are in each stage. `family` is
+// the ticket and every ticket below it, as `familyOf` gives it.
+function progressBelow(tickets: Ticket[], id: string, family: Set<string>): Progress {
 	const progress = noProgress();
 	for (const ticket of tickets) {
 		if (ticket.id !== id && family.has(ticket.id)) progress[ticket.column] += 1;
@@ -140,7 +140,7 @@ function cardOf(
 	ticket: Ticket,
 	index: number
 ): TicketCard {
-	const progress = progressBelow(tickets, ticket.id);
+	const progress = progressBelow(tickets, ticket.id, familyOf(tickets, ticket.id));
 	return {
 		id: ticket.id,
 		name: ticket.name,

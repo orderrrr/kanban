@@ -46,6 +46,8 @@ describe('send', () => {
 		const apply = await send(api, edit);
 		const after = apply(before);
 		const read = await pageData(api, parent);
+		// The page keeps the parent's progress as it read it.
+		expect(after.level.parentProgress).toEqual(before.level.parentProgress);
 		expect(withReadProgress(after, read)).toEqual(read);
 		return after.level;
 	}

@@ -292,17 +292,17 @@ export function isLevel(value: unknown): value is Level {
 	}
 	const levelColumns = value.columns;
 	const parentId = parent === null ? null : parent.id;
-	const shown: { column: Column; levelColumn: LevelColumn }[] = [];
+	const checked: { column: Column; levelColumn: LevelColumn }[] = [];
 	for (const column of columns) {
 		const levelColumn: unknown = column in levelColumns ? Reflect.get(levelColumns, column) : null;
 		if (!isLevelColumn(levelColumn, column, parentId)) return false;
-		shown.push({ column, levelColumn });
+		checked.push({ column, levelColumn });
 	}
 	if (progress === null) return true;
-	// The tickets below the parent include its sub-tickets and, apart from one
-	// another, the tickets below each loaded card.
-	const cards = shown.flatMap(({ levelColumn }) => levelColumn.cards);
-	return shown.every(({ column, levelColumn }) => {
+	// The tickets below the parent include its sub-tickets and the tickets below
+	// each loaded card. Those sets do not overlap, so their sum is a lower bound.
+	const cards = checked.flatMap(({ levelColumn }) => levelColumn.cards);
+	return checked.every(({ column, levelColumn }) => {
 		const below = cards.reduce((sum, card) => sum + card.progress[column], 0);
 		return progress[column] >= levelColumn.count + below;
 	});
