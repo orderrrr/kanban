@@ -8,12 +8,21 @@ const Modules = struct {
     api: *std.Build.Module,
     mcp: *std.Build.Module,
     server: *std.Build.Module,
+    bench: *std.Build.Module,
 };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .whitelist = null, .default_target = .{} });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = null });
-    const modules = build_modules(b, target, optimize);
+    // `zig build test -Dsnapshot=true` rewrites the snapshot files instead of
+    // checking against them.
+    const snapshot_update = b.option(bool, "snapshot", "Update snapshots") orelse false;
+    const modules = build_modules(b, &.{
+        .target = target,
+        .optimize = optimize,
+        .exported = true,
+        .snapshot_update = snapshot_update,
+    });
     const executable = b.addExecutable(.{ .name = "server", .root_module = modules.server });
     b.installArtifact(executable);
 
@@ -26,6 +35,7 @@ pub fn build(b: *std.Build) void {
     _ = build_module_tests(b, test_all, "api", modules.api);
     _ = build_module_tests(b, test_all, "mcp", modules.mcp);
     const test_server = build_module_tests(b, test_all, "server", modules.server);
+    _ = build_module_tests(b, test_all, "bench", modules.bench);
 
     // The built binary itself, checking a new file in the build cache: it must
     // migrate the file and exit 0. Part of `test-server` and `test`.
@@ -38,43 +48,57 @@ pub fn build(b: *std.Build) void {
     binary_run.expectStdErrMatch("is ready (made a new board): schema version 4,");
     test_server.dependOn(&binary_run.step);
     test_all.dependOn(&binary_run.step);
+
+    build_bench(b, target);
 }
 
-/// Makes the `board`, `sqlite`, `store`, `api` and `mcp` modules (each exported on its own)
-/// and the executable's module, wired to the vendored packages.
-fn build_modules(
-    b: *std.Build,
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
-) Modules {
-    const packages = build_modules_packages(b, target, optimize);
+/// Adds the step `bench`: the bench, built for speed with its own private
+/// copy of the modules (the exported ones keep the build's own mode), run in
+/// `server/` with the arguments after `--`. It runs no snapshot tests.
+fn build_bench(b: *std.Build, target: std.Build.ResolvedTarget) void {
+    const fast = build_modules(b, &.{
+        .target = target,
+        .optimize = .ReleaseFast,
+        .exported = false,
+        .snapshot_update = false,
+    });
+    const executable = b.addExecutable(.{ .name = "bench", .root_module = fast.bench });
+    const run = b.addRunArtifact(executable);
+    run.addPassthruArgs();
+    // A relative `--dir` is then the same folder wherever `zig build` starts,
+    // so a later run finds the files an earlier one kept.
+    run.setCwd(b.path("."));
+    const step = b.step("bench", "Run the bench: zig build bench -- --dir <dir in server/>");
+    step.dependOn(&run.step);
+}
+
+/// Makes the `board`, `sqlite`, `store`, `api` and `mcp` modules (each
+/// exported on its own when `settings.exported`) and the executables'
+/// modules, wired to the vendored packages.
+fn build_modules(b: *std.Build, settings: *const Settings) Modules {
+    const packages = build_modules_packages(b, settings);
     const log = packages.log;
-    const settings: Settings = .{ .target = target, .optimize = optimize };
 
     // The rules need nothing but std, so every other module can use them.
-    const board = build_modules_add(b, &settings, "board", &.{});
+    const board = build_modules_add(b, settings, "board", .{ .link_libc = false }, &.{});
     // Only `sqlite` calls C (SQLite), so only it links libc.
-    const sqlite = b.addModule("sqlite", .{
-        .root_source_file = b.path("src/sqlite/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "sqlite3", .module = packages.sqlite3 }},
+    const sqlite = build_modules_add(b, settings, "sqlite", .{ .link_libc = true }, &.{
+        .{ .name = "sqlite3", .module = packages.sqlite3 },
     });
-    const store = build_modules_add(b, &settings, "store", &.{
+    const store = build_modules_add(b, settings, "store", .{ .link_libc = false }, &.{
         .{ .name = "board", .module = board },
         .{ .name = "sqlite", .module = sqlite },
         .{ .name = "log", .module = log },
         .{ .name = "snapshot", .module = packages.snapshot },
     });
-    const api = build_modules_add(b, &settings, "api", &.{
+    const api = build_modules_add(b, settings, "api", .{ .link_libc = false }, &.{
         .{ .name = "board", .module = board },
         .{ .name = "store", .module = store },
         .{ .name = "log", .module = log },
     });
     // MCP calls the API's operations, so `mcp` imports `api`; `api` reaches
     // MCP only through the hook in `api.Site`, so there is no cycle.
-    const mcp = build_modules_add(b, &settings, "mcp", &.{
+    const mcp = build_modules_add(b, settings, "mcp", .{ .link_libc = false }, &.{
         .{ .name = "board", .module = board },
         .{ .name = "store", .module = store },
         .{ .name = "api", .module = api },
@@ -82,17 +106,12 @@ fn build_modules(
         .{ .name = "snapshot", .module = packages.snapshot },
         .{ .name = "build_options", .module = build_modules_options(b) },
     });
-    const server = b.createModule(.{
-        .root_source_file = b.path("src/server/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "sqlite", .module = sqlite },
-            .{ .name = "store", .module = store },
-            .{ .name = "api", .module = api },
-            .{ .name = "mcp", .module = mcp },
-            .{ .name = "log", .module = log },
-        },
+    const executables = build_modules_executables(b, settings, &.{
+        .sqlite = sqlite,
+        .store = store,
+        .api = api,
+        .mcp = mcp,
+        .log = log,
     });
     return .{
         .board = board,
@@ -100,8 +119,52 @@ fn build_modules(
         .store = store,
         .api = api,
         .mcp = mcp,
-        .server = server,
+        .server = executables.server,
+        .bench = executables.bench,
     };
+}
+
+/// The library modules the executables import.
+const Libraries = struct {
+    sqlite: *std.Build.Module,
+    store: *std.Build.Module,
+    api: *std.Build.Module,
+    mcp: *std.Build.Module,
+    log: *std.Build.Module,
+};
+
+/// The two executables' modules: the server and the bench, never exported.
+const Executables = struct { server: *std.Build.Module, bench: *std.Build.Module };
+
+/// Makes the server's and the bench's modules on `libraries`.
+fn build_modules_executables(
+    b: *std.Build,
+    settings: *const Settings,
+    libraries: *const Libraries,
+) Executables {
+    const server = b.createModule(.{
+        .root_source_file = b.path("src/server/root.zig"),
+        .target = settings.target,
+        .optimize = settings.optimize,
+        .imports = &.{
+            .{ .name = "sqlite", .module = libraries.sqlite },
+            .{ .name = "store", .module = libraries.store },
+            .{ .name = "api", .module = libraries.api },
+            .{ .name = "mcp", .module = libraries.mcp },
+            .{ .name = "log", .module = libraries.log },
+        },
+    });
+    // The bench imports a module when an item first uses it.
+    const bench = b.createModule(.{
+        .root_source_file = b.path("src/bench/root.zig"),
+        .target = settings.target,
+        .optimize = settings.optimize,
+        .imports = &.{
+            .{ .name = "api", .module = libraries.api },
+            .{ .name = "log", .module = libraries.log },
+        },
+    });
+    return .{ .server = server, .bench = bench };
 }
 
 /// The build's own facts the code reads: the version in `build.zig.zon`,
@@ -112,26 +175,38 @@ fn build_modules_options(b: *std.Build) *std.Build.Module {
     return options.createModule();
 }
 
-/// What every module is built for.
+/// How one set of the modules is built: the target, the mode, whether the
+/// library modules are exported (the build's own set) or private (the bench's
+/// fast set), and the vendored snapshot package's option.
 const Settings = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
+    exported: bool,
+    /// Whether the snapshot tests rewrite their files (`-Dsnapshot=true`).
+    snapshot_update: bool,
 };
 
-/// Adds the module `name`, exported on its own, rooted at
-/// `src/<name>/root.zig`, with `imports`.
+/// Whether a module links libc: only `sqlite` does, as only it calls C.
+const Linking = struct { link_libc: bool };
+
+/// Adds the module `name` (exported on its own when `settings.exported`),
+/// rooted at `src/<name>/root.zig`, with `imports`.
 fn build_modules_add(
     b: *std.Build,
     settings: *const Settings,
     comptime name: []const u8,
+    linking: Linking,
     imports: []const std.Build.Module.Import,
 ) *std.Build.Module {
-    return b.addModule(name, .{
+    const options: std.Build.Module.CreateOptions = .{
         .root_source_file = b.path("src/" ++ name ++ "/root.zig"),
         .target = settings.target,
         .optimize = settings.optimize,
+        .link_libc = linking.link_libc,
         .imports = imports,
-    });
+    };
+    if (settings.exported) return b.addModule(name, options);
+    return b.createModule(options);
 }
 
 /// The vendored packages' modules the server's modules import.
@@ -141,21 +216,20 @@ const Packages = struct {
     snapshot: *std.Build.Module,
 };
 
-/// Opens the vendored packages for `target` and `optimize`.
-fn build_modules_packages(
-    b: *std.Build,
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
-) Packages {
-    const log_package = b.dependency("log", .{ .target = target, .optimize = optimize });
-    const sqlite3_package = b.dependency("sqlite3", .{ .target = target, .optimize = optimize });
-    // `zig build test -Dsnapshot=true` rewrites the snapshot files instead of
-    // checking against them.
-    const snapshot_update = b.option(bool, "snapshot", "Update snapshots") orelse false;
+/// Opens the vendored packages for the settings' target and mode.
+fn build_modules_packages(b: *std.Build, settings: *const Settings) Packages {
+    const log_package = b.dependency("log", .{
+        .target = settings.target,
+        .optimize = settings.optimize,
+    });
+    const sqlite3_package = b.dependency("sqlite3", .{
+        .target = settings.target,
+        .optimize = settings.optimize,
+    });
     const snapshot_package = b.dependency("snapshot", .{
-        .target = target,
-        .optimize = optimize,
-        .snapshot = snapshot_update,
+        .target = settings.target,
+        .optimize = settings.optimize,
+        .snapshot = settings.snapshot_update,
         // Relative to the test run's working directory, which is `server/`.
         .@"snapshot-dir" = @as([]const u8, "snapshots"),
     });

@@ -1,0 +1,11 @@
+//! The bench: it builds full-size boards, serves them with the real server,
+//! drives the load test mix and reports each operation against its target
+//! (design section 4).
+
+pub const Arguments = @import("Arguments.zig");
+pub const main = @import("main.zig").main;
+
+// Pulls the tests of every declaration in this module into its test step.
+test {
+    @import("std").testing.refAllDecls(@This());
+}

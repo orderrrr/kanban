@@ -185,4 +185,12 @@ The questions as asked
 
 ## Item reviews
 
+- **M21.1** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - `zig build bench -- --dir <dir>` builds the bench in ReleaseFast from a private copy of the modules (`createModule`, as `addModule` refuses a name twice) and runs it in `server/`, so a relative `--dir` is the same folder wherever `zig build` starts. `test-bench` runs its tests and is part of `test`. The exported modules and every other step are unchanged.
+  - Decided: `--seconds` is 1 to 3,600 (default 60; a longer run only repeats what it measured) and `--clients` 1 to 64 (default 50; the server's connection queue holds 64, so more would measure its `503`).
+  - mr-review and TIGER_STYLE.md (must-fix): `build_modules` was 75 lines. One helper (`build_modules_add`, with `Linking`) now owns the "exported or private" choice for every library module, `sqlite` included, and the two executables' modules moved to `build_modules_executables`; `build_modules` is 48 lines. The settings aliases are gone.
+  - TIGER_STYLE.md (must-fix): the comptime check that the argument buffer fits a `u8`, as the server's `main` has.
+  - Nits applied: the snapshot option is read once in `build`; the bench's step passes no snapshot option; the bench imports only what it uses (`api`, `log`; others come with the items that use them); `duration_seconds` with typed constants; the skipped program name's reason restored; `parse_number` drops its dead empty-value guard and names the server's copy (decided: keep the two copies, as the bench does not import the server's executable module); `Settings`'s doc names its one job; refusal tests for a number too large for its type, a missing value before a flag, and leading zeros.
+  - For later items: the server under test is built from the same fast set (M21.8); two SSE streams beside 64 clients are checked against the queue in M21.14. The bench's own asserts are off in ReleaseFast, as the approved plan says.
+
 ## Comments
