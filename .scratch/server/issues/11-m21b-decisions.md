@@ -767,3 +767,9 @@ their counts without another request (items 16, 21, 33).
 - mr-review: pass, one nit: the `unreachable` arm's comment said "these
   three", which a reorder of the arm would make wrong (now names `.events`,
   `.web` and `.mcp`).
+
+### Round 5 (over 9a79c5e)
+
+- mr-review and STYLE.md: nothing new.
+- TIGER_STYLE.md: the new comment wrapped with "the rest." alone, though it
+  fits in 100 columns ("Use it up"): now one line of 91 columns.
