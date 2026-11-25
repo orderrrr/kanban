@@ -126,7 +126,7 @@ CREATE UNIQUE INDEX ticket_place ON ticket (coalesce(parent, 0), stage, rank);
 CREATE INDEX ticket_parent ON ticket (parent);
 
 -- How many tickets sit directly under each parent (0 = the top level) in each
--- stage: the column counts and every card's progress bar, without counting rows.
+-- stage: the column counts, without counting rows.
 CREATE TABLE stage_count (
   parent      INTEGER NOT NULL,
   stage       INTEGER NOT NULL,
@@ -174,7 +174,13 @@ INSERT INTO totals VALUES (1, 0, 0);
 Notes:
 - **IDs:** the database stores numbers, and the API shows `TL-n` and `C-n`. `AUTOINCREMENT` keeps the rule "numbers are never reused".
 - **Parent and depth never change**, because no operation moves a ticket to another parent. So the server stores `depth` when it creates a ticket, and the depth limit is a check on the parent row. The trail to a ticket is at most 32 lookups by primary key.
-- **Counts are kept, not counted.** Each change updates `stage_count`, `totals`, `comment_count` and `comment_total` in the same transaction. Counting 1,000,000 rows on every read would be too slow.
+- **Counts are kept, not counted.** Each change updates `stage_count`, `stage_total`, `totals`, `comment_count` and `comment_total` in the same transaction. Counting 1,000,000 rows on every read would be too slow.
+- **Rolled-up progress (migration 5):** `stage_total` keeps, for each ticket, how many tickets are below it at any depth in each stage.
+  - A create adds 1 to Backlog on each ticket above the new one. A move to another stage takes 1 from the old stage and adds 1 to the new one, on each ticket above. A remove (only of a ticket with no sub-tickets) takes 1 from its stage on each ticket above.
+  - Each change reads the tickets above it once, by primary key (at most 31). It then changes 1 total on each of them, or 2 for a move: at most 62 rows written.
+  - Migration 5 fills the totals of an existing board from its tree: each ticket counts once, in its own stage, on each ticket above it. The walk stops after 31 steps, so a damaged parent chain cannot loop.
+  - A row at 0 means the same as no row. Each of these means a damaged file (`Corrupt`): a total that is missing or at 0 where a change must take 1; a removed ticket whose own totals are not all 0; a level's parent whose total in a stage is below that column's count.
+  - The counts check in the tests (`testing.count_checks`, the ninth query) compares each ticket's totals with a count of the tree below it, both ways: a total that is wrong or missing, and a total with no ticket below it in that stage.
 - **Rolled-up comments:**
   - Adding a comment writes one `comment_rollup` row for each ticket from the commented one up to the top: at most 32 rows.
   - A ticket's sidebar then reads its newest 50 comments from one index range, whatever the size of its subtree.
@@ -269,11 +275,12 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
   - `trail`: the tickets from the top down to `parent`;
   - `parent`: the parent ticket itself, with its description (null at the top);
   - `parentCommentCount`: the number of comments on the parent and on every ticket below it, from `ticket.comment_total` (null at the top);
+  - `parentProgress`: the tickets below the parent at any depth, by stage, from `stage_total` (null at the top);
   - `columns`: for each of the four stages, its total `count`, its first **50** tickets in board order, and `next`, a cursor for more (null when there are no more).
 - **`listColumn(parent, column, after)`** returns the next **100** tickets of one column after the cursor, plus a new `next`.
 - **Card data:** each ticket in a column is a `TicketCard`:
   - the `Ticket` without its description;
-  - `progress`: its sub-tickets' counts by stage, from `stage_count`;
+  - `progress`: the tickets below it at any depth, by stage, from `stage_total`;
   - `commentCount`;
   - `rank`, the position key. Clients only compare it, so that a ticket from a live update can go in the right place among loaded cards.
 - **The cursor** holds the number and the `rank` of the last ticket returned, and the column's re-key count (`stage_count.rekey_count`, migration 2) when the page was read.
@@ -402,8 +409,8 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 
 **Answer shapes** (built in M16; M20 adds the level reads' shapes to `types.ts`):
 - `Ticket` and `TicketComment` are as in `types.ts`.
-- `TicketCard`: `{ id, name, column, schedule, parent, progress: { backlog, todo, in_progress, done }, commentCount, rank }`.
-- `Level`: `{ trail: [{ id, name }], parent: Ticket | null, parentCommentCount: number | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top. `parentCommentCount` is the number of comments on the parent and on every ticket below it (its `comment_total`), and `null` at the top.
+- `TicketCard`: `{ id, name, column, schedule, parent, progress: { backlog, todo, in_progress, done }, commentCount, rank }`. `progress` counts the tickets below it at any depth, by stage.
+- `Level`: `{ trail: [{ id, name }], parent: Ticket | null, parentCommentCount: number | null, parentProgress: { backlog, todo, in_progress, done } | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top. `parentCommentCount` is the number of comments on the parent and on every ticket below it (its `comment_total`), and `null` at the top. `parentProgress` counts the tickets below the parent at any depth, by stage (its `stage_total`), and is `null` at the top.
 - `ColumnPage`: `{ cards, next }`. `next` is the cursor text, or `null` at the column's end. The cursor is `<number>.<rekey_count>.<key>`, in `0-9`, `A-Z`, `a-z` and `.` only; clients treat it as opaque and send it back as `after=`.
 - The ticket route: the `Ticket` and `trail: [{ id, name }]`, from the top down to its parent.
 - `CommentPage`: `{ comments, next }`. Each comment is `{ id, ticketId, ticketName, text, at }`: `ticketName` is the name of the ticket the comment is on, which can be one below the ticket asked for. `next` is the last comment's ID (`C-n`) for `before=`, or `null` at the end. A `POST` of a comment answers the `TicketComment` alone, with no `ticketName`: the comment is on the ticket posted to, whose name the client has.
