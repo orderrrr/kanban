@@ -13,6 +13,7 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import DecisionsButton from './DecisionsButton.svelte';
+	import { paneOpeners } from './decisions';
 	import { escapeIsFree, focusIfLost } from './sidebar-keys';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -111,17 +112,13 @@
 	// (its `detail` is 0) is never dropped, and the next press or key clears
 	// the mark, as a drag gives no click.
 	let dropNextClick = false;
-	// This holds the header's Decisions button.
-	let decisionsBox = $state<HTMLElement>();
 
 	function closeOnPressOutside(event: PointerEvent): void {
 		dropNextClick = false;
 		if (!commentsOpen || !(event.target instanceof Node)) return;
 		if (sidebar?.contains(event.target) || toggle?.contains(event.target)) return;
-		// The Decisions button, and a card's "Waiting on a decision", close the
-		// sidebar themselves, as they open the decisions pane.
-		if (decisionsBox?.contains(event.target)) return;
-		if (event.target instanceof Element && event.target.closest('[data-opens-pane]')) return;
+		// A control that opens the decisions pane closes the sidebar itself.
+		if (event.target instanceof Element && event.target.closest(paneOpeners)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		dropNextClick = true;
@@ -216,7 +213,7 @@
 					<ProgressBar {progress} />
 				</div>
 			{/if}
-			<span class="decisions-box" bind:this={decisionsBox}>
+			<span class="decisions-box" data-opens-pane>
 				<DecisionsButton
 					openCount={level.decisions.open}
 					expanded={decisionsOpen}

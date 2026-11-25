@@ -3,7 +3,9 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
 import { createFakeApi } from '../lib/fake-api';
+import { stubObservers } from '../lib/stub-observer';
 import type { DecisionOption } from '../lib/types';
+import { decisionPageDecisions } from '../lib/types';
 import PageWithApi from './PageWithApi.test.svelte';
 import { testToday } from './test-today';
 
@@ -244,5 +246,102 @@ describe('the pane, when decisions change elsewhere', () => {
 		expect(await screen.findByText('The decisions could not be read.')).toBeTruthy();
 		expect(reads).toBe(1);
 		expect(logged).toHaveBeenCalled();
+	});
+
+	it('reads the pane after a decide even when the level read fails', async () => {
+		let decided = false;
+		let levelFails = 0;
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await renderWatched((working) => ({
+			decide: async (id, answer) => {
+				const saved = await working.decide(id, answer);
+				decided = true;
+				return saved;
+			},
+			getLevel: async (parent) => {
+				if (decided && levelFails === 0) {
+					levelFails += 1;
+					throw new Error('offline');
+				}
+				return working.getLevel(parent);
+			}
+		}));
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		const pane = await openPane();
+		const decision = within(await pane.findByRole('article', { name: 'Which threshold?' }));
+		await fireEvent.click(decision.getByRole('button', { name: /^Keep it/ }));
+		await vi.waitFor(() =>
+			expect(pane.queryByRole('article', { name: 'Which threshold?' })).toBeNull()
+		);
+		expect(levelFails).toBe(1);
+	});
+
+	it('drops a next page asked for before a change, once the read again has landed', async () => {
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		const late = { held: false, release: () => {} };
+		const { working, changed } = await renderWatched((working) => ({
+			listDecisions: async (scope, tab, after) => {
+				const page = await working.listDecisions(scope, tab, after);
+				if (after !== null && !late.held) {
+					late.held = true;
+					await new Promise<void>((go) => (late.release = go));
+				}
+				return page;
+			}
+		}));
+		// Two open already; these fill the first page and three more.
+		const extra = decisionPageDecisions + 1;
+		for (let count = 1; count <= extra; count += 1) {
+			await working.askDecision('TL-17', `Extra ${count}?`, options, 'agent-c');
+		}
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		const pane = await openPane();
+		const lastShown = `Extra ${decisionPageDecisions - 2}?`;
+		await pane.findByRole('article', { name: lastShown });
+		const last = observers.watching()!;
+		last.observer.show(last.element);
+		await vi.waitFor(() => expect(late.held).toBe(true));
+		// The last question is decided elsewhere while its old page is held.
+		const lastQuestion = `Extra ${extra}?`;
+		const decided = await working.listDecisions(null, 'open', `D-${decisionPageDecisions}`);
+		await working.decide(decided.decisions.at(-1)!.id, { option: 0 });
+		changed();
+		await pane.findByRole('tab', { name: `Open ${decisionPageDecisions + 2}` });
+		late.release();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(pane.queryByRole('article', { name: lastQuestion })).toBeNull();
+	});
+
+	it('stops a read again at a page that gives back its cursor, and reads on later', async () => {
+		let broken = false;
+		let reads = 0;
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { working, changed } = await renderWatched((working) => ({
+			listDecisions: async (scope, tab, after) => {
+				reads += 1;
+				// A read without end fails here, rather than running out of memory.
+				if (reads > 50) throw new Error('read without end');
+				const page = await working.listDecisions(scope, tab, null);
+				if (!broken) return working.listDecisions(scope, tab, after);
+				// A faulty server: each page names its first decision as the next.
+				return { ...page, next: page.decisions[0]?.id ?? null };
+			}
+		}));
+		const header = within(await screen.findByRole('banner'));
+		await fireEvent.click(header.getByRole('button', { name: /^Decisions/ }));
+		const pane = await openPane();
+		await pane.findByRole('article', { name: 'Which threshold?' });
+		broken = true;
+		reads = 0;
+		changed();
+		expect(await screen.findByText('The decisions could not be read.')).toBeTruthy();
+		expect(reads).toBe(2);
+		broken = false;
+		await working.renameTicket('TL-17', 'Disk alerts');
+		changed();
+		expect(await screen.findByRole('button', { name: 'Disk alerts' })).toBeTruthy();
 	});
 });

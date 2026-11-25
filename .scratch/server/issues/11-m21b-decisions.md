@@ -891,3 +891,25 @@ closes the pane; the arrow keys move between the tabs; a card's pane closes
 when its ticket is removed, and says why; a level's pane follows to a newly
 opened level.
 
+### Round 2 (25/11/2026)
+
+mr-review (full checklist, fresh) and a WEB_STYLE pass over aba0678..6eb8ab7,
+the round 1 fixes. Fixed in one chunk:
+
+- **A failed level read skipped the pane's read again**, so after a decide
+  whose level read failed, the decision showed active again under Open. The
+  pane is now read in both outcomes (`readDecisionsIfStale`); a test fails the
+  level read once after a decide.
+- **No test proved the guard on a page asked for before a change**, or the
+  cursor branch of the stuck-page guard inside the one queue, where an endless
+  read would block every later read. Each now has a test that fails when its
+  guard is removed (checked by removing it).
+- **Two ways to mark a control that opens the pane** (a ref and a data mark):
+  now one mark, `data-opens-pane`, found through `paneOpeners`.
+- WEB_STYLE 6.2: three comments that began "Whether" are sentences now.
+- Nits: a comment rewrapped, an import in order, a parameter named
+  `otherwise` as `failureText`'s is.
+
+Deferred, already so before M21b: if `readPage` ever threw outside its own
+`try`, the queue would stay under way for good.
+

@@ -63,13 +63,14 @@
 		if (message !== null) message = null;
 		else levelFailure = null;
 	}
-	// Whether a ticket's comments sidebar is open; kept here, so it stays open
-	// when a tagged comment's ticket is opened from it.
+	// It is true while a ticket's comments sidebar is open. The page keeps it,
+	// so the sidebar stays open when a tagged comment's ticket is opened from it.
 	let commentsOpen = $state(false);
-	// It holds the decisions pane, or null while the pane is closed. Unlike the
-	// comments sidebar, a press outside does not close it, so a click on
-	// another card's "Waiting on a decision" moves it to that ticket at once. It and the comments
-	// sidebar lie in one place over the board, so one opening closes the other.
+	// It holds the decisions pane, or null while the pane is closed. It and the
+	// comments sidebar lie in one place over the board, so one opening closes
+	// the other. Unlike the sidebar, a press outside does not close it, so a
+	// click on another card's "Waiting on a decision" moves it to that ticket
+	// at once.
 	let decisionPane = $state<DecisionPaneState | null>(null);
 
 	// It is true while the decisions pane shows the open level, as the header's
@@ -235,12 +236,7 @@
 					await readComments(sidebarTicket, sidebarPages);
 				}
 			}
-			// The decisions pane is read again in the same way (see
-			// `decisionsStale`), so its counts follow the header's.
-			if (decisionsStale) {
-				decisionsStale = false;
-				await readDecisionsAgain();
-			}
+			await readDecisionsIfStale();
 			// The open ticket was removed elsewhere: the page says so and goes to all
 			// tickets, rather than showing them with no word.
 			// Its address leaves the history, so the back button never returns to it.
@@ -262,8 +258,20 @@
 			}
 			if (isPageFault(error)) console.error(error);
 			levelFailure = failureText(error, refreshFailed);
+			// The pane is read even so: after a decide or a reopen it waits for
+			// this read, so its decision never shows active again under its old tab.
+			await readDecisionsIfStale();
 		}
 		return false;
+	}
+
+	// Reads the decisions pane again when it was marked (see `decisionsStale`),
+	// in the level's queue as the comments are, so its counts follow the
+	// header's.
+	async function readDecisionsIfStale(): Promise<void> {
+		if (!decisionsStale) return;
+		decisionsStale = false;
+		await readDecisionsAgain();
 	}
 
 	// Reads the further pages of `level`'s columns as far as `shown` had loaded
@@ -348,14 +356,15 @@
 		// The read itself looks at what is shown, which must not start another.
 		untrack(() => void requestRead());
 	});
-	// Whether the sidebar's pages must be read again with the next level read:
-	// after a change elsewhere, or after a read of them failed, or its failure
-	// was taken away, while the address named another ticket.
+	// It is true when the sidebar's pages must be read again with the next
+	// level read: after a change elsewhere, or after a read of them failed, or
+	// its failure was taken away, while the address named another ticket.
 	let commentsStale = false;
 
-	// Whether the decisions pane must be read again with the next level read:
-	// after a change to the board, here or elsewhere. Each such change counts,
-	// so a page of decisions asked for before it is dropped when it lands.
+	// It is true when the decisions pane must be read again with the next
+	// level read: after a change to the board, here or elsewhere. Each such
+	// change counts, so a page of decisions asked for before it is dropped
+	// when it lands.
 	let decisionsStale = false;
 	let decisionChanges = 0;
 
@@ -512,18 +521,18 @@
 	// Makes a change to a decision, the operator's decide or reopen. The pane
 	// moves nothing itself (Web 4.1): the level and the pane's tabs are read
 	// again, and the server's change event reads them too. It gives what the
-	// pane says when the change is refused or fails, with `failed` for a
+	// pane says when the change is refused or fails, with `otherwise` for a
 	// failure that is not a refusal, or null once that read has landed, so the
 	// decision stays disabled until it leaves its tab.
 	async function changeDecision(
 		change: () => Promise<unknown>,
-		failed: string
+		otherwise: string
 	): Promise<string | null> {
 		try {
 			await change();
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
-			return failureText(error, failed);
+			return failureText(error, otherwise);
 		}
 		decisionsChanged();
 		await requestRead();
