@@ -500,7 +500,18 @@ fn limits_check(writer: *Connection) (error{DecisionLimit} || Connection.Error)!
 }
 
 /// How many decisions are open and decided on a ticket and below it.
-pub const Totals = struct { open: u32, decided: u32 };
+pub const Totals = struct {
+    open: u32,
+    decided: u32,
+
+    /// The total of the decisions in `state`.
+    pub fn of(totals: *const Totals, state: board.decision.State) u32 {
+        return switch (state) {
+            .open => totals.open,
+            .decided => totals.decided,
+        };
+    }
+};
 
 /// The states a decision can be in, open and decided: the most total rows a
 /// ticket has.
@@ -531,8 +542,6 @@ pub fn totals_read(connection: *Connection, ticket: i64) Connection.Error!Totals
         }
     } else return error.Corrupt;
     // No ticket holds more decisions than the board may.
-    if (totals.open > board.limits.decision_count_max) return error.Corrupt;
-    if (totals.decided > board.limits.decision_count_max) return error.Corrupt;
     const decision_count = @as(u64, totals.open) + totals.decided;
     if (decision_count > board.limits.decision_count_max) return error.Corrupt;
     return totals;
@@ -719,11 +728,11 @@ pub const Page = struct {
             const decision = &page.decisions[page.decision_count];
             try decision.read(statement);
             try options_read(reader, decision);
-            // The statement reads one state, in the order of the roll-up's own
-            // key, after the cursor.
             // The roll-up row's state and the decision's own agree in a sound
             // file.
-            if ((decision.state == .open) != (cursor.state == .open)) return error.Corrupt;
+            if (std.meta.activeTag(decision.state) != cursor.state) return error.Corrupt;
+            // The statement reads one state, in the order of the roll-up's own
+            // key, after the cursor.
             const before: ?u32 = if (page.decision_count >= 1)
                 page.decisions[page.decision_count - 1].number
             else
@@ -750,10 +759,7 @@ pub fn list(reader: *Connection, cursor: *const ListCursor, page: *Page) ListErr
     std.debug.assert(page.decision_count <= board.limits.decision_page_decision_count);
     // A page holds no more than its state's total, and a first page that is
     // the last holds all of them.
-    const total = switch (cursor.state) {
-        .open => page.totals.open,
-        .decided => page.totals.decided,
-    };
+    const total = page.totals.of(cursor.state);
     std.debug.assert(page.decision_count <= total);
     if (page.next) |next| {
         std.debug.assert(page.decision_count == board.limits.decision_page_decision_count);
@@ -776,16 +782,15 @@ fn list_snapshot(reader: *Connection, cursor: *const ListCursor, page: *Page) Li
     // file: a page holds no more than its state's total, more follow only
     // when the total is past the page, and a first page that is the last
     // holds all of them.
-    const total = switch (cursor.state) {
-        .open => page.totals.open,
-        .decided => page.totals.decided,
-    };
+    const total = page.totals.of(cursor.state);
     if (page.decision_count > total) return error.Corrupt;
-    if (page.next != null) {
-        if (total <= page.decision_count) return error.Corrupt;
-    } else {
-        if (cursor.after == null and page.decision_count != total) return error.Corrupt;
+    if (page.next) |_| {
+        if (page.decision_count >= total) return error.Corrupt;
+        return;
     }
+    // Only a first page that is the last holds the whole total.
+    if (cursor.after) |_| return;
+    if (page.decision_count != total) return error.Corrupt;
 }
 
 /// Reads `decision`'s options, inside the caller's transaction.
@@ -1933,24 +1938,42 @@ test "the counts check finds each decision count that disagrees" {
     }
 }
 
-/// One damage to a file with one open decision, D-1, on TL-1, and the read
-/// that must find it `Corrupt`.
+/// One damage to a file with `asks` open decisions on TL-1 (D-1 first), and
+/// the read that must find it `Corrupt`.
 const TestDamage = struct {
     sql: [:0]const u8,
-    read: enum { list_open, list_board, level_top },
+    read: enum { list_open, list_decided, list_board, level_top },
+    asks: u32 = 1,
 };
 
 /// A file's decision rows that disagree, which only damage makes: each
 /// refused as `Corrupt` by the read that meets it, not trusted.
 const test_damages = [_]TestDamage{
-    // The roll-up row says decided, the decision says open.
-    .{ .sql = "UPDATE decision_rollup SET open = 0 WHERE ancestor = 1", .read = .list_open },
+    // The roll-up row and TL-1's total say decided, the decision says open:
+    // the totals agree with the rows, so only the state check finds it.
+    .{
+        .sql = "UPDATE decision_rollup SET open = 0 WHERE ancestor = 1;" ++
+            "UPDATE decision_total SET open = 0 WHERE ticket = 1",
+        .read = .list_decided,
+    },
     // TL-1's open total below its rows, and above them.
     .{ .sql = "UPDATE decision_total SET count = 0 WHERE ticket = 1", .read = .list_open },
     .{ .sql = "UPDATE decision_total SET count = 2 WHERE ticket = 1", .read = .list_open },
+    // A full page with more after it, against a total of only the page.
+    .{
+        .sql = std.fmt.comptimePrint(
+            "UPDATE decision_total SET count = {d} WHERE ticket = 1",
+            .{board.limits.decision_page_decision_count},
+        ),
+        .read = .list_open,
+        .asks = board.limits.decision_page_decision_count + 1,
+    },
     // The board's open total past the limit.
     .{
-        .sql = "UPDATE decision_total SET count = 1000001 WHERE ticket = 0",
+        .sql = std.fmt.comptimePrint(
+            "UPDATE decision_total SET count = {d} WHERE ticket = 0",
+            .{board.limits.decision_count_max + 1},
+        ),
         .read = .list_board,
     },
     // TL-1's card counting more open decisions than the top level.
@@ -1969,13 +1992,18 @@ test "decision reads refuse rows that disagree as Corrupt" {
         try testing.chain_make(&store, 1);
 
         var decision: Decision = undefined;
-        try ask(&store, &test_question, &testing.now, &decision);
+        for (0..damage.asks) |_| try ask(&store, &test_question, &testing.now, &decision);
         try store.writer.database.exec(damage.sql);
         const reader = &store.readers[0];
         var page: Page = undefined;
         var level: levels.Level = undefined;
         const refused = switch (damage.read) {
             .list_open => list(reader, &.{ .ticket = 1, .state = .open, .after = null }, &page),
+            .list_decided => list(
+                reader,
+                &.{ .ticket = 1, .state = .decided, .after = null },
+                &page,
+            ),
             .list_board => list(reader, &.{ .ticket = null, .state = .open, .after = null }, &page),
             .level_top => levels.get_level(reader, null, &level),
         };
