@@ -1,0 +1,178 @@
+# M21: proof of scale
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: claimed (plan waits for the operator's approval)
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Blocked by: 07 (M20, signed off 25/11/2026)
+
+## Goal
+
+Prove the targets in design section 4 on a board of full size, on what the
+page and MCP both use: the real server binary, over HTTP. A `bench`
+executable (`zig build bench`) builds two full-size files, starts the server
+on each, drives the load test mix from 50 clients, and reports p50, p99 and
+the largest time for each operation. It fails when a 99th percentile is over
+its target. The numbers go on this ticket and into the design.
+
+Done when (design section 10):
+- `zig build test` passes, with tests for each bench part at small size.
+- `zig build bench` on the full-size file (1,000,000 tickets over 32 levels,
+  10,000,000 comments) meets every target in section 4 under the load mix
+  (50 clients, 2,000 reads/s and 200 changes/s, 60 s, no errors):
+  - a level read, a next page and a comment page: p99 ≤ 10 ms;
+  - each change: p99 ≤ 5 ms;
+  - a change reaches an open stream (SSE): p99 ≤ 200 ms;
+  - start-up ≤ 1 s, and memory ≤ 256 MiB.
+- On the second file (1,000,000 sub-tickets in one level), the level read,
+  the next page and the moves to index 0, 1,000 and the end meet their
+  targets. The move to index 500,000 and one full re-key are recorded only.
+- The file size, the re-read time (below) and every number are on this
+  ticket and in design section 4. Any fix a missed target needed is on the
+  ticket.
+- The gate is passed: `mr-review`, `STYLE.md` and `TIGER_STYLE.md`, each in
+  a separate subagent. M21 is resolved only after the operator signs it off.
+
+After M21, the operator decides M22's scope (design section 10, decided
+24/11/2026): whether M19's `changed` event and a re-read are enough. The
+bench gives the numbers for that: the page's re-read time after a change
+(its level, its loaded pages and its sidebar page) and the SSE delivery
+time, both under load.
+
+## Test seams (to approve)
+
+The full-size run is the proof; it is not a unit test, as it takes minutes
+and gigabytes. Each part of the bench has a test at small size:
+1. **Pure functions** (the board shape, the percentiles, the targets check,
+   the open-loop schedule, the mix choice): tests with known inputs and
+   hand-worked answers.
+2. **The seeded file**, through the store: a small board seeded by the bench
+   (1,000 tickets over 32 levels, 10,000 comments) passes the store's counts
+   check (`store.testing.expect_counts`) and reads back through
+   `store.levels` (a level, a next page, a comment page). It catches a seed
+   that writes rows the store would not. It misses timing.
+3. **The bench against a real server**, over TCP: the load runner drives a
+   server on a free port and a small seeded file for one second at a low
+   rate. Every request answers 2xx and the report has each operation. It
+   catches a wrong request, a wrong mix or a broken report. It misses the
+   targets, which only the full-size run proves.
+
+## Plan
+
+Each item is small: one function, one type or one test. Each gets the three
+reviews, its own commit and its result on this ticket.
+
+- [ ] M21.1. **The bench step.** `zig build bench` builds `bench` in
+  ReleaseFast and runs it. Arguments: `--dir` (where the files live),
+  `--seconds` (60) and `--clients` (50). Test: argument parsing, with a
+  refusal for each bad value.
+- [ ] M21.2. **Percentiles.** A fixed-size record of durations for one
+  operation, giving p50, p99 and the largest. Test: known samples.
+- [ ] M21.3. **Targets.** The section 4 targets as constants, and the check
+  that gives the verdict for a report. Test: one pass and one miss for each.
+- [ ] M21.4. **The board shape.** A pure function from a ticket's number to
+  its parent, stage and depth: 1,000,000 tickets spread evenly over 32
+  levels (31,250 a level), each level's tickets spread over the parents in
+  the level above, and 10 comments on each ticket. Test: small sizes, worked
+  by hand.
+- [ ] M21.5. **The full-size seed.** Writes the shape into a new file by SQL
+  in batched transactions: tickets with keys from `board.rank.key_even`,
+  comments, roll-up rows, `comment_count`, `comment_total`, `stage_count`
+  and `totals`. Test: seam 2.
+- [ ] M21.6. **The one-level seed.** 1,000,000 sub-tickets in one column
+  under one ticket. Test: seam 2 at small size.
+- [ ] M21.7. **The files kept.** A file is built once and kept in `--dir`,
+  named by the schema version and the seed's sizes, so later runs and later
+  gates reuse it. Before it builds, the bench checks the free disk space and
+  stops with the size it needs. Test: the name, and the refusal.
+- [ ] M21.8. **The server process.** The bench starts the real `server`
+  binary on the file and a free port, and measures the start-up time (until
+  `GET /api/levels/top` answers) and, at the end, the peak memory. Test: it
+  starts and stops a server on a small file.
+- [ ] M21.9. **The bench client.** One request per connection, as the
+  server answers, with fixed buffers; it times each request from its planned
+  send time. Test: against a server on a small file.
+- [ ] M21.10. **Open-loop pacing.** Each client sends at fixed times (40
+  reads and 4 changes a second each, for 2,000 and 200 in all), and a late
+  answer delays nothing: its time counts from when it was due. Test: the
+  schedule.
+- [ ] M21.11. **The mix.** Reads: level reads, next pages and comment pages,
+  on random levels. Changes: moves (to index 0, up to 1,000 and the end),
+  renames, schedules, descriptions, comment adds and removes, ticket creates
+  and removes. They balance, so the file keeps its size across runs. Test:
+  the choice over many draws.
+- [ ] M21.12. **The load run.** 50 client threads for `--seconds`, each
+  operation into its own record; any non-2xx answer is an error. Test: seam
+  3.
+- [ ] M21.13. **The one-level case.** On the second file: the level read,
+  the next page, and moves to index 0, 1,000, 500,000 and the end. One full
+  re-key, through the public path: moves into one gap until the column's
+  re-key count goes up, timing that move. Test: seam 3 at small size.
+- [ ] M21.14. **SSE delivery.** Two clients hold `GET /api/events` open
+  during the load run; the bench times each change from its answer to each
+  stream's event. Test: seam 3.
+- [ ] M21.15. **The re-read time (for M22).** After an event, a client does
+  what the page does: reads its level, three loaded next pages and one
+  comment page. The bench times the whole re-read as one operation. Test:
+  seam 3.
+- [ ] M21.16. **The report.** A table of every operation (p50, p99,
+  largest, count, target, pass), the start-up time, memory and file sizes,
+  printed and written to `--dir`. The exit code is 1 when a target is
+  missed. Test: a report from known records.
+- [ ] M21.17. **The full-size run.** Run `zig build bench` on both files and
+  put the report on this ticket.
+- [ ] M21.18. **Docs.** The numbers in design section 4; `server/BRIEF.md`
+  and `server/MILESTONES.md` name the bench.
+
+If the full-size run misses a target, the agent stops and brings the numbers
+and the cause to the operator: a fix is work beyond this plan.
+
+## Decisions for the operator
+
+1. **Disk space (blocks M21.17, not the code).** The disk has 2.4 GB free.
+   The full-size file needs about 6 to 8 GB: 10,000,000 comments, and about
+   165,000,000 roll-up rows (comments times their average depth of 16.5)
+   with their index. Building it needs room for the write-ahead log too.
+   - Recommended: the operator frees about 15 GB, or gives a `--dir` on
+     another disk with that much room. The bench checks the space and stops
+     before it fills the disk (M21.7).
+   - Alternative: fewer comments (the shape stays). That leaves the comment
+     target unproven at full size, against section 4.
+2. **The board's shape.** 1,000,000 tickets spread evenly over 32 levels
+   (31,250 a level), each level's tickets spread over the parents in the
+   level above, and 10 comments on every ticket, each of about 60
+   characters.
+   - Recommended: this shape. Every level has real work, the deepest level
+     is full, and the roll-up rows are what an even board makes.
+   - Alternative: most tickets at the top and few below. That makes fewer
+     roll-up rows, so a smaller file, but it proves less at depth.
+3. **What the times measure.** Section 4 says "server time".
+   - Recommended: time each request at the client, over loopback, against
+     the real binary. This is stricter, as it adds the HTTP and the socket,
+     and it needs no timing code in the server.
+   - Alternative: time inside the server. That needs new timing code in the
+     request path, which every request would pay for.
+4. **How the full-size file is made.** By SQL in the bench, not through the
+   store's changes: 10,000,000 adds, each with up to 32 roll-up rows, would
+   take hours.
+   - Recommended: SQL, proved by seam 2 (the counts check at small size). At
+     full size the bench checks only the totals and a few tickets' counts,
+     as the full counts check would read all 165,000,000 roll-up rows.
+   - Alternative: the store's changes, slower by hours on every rebuild.
+5. **The files are kept and reused** (M21.7), as the bench runs at every
+   gate from M21 on. Recommended: yes, as the mix keeps the board's size. If
+   the operator wants a fresh file for each run, that is minutes per run.
+
+## On the live board
+
+- TL-73 "M21: proof of scale", under TL-2 Kanban, in To do.
+- One sub-ticket for each plan item, in Backlog: M21.1 TL-74, M21.2 TL-75,
+  M21.3 TL-76, M21.4 TL-77, M21.5 TL-78, M21.6 TL-79, M21.7 TL-80, M21.8
+  TL-81, M21.9 TL-82, M21.10 TL-83, M21.11 TL-84, M21.12 TL-85, M21.13 TL-86,
+  M21.14 TL-87, M21.15 TL-88, M21.16 TL-89, M21.17 TL-90, M21.18 TL-91.
+
+## Item reviews
+
+## Comments
