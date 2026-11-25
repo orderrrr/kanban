@@ -220,8 +220,12 @@ Server (work-server):
   depth 1 and 32; paging to the end gives each once in order; paging while
   decisions are decided and reopened skips or repeats none that stayed; the
   totals; `NotFound`.
-- [ ] 17. **`store.levels.get_decision`.** One decision by number, with its
-  ticket's name. Tests: open, decided, `NotFound`.
+- [x] 17. **`store.decisions.get`.** One decision by number, with its
+  ticket's name. Tests: open, decided, `NotFound`. (Built before item 10, so
+  ask's tests read back through it. In `store/decisions.zig`, not
+  `levels.zig`: the reads belong with the decision changes, and work-server
+  edits `levels.zig` on its branch. Item 16 goes there too, as
+  `decisions.list`.)
 - [ ] 18. **The level gives the counts.** `Level` gets the open level's open
   and decided totals (the board's at the top); each `TicketCard` gets its open
   total. Tests: at the top, at depth 3, after a decide.
@@ -482,3 +486,12 @@ their counts without another request (items 16, 21, 33).
   `decision_total_add` took a count every caller sets to 1 (applied: 1 in
   the SQL). Kept: the cascade test here and in the migration test, as the
   comment cascade has both. `zig build test`: 26/26 steps, 336 tests.
+- **M21b.17 decisions.get** (built before item 10; in `store/decisions.zig`,
+  reasons under item 17). mr-review: the test could not tell TL-2's name from
+  another ticket's, as `chain_make` names all "Level" (applied: TL-2 renamed
+  "Form"); the two moves from the plan were not on the ticket (recorded);
+  a check of the number that cannot fail is now an assert, as in
+  `levels.ticket_read`. Kept: the name `read`, as the changes read back with
+  it next. STYLE.md: no findings; two unused imports (removed). TIGER_STYLE.md:
+  too few asserts (added), lead comments on two tests (added), a SQL string
+  named like an option (renamed `option_delete`).
