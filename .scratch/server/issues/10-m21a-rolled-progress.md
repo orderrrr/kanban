@@ -175,6 +175,10 @@ The server items are built on branch `m21a` (worktree `~/wrk/devex/kanban-worktr
 - mr-review: the order check now uses the `columnIds` helper, and checks the
   order before the reorder too; a repeated comment removed.
 
+**Round 4** (reviews of `2ee8909`): mr-review and WEB_STYLE found nothing
+new. Web gate passed. With the server half passed, both halves of the M21a
+gate have passed; M21a waits for the operator's sign-off.
+
 ## Gate (server half, work-server)
 
 - **Round 1** (mr-review, STYLE.md, TIGER_STYLE.md over `9061c4e..862317d -- server`). All applied:
