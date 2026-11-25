@@ -916,11 +916,23 @@ Deferred, already so before M21b: if `readPage` ever threw outside its own
 ### Round 3 (25/11/2026)
 
 mr-review (full checklist, fresh) and a WEB_STYLE pass over 6eb8ab7..88b8c35.
-WEB_STYLE: no new findings. mr-review: the round 2 fixes are correct, and the
+WEB_STYLE: no new findings. mr-review: the round 2 fixes are correct. The
 pane read in the level read's failure path cannot run on a first read that
-fails or race a later read. Two test nits, fixed: the decision tests now
-restore their mocks after each test, as the other route tests do; and the
-test of a page asked for before a change waits until that page has landed
-before it checks, so it cannot pass by looking too soon (it still fails with
-the guard removed).
+fails, and cannot race a later read. Two test nits, fixed in 66a1516:
+- The decision tests restore their mocks after each test, as the other route
+  tests do.
+- The test of a page asked for before a change waits until that page has
+  landed before it checks, so it cannot pass by looking too soon. It still
+  fails with the guard removed.
+
+### Round 4 (25/11/2026): gate passed
+
+mr-review (full checklist, fresh) and a WEB_STYLE pass over 88b8c35..66a1516:
+no new findings from either. `npm run check` is clean and `npm test` passes
+1040 tests. The browser check (`decisions.mjs`) passes 42 of 42 in Chromium
+and in Zen, at both sizes, on a ReleaseSafe server and a build made in a
+clean worktree of 66a1516.
+
+The web half of M21b has passed the gate. M21b is resolved only after the
+operator signs it off.
 
