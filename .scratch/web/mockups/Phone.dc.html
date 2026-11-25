@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>M19 on a phone · Kanban</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0969da}a:hover{color:#0550ae}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#eaeef2;border-radius:4px;padding:1px 4px}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #f6f7f9; color: #1f2328; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+  <header style="flex: none; padding: 12px 16px 10px; background: #ffffff; border-bottom: 1px solid #d8dee4; display: flex; flex-direction: column; gap: 6px">
+    <nav aria-label="Trail" style="font-size: 13px; display: flex; gap: 6px; align-items: center">
+      <a href="#" style="text-decoration: none">All</a>
+      <span aria-hidden="true" style="color: #8c959f">›</span>
+      <a href="#" style="text-decoration: none">Kanban</a>
+      <span aria-hidden="true" style="color: #8c959f">›</span>
+      <span style="color: #59636e">TL-3</span>
+    </nav>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; flex: 1">M19: level reads</h1>
+      <button type="button" aria-label="Comments, 3" style="display: flex; align-items: center; gap: 4px; min-width: 44px; min-height: 44px; justify-content: center; border: 1px solid #d0d7de; border-radius: 6px; background: #ffffff; color: #1f2328; font: inherit; font-size: 14px">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke-linejoin="round"></path></svg>3
+      </button>
+    </div>
+    <div style="{{ descStyle }}">
+      <p style="margin: 0; font-size: 14px; line-height: 1.5">The page reads only the level it shows, a page at a time. <code>Api</code> gains <code>getLevel</code>, <code>listColumn</code> and a paged <code>listComments</code>. A level with <strong>5,000 tickets</strong> opens with 50 cards.</p>
+    </div>
+    <button type="button" onClick="{{ toggleDesc }}" style="align-self: flex-start; font: inherit; font-size: 13px; color: #0969da; background: transparent; border: 0; padding: 4px 0; min-height: 32px; cursor: pointer">{{ descButton }}</button>
+  </header>
+
+  <div role="tablist" aria-label="Stages" style="flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: #ffffff; border-bottom: 1px solid #d8dee4">
+    <sc-for list="{{ tabs }}" as="tab" hint-placeholder-count="4">
+      <button type="button" role="tab" aria-selected="{{ tab.selectedText }}" onClick="{{ tab.pick }}" style="{{ tab.style }}">
+        <span style="font-size: 12px">{{ tab.name }}</span>
+        <span style="font-size: 12px; color: #59636e">{{ tab.count }}</span>
+      </button>
+    </sc-for>
+  </div>
+
+  <main style="flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #eceef1">
+    <sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+      <div style="font-size: 14px; color: #59636e; padding: 8px 4px">No tickets</div>
+    </sc-if>
+    <sc-for list="{{ cards }}" as="card" hint-placeholder-count="4">
+      <article style="background: #ffffff; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 6px">
+        <div style="display: flex; align-items: baseline; gap: 8px">
+          <h3 style="margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0">{{ card.name }}</h3>
+          <span style="font-size: 12px; color: #59636e; flex: none">{{ card.id }}</span>
+        </div>
+        <sc-if value="{{ card.hasProgress }}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; align-items: center; gap: 10px; font-size: 12px; color: #59636e">
+            <div style="flex: 1; display: flex; gap: 2px; height: 6px">
+              <sc-for list="{{ card.segments }}" as="seg" hint-placeholder-count="2">
+                <span style="{{ seg.style }}"></span>
+              </sc-for>
+            </div>
+            <span style="flex: none">{{ card.progressText }}</span>
+          </div>
+        </sc-if>
+      </article>
+    </sc-for>
+    <sc-if value="{{ isBacklog }}" hint-placeholder-val="{{ false }}">
+      <button type="button" style="font: inherit; font-size: 14px; color: #59636e; text-align: left; padding: 10px 12px; min-height: 44px; border: 1px dashed #8c959f; border-radius: 6px; background: transparent">+ New ticket</button>
+    </sc-if>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { stage: 'in_progress', expanded: false };
+  }
+  renderVals() {
+    var segColors = { done: '#1a7f37', in_progress: '#c25100', todo: '#9a7b00', backlog: '#8c959f' };
+    function card(id, name, progress) {
+      var total = 0, segments = [];
+      if (progress) {
+        ['done', 'in_progress', 'todo', 'backlog'].forEach(function (s) {
+          var n = progress[s] || 0;
+          total += n;
+          if (n > 0) segments.push({ style: 'flex: ' + n + ' 1 0; background: ' + segColors[s] + '; border-radius: 3px' });
+        });
+      }
+      return { id: id, name: name, hasProgress: total > 0, segments: segments, progressText: (progress ? progress.done || 0 : 0) + '/' + total + ' done' };
+    }
+    var stages = [
+      { key: 'backlog', name: 'Backlog', cards: [card('TL-12', 'M19.9: comment pages'), card('TL-13', 'M19.10: level state'), card('TL-14', 'M19.11: board on cards')] },
+      { key: 'todo', name: 'To do', cards: [card('TL-9', 'M19.6: paged comments'), card('TL-11', 'M19.8: contract reads', { done: 1, todo: 2, backlog: 1 })] },
+      { key: 'in_progress', name: 'In progress', cards: [card('TL-7', 'M19.4: getLevel in fake', { done: 3, in_progress: 1, todo: 2, backlog: 2 })] },
+      { key: 'done', name: 'Done', cards: [] }
+    ];
+    var current = this.state.stage;
+    var chosen = stages.filter(function (s) { return s.key === current; })[0];
+    var expanded = this.state.expanded;
+    var tabs = stages.map((s) => {
+      var on = s.key === current;
+      return {
+        name: s.name, count: s.cards.length, selectedText: on ? 'true' : 'false',
+        style: 'display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 48px; justify-content: center; font: inherit; color: #1f2328; background: transparent; border: 0; border-bottom: 2px solid ' + (on ? '#1f2328' : 'transparent') + '; font-weight: ' + (on ? '600' : '400') + '; cursor: pointer',
+        pick: () => this.setState({ stage: s.key })
+      };
+    });
+    return {
+      tabs: tabs,
+      cards: chosen.cards,
+      empty: chosen.cards.length === 0,
+      isBacklog: current === 'backlog',
+      descStyle: expanded ? '' : 'max-height: 4.5em; overflow: hidden',
+      descButton: expanded ? 'Show less' : 'Show all',
+      toggleDesc: () => this.setState({ expanded: !expanded })
+    };
+  }
+}
+</script>
+</body>
+</html>

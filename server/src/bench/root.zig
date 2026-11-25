@@ -6,6 +6,12 @@ pub const Arguments = @import("Arguments.zig");
 pub const Histogram = @import("Histogram.zig");
 pub const Shape = @import("Shape.zig");
 pub const targets = @import("targets.zig");
+pub const seed = @import("seed.zig");
+pub const files = @import("files.zig");
+pub const ServerProcess = @import("ServerProcess.zig");
+pub const Client = @import("Client.zig");
+pub const Pacing = @import("Pacing.zig");
+pub const Mix = @import("Mix.zig");
 pub const main = @import("main.zig").main;
 
 // Pulls the tests of every declaration in this module into its test step.

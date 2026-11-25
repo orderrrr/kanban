@@ -347,11 +347,11 @@ Why 50 and 100:
 
 - **Limits:** each limit gets an API test at the limit and one past it, and the one past it must get the right error code. These tests seed the file with SQL directly, not through a million API calls, so they stay fast.
 - **Speed:** a `bench` executable (`zig build bench`):
-  1. builds a full-size file: 1,000,000 tickets over all 32 levels, and 10,000,000 comments;
+  1. builds a full-size file: 31,240 tickets on each of the 32 levels (999,680 tickets) and 10 comments on each (9,996,800 comments). The 320 tickets and 3,200 comments under the limits leave room for the load mix's creates and comment adds (decided 25/11/2026);
   2. starts the server on that file;
   3. runs the load test mix from 50 client threads for 60 seconds;
   4. reports p50, p99 and the largest time for each operation, and fails if a 99th percentile is over its target.
-- **The one-level case:** the bench also builds a second file with one level holding 1,000,000 sub-tickets. On it, the bench measures and records:
+- **The one-level case:** the bench also builds a second file with one level holding the rest of the board: 999,999 sub-tickets under one ticket, as the board's limit of 1,000,000 tickets counts the parent. On it, the bench measures and records:
   - the level read and the next-page read;
   - a move to index 0, 1,000, 500,000 and the end;
   - one full re-keying of that column.
