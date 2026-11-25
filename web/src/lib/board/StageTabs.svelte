@@ -5,6 +5,7 @@
 	import { tick } from 'svelte';
 	import type { Column } from '../types';
 	import { columns, columnTitles } from '../types';
+	import { tabFor } from './tabs';
 
 	interface Props {
 		// This gives the number of tickets in each stage.
@@ -19,25 +20,8 @@
 
 	let list = $state<HTMLElement | null>(null);
 
-	// The stage a key moves to from the chosen one, or null for any other key.
-	function stageFor(key: string): Column | null {
-		const at = columns.indexOf(chosen);
-		switch (key) {
-			case 'ArrowLeft':
-				return columns[(at + columns.length - 1) % columns.length] ?? null;
-			case 'ArrowRight':
-				return columns[(at + 1) % columns.length] ?? null;
-			case 'Home':
-				return columns[0] ?? null;
-			case 'End':
-				return columns[columns.length - 1] ?? null;
-			default:
-				return null;
-		}
-	}
-
 	async function moveOnKey(event: KeyboardEvent): Promise<void> {
-		const next = stageFor(event.key);
+		const next = tabFor(event.key, columns, chosen);
 		if (next === null) return;
 		event.preventDefault();
 		onChoose(next);

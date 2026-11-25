@@ -12,6 +12,7 @@
 	import Sidebar from './Sidebar.svelte';
 	import { displayTime } from './dates';
 	import SendBox from './SendBox.svelte';
+	import { tabFor } from './tabs';
 	import { whenShown } from './when-shown';
 
 	interface Props {
@@ -101,15 +102,12 @@
 		return 'agent' in state.decidedBy ? `agent (${state.decidedBy.agent})` : 'operator';
 	}
 
-	// The left and right arrows move to the other tab and show it, as a tab
-	// list does; only the shown tab is in the Tab order.
+	// The arrow keys, Home and End move to a tab and show it, as a tab list
+	// does (see `tabFor`); only the shown tab is in the Tab order.
 	async function moveTab(event: KeyboardEvent): Promise<void> {
-		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		const tab = tabFor(event.key, decisionTabs, pane.tab);
+		if (tab === null) return;
 		event.preventDefault();
-		const at = decisionTabs.indexOf(pane.tab);
-		const step = event.key === 'ArrowRight' ? 1 : -1;
-		const tab = decisionTabs[(at + step + decisionTabs.length) % decisionTabs.length];
-		if (tab === undefined) return;
 		onTab(tab);
 		await tick();
 		document.getElementById(`decisions-tab-${tab}`)?.focus();
