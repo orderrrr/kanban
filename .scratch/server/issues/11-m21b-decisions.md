@@ -368,6 +368,11 @@ Web (work-3256):
   matches its route). work-3256 told.
 - **Limits as in "The shapes".** The mockup's longest texts fit well inside
   them.
+- **The "Other" box grows with its text, as the comment box does** (item 39,
+  decided for the operator by the communication agent on 25/11/2026). It
+  starts one line high and grows to a limit, then scrolls, with no drag
+  handle (`resize: none`, as the mockup has). Both boxes share one function,
+  `fitToText` in `lib/board/text-box.ts`.
 
 ## Decisions taken with the approval (25/11/2026)
 

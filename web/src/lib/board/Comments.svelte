@@ -8,6 +8,7 @@
 	import { displayTime } from './dates';
 	import type { OnEdit } from './edits';
 	import Markdown from './Markdown.svelte';
+	import { fitToText } from './text-box';
 
 	interface Props {
 		ticket: Ticket;
@@ -74,7 +75,7 @@
 		if (text === sent) onText('');
 		await tick();
 		// Once it is empty again it shrinks back to one line.
-		if (box !== null) fit(box);
+		if (box !== null) fitToText(box);
 		toNewest();
 	}
 
@@ -90,7 +91,7 @@
 	async function onBoxInput(event: Event & { currentTarget: HTMLTextAreaElement }): Promise<void> {
 		onText(event.currentTarget.value);
 		const atNewest = list !== null && list.scrollHeight - list.scrollTop - list.clientHeight < 1;
-		fit(event.currentTarget);
+		fitToText(event.currentTarget);
 		await tick();
 		if (atNewest) toNewest();
 	}
@@ -100,14 +101,6 @@
 		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
 		event.preventDefault();
 		void add();
-	}
-
-	// The height covers the text and the border, which `scrollHeight` leaves
-	// out, so the box never scrolls before it reaches its limit.
-	function fit(textarea: HTMLTextAreaElement): void {
-		textarea.style.height = 'auto';
-		const border = textarea.offsetHeight - textarea.clientHeight;
-		textarea.style.height = `${textarea.scrollHeight + border}px`;
 	}
 </script>
 
@@ -191,7 +184,7 @@
 				oninput={onBoxInput}
 				{@attach (opened) => {
 					box = opened;
-					fit(opened);
+					fitToText(opened);
 				}}></textarea>
 		</label>
 		<!-- A button as well as Cmd or Ctrl and Enter, so a comment can be added

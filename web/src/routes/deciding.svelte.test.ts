@@ -102,6 +102,16 @@ describe('deciding in the pane', () => {
 		expect(sent).toEqual([{ other: 'Both' }]);
 	});
 
+	it('grows the Other box with its text', async () => {
+		const { api } = await withDecision();
+		const { decision } = await openDecision(api);
+		const box = decision.getByLabelText('Other answer');
+		// jsdom lays nothing out, so the text reports its height.
+		Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 96 });
+		await fireEvent.input(box, { target: { value: 'One\nTwo\nThree\nFour' } });
+		expect(box.style.height).toBe('96px');
+	});
+
 	it('holds the Other box to the answer limit', async () => {
 		const { api } = await withDecision();
 		const { decision } = await openDecision(api);

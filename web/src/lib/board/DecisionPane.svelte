@@ -9,6 +9,7 @@
 	import { tick } from 'svelte';
 	import type { DecisionPaneState } from './decisions';
 	import { displayTime } from './dates';
+	import { fitToText } from './text-box';
 	import { whenShown } from './when-shown';
 
 	interface Props {
@@ -208,8 +209,12 @@
 								placeholder="Other: write an answer"
 								title="Cmd or Ctrl and Enter uses it"
 								value={others[decision.id] ?? ''}
-								oninput={(event) => (others[decision.id] = event.currentTarget.value)}
-								onkeydown={(event) => onOtherKey(event, decision)}></textarea>
+								oninput={(event) => {
+									others[decision.id] = event.currentTarget.value;
+									fitToText(event.currentTarget);
+								}}
+								onkeydown={(event) => onOtherKey(event, decision)}
+								{@attach fitToText}></textarea>
 						</label>
 						<!-- A button as well as Cmd or Ctrl and Enter, so an answer can be sent
 						     from a touch screen's keyboard too; it shows once there is text. -->
@@ -425,12 +430,14 @@
 		cursor: wait;
 	}
 
-	/* The Other box has a dashed border that turns solid while typing, as the
-	   comment box does. */
+	/* The Other box has a dashed border that turns solid while typing, and
+	   grows with the text up to a limit, then scrolls, as the comment box
+	   does. */
 	textarea {
 		display: block;
 		box-sizing: border-box;
 		width: 100%;
+		max-height: 40dvh;
 		padding: 6px 8px;
 		border: 1px dashed #8c959f;
 		border-radius: 6px;
@@ -438,7 +445,8 @@
 		font: inherit;
 		font-size: 13px;
 		color: inherit;
-		resize: vertical;
+		resize: none;
+		overflow-y: auto;
 	}
 
 	textarea:focus {
@@ -555,6 +563,14 @@
 
 	.reopen:disabled {
 		cursor: wait;
+	}
+
+	/* On a touch screen these are a finger's target, as the options are. */
+	@media (hover: none) {
+		.reopen,
+		.use {
+			min-height: 44px;
+		}
 	}
 
 	.note {
