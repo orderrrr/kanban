@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { trimText } from '../types';
 	import { fitToText } from './text-box';
+	import SmallButton from './SmallButton.svelte';
 
 	interface Props {
 		// It names the box for a screen reader; the placeholder shows it.
@@ -59,7 +60,7 @@
 		bind:this={box}></textarea>
 </label>
 {#if hasText}
-	<button type="button" class="send" disabled={busy} onclick={send}>{action}</button>
+	<div class="send"><SmallButton disabled={busy} onclick={send}>{action}</SmallButton></div>
 {/if}
 
 <style>
@@ -93,31 +94,10 @@
 		color: var(--text-muted);
 	}
 
+	/* The button sits under the box, at its right. */
 	.send {
-		display: block;
-		margin: 8px 0 0 auto;
-		padding: 2px 10px;
-		border: 1px solid #8c959f;
-		border-radius: 6px;
-		background: #fff;
-		font: inherit;
-		font-size: 0.85rem;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	.send:hover {
-		background: #eceef1;
-	}
-
-	.send:disabled {
-		cursor: wait;
-	}
-
-	/* On a touch screen it is a finger's target. */
-	@media (hover: none) {
-		.send {
-			min-height: 44px;
-		}
+		display: flex;
+		justify-content: flex-end;
+		margin-top: 8px;
 	}
 </style>

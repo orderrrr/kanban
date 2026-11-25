@@ -19,6 +19,7 @@
 	} from '../lib/board/decisions';
 	import { closeKeepingFocus } from '../lib/board/sidebar-keys';
 	import DecisionPane from '../lib/board/DecisionPane.svelte';
+	import SmallButton from '../lib/board/SmallButton.svelte';
 	import type { DecisionPage, DecisionTab } from '../lib/types';
 	import { decisionTabs } from '../lib/types';
 	import PageHeader from '../lib/board/PageHeader.svelte';
@@ -747,8 +748,8 @@
 				transition:slide={{ duration: motion(durationShort), easing }}
 			>
 				<p>A new version of the board is ready.</p>
-				<button type="button" onclick={reloadPage}>Reload</button>
-				<button type="button" onclick={() => (newVersionReady = false)}>Dismiss</button>
+				<SmallButton onclick={reloadPage}>Reload</SmallButton>
+				<SmallButton onclick={() => (newVersionReady = false)}>Dismiss</SmallButton>
 			</div>
 		{/if}
 		{#if shownMessage !== null}
@@ -758,7 +759,7 @@
 				transition:slide={{ duration: motion(durationShort), easing }}
 			>
 				<p>{shownMessage}</p>
-				<button type="button" onclick={dismiss}>Dismiss</button>
+				<SmallButton onclick={dismiss}>Dismiss</SmallButton>
 			</div>
 		{/if}
 		{#if openLevel === undefined}

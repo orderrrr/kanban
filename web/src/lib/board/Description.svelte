@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import SmallButton from './SmallButton.svelte';
 	import type { Ticket } from '../types';
 	import { descriptionCharsMax } from '../types';
 	import type { OnEdit } from './edits';
@@ -27,7 +28,8 @@
 	let saving = $state(false);
 	let box: HTMLTextAreaElement | null = null;
 	// This is the button that opens the editor again: "Edit", or "Add a description".
-	let reopen = $state<HTMLButtonElement | null>(null);
+	// It is the button that gives focus back once the editor closes.
+	let reopen = $state<{ focus: () => void } | null>(null);
 
 	// Whether the editor is closing from the keyboard (Escape, or Cmd or Ctrl
 	// with Enter), so focus goes back to the button that opens it again. A
@@ -147,24 +149,19 @@
 	</div>
 	<div class="actions">
 		{#if folds && tooTall}
-			<button
-				type="button"
-				aria-controls="description-{ticket.id}"
-				onclick={() => (unfolded = !unfolded)}
-			>
+			<SmallButton aria-controls="description-{ticket.id}" onclick={() => (unfolded = !unfolded)}>
 				{unfolded ? 'Show less' : 'Show all'}
-			</button>
+			</SmallButton>
 		{/if}
 		<!-- Named for what it does; the text is read out after the name. -->
-		<button
-			type="button"
+		<SmallButton
 			aria-label="Edit the description"
 			bind:this={reopen}
 			aria-describedby="description-{ticket.id}"
 			onclick={open}
 		>
 			Edit
-		</button>
+		</SmallButton>
 	</div>
 	<p class="hint">Click the text to edit · Cmd+Enter saves · Esc cancels</p>
 {:else}
@@ -213,22 +210,6 @@
 		gap: 8px;
 		margin: 8px 0 6px;
 		padding: 0 8px;
-	}
-
-	.actions button {
-		min-height: 32px;
-		padding: 6px 10px;
-		border: 1px solid #d0d7de;
-		border-radius: 6px;
-		background: #fff;
-		font: inherit;
-		font-size: 13px;
-		color: #1f2328;
-		cursor: pointer;
-	}
-
-	.actions button:hover {
-		background: #f6f8fa;
 	}
 
 	.hint {

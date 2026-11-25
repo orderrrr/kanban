@@ -11,6 +11,7 @@
 	import { decisionsPaneId, decisionsSidebarWidth } from './decisions';
 	import Sidebar from './Sidebar.svelte';
 	import SendBox from './SendBox.svelte';
+	import SmallButton from './SmallButton.svelte';
 	import Moment from './Moment.svelte';
 	import Problem from './Problem.svelte';
 	import TicketLink from './TicketLink.svelte';
@@ -218,11 +219,9 @@
 							Decided by {deciderText(decision.state)} ·
 							<Moment at={decision.state.decidedAt} />
 						</p>
-						<button
-							type="button"
-							class="reopen"
+						<SmallButton
 							disabled={changing !== null}
-							onclick={() => void change(decision, () => onReopen(decision))}>Reopen</button
+							onclick={() => void change(decision, () => onReopen(decision))}>Reopen</SmallButton
 						>
 					</div>
 					{#if decision.state.note !== ''}<p class="note">{decision.state.note}</p>{/if}
@@ -427,32 +426,6 @@
 
 	.decided-by p {
 		flex: 1;
-	}
-
-	.reopen {
-		padding: 2px 8px;
-		border: 1px solid #d0d7de;
-		border-radius: 6px;
-		background: #ffffff;
-		font: inherit;
-		font-size: 12px;
-		color: #1f2328;
-		cursor: pointer;
-	}
-
-	.reopen:hover {
-		background: #eceef1;
-	}
-
-	.reopen:disabled {
-		cursor: wait;
-	}
-
-	/* On a touch screen it is a finger's target, as the options are. */
-	@media (hover: none) {
-		.reopen {
-			min-height: 44px;
-		}
 	}
 
 	.note {
