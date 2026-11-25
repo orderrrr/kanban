@@ -193,7 +193,8 @@ fn add_rollup(writer: *Connection, rollup: *const Rollup) Connection.Error!void 
         &ancestor_buffer,
     );
     std.debug.assert(ancestors.len == rollup.ticket_depth - 1);
-    // The comment's own ticket fits the bound on tickets above one.
+    // The one-item slice of the comment's own ticket fits the bound of
+    // `add_rollup_rows`.
     comptime std.debug.assert(lookup.ancestor_count_max >= 1);
     try add_rollup_rows(writer, rollup.comment_number, &.{rollup.ticket_number});
     try add_rollup_rows(writer, rollup.comment_number, ancestors);
