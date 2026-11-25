@@ -9,10 +9,18 @@
 	import { reloadPage } from '../lib/board/reload';
 	import DecisionsButton from '../lib/board/DecisionsButton.svelte';
 	import type { DecisionPaneState } from '../lib/board/decisions';
-	import { decisionsPaneId, paneOpened, withDecisionPage, withTab } from '../lib/board/decisions';
+	import {
+		decisionsPaneId,
+		paneOpened,
+		reachesCursor,
+		withDecisionPage,
+		withTab,
+		withTabRead
+	} from '../lib/board/decisions';
 	import { escapeIsFree, focusIfLost } from '../lib/board/sidebar-keys';
 	import DecisionPane from '../lib/board/DecisionPane.svelte';
-	import type { DecisionTab } from '../lib/types';
+	import type { Answer, Decision, DecisionPage, DecisionTab } from '../lib/types';
+	import { decisionTabs } from '../lib/types';
 	import PageHeader from '../lib/board/PageHeader.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
@@ -434,6 +442,75 @@
 		void readDecisions(decisionPane, decisionPane.tab, next);
 	}
 
+	// Decides `decision` with `answer` as the operator. The pane moves nothing
+	// itself (Web 4.1): the level and the pane's tabs are read again, and the
+	// server's change event reads them too. It gives what the pane says when
+	// the decide is refused or fails, or null once the pane's read again has
+	// landed, so the decision stays disabled until it leaves Open.
+	async function decide(decision: Decision, answer: Answer): Promise<string | null> {
+		try {
+			await api.decide(decision.id, answer);
+		} catch (error) {
+			if (isPageFault(error)) console.error(error);
+			return failureText(error, 'The decision was not saved.');
+		}
+		void requestRead();
+		await requestDecisionsRead();
+		return null;
+	}
+
+	// At most one read again of the pane is under way, as for the level: a
+	// request meanwhile asks for one more after it, so an older read never
+	// lands over a newer one. The promise settles when the read that covers
+	// the request has landed.
+	let decisionsReading: { done: Promise<void>; again: boolean } | null = null;
+
+	function requestDecisionsRead(): Promise<void> {
+		if (decisionsReading !== null) {
+			decisionsReading.again = true;
+			return decisionsReading.done;
+		}
+		const reading = { done: Promise.resolve(), again: false };
+		decisionsReading = reading;
+		reading.done = (async () => {
+			do {
+				reading.again = false;
+				await readDecisionsAgain();
+			} while (reading.again);
+			decisionsReading = null;
+		})();
+		return reading.done;
+	}
+
+	// Reads the pane's loaded tabs again, each as far as it was loaded, and puts
+	// them in place of the pages shown, so what the server gives wins. A read
+	// for a pane closed or moved to another scope meanwhile is dropped.
+	async function readDecisionsAgain(): Promise<void> {
+		const pane = decisionPane;
+		if (pane === null) return;
+		for (const tab of decisionTabs) {
+			const loaded = pane.lists[tab];
+			if (loaded === null) continue;
+			try {
+				const first = await api.listDecisions(pane.scope.ticketId, tab, null);
+				const pages: [DecisionPage, ...DecisionPage[]] = [first];
+				let after = first.next;
+				while (after !== null && !reachesCursor(after, loaded.next, tab)) {
+					const page = await api.listDecisions(pane.scope.ticketId, tab, after);
+					pages.push(page);
+					after = page.next;
+				}
+				if (decisionPane?.scope !== pane.scope) return;
+				decisionPane = withTabRead(decisionPane, tab, pages);
+				clearReadFailure('decisions read');
+			} catch (error) {
+				if (decisionPane?.scope !== pane.scope) return;
+				showReadFailure(error, 'The decisions could not be read.', 'decisions read');
+				return;
+			}
+		}
+	}
+
 	// The sidebar reads its first page each time it opens; the pages it shows
 	// from an earlier opening stay until that read lands.
 	$effect(() => {
@@ -714,6 +791,7 @@
 					if (decisionPane !== null) decisionPane = withTab(decisionPane, tab);
 				}}
 				onMore={loadMoreDecisions}
+				onDecide={decide}
 				onClose={() => void closeDecisionsToButton()}
 			/>
 		</aside>

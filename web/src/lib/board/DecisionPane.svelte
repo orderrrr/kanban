@@ -4,8 +4,8 @@
 	decided it and when, and its note. The next page comes when the last loaded
 	decision shows. -->
 <script lang="ts">
-	import type { DecisionOption, DecisionState, DecisionTab } from '../types';
-	import { decisionTabs } from '../types';
+	import type { Answer, Decision, DecisionOption, DecisionState, DecisionTab } from '../types';
+	import { answerCharsMax, decisionTabs } from '../types';
 	import { tick } from 'svelte';
 	import type { DecisionPaneState } from './decisions';
 	import { displayTime } from './dates';
@@ -17,11 +17,53 @@
 		// Asks for the shown tab's next page, when there is one.
 		onMore: () => void;
 		onClose: () => void;
+		// Decides an open decision as the operator. It gives what to say when
+		// the decide is refused or fails, or null once it is saved and the pane
+		// has been read again.
+		onDecide: (decision: Decision, answer: Answer) => Promise<string | null>;
 	}
 
-	let { pane, onTab, onMore, onClose }: Props = $props();
+	let { pane, onTab, onMore, onClose, onDecide }: Props = $props();
 
-	// A decided decision's state.
+	// It holds the ID of the decision being decided now, so a second press
+	// decides nothing.
+	let deciding = $state<string | null>(null);
+	// It holds what the last refused or failed decide said, shown under its
+	// decision.
+	let refusal = $state<{ id: string; text: string } | null>(null);
+	// It holds the text typed in each decision's Other box, keyed by decision ID.
+	let others = $state<Record<string, string>>({});
+
+	async function decide(decision: Decision, answer: Answer): Promise<void> {
+		if (deciding !== null) return;
+		deciding = decision.id;
+		refusal = null;
+		const said = await onDecide(decision, answer);
+		deciding = null;
+		if (said !== null) {
+			refusal = { id: decision.id, text: said };
+			return;
+		}
+		// The read again has landed, so the decision has left Open; its Other text goes.
+		const { [decision.id]: _sent, ...kept } = others;
+		others = kept;
+	}
+
+	// Sends the Other box's text as the answer, when it has any.
+	function decideOther(decision: Decision): void {
+		const text = others[decision.id] ?? '';
+		if (text.trim() === '') return;
+		void decide(decision, { other: text });
+	}
+
+	// Cmd or Ctrl with Enter sends the Other answer; plain Enter is a new line.
+	function onOtherKey(event: KeyboardEvent, decision: Decision): void {
+		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+		event.preventDefault();
+		decideOther(decision);
+	}
+
+	// It is a decided decision's state.
 	type Decided = Extract<DecisionState, { open: false }>;
 
 	const list = $derived(pane.lists[pane.tab]);
@@ -129,16 +171,50 @@
 				</div>
 				{#if decision.state.open}
 					<ul class="options" aria-label="Options">
-						{#each decision.options as option (option.label)}
-							<li class="option" class:recommended={option.recommended}>
-								<span class="label">
-									<span class="name">{option.label}</span>
-									{#if option.recommended}<span class="tag">Recommended</span>{/if}
-								</span>
-								<span class="cost">{option.cost}</span>
+						{#each decision.options as option, index (option.label)}
+							<li>
+								<button
+									type="button"
+									class="option"
+									class:recommended={option.recommended}
+									disabled={deciding !== null}
+									onclick={() => decide(decision, { option: index })}
+								>
+									<span class="label">
+										<span class="name">{option.label}</span>
+										{#if option.recommended}<span class="tag">Recommended</span>{/if}
+									</span>
+									<span class="cost">{option.cost}</span>
+								</button>
 							</li>
 						{/each}
 					</ul>
+					<div class="other">
+						<label>
+							<span class="visually-hidden">Other answer</span>
+							<textarea
+								rows="1"
+								maxlength={answerCharsMax}
+								placeholder="Other: write an answer"
+								title="Cmd or Ctrl and Enter uses it"
+								value={others[decision.id] ?? ''}
+								oninput={(event) => (others[decision.id] = event.currentTarget.value)}
+								onkeydown={(event) => onOtherKey(event, decision)}></textarea>
+						</label>
+						<!-- A button as well as Cmd or Ctrl and Enter, so an answer can be sent
+						     from a touch screen's keyboard too; it shows once there is text. -->
+						{#if (others[decision.id] ?? '').trim() !== ''}
+							<button
+								type="button"
+								class="use"
+								disabled={deciding !== null}
+								onclick={() => decideOther(decision)}>Use this answer</button
+							>
+						{/if}
+					</div>
+					{#if refusal?.id === decision.id}
+						<p class="refusal" role="alert">{refusal.text}</p>
+					{/if}
 				{:else}
 					<p class="answer">
 						<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -306,13 +382,76 @@
 	.option {
 		display: flex;
 		flex-direction: column;
+		align-items: flex-start;
 		gap: 2px;
+		width: 100%;
 		min-height: 44px;
 		box-sizing: border-box;
 		padding: 8px 10px;
 		border: 1px solid #d0d7de;
 		border-radius: 6px;
 		background: #ffffff;
+		font: inherit;
+		color: #1f2328;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.option:hover {
+		border-color: #8c959f;
+	}
+
+	.option:disabled {
+		cursor: wait;
+	}
+
+	/* The Other box has a dashed border that turns solid while typing, as the
+	   comment box does. */
+	textarea {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		padding: 6px 8px;
+		border: 1px dashed #8c959f;
+		border-radius: 6px;
+		background: none;
+		font: inherit;
+		font-size: 13px;
+		color: inherit;
+		resize: vertical;
+	}
+
+	textarea:focus {
+		border-style: solid;
+		border-color: #59636e;
+		outline: none;
+	}
+
+	textarea::placeholder {
+		color: #59636e;
+	}
+
+	.use {
+		display: block;
+		margin: 8px 0 0 auto;
+		padding: 2px 10px;
+		border: 1px solid #8c959f;
+		border-radius: 6px;
+		background: #fff;
+		font: inherit;
+		font-size: 13px;
+		color: inherit;
+		cursor: pointer;
+	}
+
+	.use:hover {
+		background: #eceef1;
+	}
+
+	.refusal {
+		margin: 0;
+		font-size: 13px;
+		color: #cf222e;
 	}
 
 	.option.recommended {

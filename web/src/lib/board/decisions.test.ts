@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Decision, DecisionPage, DecisionTab } from '../types';
 import type { DecisionPaneState } from './decisions';
-import { paneOpened, withDecisionPage, withTab, withTabRead } from './decisions';
+import { paneOpened, reachesCursor, withDecisionPage, withTab, withTabRead } from './decisions';
 
 // Gives an open decision numbered `number` on TL-1.
 function open(number: number): Decision {
@@ -126,5 +126,24 @@ describe('withTabRead', () => {
 		let pane = withDecisionPage(paneOpened(level), 'open', page([open(1)], null, 1, 1));
 		pane = withDecisionPage(pane, 'decided', page([decided(4)], null, 1, 1));
 		expect(ids(withTabRead(pane, 'open', [page([], null, 0, 2)]), 'decided')).toEqual(['D-4']);
+	});
+});
+
+describe('reachesCursor', () => {
+	it('never reaches a tab that was loaded to its end', () => {
+		expect(reachesCursor('D-90', null, 'open')).toBe(false);
+		expect(reachesCursor('D-1', null, 'decided')).toBe(false);
+	});
+
+	it('reaches the old cursor of Open at it and above it, as Open runs up', () => {
+		expect(reachesCursor('D-19', 'D-20', 'open')).toBe(false);
+		expect(reachesCursor('D-20', 'D-20', 'open')).toBe(true);
+		expect(reachesCursor('D-21', 'D-20', 'open')).toBe(true);
+	});
+
+	it('reaches the old cursor of Decided at it and below it, as Decided runs down', () => {
+		expect(reachesCursor('D-21', 'D-20', 'decided')).toBe(false);
+		expect(reachesCursor('D-20', 'D-20', 'decided')).toBe(true);
+		expect(reachesCursor('D-19', 'D-20', 'decided')).toBe(true);
 	});
 });

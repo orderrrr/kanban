@@ -1,4 +1,5 @@
 import type { Decision, DecisionCounts, DecisionPage, DecisionTab } from '../types';
+import { decisionNumber } from '../types';
 
 // A pane shows the decisions of the open level (its ticket, or the whole
 // board at the top), or of one card's ticket, whose name is in the pane's
@@ -67,4 +68,14 @@ export function withTabRead(
 		...pane,
 		lists: { ...pane.lists, [tab]: null }
 	});
+}
+
+// Says whether a read again of `tab` that has got to the cursor `at` has
+// reached the tab's old cursor `old`, so it has read as far as was loaded.
+// Open runs up the decision numbers and Decided down them. A tab loaded to its
+// end (`old` null) is read to its end.
+export function reachesCursor(at: string, old: string | null, tab: DecisionTab): boolean {
+	if (old === null) return false;
+	const order = tab === 'open' ? 1 : -1;
+	return order * (decisionNumber(at) - decisionNumber(old)) >= 0;
 }
