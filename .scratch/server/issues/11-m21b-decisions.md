@@ -1,0 +1,365 @@
+# M21b: decision pane
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan written, waiting for the operator's approval (25/11/2026)
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Board: TL-112 (under TL-2)
+Blocked by: none. It runs after M21a and before M21's full-size run (09), as
+the operator ordered on 25/11/2026.
+
+## Goal
+
+Agents ask the operator questions on the board, and the operator answers them
+there. The page follows the approved mockup: the artboard "Decisions pane,
+desktop" of [the mockup](https://claude.ai/artifact/GqEw5T3kMDta7cMytzVj7q)
+(`Decisions.dc.html`, approved on 25/11/2026). This is for tests on this board
+only. It replaces nothing in the operator's other Claude setup.
+
+A **decision** (`D-n`) belongs to one ticket. It holds:
+- the question;
+- 2 to 6 options, each a label and a one-line cost, with exactly one marked
+  recommended;
+- who asked (an agent's name) and when;
+- its state: open, or decided. A decided one has the answer (one of the
+  options, or a free text "Other" answer), who decided (the operator, or an
+  agent by name), when, and a note (may be empty).
+
+What the operator sees:
+- **Header:** a "Decisions" button with an orange count of the open decisions
+  on the open level's ticket and every ticket below it (the whole board at the
+  top). With no open decision the button is plain.
+- **The pane:** over the board on the right (440px, with a shadow, as the
+  comments sidebar is), with the tabs Open and Decided and their counts.
+  - Open: each decision with "on <ticket name> <ID> · asked by <agent> ·
+    <time>", the question, the options (the recommended one green, labelled
+    "Recommended", with its cost), and an "Other: write an answer" box. A
+    click on an option decides it.
+  - Decided: the question, the answer with a tick, "Decided by <who> ·
+    <time>", the note when there is one, and Reopen (see decision 1).
+  - Open with none: "Nothing is waiting on you."
+- **Cards:** a card with an open decision shows "Waiting on a decision". A
+  click on it opens the pane (see decision 3).
+
+What agents get (MCP): `ask_decision`, `list_decisions`, `get_decision` and
+`record_decision` (an agent's own decision, recorded already decided). Each
+decision change sends `changed`, so open pages update with no reload.
+
+Done when:
+- `zig build test` passes, with tests for migration 6, each decision change
+  and its refusals in order, the limits at the edge and one past it, the
+  roll-up at depth 1 and 32, paging, the counts check and the query-plan test.
+- `npm run check` and `npm test` pass, with the contract suite run against the
+  fake and the real binary, depth 3 included.
+- A browser check against the real binary and a real build passes in Zen and
+  Chromium (`.scratch/web/checks/decisions.mjs`, item 39).
+- The gate is passed: server items get `mr-review`, `STYLE.md` and
+  `TIGER_STYLE.md`; web items get `mr-review` and `WEB_STYLE.md`, each in a
+  separate subagent. M21b is resolved only after the operator signs it off.
+
+## The shapes
+
+JSON, as the route and the MCP tool give it:
+
+```
+Decision: {
+  id: "D-3", ticketId: "TL-80", ticketName: "M21.7: file cache and disk check",
+  question: "Where should the full-size test board go?",
+  options: [{ label, cost, recommended: true }, { label, cost, recommended: false }, …],
+  askedBy: "work-server", askedAt: "2026-11-25T09:12:00.000Z",
+  state: { open: true }
+       | { open: false, answer: { option: 0 } | { other: "text" },
+           decidedBy: { operator: true } | { agent: "work-kanban" },
+           decidedAt: "…", note: "" }
+}
+DecisionPage: { decisions: Decision[], next: "D-n" | null }
+Level, added: decisions: { open: number, decided: number }   (never null; the whole board at the top)
+TicketCard, added: openDecisions: number                      (open decisions on it and below it)
+```
+
+Limits (`types.ts` and `board.limits`): question 500 characters; option label
+100; cost 200; "Other" answer and note 2,000; an agent's name 32 (the ticket
+name rules); 2 to 6 options; 1,000,000 decisions on the board; number
+99,999,999. A page is 50 decisions.
+
+Routes:
+
+| Method and path | `Api` method | Body or query | Answer |
+|---|---|---|---|
+| `POST /api/tickets/{id}/decisions` | `askDecision` | `{ question, options, askedBy }` | `201`, `Decision` |
+| `POST /api/tickets/{id}/decisions/recorded` | `recordDecision` | `{ question, options, agent, answer, note }` | `201`, `Decision` |
+| `GET /api/levels/{top or id}/decisions/{open or decided}?after=D-n` | `listDecisions` | | `DecisionPage` |
+| `GET /api/decisions/{id}` | none (MCP's `get_decision`) | | `Decision` |
+| `PUT /api/decisions/{id}/answer` | `decide` | `{ answer }` | `Decision`, decided by the operator |
+| `DELETE /api/decisions/{id}/answer` | `reopen` | | `Decision`, open again |
+
+Order: Open lists oldest first (the longest wait at the top, as the mockup
+shows); Decided lists newest first, by number.
+
+New refusal codes, at the end of the error order:
+- `bad_options`: fewer than 2 or more than 6 options, not exactly one
+  recommended, or two labels the same. (422)
+- `bad_answer`: an option number with no option. (422)
+- `already_decided`: a `PUT` of an answer on a decision decided with another
+  answer. The same answer again changes nothing and answers `200`, as every
+  `PUT` does. (409)
+- `decision_limit`: the board's 1,000,000 decisions, or number 99,999,999.
+  (422)
+- Blank and too-long texts use `blank` and `too_long`, as names and comments
+  do.
+
+## Test seams (to approve)
+
+- **`board`**, pure functions with no SQLite: `decision_id`, the text rules,
+  `check_options`, `check_answer`, the refusal order.
+- **`store.decisions`** on a `Store` opened on a temporary file: `ask`,
+  `record`, `decide`, `reopen`, and `store.tickets.remove` for a ticket with
+  decisions. Tests see results only through the reads (`list_decisions`,
+  `get_decision`, the level read), as in M15; SQL only sets limits up and
+  writes damaged rows. Each change test ends with the counts check.
+- **`store.Statements`**, through the query-plan test.
+- **HTTP and MCP:** the routes and tools through the existing route tests and
+  the MCP contract tests (one success and one refusal per tool, compared with
+  the route).
+- **Web pure logic:** the answer checks in `types.ts`, the pane's state
+  (`lib/board/decisions.ts`).
+- **Web components** (jsdom, the fake `Api`): the header button, the pane, the
+  card line, by role and text. They miss layout.
+- **The contract suite**, run against the fake and the real binary.
+- **The browsers:** the browser check on the real binary, in Chromium (CDP
+  9333) and headless Zen (BiDi 9334). This is the only seam for the look and
+  for live reload across two pages.
+
+## Plan
+
+Every item gets its reviews (server: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`;
+web: `mr-review`, `WEB_STYLE.md`), each in a separate subagent, its findings
+applied and its own commit (`M21b.1: decision limits`, and so on).
+
+Server (work-server):
+
+- [ ] 1. **Decision limits.** `board.limits`: the text limits, the option
+  limits (2 to 6), `decision_count_max` (1,000,000) and
+  `decision_page_decision_count` (50), with comptime checks against the
+  others.
+- [ ] 2. **`board.decision_id`.** `Id("D-")`, as `ticket_id` and
+  `comment_id` are. Tests: the ID cases of `types.test.ts` with `D-`.
+- [ ] 3. **The refusal codes.** `BadOptions`, `BadAnswer`, `AlreadyDecided`
+  and `DecisionLimit` join the end of `board.refusal.order`. Test: the codes
+  match `types.ts`'s `ApiErrorCode`.
+- [ ] 4. **The decision texts.** `board.text` cleans the question, a label, a
+  cost, an "Other" answer, a note (may be empty) and an agent's name, each
+  with the shared trim and its limit. Tests: each at its limit and one past
+  it, blank, line breaks kept where the limit allows them.
+- [ ] 5. **`board.decision.check_options`.** 2 to 6 options, exactly one
+  recommended, no two labels the same (after the trim). Tests: 1, 2, 6 and 7
+  options; none and two recommended; a repeated label.
+- [ ] 6. **`board.decision.Answer` and `check_answer`.** A sum type: an
+  option number, or "Other" text. An option number past the last option is
+  `BadAnswer`. Tests: the first and the last option, one past, an "Other"
+  answer.
+- [ ] 7. **Migration 6.** Tables `decision` (ticket, question, asked by, asked
+  at, recommended option, and the decided columns, with CHECKs so an open row
+  has none of them and a decided row has exactly one of option and "Other"),
+  `decision_option (decision, place, label, cost)` WITHOUT ROWID,
+  `decision_rollup (ancestor, open, decision)` WITHOUT ROWID with an index on
+  `decision` for the cascade, and `decision_total (ticket, open, count)`
+  WITHOUT ROWID. Ticket 0 in the last two is the whole board, as parent 0 is
+  in `stage_count`. Tests: a new file; a file at version 5 with tickets; the
+  schema snapshot.
+- [ ] 8. **`store.Decision`.** What the changes return and the reads give,
+  with its state as one union (open, or decided with answer, who, when and
+  note) and its options in fixed buffers. A row read back is checked
+  (`Corrupt` for any value the store could not have written). Tests: a row
+  read back; damaged rows.
+- [ ] 9. **Decision statements.** Each insert, update, delete and read in
+  `store.Statements`. Test: each prepares on the newest schema.
+- [ ] 10. **`store.decisions.ask`.** Checks in the error order: the ticket
+  (`NotFound`), the texts, the options, then the limits. It inserts the
+  decision and its options, one roll-up row for the ticket, each ticket above
+  it and the board (at most 33), and adds 1 to the same open totals, in one
+  transaction. Tests: at the top level and at depth 3; each refusal in order.
+- [ ] 11. **`ask` limit tests.** The 1,000,000th decision passes and the next
+  is `DecisionLimit` (total set by SQL); number 99,999,999 passes and the
+  next is `DecisionLimit`.
+- [ ] 12. **`store.decisions.record`.** As `ask`, with an answer, the agent's
+  name and a note: the decision starts decided by that agent. It shares
+  `ask`'s insert. Tests: decided by the agent; `BadAnswer`; the decided
+  totals.
+- [ ] 13. **`store.decisions.decide`.** The operator answers an open
+  decision: its roll-up rows and totals move from open to decided. The same
+  answer again changes nothing; another answer is `AlreadyDecided`. Tests:
+  an option, an "Other" answer, the repeat, `AlreadyDecided`, `NotFound`,
+  `BadAnswer`.
+- [ ] 14. **`store.decisions.reopen`.** A decided decision goes back to open:
+  its answer, who and note are cleared and its rows and totals move back. An
+  open one changes nothing. (Who may reopen follows decision 1.) Tests: one
+  decided by an agent, one by the operator, an open one, `NotFound`.
+- [ ] 15. **Remove a ticket with decisions.** `store.tickets.remove` takes the
+  ticket's own totals off each ticket above it and the board. Its decisions,
+  options and roll-up rows go by the cascades. Tests: at depth 1 and 32, then
+  the counts check.
+- [ ] 16. **`store.levels.list_decisions`.** The open or the decided decisions
+  on a ticket and below it (or the whole board), 50 at a time, from one index
+  range of `decision_rollup`, after an optional `D-n`. Each joins its ticket's
+  name. Tests: the roll-up at depth 1 and 32; paging to the end gives each once
+  in order; paging while decisions are decided and reopened skips or repeats
+  none that stayed; `NotFound`.
+- [ ] 17. **`store.levels.get_decision`.** One decision by number, with its
+  ticket's name. Tests: open, decided, `NotFound`.
+- [ ] 18. **The level gives the counts.** `Level` gets the open level's open
+  and decided totals (the board's at the top); each `TicketCard` gets its open
+  total. Tests: at the top, at depth 3, after a decide.
+- [ ] 19. **Counts check for decisions.** `decision_total` against the
+  roll-up rows, and each decision's roll-up rows against its ticket's depth
+  (depth + 1 rows, all with its state). Every change test ends with it. Test:
+  each damage is found by its own check.
+- [ ] 20. **Query-plan test.** The new statements are in it. Test: a decide, a
+  reopen and a ticket removal with decisions read no whole table.
+- [ ] 21. **The JSON.** `answer.decision` and `answer.decision_page`, and the
+  level's two new fields. Tests: the exact JSON of each state and each answer
+  kind.
+- [ ] 22. **Ask and record routes.** `POST /api/tickets/{id}/decisions` and
+  `…/decisions/recorded`, each body read field by field (`400` for a
+  malformed one). Route tests: `201` with the decision; a refusal of each
+  kind.
+- [ ] 23. **List and get routes.** `GET /api/levels/{top or id}/decisions/
+  {open or decided}?after=` and `GET /api/decisions/{id}`. Route tests: the
+  pages; a bad cursor is `400`.
+- [ ] 24. **Decide and reopen routes.** `PUT` and `DELETE /api/decisions/
+  {id}/answer`. Route tests: each state; `already_decided` is `409`.
+- [ ] 25. **MCP `ask_decision` and `record_decision`.** Tools, arguments and
+  calls, with descriptions that tell an agent when to use each. Hints: not
+  read-only, not idempotent. Contract cases: one success and one refusal each,
+  compared with the route.
+- [ ] 26. **MCP `list_decisions` and `get_decision`.** Read-only and
+  idempotent. Contract cases as above.
+- [ ] 27. **Live reload.** A test that a stream gets `changed` after each
+  decision change by route and by MCP, and none after a refused one.
+- [ ] 28. **Docs.** Design sections 3 (the schema), 4 (the limits), 6 (the
+  routes and shapes) and 7 (the tools); `server/BRIEF.md`.
+
+Web (work-3256):
+
+- [ ] 29. **The types.** `Decision`, `DecisionOption`, `Answer`, `DecidedBy`,
+  `DecisionPage`, `Level.decisions` and `TicketCard.openDecisions` in
+  `types.ts`, with the limits, the new codes and their checks (`isDecision`,
+  `isDecisionPage`, the answer checks). Tests: a whole value passes; each
+  field wrong or missing fails.
+- [ ] 30. **The `Api` and the requests.** `askDecision`, `recordDecision`,
+  `listDecisions`, `decide` and `reopen` in `api.ts` and `http-api.ts`, with
+  each answer checked. Stub-fetch tests: each request and each wrong answer.
+- [ ] 31. **The fake.** The fake keeps decisions with the same rules, roll-up,
+  counts and order. Tests: through the contract suite (item 32).
+- [ ] 32. **Contract cases.** On both targets: ask at depth 3 and read it at
+  each level above and at the top; the counts on the level and the cards;
+  decide by option and by "Other"; the repeat and `already_decided`; reopen;
+  record; paging 120 decisions to the end; the refusals in order.
+- [ ] 33. **The pane's state.** `lib/board/decisions.ts`: the open tab, each
+  tab's loaded pages and cursor, and one pure function per change (a page
+  added, a decision decided, one reopened). Tests for each.
+- [ ] 34. **The header button.** `PageHeader` gets "Decisions" with the
+  orange count from `Level.decisions.open`, plain at 0, `aria-expanded` for
+  the pane. Opening it closes the comments sidebar, and the other way round.
+  Tests: 0 and 2 open; at the top and on a ticket; the toggle.
+- [ ] 35. **The pane and its lists.** `DecisionPane.svelte`: the title, the
+  close button, the tabs with counts, the open list and the decided list as in
+  the mockup, "Nothing is waiting on you.", and the next page when the last
+  loaded decision shows (`IntersectionObserver`, as the comments do). Below
+  700px it takes the full width. Tests by role and text, with a stubbed
+  observer.
+- [ ] 36. **Deciding.** A click on an option calls `decide`; the "Other" box
+  sends its text with Cmd+Enter or a "Use this answer" button that shows when
+  the box has text. A refusal shows its message in the pane. Tests: an option,
+  an "Other" answer, `already_decided` (decided elsewhere).
+- [ ] 37. **Reopen.** The Reopen button (on the decisions decision 1 names)
+  calls `reopen` and the decision moves back to Open. Tests: shown and not
+  shown, and the move.
+- [ ] 38. **The card line and live reload.** A card with `openDecisions > 0`
+  shows "Waiting on a decision"; a click on it opens the pane (decision 3).
+  On `changed`, the page re-reads the pane's loaded pages with the level, under
+  the existing one-under-way, one-queued rule. Tests: the line shown and not;
+  the click; a decision made elsewhere leaves Open with a stub `watch`.
+- [ ] 39. **The browser check.** `.scratch/web/checks/decisions.mjs` against
+  the real binary and a real build, in Chromium and Zen at 1440×900 and
+  390×844: an agent asks through MCP and the count, the card line and the
+  pane show it in a second open page with no reload; the operator decides by
+  option and by "Other" and the count drops in both pages; `record_decision`
+  shows under Decided with Reopen; Reopen moves it back. Screenshots beside
+  the mockup on this ticket, each difference named and fixed or agreed.
+- [ ] 40. **Docs and the gate.** `web/BRIEF.md`, `README.md`,
+  `CHANGELOG.md`; then the milestone gate, until a round finds nothing new.
+  Stop at "gate passed" for the operator's sign-off.
+
+## Decided
+
+- **One answer per decision, no history.** A decision holds its last answer
+  only. The board's comments remain the place for a story; this keeps one
+  state per row.
+- **Options are fixed at ask time.** No route changes a question or its
+  options. An agent that needs a new question asks a new one.
+- **`record_decision` makes a new, decided decision.** An agent does not
+  answer an open decision: open ones wait on the operator. This keeps the
+  operator's questions for the operator.
+- **The page decides as the operator; MCP's `record_decision` decides as the
+  named agent.** The server is local only and has no login (design section 8),
+  so the name is the agent's own word, as `askedBy` is.
+- **Agents learn an answer by reading** (`get_decision`, `list_decisions`).
+  MCP has no push today (design section 7: it never streams).
+- **Kept counts, not counted** (design section 3): `decision_total` per
+  ticket and for the board, changed in the same transaction as the roll-up
+  rows. Narrow tables, as M21a chose for `stage_total`, so a change does not
+  rewrite a ticket's row and its description.
+- **Ticket 0 is the board** in `decision_rollup` and `decision_total`, so the
+  top level's list and counts read one index range, as `stage_count` uses
+  parent 0. These two tables have no foreign key on the ticket; the cascade
+  runs from `decision`.
+- **No removal of a decision.** Nothing asks for it; a ticket's removal takes
+  its decisions.
+- **The pane shows a decision's note when it has one, and the page writes no
+  note.** The mockup has no note box; agents write notes through
+  `record_decision`.
+- **One pane at a time.** The decisions pane and the comments sidebar both sit
+  over the board on the right, so opening one closes the other.
+- **The `Api` gets `askDecision` and `recordDecision`** though the page does
+  not ask: the contract suite must make open and agent-made decisions on both
+  targets.
+- **Limits as in "The shapes".** The mockup's longest texts fit well inside
+  them.
+
+## Real decisions for the operator
+
+1. **After a decision is decided: reopen only, or also edit, and who may
+   reopen.** Recommended: no edit; Reopen on every decided decision, the
+   operator's own included. A click on an option decides at once, so a
+   misclick needs a way back, and a reopen then a new click does the work of
+   an edit with one route fewer. Cost: this goes past the mockup, which shows
+   Reopen only on agent-made decisions. Other options: (a) the mockup as it
+   is: Reopen on agent-made decisions only, and the operator's answers are
+   final (the server refuses the rest with a new code); (b) an edit route as
+   well, which adds a second way to change an answer.
+2. **Do open decisions block a move to Done?** Recommended: no. The card shows
+   "Waiting on a decision" and the header count stays, so nothing is hidden;
+   a block adds a refusal to `moveTicket` and couples two features. Other
+   option: a ticket (or one with an open decision below it) cannot move to
+   Done; the move is refused with a new code.
+3. **What a card's "Waiting on a decision" covers, and what its click opens.**
+   Recommended: it covers the card's ticket and every ticket below it (as the
+   progress bar and the comment count do since M21a and M20), and the click
+   opens the pane for that card's ticket, with its name in the pane's title.
+   At the top level, a card then says which branch waits, and its click shows
+   only that branch's questions. Cost: the pane needs a scope apart from the
+   open level (one more piece of state, item 33). Other option: only the
+   card's own decisions, and the click opens the pane for the whole open level,
+   as the mockup does.
+
+## Comments
+
+- 25/11/2026: plan written by work-decisions from the brief of work-kanban,
+  the approved mockup, the design (sections 3 to 9) and M15, M20 and M21a.
+  Not yet approved.
+- 25/11/2026: on the live board, TL-112's description holds the plan
+  summary, and items 1 to 40 are TL-115 to TL-154 (M21b.n is TL-(114+n)), in
+  Backlog until the operator approves the plan.
