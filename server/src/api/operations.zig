@@ -389,11 +389,17 @@ pub fn reopen_decision(
 }
 
 // Each change that commits counts once, so each one reaches the open streams:
-// the eight changes, one after another.
+// the ticket and comment changes, then the decision changes.
 
 const test_operations = struct {
     const test_http = @import("test_http.zig");
     const Streams = @import("Streams.zig");
+
+    /// Two options, the first recommended, for the decision change tests.
+    const options = [_]board.decision.Option{
+        .{ .label = "A", .cost = "C", .recommended = true },
+        .{ .label = "B", .cost = "C", .recommended = false },
+    };
 
     /// A store on a new file, its changes, and a pool that counts them (its
     /// thread never runs).
@@ -485,4 +491,86 @@ test "a refused change counts nothing" {
     try board_test.expect_count(2);
     try std.testing.expectError(error.HasSubTickets, remove_ticket(changes, parent));
     try board_test.expect_count(2);
+}
+
+// Each decision change that commits counts once too, so each reaches the open
+// streams, by route and by MCP alike, as both call these: an ask, a record, a
+// decide, the same answer again (a `PUT` that commits with no change), a
+// reopen, and a reopen of an open decision.
+test "each committed decision change counts once" {
+    const board_test = try test_operations.Board.create();
+    defer board_test.destroy();
+    const changes = &board_test.changes;
+    const result = &board_test.result;
+
+    const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };
+    const ticket = (try create_ticket(changes, result, &new)).number;
+    try board_test.expect_count(1);
+    const ask: store.decisions.Ask = .{
+        .ticket = ticket,
+        .question = "Q",
+        .options = &test_operations.options,
+        .asked_by = "a",
+    };
+    const asked = (try ask_decision(changes, result, &ask)).number;
+    try board_test.expect_count(2);
+    const record: store.decisions.Record = .{
+        .ask = ask,
+        .answer = .{ .option_index = 0 },
+        .note = "",
+    };
+    _ = try record_decision(changes, result, &record);
+    try board_test.expect_count(3);
+    const answer: board.decision.Answer = .{ .option_index = 1 };
+    _ = try decide_decision(changes, result, asked, &answer);
+    try board_test.expect_count(4);
+    _ = try decide_decision(changes, result, asked, &answer);
+    try board_test.expect_count(5);
+    _ = try reopen_decision(changes, result, asked);
+    try board_test.expect_count(6);
+    _ = try reopen_decision(changes, result, asked);
+    try board_test.expect_count(7);
+}
+
+// A refused decision change commits nothing, so it counts nothing: an ask, a
+// record, a decide and a reopen each refused as `NotFound`, then, after a
+// decide that commits, another answer refused as `AlreadyDecided`.
+test "a refused decision change counts nothing" {
+    const board_test = try test_operations.Board.create();
+    defer board_test.destroy();
+    const changes = &board_test.changes;
+    const result = &board_test.result;
+
+    const ask: store.decisions.Ask = .{
+        .ticket = 99,
+        .question = "Q",
+        .options = &test_operations.options,
+        .asked_by = "a",
+    };
+    try std.testing.expectError(error.NotFound, ask_decision(changes, result, &ask));
+    const record: store.decisions.Record = .{
+        .ask = ask,
+        .answer = .{ .option_index = 0 },
+        .note = "",
+    };
+    try std.testing.expectError(error.NotFound, record_decision(changes, result, &record));
+    const answer: board.decision.Answer = .{ .option_index = 0 };
+    try std.testing.expectError(error.NotFound, decide_decision(changes, result, 9, &answer));
+    try std.testing.expectError(error.NotFound, reopen_decision(changes, result, 9));
+    try board_test.expect_count(0);
+
+    const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };
+    const on_ticket: store.decisions.Ask = .{
+        .ticket = (try create_ticket(changes, result, &new)).number,
+        .question = "Q",
+        .options = &test_operations.options,
+        .asked_by = "a",
+    };
+    const asked = (try ask_decision(changes, result, &on_ticket)).number;
+    _ = try decide_decision(changes, result, asked, &answer);
+    try board_test.expect_count(3);
+    const other: board.decision.Answer = .{ .option_index = 1 };
+    const refused = decide_decision(changes, result, asked, &other);
+    try std.testing.expectError(error.AlreadyDecided, refused);
+    try board_test.expect_count(3);
 }

@@ -255,7 +255,7 @@ Server (work-server):
   compared with the route.
 - [x] 26. **MCP `list_decisions` and `get_decision`.** Read-only and
   idempotent. Contract cases as above.
-- [ ] 27. **Live reload.** A test that a stream gets `changed` after each
+- [x] 27. **Live reload.** A test that a stream gets `changed` after each
   decision change by route and by MCP, and none after a refused one.
 - [ ] 28. **Docs.** Design sections 3 (the schema), 4 (the limits), 6 (the
   routes and shapes) and 7 (the tools); `server/BRIEF.md`.
@@ -659,3 +659,11 @@ their counts without another request (items 16, 21, 33).
   TIGER_STYLE.md: the state as `open: bool` (applied: the store's state
   type, parsed by name, with asserts); no asserts in the parser and on the
   page (added); a stale test comment (fixed).
+- **M21b.27 live reload.** Counted at `api.operations`, which routes and MCP
+  tools both call; the MCP contract tests check each route and its tool
+  count the same. Each committed decision change counts once (the same
+  answer again and a reopen of an open one included, as each commits); a
+  refused one counts nothing. mr-review: a stale "eight changes" comment
+  (fixed); the test options outside `test_operations` (moved). STYLE.md: no
+  findings. TIGER_STYLE.md: the same move; a copied `Ask` with one field
+  changed (now its own literal); the refused test's comment now says how.
