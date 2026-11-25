@@ -607,13 +607,15 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				in_progress: 1,
 				done: 1
 			});
-			// A second ticket under TL-3 moved to Done counts too; then a move
-			// within Done, behind it, changes nothing.
-			await api.createTicket('Level 4b', null, 'TL-3');
-			await api.moveTicket('TL-5', 'done', 0);
+			// A second ticket under TL-3 moved to the top of Done counts too; then
+			// TL-4 moved back to the top, a reorder within Done, changes nothing.
+			const second = await api.createTicket('Level 4b', null, 'TL-3');
+			await api.moveTicket(second.id, 'done', 0);
 			const both = { ...none, backlog: 1, in_progress: 1, done: 2 };
 			expect(await below('TL-1')).toEqual(both);
-			await api.moveTicket('TL-4', 'done', 1);
+			await api.moveTicket('TL-4', 'done', 0);
+			const doneUnder = (await api.getLevel('TL-3')).columns.done.cards.map((card) => card.id);
+			expect(doneUnder).toEqual(['TL-4', second.id]);
 			expect(await below('TL-1')).toEqual(both);
 			expect(await topProgress()).toEqual(both);
 			await api.removeTicket('TL-4');
