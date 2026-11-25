@@ -3,6 +3,7 @@
 	open it is plain. -->
 <script lang="ts">
 	import { decisionsPaneId } from './decisions';
+	import SidebarToggle from './SidebarToggle.svelte';
 	interface Props {
 		// This is how many decisions are open on the open level's ticket and every
 		// ticket below it, or on the whole board at the top.
@@ -15,15 +16,12 @@
 	let { openCount, expanded, onToggle }: Props = $props();
 </script>
 
-<button
-	type="button"
-	class="decisions-toggle"
-	aria-label={openCount > 0 ? `Decisions, ${openCount} open` : 'Decisions'}
-	aria-expanded={expanded}
-	aria-controls={decisionsPaneId}
-	data-opens-sidebar
-	class:waiting={openCount > 0}
-	onclick={onToggle}
+<SidebarToggle
+	sidebarId={decisionsPaneId}
+	{expanded}
+	label={openCount > 0 ? `Decisions, ${openCount} open` : 'Decisions'}
+	waiting={openCount > 0}
+	{onToggle}
 >
 	<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
 		<path
@@ -37,43 +35,9 @@
 	</svg>
 	Decisions
 	{#if openCount > 0}<span class="count">{openCount}</span>{/if}
-</button>
+</SidebarToggle>
 
 <style>
-	.decisions-toggle {
-		flex: none;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 6px 12px;
-		border: 1px solid #d0d7de;
-		border-radius: 6px;
-		background: #ffffff;
-		font: inherit;
-		font-size: 14px;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	/* On a phone it is a 44px target, like the other buttons there. */
-	@media (max-width: 699px) {
-		.decisions-toggle {
-			min-height: 44px;
-		}
-	}
-
-	/* With a decision open, it is edged in orange, as it waits on the operator. */
-	.decisions-toggle.waiting {
-		border-color: #c25100;
-		background: #fff8f2;
-	}
-
-	.decisions-toggle:hover,
-	.decisions-toggle[aria-expanded='true'] {
-		background: #eaeef2;
-	}
-
 	/* The count is orange, as it waits on the operator. */
 	.count {
 		min-width: 20px;

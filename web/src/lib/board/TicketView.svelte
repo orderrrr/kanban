@@ -12,6 +12,7 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import DecisionsButton from './DecisionsButton.svelte';
+	import SidebarToggle from './SidebarToggle.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery } from './layout';
@@ -117,15 +118,11 @@
 	     beside the name as an icon and the count, and its label names it in
 	     full for a screen reader. -->
 	{#snippet commentsToggle()}
-		<button
-			type="button"
-			class="comments-toggle"
-			class:narrow
-			aria-label={narrow ? `Comments, ${commentCount}` : undefined}
-			aria-expanded={commentsOpen}
-			aria-controls={commentsSidebarId}
-			data-opens-sidebar
-			onclick={() =>
+		<SidebarToggle
+			sidebarId={commentsSidebarId}
+			expanded={commentsOpen}
+			label={narrow ? `Comments, ${commentCount}` : null}
+			onToggle={() =>
 				commentsOpen
 					? void closeKeepingFocus(commentsSidebarId, () => onComments(false))
 					: onComments(true)}
@@ -141,7 +138,7 @@
 			</svg>
 			{#if !narrow}Comments{/if}
 			<span class="count">{commentCount}</span>
-		</button>
+		</SidebarToggle>
 	{/snippet}
 	<PageHeader steps={above} current={ticket}>
 		{#snippet actions()}
@@ -317,22 +314,6 @@
 		display: contents;
 	}
 
-	.comments-toggle {
-		flex: none;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 6px 12px;
-		border: 1px solid #d0d7de;
-		border-radius: 6px;
-		background: #ffffff;
-		font: inherit;
-		font-size: 14px;
-		color: inherit;
-		cursor: pointer;
-	}
-
 	/* The ticket's progress sits between the trail and the Comments button. */
 	/* It gives way first when the header is short of room, so the trail keeps
 	   to one line. */
@@ -361,19 +342,6 @@
 	}
 
 	/* On a phone it is a 44px icon button beside the name. */
-	.comments-toggle.narrow {
-		min-width: 44px;
-		min-height: 44px;
-		justify-content: center;
-		gap: 4px;
-		padding: 0 8px;
-		margin-left: auto;
-	}
-
-	.comments-toggle:hover,
-	.comments-toggle[aria-expanded='true'] {
-		background: #eaeef2;
-	}
 
 	.count {
 		color: #59636e;
