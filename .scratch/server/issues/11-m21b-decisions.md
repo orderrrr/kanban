@@ -257,7 +257,7 @@ Server (work-server):
   idempotent. Contract cases as above.
 - [x] 27. **Live reload.** A test that a stream gets `changed` after each
   decision change by route and by MCP, and none after a refused one.
-- [ ] 28. **Docs.** Design sections 3 (the schema), 4 (the limits), 6 (the
+- [x] 28. **Docs.** Design sections 3 (the schema), 4 (the limits), 6 (the
   routes and shapes) and 7 (the tools); `server/BRIEF.md`.
 
 Web (work-3256):
@@ -667,3 +667,12 @@ their counts without another request (items 16, 21, 33).
   (fixed); the test options outside `test_operations` (moved). STYLE.md: no
   findings. TIGER_STYLE.md: the same move; a copied `Ask` with one field
   changed (now its own literal); the refused test's comment now says how.
+- **M21b.28 docs.** Design sections 3 (schema, decision notes), 4 (limits,
+  page of 20), 6 (routes, error order) and 7 (tools); `server/BRIEF.md`.
+  mr-review: older lines made untrue (fixed: the hints of the four new
+  tools; "one per operation", as `decide` and `reopen` are the operator's
+  only; `D-n` among the IDs; the brief's module lines and counts check; the
+  error order said `api.ts` has the new codes, which come with the page's
+  work; the design's status line). STYLE.md: no rules for docs.
+  TIGER_STYLE.md: why `decision_rollup` and `decision_total` have no foreign
+  key (said: ticket 0 is the board); the same "one per operation" point.

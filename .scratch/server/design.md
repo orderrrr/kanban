@@ -1,6 +1,6 @@
 # Server, web client and MCP server: design and milestones
 
-Status: the operator answered the decisions on 23/11/2026 (section 11). Each milestone's plan and record is in `issues/`; the server is built to M16 (the HTTP API).
+Status: the operator answered the decisions on 23/11/2026 (section 11). Each milestone's plan and record is in `issues/`; the server is built to M21b (decisions), on its branch.
 
 ## The request
 
@@ -102,7 +102,7 @@ At open, the server sets:
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
-### Schema (migrations 1 to 5)
+### Schema (migrations 1 to 6)
 
 ```sql
 CREATE TABLE ticket (
@@ -169,10 +169,45 @@ CREATE TABLE totals (
   comments INTEGER NOT NULL
 );
 INSERT INTO totals VALUES (1, 0, 0);
+
+-- Migration 6: decisions, questions agents ask the operator on a ticket.
+-- Open while `decided_at` is NULL; decided, it has exactly one of `chosen`
+-- (an option's index) and `other` (words). `decided_by_agent` is NULL for
+-- the operator. (The CHECKs that tie these together are in 0006.)
+CREATE TABLE decision (
+  number INTEGER PRIMARY KEY AUTOINCREMENT,   -- "D-" || number
+  ticket INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  question TEXT NOT NULL, option_count INTEGER NOT NULL, recommended INTEGER NOT NULL,
+  asked_by TEXT NOT NULL, asked_at TEXT NOT NULL,
+  decided_at TEXT, chosen INTEGER, other TEXT, decided_by_agent TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX decision_ticket ON decision (ticket);
+CREATE TABLE decision_option (
+  decision INTEGER NOT NULL REFERENCES decision(number) ON DELETE CASCADE,
+  option_index INTEGER NOT NULL, label TEXT NOT NULL, cost TEXT NOT NULL,
+  PRIMARY KEY (decision, option_index)
+) WITHOUT ROWID;
+-- One row per decision and per ticket at or above its ticket, and one for
+-- the board (ancestor 0), in the decision's state. `ancestor` has no foreign
+-- key, so 0 can be the board.
+CREATE TABLE decision_rollup (
+  ancestor INTEGER NOT NULL, open INTEGER NOT NULL,
+  decision INTEGER NOT NULL REFERENCES decision(number) ON DELETE CASCADE,
+  PRIMARY KEY (ancestor, open, decision)
+) WITHOUT ROWID;
+CREATE INDEX decision_rollup_decision ON decision_rollup (decision);
+-- Open and decided decisions on each ticket and below it, and on the board
+-- (ticket 0). A missing row is 0. No foreign key, so ticket 0 can be the
+-- board: the store deletes a removed ticket's rows itself.
+CREATE TABLE decision_total (
+  ticket INTEGER NOT NULL, open INTEGER NOT NULL, count INTEGER NOT NULL,
+  PRIMARY KEY (ticket, open)
+) WITHOUT ROWID;
 ```
 
 Notes:
-- **IDs:** the database stores numbers, and the API shows `TL-n` and `C-n`. `AUTOINCREMENT` keeps the rule "numbers are never reused".
+- **IDs:** the database stores numbers, and the API shows `TL-n`, `C-n` and `D-n`. `AUTOINCREMENT` keeps the rule "numbers are never reused".
 - **Parent and depth never change**, because no operation moves a ticket to another parent. So the server stores `depth` when it creates a ticket, and the depth limit is a check on the parent row. The trail to a ticket is at most 32 lookups by primary key.
 - **Counts are kept, not counted.** Each change updates `stage_count`, `stage_total`, `totals`, `comment_count` and `comment_total` in the same transaction. Counting 1,000,000 rows on every read would be too slow.
 - **Rolled-up progress (migration 5):** `stage_total` keeps, for each ticket, how many tickets are below it at any depth in each stage.
@@ -181,6 +216,11 @@ Notes:
   - Migration 5 fills the totals of an existing board from its tree: each ticket counts once, in its own stage, on each ticket above it. The walk stops after 31 steps, so a damaged parent chain cannot loop.
   - A row at 0 means the same as no row. Each of these means a damaged file (`Corrupt`): a total that is missing or at 0 where a change must take 1; a removed ticket whose own totals are not all 0; a level's parent whose total in a stage is below that column's count.
   - The counts check in the tests (`testing.count_checks`, the ninth query) compares each ticket's totals with a count of the tree below it, both ways: a total that is wrong or missing, and a total with no ticket below it in that stage.
+- **Decisions (migration 6, M21b):** a decision is asked on a ticket (open), or recorded by an agent already decided.
+  - Asking or recording writes one `decision_rollup` row for its ticket, each ticket above it and the board (ticket 0, `Statements.ticket_board`), and adds 1 to the matching `decision_total` rows: at most 33 of each.
+  - Deciding or reopening moves those rows and 1 on each total from one state to the other. Removing a ticket takes its own totals off every ticket above it and the board, after checking them against its decisions.
+  - A level's open and decided totals, and each card's open total, are one lookup by key each. A page of a scope's open (oldest first) or decided (newest first) decisions reads one index range of `decision_rollup`.
+  - The counts check compares the roll-up rows with each decision's chain and state, the totals with the roll-up rows, and finds totals of removed tickets.
 - **Rolled-up comments:**
   - Adding a comment writes one `comment_rollup` row for each ticket from the commented one up to the top: at most 32 rows.
   - A ticket's sidebar then reads its newest 50 comments from one index range, whatever the size of its subtree.
@@ -245,8 +285,10 @@ Since M20, `types.ts` holds the targets' limits; the last column gives the limit
 | Nesting depth | 32 (unchanged) | 32 |
 | Comments on the board | 10,000,000 | 10,000 |
 | Comments on one ticket itself | 10,000 | no limit of its own |
+| Decisions on the board (M21b) | 1,000,000 | n/a |
 | Generated numbers | 99,999,999 (unchanged, 8 digits) | same |
 | Text limits (name 32, description 4000, comment 2000) | unchanged | same |
+| Decision texts (M21b): question 500, option label 100, cost 200, "Other" answer and note 2,000; 2 to 6 options | new | n/a |
 | Position key | 64 bytes | n/a |
 | Request body | 64 KiB | n/a |
 | Read of one level (first page of each column), server time, 99th percentile | ≤ 10 ms | n/a |
@@ -263,7 +305,7 @@ Changes to `types.ts` (made in M20, items 1 and 4 to 6, when the page switched t
 - `commentsMax` changed from 10,000 to 10,000,000.
 - `ticketCommentsMax` (10,000) is new; a comment past it is `comment_limit`, as on the server. `rankBytesMax` (64) waits for M22, as the page does not use ranks before then.
 - `depthMax`, `generatedNumberMax` and the text limits stay.
-- The page sizes are in `types.ts` too: `levelPageCards` (50), `columnPageCards` (100) and `commentPageComments` (50).
+- The page sizes are in `types.ts` too: `levelPageCards` (50), `columnPageCards` (100) and `commentPageComments` (50). A decision page holds 20 (M21b): a decision with its fixed buffers is about 25 KB, and a page lives in a request thread's fixed memory.
 
 The server enforces the new limits from M14.
 
@@ -382,7 +424,7 @@ Why 50 and 100:
 
 ## 6. The HTTP API
 
-Every API route takes and gives JSON (`Content-Type: application/json`), but for a `204` and an error with no body; the web build's files have their own types. IDs in the path are `TL-n` or `C-n`.
+Every API route takes and gives JSON (`Content-Type: application/json`), but for a `204` and an error with no body; the web build's files have their own types. IDs in the path are `TL-n`, `C-n` or `D-n`.
 
 | Method and path | `Api` method | Body in, or query | Answer |
 |---|---|---|---|
@@ -398,6 +440,12 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `GET /api/tickets/{id}/comments?before=C-n` | `listComments` | | `CommentPage` |
 | `POST /api/tickets/{id}/comments` | `addComment` | `{ text }` | `201`, `TicketComment` |
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
+| `POST /api/tickets/{id}/decisions` | `askDecision` | `{ question, options, askedBy }` | `201`, `Decision` |
+| `POST /api/tickets/{id}/decisions/recorded` | `recordDecision` | `{ question, options, agent, answer, note? }` | `201`, `Decision` |
+| `GET /api/levels/{top or id}/decisions/{open or decided}?after=D-n` | `listDecisions` | | `DecisionPage` |
+| `GET /api/decisions/{id}` | none (MCP's `get_decision`) | | `Decision` |
+| `PUT /api/decisions/{id}/answer` | `decide` | `{ answer }` | `Decision`, decided by the operator |
+| `DELETE /api/decisions/{id}/answer` | `reopen` | | `Decision`, open again |
 | `GET /api/events` | (section 5: `changed` in M19, the event kinds in M22) | | SSE stream |
 | `POST /mcp` | (section 7) | JSON-RPC | JSON-RPC |
 | `GET /*` | the web build | | files |
@@ -422,7 +470,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
   - `404` for `not_found`;
   - `409` for `has_sub_tickets`;
   - `422` for every other code.
-- The error order in `api.ts` stays.
+- The server's order (`board.refusal`) is `api.ts`'s, with M21b's codes added: `bad_options` and `bad_answer` after `bad_position`, `already_decided` (`409`) after `has_sub_tickets`, and `decision_limit` last; `api.ts` gets them with the page's decision work. A decision's answer shapes, `options` (at most 32 in a body, else `400`) and the paging are in the M21b ticket's "The shapes".
 - A malformed request gets `400` with no body, before any rule. Examples: bad JSON, a missing, unknown or repeated field, a wrong type (a text field that is not a JSON string included, such as `{"name":[65]}`), an index that is not a safe whole number, an unknown route, method or query name, a bad cursor (`before=C-0` included), a `POST` or `PUT` without `Content-Type: application/json` or without a length, a request target over 1 KiB, a head over 16 KiB, a repeated Host or Origin, or an `Expect` other than `100-continue`.
 - A body over 64 KiB gets `413`, from its `Content-Length` before a byte is read, or once a chunked body passes the limit.
 - A refused Host or Origin gets `403` (section 8).
@@ -480,7 +528,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
   - `404`: `-32601`;
   - `500`: `-32603`, a store fault, which is logged.
 
-**Tools:** one per operation, in this order in `tools/list`. Each calls the same operation as its route (`api.operations`), in the route's error order. Each input schema is JSON Schema 2020-12, an object that takes no other member. IDs (`TL-n`, `C-n`), dates and the index are plain JSON types. So what the route refuses, the tool refuses the same way. No tool has an `outputSchema`.
+**Tools:** one per operation but `decide` and `reopen`, which only the operator does, from the page; in this order in `tools/list`. Each calls the same operation as its route (`api.operations`), in the route's error order. Each input schema is JSON Schema 2020-12, an object that takes no other member. IDs (`TL-n`, `C-n`, `D-n`), dates and the index are plain JSON types. So what the route refuses, the tool refuses the same way. No tool has an `outputSchema`.
 
 | Tool | Input | `structuredContent` (the route's JSON) |
 |---|---|---|
@@ -496,9 +544,13 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 | `list_comments` | `ticket_id`, `before?` (a `next`) | 50 comments, newest first, rolled up, each with its ticket's name, and the next cursor. |
 | `add_comment` | `ticket_id`, `text` | The comment. |
 | `remove_comment` | `id` | None; the text is "Removed C-n." |
+| `ask_decision` | `ticket_id`, `question`, `options`, `asked_by` | The new open decision. |
+| `record_decision` | `ticket_id`, `question`, `options`, `agent`, `answer`, `note?` | The decision, decided by the agent. |
+| `list_decisions` | `parent?`, `state` (`open` or `decided`), `after?` | 20 decisions and the next cursor, with the scope's counts. |
+| `get_decision` | `id` | The decision. |
 
 - **Text:** a result's text block is its `structuredContent` as JSON, written a second time through an escaping writer, so no buffer holds a whole answer. The agent works out "overdue" and progress from the dates and counts itself.
-- **Hints:** every tool sets all four. Only the reads are read-only; only the two removals are destructive; the reads, renames, `set_schedule`, `set_description`, moves and removals are idempotent; `create_ticket` and `add_comment` are not; `openWorldHint` is false for all.
+- **Hints:** every tool sets all four. Only the reads are read-only; only the two removals are destructive; the reads (`list_decisions` and `get_decision` included), renames, `set_schedule`, `set_description`, moves and removals are idempotent; `create_ticket`, `add_comment`, `ask_decision` and `record_decision` are not; `openWorldHint` is false for all.
 - **Refusals:** a refused call returns `isError: true`, with `{ code }` (the `ApiErrorCode`) in `structuredContent`, and two text blocks: one plain sentence that names the ID, for example "TL-7 has sub-tickets, so it can't be removed.", then the code's JSON, `{"code":"has_sub_tickets"}`. A client may show the agent the text alone (Claude Code does), so the code is in the text too.
 - **Bad arguments** (what the route finds malformed: a missing, unknown or mistyped member, a bad cursor or `before`, one date without the other) return `isError: true` with a sentence that names the tool's arguments, so the agent can correct itself.
 - **Same operations:** contract tests run one success and one refusal per tool through `/mcp` and compare them with the route's answer on a board made the same way.
