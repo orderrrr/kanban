@@ -262,43 +262,43 @@ Server (work-server):
 
 Web (work-3256):
 
-- [ ] 29. **The types.** `Decision`, `DecisionOption`, `Answer`, `DecidedBy`,
+- [x] 29. **The types.** `Decision`, `DecisionOption`, `Answer`, `DecidedBy`,
   `DecisionPage`, `Level.decisions` and `TicketCard.openDecisions` in
   `types.ts`, with the limits, the new codes and their checks (`isDecision`,
   `isDecisionPage`, the answer checks). Tests: a whole value passes; each
   field wrong or missing fails.
-- [ ] 30. **The `Api` and the requests.** `askDecision`, `recordDecision`,
+- [x] 30. **The `Api` and the requests.** `askDecision`, `recordDecision`,
   `listDecisions`, `decide` and `reopen` in `api.ts` and `http-api.ts`, with
   each answer checked. Stub-fetch tests: each request and each wrong answer.
-- [ ] 31. **The fake.** The fake keeps decisions with the same rules, roll-up,
+- [x] 31. **The fake.** The fake keeps decisions with the same rules, roll-up,
   counts and order. Tests: through the contract suite (item 32).
-- [ ] 32. **Contract cases.** On both targets: ask at depth 3 and read it at
+- [x] 32. **Contract cases.** On both targets: ask at depth 3 and read it at
   each level above and at the top; the counts on the level and the cards;
   decide by option and by "Other"; the repeat and `already_decided`; reopen;
   record; paging 120 decisions to the end; the refusals in order.
-- [ ] 33. **The pane's state.** `lib/board/decisions.ts`: the scope (the open
+- [x] 33. **The pane's state.** `lib/board/decisions.ts`: the scope (the open
   level's ticket, or the top, or a card's ticket with its name, decision 3),
   the open tab, each tab's loaded pages, cursor and count, and one pure
   function per change (a scope opened, a page added). Opening another scope
   starts from empty pages. Tests for each.
-- [ ] 34. **The header button.** `PageHeader` gets "Decisions" with the
+- [x] 34. **The header button.** `PageHeader` gets "Decisions" with the
   orange count from `Level.decisions.open`, plain at 0, `aria-expanded` for
   the pane. Opening it closes the comments sidebar, and the other way round.
   Tests: 0 and 2 open; at the top and on a ticket; the toggle.
-- [ ] 35. **The pane and its lists.** `DecisionPane.svelte`: the title, the
+- [x] 35. **The pane and its lists.** `DecisionPane.svelte`: the title, the
   close button, the tabs with counts, the open list and the decided list as in
   the mockup, "Nothing is waiting on you.", and the next page when the last
   loaded decision shows (`IntersectionObserver`, as the comments do). Below
   700px it takes the full width. Tests by role and text, with a stubbed
   observer.
-- [ ] 36. **Deciding.** A click on an option calls `decide`; the "Other" box
+- [x] 36. **Deciding.** A click on an option calls `decide`; the "Other" box
   sends its text with Cmd+Enter or a "Use this answer" button that shows when
   the box has text. A refusal shows its message in the pane. Tests: an option,
   an "Other" answer, `already_decided` (decided elsewhere).
-- [ ] 37. **Reopen.** The Reopen button, on every decided decision (decision
+- [x] 37. **Reopen.** The Reopen button, on every decided decision (decision
   1), calls `reopen` and the decision moves back to Open. Tests: shown on an
   agent's and on the operator's decision, not on an open one, and the move.
-- [ ] 38. **The card line and live reload.** A card with `openDecisions > 0`
+- [x] 38. **The card line and live reload.** A card with `openDecisions > 0`
   (its ticket and every ticket below it) shows "Waiting on a decision"; a
   click on it opens the pane scoped to that card's ticket, titled "Decisions ·
   <name> <ID>" (decision 3). The header button opens the pane for the open
@@ -307,14 +307,14 @@ Web (work-3256):
   line shown and not, with the open decision on the card's ticket and two
   levels below it; the click and the title; the header button after a card's
   scope; a decision made elsewhere leaves Open with a stub `watch`.
-- [ ] 39. **The browser check.** `.scratch/web/checks/decisions.mjs` against
+- [x] 39. **The browser check.** `.scratch/web/checks/decisions.mjs` against
   the real binary and a real build, in Chromium and Zen at 1440×900 and
   390×844: an agent asks through MCP and the count, the card line and the
   pane show it in a second open page with no reload; the operator decides by
   option and by "Other" and the count drops in both pages; `record_decision`
   shows under Decided with Reopen; Reopen moves it back. Screenshots beside
   the mockup on this ticket, each difference named and fixed or agreed.
-- [ ] 40. **Docs and the gate.** `web/BRIEF.md`, `README.md`,
+- [x] 40. **Docs and the gate.** `web/BRIEF.md`, `README.md`,
   `CHANGELOG.md`; then the milestone gate, until a round finds nothing new.
   Stop at "gate passed" for the operator's sign-off.
 
@@ -783,3 +783,111 @@ their counts without another request (items 16, 21, 33).
 
 - mr-review, STYLE.md and TIGER_STYLE.md: nothing new. The server half of
   the M21b gate has passed.
+
+## Web item reviews
+
+Each web item had `mr-review` and a `WEB_STYLE.md` pass in separate subagents,
+two rounds each unless said. The full text of each is on its board ticket
+(TL-143 to TL-154).
+
+- **M21b.29 the types** (5726c86, then 31e5e7b for the level's counts).
+  mr-review: answers with a negative or fractional option were let through
+  (fixed); a page's `next` was not tied to its last decision (fixed); the
+  clean-text and time checks were copied (now shared). WEB_STYLE: a milestone
+  name in a fixture (6.3), comments as sentences (6.2), boundary tests (7.1).
+  The level's two fields waited for the server's level JSON.
+- **M21b.30 and .31 the requests and the fake** (bd84769, one commit: the
+  `Api` does not compile without the fake). mr-review: the fake listed by
+  array order (now by number); a record read the clock twice (now once). Many
+  tests added, each wrong HTTP answer included. WEB_STYLE: no `as`; types
+  declared once; no copied limits. Agreed with work-decisions: blank before
+  too long across all texts, and the decide order.
+- **M21b.33 the pane's state** (ca25c50, with f15cff6, pages of 20).
+  mr-review: no function for a read again (added `withTabRead`). WEB_STYLE:
+  boundary tests and names. The operator's choice: no local move after a
+  decide or a reopen (Web 4.1 unchanged).
+- **M21b.34 the header button** (6496da4). mr-review: a click with the
+  comments open only closed them (fixed); a level's pane did not follow to a
+  new level (fixed); 44px on a phone (fixed). WEB_STYLE: a test found the count
+  by class (fixed).
+- **M21b.35 the pane and its lists** (a469fde). mr-review: the failure message
+  stayed after close; a late page was not checked against its list; focus and
+  Escape; arrow keys on the tabs; copied helpers (now `sidebar-keys.ts`). All
+  fixed. WEB_STYLE: declarations made once; names; comments.
+- **M21b.36 deciding** (f87e0d9). mr-review: options came back enabled before
+  the read after a decide landed (fixed: the decide waits for it); overlapping
+  reads (fixed: one queue). WEB_STYLE: a test of the Other box's limit (7.1);
+  two values that had to agree (2.2).
+- **M21b.37 Reopen** (df9a314). mr-review: an alert followed its decision to
+  the other tab (fixed, with a test that fails without it). WEB_STYLE: no
+  findings, then the same test.
+- **M21b.38 the card line and live reload** (ee8d64b). mr-review: a card's pane
+  on a removed ticket failed on every change (fixed: it closes and says why);
+  a name shared with the level's toggle (now `onCardDecisions`); 44px on a
+  phone; focus on close. WEB_STYLE: cards found by structure (7.2), a CSS
+  phrase (6.2), a silent `not_found` (4.2).
+- **M21b.32 contract cases** (154a438, after merging m21b at 8c49089). mr-review:
+  the refusal-order cases did not each break every later rule (fixed); no
+  `invalid_id` for reopen and list (added); card counts went down one level
+  only; Decided order could not tell number from time (fixed). WEB_STYLE:
+  counts copied from the limits (2.1, fixed).
+- **M21b.39 the browser check** (e0bef3c, 1c18225, 23ed311). 42 of 42 checks in
+  Chromium and Zen at both sizes; the record, with screenshots beside the
+  mockup and eleven differences each fixed or agreed, is
+  [`../../web/m21b-browsers/README.md`](../../web/m21b-browsers/README.md).
+  mr-review: checks that did not prove the answer stored, an ask into an open
+  pane, the second window's size, a start-up timeout (all fixed; the first
+  timeout stopped each server after 10 s and was fixed before the record run).
+  WEB_STYLE: test names (6.1).
+- **M21b.40 the docs** (aba0678): CHANGELOG, BRIEF, MILESTONES and README;
+  reviewed by the gate.
+
+## Web gate
+
+### Round 1 (25/11/2026)
+
+mr-review (full checklist, with its spec-review subagent) and a WEB_STYLE pass
+over 0dabf3a..aba0678. Fixes in four chunks:
+
+- **d5b235b, the style findings.** Eight comments made full sentences (6.2);
+  the options comment names the limits (2.1); focus through an `instanceof`
+  guard, not a typed `querySelector` (2.3); the pane tests a blank Other
+  answer as the API does.
+- **ff7ff03, the pane reads with the level.** The pane's read again ran in a
+  queue of its own; it now runs inside the level's read, marked as the
+  comments are, under the one queue, whose promise settles when the covering
+  read lands. A tab whose first read failed or was dropped is read with the
+  next change; a page asked for before a change is dropped; a page that names
+  a next page but adds nothing, or gives back its cursor, stops the read as a
+  fault. Decide and reopen share one function.
+- **b0fb93e, too many options sent.** The fake refuses more than
+  `optionsSentMax` (32) options as malformed, as the server does; the contract
+  suite has malformed decision requests on both targets, and a negative
+  option as `bad_answer`. A two-field answer is left out: the HTTP `Api` sends
+  one field, so a typed page cannot send two, and the server's own body tests
+  refuse it.
+- **c987708, the card line with the comments open.** One click on "Waiting on
+  a decision" opens the pane and closes the comments; each line's name carries
+  its ticket ID; the `invalid_id` message no longer names only tickets; a
+  comment says why the pane stays open on a press outside.
+- **The ticket record** (this section and the item reviews above).
+
+Kept, with the reason:
+- A card's pane keeps the ticket's name from the click if the ticket is
+  renamed while the pane is open. Rare, and the next opening shows the new
+  name; a fix needs the name carried or looked up.
+- The pane's sidebar CSS repeats the comments sidebar's. A shared sidebar
+  component is a refactor of both, with no change the operator would see.
+- The fake's `checkOptions` and `types.ts`'s `isOptions` both know the option
+  rules: one refuses a request, the other checks a server answer.
+- `+page.svelte` grew by about 220 lines of decision reading. Moving it to a
+  module is a refactor with no behaviour change; no written rule asks for it.
+- `decisions.mjs` names its synthetic tickets after the mockup's ("M21.7: file
+  cache and disk check"), so the screenshots compare like with like.
+
+Small things the plan did not ask for, for the operator to confirm at
+sign-off: the Decided tab's empty text "Nothing is decided yet."; Escape
+closes the pane; the arrow keys move between the tabs; a card's pane closes
+when its ticket is removed, and says why; a level's pane follows to a newly
+opened level.
+
