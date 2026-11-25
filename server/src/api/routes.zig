@@ -292,6 +292,38 @@ pub fn decision_get(
     try respond_json(request, .ok, result, answer.decision);
 }
 
+/// `PUT /api/decisions/{id}/answer`: the operator decides with `{ answer }`.
+/// The same answer again changes nothing, as every `PUT` does.
+pub fn decision_decide(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) RouteError!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Decide, change.body_text, &worker.parse_buffer);
+    const number = try board.decision_id.parse(change.id);
+    const answer_given = &given.answer.value;
+    const result = try operations.decide_decision(changes, &worker.result, number, answer_given);
+    try respond_json(request, .ok, result, answer.decision);
+}
+
+/// `DELETE /api/decisions/{id}/answer`: opens the decision again, and
+/// answers with it. An open one stays as it is.
+pub fn decision_reopen(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    id: []const u8,
+) RouteError!void {
+    try query.expect_empty();
+    const number = try board.decision_id.parse(id);
+    const result = try operations.reopen_decision(changes, &worker.result, number);
+    try respond_json(request, .ok, result, answer.decision);
+}
+
 /// `POST /api/tickets/{id}/decisions`: asks `{ question, options, askedBy }`
 /// on the ticket.
 pub fn decision_ask(
@@ -1204,5 +1236,90 @@ test "the decision reads refuse in the error order" {
         .{ .GET, "/api/decisions/d-1/answer", null, 400, "" },
         .{ .GET, "/api/decisions/d-1", null, 422, "invalid_id" },
         .{ .GET, "/api/decisions/D-1", null, 404, "not_found" },
+    });
+}
+
+/// A question with two options, the second recommended, for the decide and
+/// reopen route tests.
+const test_ask_body = "{\"question\":\"Q\",\"options\":[{\"label\":\"A\",\"cost\":\"C\"," ++
+    "\"recommended\":false},{\"label\":\"B\",\"cost\":\"C\",\"recommended\":true}]," ++
+    "\"askedBy\":\"a\"}";
+
+// D-1 is asked, decided by an option, decided again with the same answer
+// (`200`, no change), refused another (`409 already_decided`), reopened, then
+// reopened again with no change, and decided by an "Other" answer.
+test "a decision is decided, reopened and decided again over its answer route" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const asked = try board_test.send(.POST, "/api/tickets/TL-1/decisions", test_ask_body);
+    try std.testing.expectEqual(201, asked.status);
+
+    const by_option = "{\"answer\":{\"option\":1}}";
+    const decided = try board_test.send(.PUT, "/api/decisions/D-1/answer", by_option);
+    try std.testing.expectEqual(200, decided.status);
+    const decided_state = "\"state\":{\"open\":false,\"answer\":{\"option\":1}," ++
+        "\"decidedBy\":{\"operator\":true},\"decidedAt\":\"2026-11-23T10:00:00.000Z\"," ++
+        "\"note\":\"\"}}";
+    try std.testing.expect(std.mem.endsWith(u8, decided.body, decided_state));
+    const again = try board_test.send(.PUT, "/api/decisions/D-1/answer", by_option);
+    try std.testing.expectEqual(200, again.status);
+    try std.testing.expectEqualStrings(decided.body, again.body);
+    const other_option = "{\"answer\":{\"option\":0}}";
+    try expect_refusals(board_test, &.{
+        .{ .PUT, "/api/decisions/D-1/answer", other_option, 409, "already_decided" },
+    });
+
+    const reopened = try board_test.send(.DELETE, "/api/decisions/D-1/answer", null);
+    try std.testing.expectEqual(200, reopened.status);
+    try std.testing.expect(std.mem.endsWith(u8, reopened.body, "\"state\":{\"open\":true}}"));
+    const reopened_again = try board_test.send(.DELETE, "/api/decisions/D-1/answer", null);
+    try std.testing.expectEqual(200, reopened_again.status);
+    try std.testing.expectEqualStrings(reopened.body, reopened_again.body);
+
+    const by_other = "{\"answer\":{\"other\":\" Wait \"}}";
+    const other = try board_test.send(.PUT, "/api/decisions/D-1/answer", by_other);
+    try std.testing.expectEqual(200, other.status);
+    const other_answer = "\"answer\":{\"other\":\"Wait\"}";
+    try std.testing.expect(std.mem.indexOf(u8, other.body, other_answer) != null);
+}
+
+// The order on a decide: a malformed body or query, then a bad ID, then a
+// missing decision, then the "Other" text, the answer, then its state.
+test "the decide and reopen routes refuse in the error order" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    for (0..2) |_| {
+        const asked = try board_test.send(.POST, "/api/tickets/TL-1/decisions", test_ask_body);
+        try std.testing.expectEqual(201, asked.status);
+    }
+    const first = "{\"answer\":{\"option\":0}}";
+    const decided = try board_test.send(.PUT, "/api/decisions/D-2/answer", first);
+    try std.testing.expectEqual(200, decided.status);
+    const blank = "{\"answer\":{\"other\":\" \"}}";
+    const past = "{\"answer\":{\"option\":2}}";
+    const second = "{\"answer\":{\"option\":1}}";
+    const long_text: [board.limits.other_answer_chars_max + 1]u8 = @splat('a');
+    const too_long = "{\"answer\":{\"other\":\"" ++ long_text ++ "\"}}";
+    try expect_refusals(board_test, &.{
+        .{ .PUT, "/api/decisions/d-1/answer?x=1", blank, 400, "" },
+        .{ .PUT, "/api/decisions/d-1/answer", "{\"answer\":{}}", 400, "" },
+        .{ .PUT, "/api/decisions/d-1/answer", "{\"answer\":{\"option\":\"0\"}}", 400, "" },
+        .{ .POST, "/api/decisions/d-1/answer", blank, 400, "" },
+        .{ .PUT, "/api/decisions/d-1/other", blank, 400, "" },
+        .{ .PUT, "/api/decisions/d-1/answer", blank, 422, "invalid_id" },
+        .{ .PUT, "/api/decisions/D-9/answer", blank, 404, "not_found" },
+        .{ .PUT, "/api/decisions/D-1/answer", blank, 422, "blank" },
+        .{ .PUT, "/api/decisions/D-9/answer", too_long, 404, "not_found" },
+        .{ .PUT, "/api/decisions/D-1/answer", too_long, 422, "too_long" },
+        .{ .PUT, "/api/decisions/D-1/answer", past, 422, "bad_answer" },
+        .{ .PUT, "/api/decisions/D-2/answer", past, 422, "bad_answer" },
+        .{ .PUT, "/api/decisions/D-2/answer", second, 409, "already_decided" },
+        .{ .DELETE, "/api/decisions/d-1/answer?x=1", null, 400, "" },
+        .{ .DELETE, "/api/decisions/d-1/answer", null, 422, "invalid_id" },
+        .{ .DELETE, "/api/decisions/D-9/answer", null, 404, "not_found" },
     });
 }

@@ -337,6 +337,57 @@ pub fn record_decision(
     return result;
 }
 
+/// The operator decides decision `number` with `answer`, and gets it back.
+/// The same answer again changes nothing.
+pub fn decide_decision(
+    changes: *Changes,
+    result_slot: *Worker.Result,
+    number: u32,
+    answer: *const board.decision.Answer,
+) store.decisions.DecideError!*const store.Decision {
+    std.debug.assert(number >= 1);
+    result_slot.* = .{ .decision = undefined };
+    const result = &result_slot.decision;
+    {
+        const now = changes.begin();
+        errdefer changes.end_refused();
+
+        try store.decisions.decide(changes.store, number, answer, &now, result);
+        changes.end_committed();
+    }
+    std.debug.assert(result.number == number);
+    // The answer kept is of the kind given. Who decided is not asserted: the
+    // same answer again keeps an agent's decision as the agent made it.
+    switch (answer.*) {
+        .option_index => std.debug.assert(result.state.decided.answer == .option_index),
+        .other => std.debug.assert(result.state.decided.answer == .other),
+    }
+    return result;
+}
+
+/// Opens decided decision `number` again, and gives it back. An open one
+/// stays as it is.
+pub fn reopen_decision(
+    changes: *Changes,
+    result_slot: *Worker.Result,
+    number: u32,
+) store.decisions.ReopenError!*const store.Decision {
+    std.debug.assert(number >= 1);
+    result_slot.* = .{ .decision = undefined };
+    const result = &result_slot.decision;
+    {
+        // A reopen stamps no time; it only takes its turn at the writer.
+        _ = changes.begin();
+        errdefer changes.end_refused();
+
+        try store.decisions.reopen(changes.store, number, result);
+        changes.end_committed();
+    }
+    std.debug.assert(result.number == number);
+    std.debug.assert(result.state == .open);
+    return result;
+}
+
 // Each change that commits counts once, so each one reaches the open streams:
 // the eight changes, one after another.
 

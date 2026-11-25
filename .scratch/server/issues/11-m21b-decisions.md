@@ -247,7 +247,7 @@ Server (work-server):
 - [x] 23. **List and get routes.** `GET /api/levels/{top or id}/decisions/
   {open or decided}?after=` and `GET /api/decisions/{id}`. Route tests: the
   pages; a bad cursor is `400`.
-- [ ] 24. **Decide and reopen routes.** `PUT` and `DELETE /api/decisions/
+- [x] 24. **Decide and reopen routes.** `PUT` and `DELETE /api/decisions/
   {id}/answer`. Route tests: each state; `already_decided` is `409`.
 - [ ] 25. **MCP `ask_decision` and `record_decision`.** Tools, arguments and
   calls, with descriptions that tell an agent when to use each. Hints: not
@@ -628,3 +628,12 @@ their counts without another request (items 16, 21, 33).
   STYLE.md: no rule broken; the open-or-decided state as a bool (see
   TIGER). TIGER_STYLE.md: a compound negated condition and a bool for a
   two-state value (applied: `Route.DecisionState`, parsed by name).
+- **M21b.24 decide and reopen routes.** `DELETE .../answer` answers `200`
+  with the decision, not `204`, so the page gets it back. mr-review: the new
+  operations sat under the stream test's comment (moved up); no `too_long`
+  route case (added, with its `not_found` before it). Noted for item 27: the
+  stream-count tests cover no decision change yet. STYLE.md: no findings.
+  TIGER_STYLE.md: the same placement; no check of the kept answer (added:
+  the answer's kind; who decided is not asserted, as the same answer again
+  keeps an agent's decision as the agent made it); the no-change reopen's
+  status unchecked (added).

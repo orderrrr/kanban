@@ -113,6 +113,13 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
         .decision_get => |id| {
             try routes.decision_get(served.reader, served.worker, request, query, id);
         },
+        .decision_decide => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.decision_decide(served.changes, served.worker, request, query, &change);
+        },
+        .decision_reopen => |id| {
+            try routes.decision_reopen(served.changes, served.worker, request, query, id);
+        },
         .ticket_create => {
             try routes.ticket_create(served.changes, served.worker, request, query, body);
         },

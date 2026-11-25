@@ -57,6 +57,9 @@ pub const Record = struct {
     note: Text,
 };
 
+/// `PUT /api/decisions/{id}/answer`: `{ answer }`.
+pub const Decide = struct { answer: Answer };
+
 /// A decision's options, `[{ label, cost, recommended }, ...]`, each as the
 /// board takes it. How many there are, up to `count_max`, and which is
 /// recommended, is the store's call (`bad_options`). An array longer than

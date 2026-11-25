@@ -16,6 +16,10 @@ pub const Route = union(enum) {
     decision_list: DecisionList,
     /// `GET /api/decisions/{id}`.
     decision_get: []const u8,
+    /// `PUT /api/decisions/{id}/answer`.
+    decision_decide: []const u8,
+    /// `DELETE /api/decisions/{id}/answer`.
+    decision_reopen: []const u8,
     /// `GET /api/tickets/{id}`.
     ticket_get: []const u8,
     /// `POST /api/tickets`.
@@ -199,10 +203,20 @@ fn match_comment(method: std.http.Method, parts: []const Part) error{Malformed}!
 /// The decision routes, from the parts after `decisions`.
 fn match_decision(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
     std.debug.assert(parts.len < part_count_max);
-    if (parts.len != 1) return error.Malformed;
-    if (method != .GET) return error.Malformed;
-    std.debug.assert(parts[0].len >= 1);
-    return .{ .decision_get = parts[0] };
+    if (parts.len == 0) return error.Malformed;
+    const id = parts[0];
+    std.debug.assert(id.len >= 1);
+    if (parts.len == 1) {
+        if (method != .GET) return error.Malformed;
+        return .{ .decision_get = id };
+    }
+    if (parts.len != 2) return error.Malformed;
+    if (!std.mem.eql(u8, parts[1], "answer")) return error.Malformed;
+    return switch (method) {
+        .PUT => .{ .decision_decide = id },
+        .DELETE => .{ .decision_reopen = id },
+        else => error.Malformed,
+    };
 }
 
 fn expect_route(method: std.http.Method, target: []const u8, expected: Route) !void {
@@ -235,6 +249,8 @@ test "each API route is read from its method and path" {
     const decided: Route.DecisionList = .{ .parent = "TL-4", .state = .decided };
     try expect_route(.GET, "/api/levels/TL-4/decisions/decided", .{ .decision_list = decided });
     try expect_route(.GET, "/api/decisions/D-3", .{ .decision_get = "D-3" });
+    try expect_route(.PUT, "/api/decisions/D-3/answer", .{ .decision_decide = "D-3" });
+    try expect_route(.DELETE, "/api/decisions/D-3/answer", .{ .decision_reopen = "D-3" });
     try expect_route(.GET, "/api/events", .events);
 }
 
