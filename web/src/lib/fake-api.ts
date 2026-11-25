@@ -59,7 +59,7 @@ export type BoardStorage = Pick<Storage, 'getItem' | 'setItem'>;
 // The key the fake keeps its board under.
 export const storageKey = 'kanban-board';
 
-// What is saved: every ticket in board order, every comment and decision
+// This is what is saved: every ticket in board order, every comment and decision
 // oldest first, and the numbers the next generated ticket, comment and
 // decision IDs will get. The page never sees the numbers. A board saved before
 // decisions has none.
@@ -522,7 +522,7 @@ function findTicket(board: Board, id: string): Ticket {
 	return ticket;
 }
 
-// The decision with `id`, refusing an ID that is malformed or not on the board.
+// Gives the decision with `id`, and refuses an ID that is malformed or not on the board.
 function findDecision(board: Board, id: string): StoredDecision {
 	if (!isDecisionId(id)) throw new ApiError('invalid_id');
 	const decision = board.decisions.find((candidate) => candidate.id === id);
@@ -530,7 +530,7 @@ function findDecision(board: Board, id: string): StoredDecision {
 	return decision;
 }
 
-// A decision's texts, trimmed as the API trims them: the question, its
+// These are a decision's texts, trimmed as the API trims them: the question, its
 // options, the agent's name and a note (empty for an asked decision).
 interface DecisionTexts {
 	question: string;
@@ -539,7 +539,7 @@ interface DecisionTexts {
 	note: string;
 }
 
-// One text to clean: its value, its limit and whether it may be empty.
+// A rule holds one text to clean: its value, its limit and whether it may be empty.
 interface TextRule {
 	text: string;
 	charsMax: number;

@@ -17,5 +17,5 @@ export function escapeIsFree(event: KeyboardEvent): boolean {
 // goes to its first button: its close button.
 export function focusIfLost(opened: HTMLElement): void {
 	if (document.activeElement !== document.body) return;
-	opened.querySelector<HTMLElement>('button')?.focus();
+	opened.querySelector('button')?.focus();
 }

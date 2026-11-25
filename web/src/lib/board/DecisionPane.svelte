@@ -5,7 +5,7 @@
 	decision shows. -->
 <script lang="ts">
 	import type { Answer, Decision, DecisionOption, DecisionState, DecisionTab } from '../types';
-	import { answerCharsMax, decisionTabs } from '../types';
+	import { answerCharsMax, decisionTabs, trimText } from '../types';
 	import { tick } from 'svelte';
 	import type { DecisionPaneState } from './decisions';
 	import { displayTime } from './dates';
@@ -63,7 +63,7 @@
 	// Sends the Other box's text as the answer, when it has any.
 	function decideOther(decision: Decision): void {
 		const text = others[decision.id] ?? '';
-		if (text.trim() === '') return;
+		if (trimText(text) === '') return;
 		void decide(decision, { other: text });
 	}
 
@@ -216,9 +216,9 @@
 								onkeydown={(event) => onOtherKey(event, decision)}
 								{@attach fitToText}></textarea>
 						</label>
-						<!-- A button as well as Cmd or Ctrl and Enter, so an answer can be sent
+						<!-- A button sends the answer as well as Cmd or Ctrl and Enter, so it can be sent
 						     from a touch screen's keyboard too; it shows once there is text. -->
-						{#if (others[decision.id] ?? '').trim() !== ''}
+						{#if trimText(others[decision.id] ?? '') !== ''}
 							<button
 								type="button"
 								class="use"

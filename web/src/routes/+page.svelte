@@ -66,7 +66,7 @@
 	// Whether a ticket's comments sidebar is open; kept here, so it stays open
 	// when a tagged comment's ticket is opened from it.
 	let commentsOpen = $state(false);
-	// The decisions pane, or null while it is closed. It and the comments
+	// It holds the decisions pane, or null while the pane is closed. It and the comments
 	// sidebar lie in one place over the board, so one opening closes the other.
 	let decisionPane = $state<DecisionPaneState | null>(null);
 
@@ -88,7 +88,8 @@
 	async function closeDecisionsToButton(): Promise<void> {
 		closeDecisions();
 		await tick();
-		document.querySelector<HTMLElement>(`button[aria-controls="${decisionsPaneId}"]`)?.focus();
+		const button = document.querySelector(`button[aria-controls="${decisionsPaneId}"]`);
+		if (button instanceof HTMLElement) button.focus();
 	}
 
 	// Escape closes the pane when nothing else uses it.

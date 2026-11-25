@@ -335,7 +335,7 @@
 			height: 44px;
 		}
 
-		/* A finger's target, as the card's other buttons have. */
+		/* It is a finger's target, as the card's other buttons are. */
 		.waiting {
 			min-height: 44px;
 		}

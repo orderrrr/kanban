@@ -227,7 +227,7 @@ export function isComment(value: unknown): value is TicketComment {
 	return 'at' in value && isTime(value.at);
 }
 
-// A question an agent asks on a ticket, for the operator to decide. Its
+// A decision is a question an agent asks on a ticket, for the operator to decide. Its
 // options are fixed when it is asked; exactly one is recommended.
 export interface Decision {
 	id: string;
@@ -248,7 +248,7 @@ export interface DecisionOption {
 	recommended: boolean;
 }
 
-// A decision as a store keeps it: its ticket's name is read when it is given.
+// This is a decision as a store keeps it: its ticket's name is read when it is given.
 export type StoredDecision = Omit<Decision, 'ticketName'>;
 
 // A decision is open, or decided with one answer: who decided, when, and a
@@ -478,7 +478,7 @@ function isDecisionCounts(value: unknown): value is DecisionCounts {
 	return 'decided' in value && isCount(value.decided);
 }
 
-// Says whether `value` is a decision's options: 2 to 6, exactly one
+// Says whether `value` is a decision's options: `optionsMin` to `optionsMax`, exactly one
 // recommended, no two with one label.
 function isOptions(value: unknown): value is DecisionOption[] {
 	if (!Array.isArray(value)) return false;

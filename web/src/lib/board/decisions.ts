@@ -7,7 +7,7 @@ import { decisionNumber } from '../types';
 export type DecisionScope =
 	{ of: 'level'; ticketId: string | null } | { of: 'card'; ticketId: string; ticketName: string };
 
-// The pane's element ID, which the header's button controls.
+// This is the pane's element ID, which the header's button controls.
 export const decisionsPaneId = 'decisions-pane';
 
 // A tab's loaded pages hold its decisions in the tab's order, with the cursor
