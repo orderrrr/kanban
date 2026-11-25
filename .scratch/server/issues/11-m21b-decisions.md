@@ -153,7 +153,7 @@ Server (work-server):
 - [ ] 3. **The refusal codes.** `BadOptions`, `BadAnswer`, `AlreadyDecided`
   and `DecisionLimit` join the end of `board.refusal.order`. Test: the codes
   match `types.ts`'s `ApiErrorCode`.
-- [ ] 4. **The decision texts.** `board.text` cleans the question, a label, a
+- [x] 4. **The decision texts.** `board.text` cleans the question, a label, a
   cost, an "Other" answer, a note (may be empty) and an agent's name, each
   with the shared trim and its limit. Tests: each at its limit and one past
   it, blank, line breaks kept where the limit allows them.
@@ -407,3 +407,11 @@ their counts without another request (items 16, 21, 33).
   rule yet, so the cases follow the comment ID's). STYLE.md: no findings; noted
   the test comment did not match its cases. TIGER_STYLE.md: the same comment
   (applied: it names the added near misses).
+- **M21b.4 decision texts.** An agent's name uses `clean_name`, so no new
+  function. `clean_name` and `clean_comment` now share `trim_filled`. A blank
+  cost is refused: every option says what it costs. mr-review: no findings;
+  nits: the test's text sized from one limit (applied: from the largest of
+  the four); "one-line" cost keeps an inner line break as names do (kept: the
+  plan has no line-break rule). STYLE.md: no findings. TIGER_STYLE.md: a
+  102-column line, the same sizing, `trim_filled` without asserts, and no
+  trim-before-count case (all applied).

@@ -1,4 +1,5 @@
-//! The text a ticket and its comments hold, cleaned as the API stores it.
+//! The text a ticket, its comments and its decisions hold, cleaned as the API
+//! stores it.
 
 const std = @import("std");
 const limits = @import("limits.zig");
@@ -14,8 +15,7 @@ const trimmed_bytes = " \t\r\n";
 /// HTTP layer refuses anything else as malformed. The result is a slice of
 /// `text`, not a copy.
 pub fn clean_name(text: []const u8) error{ Blank, TooLong }![]const u8 {
-    const name = try trim_within(text, limits.name_chars_max);
-    if (name.len == 0) return error.Blank;
+    const name = try trim_filled(text, limits.name_chars_max);
     std.debug.assert(name.len <= limits.name_bytes_max);
     return name;
 }
@@ -35,10 +35,63 @@ pub fn clean_description(text: []const u8) error{TooLong}![]const u8 {
 /// (`TooLong`). As for `clean_name`: characters are Unicode code points, `text`
 /// is valid UTF-8, and the result is a slice of `text`, not a copy.
 pub fn clean_comment(text: []const u8) error{ Blank, TooLong }![]const u8 {
-    const comment = try trim_within(text, limits.comment_chars_max);
-    if (comment.len == 0) return error.Blank;
+    const comment = try trim_filled(text, limits.comment_chars_max);
     std.debug.assert(comment.len <= limits.comment_bytes_max);
     return comment;
+}
+
+/// A decision's question as stored: `text` trimmed, refused when nothing is
+/// left (`Blank`) or when more than `limits.question_chars_max` characters are
+/// (`TooLong`). As for `clean_name`: characters are Unicode code points, `text`
+/// is valid UTF-8, and the result is a slice of `text`, not a copy.
+pub fn clean_question(text: []const u8) error{ Blank, TooLong }![]const u8 {
+    const question = try trim_filled(text, limits.question_chars_max);
+    std.debug.assert(question.len <= limits.question_bytes_max);
+    return question;
+}
+
+/// An option's label as stored, as `clean_question` but within
+/// `limits.option_label_chars_max`.
+pub fn clean_option_label(text: []const u8) error{ Blank, TooLong }![]const u8 {
+    const label = try trim_filled(text, limits.option_label_chars_max);
+    std.debug.assert(label.len <= limits.option_label_bytes_max);
+    return label;
+}
+
+/// An option's one-line cost as stored, as `clean_question` but within
+/// `limits.option_cost_chars_max`. Every option says what it costs, so a blank
+/// cost is refused too.
+pub fn clean_option_cost(text: []const u8) error{ Blank, TooLong }![]const u8 {
+    const cost = try trim_filled(text, limits.option_cost_chars_max);
+    std.debug.assert(cost.len <= limits.option_cost_bytes_max);
+    return cost;
+}
+
+/// An "Other" answer to a decision as stored, as `clean_question` but within
+/// `limits.other_answer_chars_max`.
+pub fn clean_other_answer(text: []const u8) error{ Blank, TooLong }![]const u8 {
+    const answer = try trim_filled(text, limits.other_answer_chars_max);
+    std.debug.assert(answer.len <= limits.other_answer_bytes_max);
+    return answer;
+}
+
+/// A decided decision's note as stored: `text` trimmed, which may leave it
+/// empty, refused when more than `limits.decision_note_chars_max` characters
+/// are left (`TooLong`). As for `clean_description`.
+pub fn clean_decision_note(text: []const u8) error{TooLong}![]const u8 {
+    const note = try trim_within(text, limits.decision_note_chars_max);
+    std.debug.assert(note.len <= limits.decision_note_bytes_max);
+    return note;
+}
+
+/// `text` trimmed, refused as `Blank` when nothing is left and as `TooLong`
+/// when more than `chars_max` code points are.
+fn trim_filled(text: []const u8, chars_max: u32) error{ Blank, TooLong }![]const u8 {
+    const trimmed = try trim_within(text, chars_max);
+    if (trimmed.len == 0) return error.Blank;
+    std.debug.assert(trimmed.len >= 1);
+    std.debug.assert(trimmed.len <= chars_max * 4);
+    return trimmed;
 }
 
 /// `text` trimmed, refused as `TooLong` when more than `chars_max` code points
@@ -130,6 +183,56 @@ test "a comment of 2,000 characters is kept and 2,001 is too long" {
     try std.testing.expectEqualStrings(full, try clean_comment(" " ++ full ++ "\n"));
     try std.testing.expectError(error.TooLong, clean_comment(comptime repeated("😀", 2_001)));
     try std.testing.expectError(error.TooLong, clean_comment(comptime repeated("x", 2_001)));
+}
+
+// Each text of a decision: trimmed, kept at its limit, `TooLong` one past it
+// (counted in code points), and, but for the note, `Blank` when only white
+// space is given. Line breaks inside are kept.
+test "each text of a decision is trimmed and kept within its limit" {
+    const Clean = *const fn ([]const u8) error{ Blank, TooLong }![]const u8;
+    const Case = struct { clean: Clean, chars_max: u32 };
+    const cases = [_]Case{
+        .{ .clean = clean_question, .chars_max = limits.question_chars_max },
+        .{ .clean = clean_option_label, .chars_max = limits.option_label_chars_max },
+        .{ .clean = clean_option_cost, .chars_max = limits.option_cost_chars_max },
+        .{ .clean = clean_other_answer, .chars_max = limits.other_answer_chars_max },
+    };
+    // Long enough for one past the largest of the four limits.
+    const chars_max: u32 = comptime @max(
+        limits.question_chars_max,
+        limits.option_label_chars_max,
+        limits.option_cost_chars_max,
+        limits.other_answer_chars_max,
+    );
+    const widest = comptime repeated("😀", chars_max + 1);
+    // The full text with a space before it and a line feed after it, to show
+    // the trim comes before the count.
+    var padded_buffer: [chars_max * 4 + 2]u8 = undefined;
+    for (cases) |case| {
+        const full = widest[0 .. case.chars_max * 4];
+        try std.testing.expectEqualStrings(full, try case.clean(full));
+        padded_buffer[0] = ' ';
+        @memcpy(padded_buffer[1..][0..full.len], full);
+        padded_buffer[full.len + 1] = '\n';
+        try std.testing.expectEqualStrings(full, try case.clean(padded_buffer[0 .. full.len + 2]));
+        try std.testing.expectEqualStrings("Pick A\nor B", try case.clean(" Pick A\nor B\t"));
+        const over = widest[0 .. (case.chars_max + 1) * 4];
+        try std.testing.expectError(error.TooLong, case.clean(over));
+        for ([_][]const u8{ "", " ", " \t\r\n " }) |blank| {
+            try std.testing.expectError(error.Blank, case.clean(blank));
+        }
+    }
+}
+
+test "a decision's note may be empty, and 2,000 characters is its limit" {
+    try std.testing.expectEqualStrings("", try clean_decision_note(" \r\n\t "));
+    try std.testing.expectEqualStrings("Chosen for speed.\nSee TL-3.", try clean_decision_note(
+        "  Chosen for speed.\nSee TL-3.\n",
+    ));
+    const full = comptime repeated("😀", limits.decision_note_chars_max);
+    try std.testing.expectEqualStrings(full, try clean_decision_note(full));
+    const over = comptime repeated("😀", limits.decision_note_chars_max + 1);
+    try std.testing.expectError(error.TooLong, clean_decision_note(over));
 }
 
 /// `piece` written `count` times, for tests of long text. Call it at comptime.
