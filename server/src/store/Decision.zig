@@ -10,8 +10,9 @@ const time = @import("time.zig");
 const Text = @import("Text.zig").Text;
 
 number: u32,
-/// The ticket the decision is on.
+/// The ticket the decision is on, and its name.
 ticket: u32,
+ticket_name: Text(board.limits.name_bytes_max),
 question: Text(board.limits.question_bytes_max),
 /// The first `option_count` are the decision's options, in the order asked.
 options: [board.limits.decision_option_count_max]Option,
@@ -87,19 +88,21 @@ pub const By = union(enum) {
     agent: Text(board.limits.name_bytes_max),
 };
 
-/// The names of the columns `read` takes, in its order.
+/// The names of the `decision` columns `read` takes, in its order. The name
+/// of the decision's ticket follows them.
 const column_names = [_][]const u8{
     "number",   "ticket",     "question", "option_count", "recommended",      "asked_by",
     "asked_at", "decided_at", "chosen",   "other",        "decided_by_agent", "note",
 };
-/// The columns `read` takes, in its order, for a `SELECT` on `decision`.
-pub const columns = columns_list("");
-/// The same columns named with their table, for a `SELECT` that joins
-/// `decision` to another table.
-pub const columns_qualified = columns_list("decision.");
-/// How many columns `read` takes: the next column of a row is the first one
-/// after them.
-pub const column_count: u16 = column_names.len;
+/// What `read` takes, in its order: the decision's columns, then its ticket's
+/// name, for a `SELECT` that joins `decision` to its `ticket`, as `select`
+/// does.
+pub const columns = columns_list("decision.") ++ ", ticket.name";
+/// A read of decisions with their tickets' names; a `WHERE` follows.
+pub const select = "SELECT " ++ columns ++ " FROM decision " ++
+    "JOIN ticket ON ticket.number = decision.ticket ";
+/// How many columns `read` takes: the decision's, then the ticket's name.
+pub const column_count: u16 = column_names.len + 1;
 /// The columns `read_options` takes, in its order, for a `SELECT` of one
 /// decision's `decision_option` rows in the order of `option_index`.
 pub const option_columns = "option_index, label, cost";
@@ -109,16 +112,14 @@ const Decision = @This();
 comptime {
     // `read` and `Decided.read` take the columns by number, so the numbers
     // they branch on name these columns.
-    std.debug.assert(column_count == 12);
+    std.debug.assert(column_count == 13);
     std.debug.assert(std.mem.eql(u8, column_names[3], "option_count"));
     std.debug.assert(std.mem.eql(u8, column_names[7], "decided_at"));
     std.debug.assert(std.mem.eql(u8, column_names[8], "chosen"));
     std.debug.assert(std.mem.eql(u8, column_names[9], "other"));
     std.debug.assert(std.mem.eql(u8, column_names[10], "decided_by_agent"));
     std.debug.assert(std.mem.eql(u8, column_names[11], "note"));
-    // The plain list goes into a `RETURNING` clause, where a column named
-    // with its table is not allowed: it must stay plain.
-    std.debug.assert(std.mem.indexOfScalar(u8, columns, '.') == null);
+    std.debug.assert(std.mem.endsWith(u8, columns, ", ticket.name"));
 }
 
 /// `column_names`, each after `prefix`, joined with commas.
@@ -134,7 +135,7 @@ fn columns_list(comptime prefix: []const u8) []const u8 {
 }
 
 /// Fills `decision`, all but its options, from the current row of
-/// `statement`, a `SELECT` of `columns`. The options follow with
+/// `statement`, a `SELECT` of `columns`, as `select` gives. The options follow with
 /// `read_options`. A row the store could not have written is `Corrupt`.
 pub fn read(decision: *Decision, statement: *const sqlite.Statement) error{Corrupt}!void {
     decision.number = try row.number(statement, 0);
@@ -158,6 +159,7 @@ pub fn read(decision: *Decision, statement: *const sqlite.Statement) error{Corru
         decision.state = .{ .decided = undefined };
         try decision.state.decided.read(statement, decision.option_count);
     }
+    try decision.ticket_name.read(statement, 12, board.text.clean_name);
     std.debug.assert(decision.option_count >= board.limits.decision_option_count_min);
     std.debug.assert(decision.option_count <= board.limits.decision_option_count_max);
     std.debug.assert(decision.recommended < decision.option_count);
@@ -203,7 +205,7 @@ pub fn options_slice(decision: *const Decision) []const Option {
 }
 
 /// The `decision` columns a test row fills, in the order of its `VALUES`.
-const test_insert = "INSERT INTO decision (" ++ columns ++ ") VALUES ";
+const test_insert = "INSERT INTO decision (" ++ columns_list("") ++ ") VALUES ";
 
 /// A board with tickets 1 and 2, for the tests.
 fn test_board(database: *sqlite.Database) !void {
@@ -216,7 +218,7 @@ fn test_board(database: *sqlite.Database) !void {
 
 /// Reads the one decision in `database`, with its options.
 fn test_read(database: *sqlite.Database, decision: *Decision) !void {
-    var rows = try database.prepare("SELECT " ++ columns ++ " FROM decision");
+    var rows = try database.prepare(select);
     defer rows.finalize();
     try std.testing.expectEqual(.row, try rows.step());
     try decision.read(&rows);
@@ -242,6 +244,7 @@ test "an open decision reads back with its options" {
     try test_read(&database, &decision);
     try std.testing.expectEqual(3, decision.number);
     try std.testing.expectEqual(2, decision.ticket);
+    try std.testing.expectEqualStrings("Form", decision.ticket_name.slice());
     try std.testing.expectEqualStrings("Where should the board go?", decision.question.slice());
     try std.testing.expectEqual(2, decision.options_slice().len);
     try std.testing.expectEqualStrings("Another disk", decision.options[1].label.slice());
@@ -288,6 +291,7 @@ test "a decided decision reads back with its answer, who and note" {
 
 // Each row breaks one thing the store keeps to, one row at a time. The
 // checks of migration 6 are off: another program might write any of these.
+// A decision on no ticket is not here: the join to its ticket leaves it out.
 test "a decision row the store could not have written is Corrupt" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
@@ -297,7 +301,6 @@ test "a decision row the store could not have written is Corrupt" {
     const at = "'2026-11-25T09:12:00.000Z'";
     const damaged = [_][:0]const u8{
         "(0, 1, 'Q', 2, 0, 'a', " ++ at ++ ", NULL, NULL, NULL, NULL, '')",
-        "(1, 0, 'Q', 2, 0, 'a', " ++ at ++ ", NULL, NULL, NULL, NULL, '')",
         "(1, 1, '', 2, 0, 'a', " ++ at ++ ", NULL, NULL, NULL, NULL, '')",
         "(1, 1, ' Q', 2, 0, 'a', " ++ at ++ ", NULL, NULL, NULL, NULL, '')",
         "(1, 1, printf('%.501c', 'x'), 2, 0, 'a', " ++ at ++ ", NULL, NULL, NULL, NULL, '')",
@@ -332,7 +335,7 @@ test "a decision row the store could not have written is Corrupt" {
             values,
         }, 0);
         try database.exec(insert);
-        var rows = try database.prepare("SELECT " ++ columns ++ " FROM decision");
+        var rows = try database.prepare(select);
         defer rows.finalize();
 
         var decision: Decision = undefined;

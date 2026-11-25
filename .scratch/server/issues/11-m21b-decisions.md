@@ -183,7 +183,7 @@ Server (work-server):
   note) and its options in fixed buffers. A row read back is checked
   (`Corrupt` for any value the store could not have written). Tests: a row
   read back; damaged rows.
-- [ ] 9. **Decision statements.** Each insert, update, delete and read in
+- [x] 9. **Decision statements.** Each insert, update, delete and read in
   `store.Statements`. Test: each prepares on the newest schema.
 - [ ] 10. **`store.decisions.ask`.** Checks in the error order: the ticket
   (`NotFound`), the texts, the options, then the limits. It inserts the
@@ -468,3 +468,17 @@ their counts without another request (items 16, 21, 33).
   `RETURNING`); "place" and "index" for one thing (now "index" in Zig, `place`
   only for the SQL column). Open for item 16: a `Decision` is about 25 KB, so
   a page of 50 does not fit a request thread's memory.
+- **M21b.9 decision statements.** Appended at the end of the list, as
+  work-server edits the same file. STYLE.md 3.5: ticket 0 as the board needed
+  a name (applied: `Statements.ticket_board`). TIGER_STYLE.md: `place` meant
+  both a ticket's place and an option's index (applied: the column is now
+  `option_index`, in its own commit `cebecf7`, as migration 6 is not
+  released). mr-review: the rename broke the build mid-review (fixed); the
+  page's ticket-name column sat apart from its reader (applied: a
+  `Decision` now carries its ticket's name, every read joins the ticket
+  through `Decision.select` and `Decision.columns`, and the changes give
+  back only the number, so one read fills every result); the roll-up update
+  also counted rows already in the new state (applied: `AND open != ?2`);
+  `decision_total_add` took a count every caller sets to 1 (applied: 1 in
+  the SQL). Kept: the cascade test here and in the migration test, as the
+  comment cascade has both. `zig build test`: 26/26 steps, 336 tests.

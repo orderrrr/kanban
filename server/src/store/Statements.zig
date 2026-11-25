@@ -7,6 +7,7 @@ const sqlite = @import("sqlite");
 const migrations = @import("migrations.zig");
 const testing = @import("testing.zig");
 const Comment = @import("Comment.zig");
+const Decision = @import("Decision.zig");
 const PageComment = @import("PageComment.zig");
 const Ticket = @import("Ticket.zig");
 const TicketCard = @import("TicketCard.zig");
@@ -19,7 +20,8 @@ list: std.enums.EnumArray(Name, sqlite.Statement),
 /// the `ticket_place` index writes it (`coalesce(parent, 0)`), so SQLite can
 /// use that index. The one exception is `ticket_insert`, which writes the
 /// column itself: null at the top level. A ticket left out is bound as 0 for
-/// none, as no ticket has number 0.
+/// none, as no ticket has number 0. In the decision roll-up and totals, the
+/// whole board is ticket 0, `ticket_board`.
 pub const Name = enum(u8) {
     /// Reads ticket ?1, as `Ticket` reads it.
     ticket_get,
@@ -137,6 +139,56 @@ pub const Name = enum(u8) {
     totals_tickets,
     /// Adds ?1 (1 or -1) to the tickets on the board.
     totals_tickets_add,
+    /// Adds a decision on ticket ?1 asking ?2, with ?3 options of which the
+    /// one at index ?4 is recommended, asked by ?5 at time ?6. Open when ?7
+    /// is null; else decided at ?7 with option ?8 or "Other" text ?9 (one of
+    /// them null), by agent ?10 (null for the operator), with note ?11. Gives
+    /// back its number.
+    decision_insert,
+    /// Adds option ?2 (its index) of decision ?1, labelled ?3, costing ?4.
+    decision_option_insert,
+    /// Reads decision ?1 with its ticket's name, as `Decision` reads it.
+    decision_get,
+    /// Reads the options of decision ?1 in order, as `Decision` reads them.
+    decision_options,
+    /// Decides open decision ?1 at time ?2 with option ?3 or "Other" text ?4
+    /// (one of them null), by agent ?5 (null for the operator), with note
+    /// ?6, and gives back its number. No row when it is already decided.
+    decision_decide,
+    /// Opens decided decision ?1 again, clearing its answer, who and note,
+    /// and gives back its number. No row when it is open.
+    decision_reopen,
+    /// Reads the largest decision number ever given; no row before the first.
+    decision_number_last,
+    /// Adds the roll-up row of decision ?3 under ticket ?1 (or
+    /// `ticket_board`), open when ?2 is 1.
+    decision_rollup_insert,
+    /// Sets the state of each roll-up row of decision ?1 that is not yet in
+    /// state ?2 (1 for open), and gives back each ticket (or `ticket_board`)
+    /// it changed.
+    decision_rollup_set_open,
+    /// Adds 1 to the decisions in state ?2 (1 for open) of ticket ?1 (or
+    /// `ticket_board`), making the row when there is none.
+    decision_total_add,
+    /// Takes ?3 off the decisions in state ?2 of ticket ?1 (or
+    /// `ticket_board`), and gives back the ticket. No row when there are
+    /// fewer than ?3 (a damaged file).
+    decision_total_take,
+    /// Reads the decision counts by state of ticket ?1 (or `ticket_board`).
+    decision_totals,
+    /// Deletes the decision counts of ticket ?1, when that ticket is removed.
+    decision_totals_delete,
+    /// Reads the first ?2 open decisions rolled up under ticket ?1 (or
+    /// `ticket_board`), oldest first, each with its ticket's name.
+    decision_page_open_first,
+    /// Reads the next ?3 open decisions under ticket ?1, after decision ?2.
+    decision_page_open_after,
+    /// Reads the first ?2 decided decisions rolled up under ticket ?1 (or
+    /// `ticket_board`), newest first, each with its ticket's name.
+    decision_page_decided_first,
+    /// Reads the next ?3 decided decisions under ticket ?1, before decision
+    /// ?2.
+    decision_page_decided_after,
 };
 
 /// The SQL of each statement.
@@ -216,7 +268,46 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .totals_comments_add = "UPDATE totals SET comments = comments + ?1",
     .totals_tickets = "SELECT tickets FROM totals",
     .totals_tickets_add = "UPDATE totals SET tickets = tickets + ?1",
+    .decision_insert = "INSERT INTO decision (ticket, question, option_count, recommended, " ++
+        "asked_by, asked_at, decided_at, chosen, other, decided_by_agent, note) " ++
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING number",
+    .decision_option_insert = "INSERT INTO decision_option (decision, option_index, label, " ++
+        "cost) VALUES (?1, ?2, ?3, ?4)",
+    .decision_get = Decision.select ++ "WHERE decision.number = ?1",
+    .decision_options = "SELECT " ++ Decision.option_columns ++ " FROM decision_option " ++
+        "WHERE decision = ?1 ORDER BY option_index",
+    .decision_decide = "UPDATE decision SET decided_at = ?2, chosen = ?3, other = ?4, " ++
+        "decided_by_agent = ?5, note = ?6 WHERE number = ?1 AND decided_at IS NULL " ++
+        "RETURNING number",
+    .decision_reopen = "UPDATE decision SET decided_at = NULL, chosen = NULL, other = NULL, " ++
+        "decided_by_agent = NULL, note = '' WHERE number = ?1 AND decided_at IS NOT NULL " ++
+        "RETURNING number",
+    .decision_number_last = "SELECT seq FROM sqlite_sequence WHERE name = 'decision'",
+    .decision_rollup_insert = "INSERT INTO decision_rollup (ancestor, open, decision) " ++
+        "VALUES (?1, ?2, ?3)",
+    .decision_rollup_set_open = "UPDATE decision_rollup SET open = ?2 WHERE decision = ?1 " ++
+        "AND open != ?2 RETURNING ancestor",
+    .decision_total_add = "INSERT INTO decision_total (ticket, open, count) " ++
+        "VALUES (?1, ?2, 1) ON CONFLICT (ticket, open) DO UPDATE SET count = count + 1",
+    .decision_total_take = "UPDATE decision_total SET count = count - ?3 " ++
+        "WHERE ticket = ?1 AND open = ?2 AND count >= ?3 RETURNING ticket",
+    .decision_totals = "SELECT open, count FROM decision_total WHERE ticket = ?1",
+    .decision_totals_delete = "DELETE FROM decision_total WHERE ticket = ?1",
+    .decision_page_open_first = decision_page ++ "AND decision_rollup.open = 1 " ++
+        "ORDER BY decision_rollup.decision LIMIT ?2",
+    .decision_page_open_after = decision_page ++ "AND decision_rollup.open = 1 " ++
+        "AND decision_rollup.decision > ?2 ORDER BY decision_rollup.decision LIMIT ?3",
+    .decision_page_decided_first = decision_page ++ "AND decision_rollup.open = 0 " ++
+        "ORDER BY decision_rollup.decision DESC LIMIT ?2",
+    .decision_page_decided_after = decision_page ++ "AND decision_rollup.open = 0 " ++
+        "AND decision_rollup.decision < ?2 ORDER BY decision_rollup.decision DESC LIMIT ?3",
 });
+
+/// The start of a page of decisions rolled up under ticket ?1 (or
+/// `ticket_board`), each with its ticket's name, as `Decision` reads them.
+const decision_page = "SELECT " ++ Decision.columns ++ " FROM decision_rollup " ++
+    "JOIN decision ON decision.number = decision_rollup.decision " ++
+    "JOIN ticket ON ticket.number = decision.ticket WHERE decision_rollup.ancestor = ?1 ";
 
 /// A place: the tickets with one parent (?1, 0 at the top) in one stage (?2).
 const place = "coalesce(parent, 0) = ?1 AND stage = ?2";
@@ -227,6 +318,8 @@ const Statements = @This();
 pub const parent_top: i64 = 0;
 /// The ticket bound as left out when no ticket is.
 pub const ticket_none: i64 = 0;
+/// The ticket bound for the whole board in the decision roll-up and totals.
+pub const ticket_board: i64 = 0;
 
 /// Prepares every statement on `database`. On a failure, the ones already
 /// prepared are finalized, and SQLite's words stay on the connection for the
@@ -322,5 +415,21 @@ test "the cascade from a removed ticket's comments reads no whole table" {
     const nested = "DELETE FROM comment WHERE ticket = ?1";
     try std.testing.expectEqual(0, try testing.plan_scan_count(&database, nested));
     const rollup_index_name = "comment_rollup_comment";
+    try std.testing.expect(try testing.plan_names(&database, nested, rollup_index_name));
+}
+
+// The same for decisions: a ticket's delete cascades to its decisions, and
+// each decision to its options and roll-up rows. The second step, through
+// the delete it stands for, reads no whole table and finds the roll-up rows
+// by their index.
+test "the cascade from a removed ticket's decisions reads no whole table" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+    for (migrations.all) |migration| try database.exec(migration.sql);
+    try database.exec("PRAGMA foreign_keys = ON");
+
+    const nested = "DELETE FROM decision WHERE ticket = ?1";
+    try std.testing.expectEqual(0, try testing.plan_scan_count(&database, nested));
+    const rollup_index_name = "decision_rollup_decision";
     try std.testing.expect(try testing.plan_names(&database, nested, rollup_index_name));
 }
