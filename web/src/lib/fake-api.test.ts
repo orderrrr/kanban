@@ -491,6 +491,7 @@ describe('getLevel', () => {
 		expect(level.trail).toEqual([]);
 		expect(level.parent).toBeNull();
 		expect(level.parentCommentCount).toBeNull();
+		expect(level.parentProgress).toBeNull();
 		expect(level.columns.in_progress.cards.map((card) => card.id)).toEqual(['TL-1']);
 		expect(level.columns.in_progress.count).toBe(1);
 		expect(level.columns.todo).toEqual({ count: 0, cards: [], next: null });
@@ -509,6 +510,23 @@ describe('getLevel', () => {
 		expect(done.id).toBe('TL-3');
 		expect(done.progress).toEqual({ backlog: 1, todo: 0, in_progress: 0, done: 1 });
 		expect('description' in done).toBe(false);
+	});
+
+	it('counts every ticket below a card, at any depth, each in its own stage', async () => {
+		const top = await nested(2).getLevel(null);
+		// TL-2 (to do) with TL-10 and TL-11 (to do), TL-3 (done), and TL-3's
+		// TL-4 (backlog) and TL-5 (done).
+		expect(top.columns.in_progress.cards[0]?.progress).toEqual({
+			backlog: 1,
+			todo: 3,
+			in_progress: 0,
+			done: 2
+		});
+	});
+
+	it("gives a ticket's level the progress of every ticket below the ticket", async () => {
+		const level = await nested(2).getLevel('TL-2');
+		expect(level.parentProgress).toEqual({ backlog: 1, todo: 2, in_progress: 0, done: 2 });
 	});
 
 	it('gives each card a rank that sorts in column order', async () => {

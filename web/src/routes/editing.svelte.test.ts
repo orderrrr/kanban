@@ -230,7 +230,7 @@ describe("a card's sub-tickets", () => {
 		await openBoard();
 		expect(
 			card(/^TL-1 /).getByRole('progressbar', {
-				name: '2 done, 1 in progress, 1 to do, 1 in backlog'
+				name: '3 done, 1 in progress, 2 to do, 1 in backlog'
 			})
 		).toBeTruthy();
 		expect(card(/^TL-1 /).queryByText('Run integration tests')).toBeNull();

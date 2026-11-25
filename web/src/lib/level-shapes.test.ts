@@ -29,6 +29,8 @@ const level = {
 	],
 	parent,
 	parentCommentCount: 4,
+	// The 120 in progress under it, and what its one loaded card counts below it.
+	parentProgress: { backlog: 2, todo: 2, in_progress: 121, done: 3 },
 	columns: {
 		backlog: emptyColumn,
 		todo: emptyColumn,
@@ -40,6 +42,7 @@ const top = {
 	trail: [],
 	parent: null,
 	parentCommentCount: null,
+	parentProgress: null,
 	columns: { backlog: emptyColumn, todo: emptyColumn, in_progress: emptyColumn, done: emptyColumn }
 };
 const comment = {
@@ -109,6 +112,20 @@ describe('isLevel', () => {
 		['no parent field', changed(level, 'parent', undefined)],
 		['no comment count field', changed(level, 'parentCommentCount', undefined)],
 		['no comment count under a parent', changed(level, 'parentCommentCount', null)],
+		['no progress field', changed(level, 'parentProgress', undefined)],
+		['no progress under a parent', changed(level, 'parentProgress', null)],
+		[
+			'a progress with a stage missing',
+			changed(level, 'parentProgress', { backlog: 2, todo: 2, in_progress: 121 })
+		],
+		[
+			'a progress below what its cards count under them',
+			changed(level, 'parentProgress', { backlog: 1, todo: 2, in_progress: 121, done: 3 })
+		],
+		[
+			'a progress below the cards its columns hold',
+			changed(level, 'parentProgress', { backlog: 2, todo: 2, in_progress: 120, done: 3 })
+		],
 		[
 			'a trail step with a malformed ID',
 			changed(level, 'trail', [{ id: 'TL-0', name: 'Launch' }, level.trail[1]])
@@ -133,6 +150,7 @@ describe('isLevel', () => {
 			changed(level, 'columns', { ...level.columns, done: changed(emptyColumn, key, undefined) })
 		]),
 		['a comment count at the top', changed(top, 'parentCommentCount', 4)],
+		['a progress at the top', changed(top, 'parentProgress', level.parentProgress)],
 		['a trail at the top', changed(top, 'trail', [{ id: 'TL-2', name: 'Launch' }])],
 		['a column missing', changed(level, 'columns', { ...level.columns, done: undefined })],
 		[

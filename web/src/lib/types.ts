@@ -197,14 +197,18 @@ export function isComment(value: unknown): value is TicketComment {
 	return !Number.isNaN(at.getTime()) && at.toISOString() === value.at;
 }
 
+// How many tickets below a ticket, at any depth, are in each stage. The
+// ticket itself is not counted.
+export type Progress = Record<Column, number>;
+
 // The level reads' shapes: the page reads one level at a time, a page of
 // cards per column, so it never holds the whole board.
 
 // A ticket as a card on a level: the ticket without its description, with
-// how many of its sub-tickets are in each stage, how many comments it has
-// itself, and its place in its column as an opaque key.
+// its progress, how many comments it has itself, and its place in its column
+// as an opaque key.
 export type TicketCard = Omit<Ticket, 'description'> & {
-	progress: Record<Column, number>;
+	progress: Progress;
 	commentCount: number;
 	rank: string;
 };
@@ -217,14 +221,20 @@ export interface TrailStep {
 
 // One level: the top level (no trail, no parent) or the sub-tickets of one
 // ticket. The trail runs from the top down to the parent. A ticket's level
-// also gives how many comments are on the parent and every ticket below it.
+// also gives how many comments are on the parent and every ticket below it,
+// and how many tickets below the parent, at any depth, are in each stage.
 export type Level = LevelHead & { columns: Record<Column, LevelColumn> };
 
-// A level's head: the top level has no trail, no parent and no comment count;
-// a ticket's level has all three.
+// A level's head: the top level has no trail, no parent, no comment count and
+// no progress; a ticket's level has all four.
 export type LevelHead =
-	| { trail: []; parent: null; parentCommentCount: null }
-	| { trail: TrailStep[]; parent: Ticket; parentCommentCount: number };
+	| { trail: []; parent: null; parentCommentCount: null; parentProgress: null }
+	| {
+			trail: TrailStep[];
+			parent: Ticket;
+			parentCommentCount: number;
+			parentProgress: Progress;
+	  };
 
 // A page of one column's cards, and the cursor for the next page, or null at
 // the column's end.
@@ -265,13 +275,16 @@ export function isLevel(value: unknown): value is Level {
 	if (!('trail' in value) || !Array.isArray(value.trail)) return false;
 	const trail: unknown[] = value.trail;
 	if (!trail.every(isTrailStep)) return false;
-	if (!('parent' in value) || !('parentCommentCount' in value)) return false;
+	if (!('parent' in value) || !('parentCommentCount' in value) || !('parentProgress' in value)) {
+		return false;
+	}
 	const parent = value.parent;
 	const count = value.parentCommentCount;
+	const progress = value.parentProgress;
 	if (parent === null) {
-		if (trail.length > 0 || count !== null) return false;
+		if (trail.length > 0 || count !== null || progress !== null) return false;
 	} else {
-		if (!isTicket(parent) || !isCount(count)) return false;
+		if (!isTicket(parent) || !isCount(count) || !isProgress(progress)) return false;
 		if (trail.at(-1)?.id !== parent.id) return false;
 	}
 	if (!('columns' in value) || typeof value.columns !== 'object' || value.columns === null) {
@@ -279,10 +292,20 @@ export function isLevel(value: unknown): value is Level {
 	}
 	const levelColumns = value.columns;
 	const parentId = parent === null ? null : parent.id;
-	return columns.every(
-		(column) =>
-			column in levelColumns && isLevelColumn(Reflect.get(levelColumns, column), column, parentId)
-	);
+	const shown: { column: Column; levelColumn: LevelColumn }[] = [];
+	for (const column of columns) {
+		const levelColumn: unknown = column in levelColumns ? Reflect.get(levelColumns, column) : null;
+		if (!isLevelColumn(levelColumn, column, parentId)) return false;
+		shown.push({ column, levelColumn });
+	}
+	if (progress === null) return true;
+	// The tickets below the parent include its sub-tickets and, apart from one
+	// another, the tickets below each loaded card.
+	const cards = shown.flatMap(({ levelColumn }) => levelColumn.cards);
+	return shown.every(({ column, levelColumn }) => {
+		const below = cards.reduce((sum, card) => sum + card.progress[column], 0);
+		return progress[column] >= levelColumn.count + below;
+	});
 }
 
 export function isColumnPage(value: unknown): value is ColumnPage {
@@ -317,7 +340,11 @@ function isTrailStep(value: unknown): value is TrailStep {
 
 // A column of a level whose parent is `parentId`: a page of cards, each under
 // that parent and in this column, and a count that covers at least those cards.
-function isLevelColumn(value: unknown, column: Column, parentId: string | null): boolean {
+function isLevelColumn(
+	value: unknown,
+	column: Column,
+	parentId: string | null
+): value is LevelColumn {
 	if (!isColumnPage(value)) return false;
 	if (!('count' in value) || !isCount(value.count)) return false;
 	if (value.cards.length > value.count) return false;
@@ -325,7 +352,7 @@ function isLevelColumn(value: unknown, column: Column, parentId: string | null):
 }
 
 // Gives the progress of a ticket with no sub-tickets: none in any stage.
-export function noProgress(): Record<Column, number> {
+export function noProgress(): Progress {
 	return { backlog: 0, todo: 0, in_progress: 0, done: 0 };
 }
 
@@ -334,7 +361,7 @@ export function cardFits(card: TicketCard, column: Column, parentId: string | nu
 	return card.column === column && card.parent === parentId;
 }
 
-function isProgress(value: unknown): value is Record<Column, number> {
+function isProgress(value: unknown): value is Progress {
 	if (typeof value !== 'object' || value === null) return false;
 	return columns.every((column) => column in value && isCount(Reflect.get(value, column)));
 }

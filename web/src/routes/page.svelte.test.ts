@@ -73,6 +73,7 @@ describe('the board page', () => {
 			trail: [],
 			parent: null,
 			parentCommentCount: null,
+			parentProgress: null,
 			columns: {
 				backlog: empty,
 				todo: empty,

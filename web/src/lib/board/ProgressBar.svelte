@@ -1,13 +1,13 @@
-<!-- How far a ticket's sub-tickets have come: one part per stage that has
-	sub-tickets, sized by its count, then how many are done out of all. -->
+<!-- How far the tickets below a ticket, at any depth, have come: one part per
+	stage that has any, sized by its count, then how many are done out of all. -->
 <script lang="ts">
-	import type { Column } from '../types';
+	import type { Progress } from '../types';
 	import { countsText, stageColours, stageCounts, stageTotal } from './stages';
 
 	interface Props {
-		// How many of the ticket's direct sub-tickets are in each stage; the
-		// caller shows no bar when there are none.
-		progress: Record<Column, number>;
+		// How many tickets below the ticket, at any depth, are in each stage;
+		// the caller shows no bar when there are none.
+		progress: Progress;
 	}
 
 	let { progress }: Props = $props();

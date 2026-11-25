@@ -38,14 +38,22 @@ describe('send', () => {
 
 	// The level after `send` applies its change locally must match the Api's
 	// own, so the page never drifts from the server. The level open is the one
-	// under `parent`.
+	// under `parent`. The parent's progress is left to the re-read after the
+	// change (Web 4.1), so it is not compared.
 	async function expectMatchesApi(edit: Edit, parent: string | null = null): Promise<LevelState> {
 		const api = freshApi();
 		const before = await pageData(api, parent);
 		const apply = await send(api, edit);
 		const after = apply(before);
-		expect(after).toEqual(await pageData(api, parent));
+		const read = await pageData(api, parent);
+		expect(withReadProgress(after, read)).toEqual(read);
 		return after.level;
+	}
+
+	// The page data `data` with the parent's progress of `read`.
+	function withReadProgress(data: PageData, read: PageData): PageData {
+		if (data.level.parent === null || read.level.parent === null) return data;
+		return { ...data, level: { ...data.level, parentProgress: read.level.parentProgress } };
 	}
 
 	function columnIds(level: LevelState, column: Column): string[] {

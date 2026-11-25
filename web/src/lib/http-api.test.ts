@@ -88,6 +88,7 @@ const top = {
 	trail: [],
 	parent: null,
 	parentCommentCount: null,
+	parentProgress: null,
 	columns: { backlog: emptyColumn, todo: emptyColumn, in_progress: emptyColumn, done: emptyColumn }
 };
 

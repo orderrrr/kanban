@@ -20,6 +20,9 @@ export type ShownColumn = Omit<LevelColumn, 'cards'> & { cards: ShownCard[] };
 
 export type LevelState = LevelHead & { columns: Record<Column, ShownColumn> };
 
+// What the page shows of a ticket's level, which has a parent.
+export type TicketLevelState = Extract<LevelState, { parent: Ticket }>;
+
 // Gives the ID of the ticket the level is under, or null at the top level.
 export function parentOf(state: LevelState): string | null {
 	return state.parent === null ? null : state.parent.id;
@@ -50,10 +53,16 @@ export function levelFrom(level: Level): LevelState {
 		done: shown('done')
 	};
 	if (level.parent === null) {
-		return { trail: [], parent: null, parentCommentCount: null, columns: levelColumns };
+		return {
+			trail: [],
+			parent: null,
+			parentCommentCount: null,
+			parentProgress: null,
+			columns: levelColumns
+		};
 	}
-	const { trail, parent, parentCommentCount } = level;
-	return { trail, parent, parentCommentCount, columns: levelColumns };
+	const { trail, parent, parentCommentCount, parentProgress } = level;
+	return { trail, parent, parentCommentCount, parentProgress, columns: levelColumns };
 }
 
 // A new ticket goes to the end of Backlog. Its card shows only when Backlog
@@ -130,6 +139,8 @@ export function withPage(state: LevelState, column: Column, page: ColumnPage): L
 	});
 }
 
+// The level with `column` replaced. The parent's progress stays as read: the
+// re-read after every change corrects it, as it does the comment count.
 function withColumn(state: LevelState, column: Column, loaded: ShownColumn): LevelState {
 	return { ...state, columns: { ...state.columns, [column]: loaded } };
 }

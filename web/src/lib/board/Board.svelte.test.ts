@@ -128,22 +128,23 @@ describe('Board', () => {
 		expect(progress.getAttribute('aria-valuemax')).toBe('2');
 	});
 
-	it('counts the sub-tickets in each stage, Done first, leaving out stages with none', () => {
+	it('counts the tickets below in each stage, at any depth, Done first, leaving out stages with none', () => {
 		renderBoard();
-		const counts = '2 done, 1 in progress, 1 to do, 1 in backlog';
+		// TL-1's 5 sub-tickets and the 2 below TL-4 (one done, one to do).
+		const counts = '3 done, 1 in progress, 2 to do, 1 in backlog';
 		const progress = card(/^TL-1 /).getByRole('progressbar', { name: counts });
 		expect(progress.getAttribute('title')).toBe(counts);
 		expect(progress.getAttribute('aria-valuetext')).toBe(counts);
-		expect(progress.getAttribute('aria-valuenow')).toBe('2');
-		expect(progress.getAttribute('aria-valuemax')).toBe('5');
+		expect(progress.getAttribute('aria-valuenow')).toBe('3');
+		expect(progress.getAttribute('aria-valuemax')).toBe('7');
 		const reminders = card(/^TL-21 /).getByRole('progressbar', { name: '1 to do, 1 in backlog' });
 		expect(reminders.getAttribute('aria-valuenow')).toBe('0');
 	});
 
-	it('says beside the bar how many sub-tickets are done out of all', () => {
+	it('says beside the bar how many tickets below are done out of all', () => {
 		renderBoard();
 		// The bar's name gives the counts, so a screen reader skips this text.
-		expect(isInaccessible(card(/^TL-1 /).getByText('2/5 done'))).toBe(true);
+		expect(isInaccessible(card(/^TL-1 /).getByText('3/7 done'))).toBe(true);
 		expect(card(/^TL-18 /).getByText('2/2 done')).toBeTruthy();
 		expect(card(/^TL-21 /).getByText('0/2 done')).toBeTruthy();
 		expect(card(/^TL-17 /).queryByText(/done$/)).toBeNull();
@@ -408,7 +409,8 @@ describe('Board', () => {
 		renderBoard();
 		const limit = card(/^TL-24 /);
 		expect(limit.getByRole('heading', { level: 3 }).textContent).toBe('é'.repeat(32));
-		expect(limit.getByRole('progressbar', { name: '64 to do' })).toBeTruthy();
+		// Its 64 sub-tickets and the chain of 30 below the first, to the depth limit.
+		expect(limit.getByRole('progressbar', { name: '94 to do' })).toBeTruthy();
 	});
 });
 
