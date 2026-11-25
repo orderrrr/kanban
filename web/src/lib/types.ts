@@ -81,6 +81,9 @@ export const noteCharsMax = 2000;
 // A decision offers a choice: at least two options, at most six.
 export const optionsMin = 2;
 export const optionsMax = 6;
+// A request may send at most this many options: well past `optionsMax`, so a
+// few too many is the `bad_options` refusal, and more is a malformed request.
+export const optionsSentMax = 32;
 export const decisionsMax = 1_000_000; // on the whole board
 // Each page of a pane's tab gives this many decisions. A decision is large on
 // the server (its options in fixed buffers), so a page holds fewer than a page

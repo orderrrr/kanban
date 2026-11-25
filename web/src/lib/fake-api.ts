@@ -27,6 +27,7 @@ import {
 	decisionPageDecisions,
 	decisionTabs,
 	decisionsMax,
+	optionsSentMax,
 	depthMax,
 	descriptionCharsMax,
 	generatedNumber,
@@ -646,6 +647,7 @@ function requireDecisionRequest(
 	requireString(name, 'name');
 	if (!Array.isArray(options)) throw new MalformedRequest('options is not a list');
 	const list: unknown[] = options;
+	if (list.length > optionsSentMax) throw new MalformedRequest('too many options sent');
 	for (const option of list) {
 		if (typeof option !== 'object' || option === null) {
 			throw new MalformedRequest('an option is not an object');

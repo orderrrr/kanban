@@ -28,6 +28,7 @@ import {
 	optionLabelCharsMax,
 	optionsMax,
 	optionsMin,
+	optionsSentMax,
 	questionCharsMax,
 	textCharsMax
 } from './types';
@@ -1028,6 +1029,41 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectRefused(api.listDecisions('TL-9', 'open', null), 'not_found');
 			await expectMalformed(target, api.listDecisions(null, 'open', 'TL-1'));
 			expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
+		});
+	});
+
+	describe('malformed decision requests', () => {
+		it('are refused before any rule', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const asked = await api.askDecision('TL-1', 'Which?', options, 'agent-a');
+			const tooManySent = Array.from({ length: optionsSentMax + 1 }, (_, index) => ({
+				label: `Option ${index}`,
+				cost: 'None',
+				recommended: index === 0
+			}));
+			await expectMalformed(target, api.askDecision('TL-9', ' ', tooManySent, ' '));
+			await expectMalformed(
+				target,
+				api.recordDecision('TL-9', ' ', tooManySent, ' ', { option: 0 }, '')
+			);
+			await expectMalformed(target, api.decide('D-99', { option: 1.5 }));
+			// @ts-expect-error An option that is not a number.
+			await expectMalformed(target, api.decide('D-99', { option: '0' }));
+			// A negative option is a whole number, so it is the answer rule's to refuse.
+			await expectRefused(api.decide(asked.id, { option: -1 }), 'bad_answer');
+			expect((await api.listDecisions(null, 'open', null)).decisions).toEqual([asked]);
+		});
+
+		it(`takes ${optionsSentMax} options sent as a rule, not a malformed request`, async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const mostSent = Array.from({ length: optionsSentMax }, (_, index) => ({
+				label: `Option ${index}`,
+				cost: 'None',
+				recommended: index === 0
+			}));
+			await expectRefused(api.askDecision('TL-1', 'Which?', mostSent, 'agent-a'), 'bad_options');
 		});
 	});
 
