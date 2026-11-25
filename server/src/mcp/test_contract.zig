@@ -385,6 +385,46 @@ test "fill gives get_level the parent's comment count" {
     }
 }
 
+// A chain 3 deep, TL-3 moved to Done: get_level gives TL-1's progress over
+// every ticket below it (TL-2 in Backlog, TL-3 in Done; null at the top), and
+// TL-1's card at the top counts the same.
+test "get_level gives the parent's progress and each card's over every ticket below" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
+    try board_test.add_ticket(2, "Field");
+    var moved = try board_test.call(
+        "move_ticket",
+        "{\"id\":\"TL-3\",\"column\":\"done\",\"index\":0}",
+    );
+    defer moved.deinit();
+    _ = try moved.structured();
+
+    var top = try board_test.call("get_level", "{}");
+    defer top.deinit();
+    const top_level = try top.structured();
+    try std.testing.expect(top_level.object.get("parentProgress").? == .null);
+    const backlog = top_level.object.get("columns").?.object.get("backlog").?;
+    const cards = backlog.object.get("cards").?.array.items;
+    try std.testing.expectEqual(1, cards.len);
+    const expected = "{\"backlog\":1,\"todo\":0,\"in_progress\":0,\"done\":1}";
+    try expect_json(expected, cards[0].object.get("progress").?);
+
+    var under = try board_test.call("get_level", "{\"parent\":\"TL-1\"}");
+    defer under.deinit();
+    const under_level = try under.structured();
+    try expect_json(expected, under_level.object.get("parentProgress").?);
+}
+
+/// Checks that `value` writes as the JSON text `expected`.
+fn expect_json(expected: []const u8, value: std.json.Value) !void {
+    var buffer: [256]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&buffer);
+    try std.json.Stringify.value(value, api.answer.options, &writer);
+    try std.testing.expectEqualStrings(expected, writer.buffered());
+}
+
 // One success per tool: the route's JSON answer and the tool's structured
 // content are the same, and both count one change for a write, none for a
 // read.

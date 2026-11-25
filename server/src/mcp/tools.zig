@@ -94,8 +94,10 @@ pub const table = [_]Tool{
         .description = "Reads one level of the board: the top level, or the sub-tickets of " ++
             "`parent`. Gives the parent with the tickets above it (its trail), the parent's " ++
             "comment count (its comments and those on every ticket below it; null at the " ++
-            "top), and each column's first page of cards, top first, with the `next` " ++
-            "cursor that `list_column` takes for more.",
+            "top), the parent's progress (the tickets below it at any depth, by column; " ++
+            "null at the top), and each column's first page of cards, top first, with the " ++
+            "`next` cursor that `list_column` takes for more. A card's progress counts the " ++
+            "same way.",
         .input_schema = object("\"parent\":" ++ ticket_id, ""),
         .effect = .read,
         .idempotent = true,
