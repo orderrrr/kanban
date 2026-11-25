@@ -231,7 +231,7 @@ Server (work-server):
 - [x] 18. **The level gives the counts.** `Level` gets the open level's open
   and decided totals (the board's at the top); each `TicketCard` gets its open
   total. Tests: at the top, at depth 3, after a decide.
-- [ ] 19. **Counts check for decisions.** `decision_total` against the
+- [x] 19. **Counts check for decisions.** `decision_total` against the
   roll-up rows, and each decision's roll-up rows against its ticket's depth
   (depth + 1 rows, all with its state). Every change test ends with it. Test:
   each damage is found by its own check.
@@ -577,3 +577,12 @@ their counts without another request (items 16, 21, 33).
   cost sketch (now two lookups by key per card, 400 for a level); the field
   name (now `decision_open_count`, as `comment_count`; the JSON name stays
   `openDecisions`).
+- **M21b.19 counts check.** Three checks after the stage-totals one: the
+  roll-up chain (ticket, each above, board, in the decision's state), the
+  totals (a 0 row is no row), and total rows of removed tickets. Every
+  decision change test ends with it, but the 1,000,000th limit test, whose
+  board total is set alone. mr-review: the depth-32 test did not end with it
+  (added); doc comments named only tickets and comments (fixed); the limit
+  test did not say why it skips the check (said). STYLE.md: no findings.
+  TIGER_STYLE.md: a stale `expect_counts` doc (fixed); no damage the roll-up
+  check alone finds (added: two rows swap states, totals still agree).

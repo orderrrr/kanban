@@ -952,6 +952,7 @@ test "a decision is asked at the top and at depth 3, and counts as open up its t
         try std.testing.expectEqual(case.open, totals.open);
         try std.testing.expectEqual(0, totals.decided);
     }
+    try testing.expect_counts(&store);
 }
 
 // Each case breaks one or more rules; the refusal is the first of them in
@@ -1066,6 +1067,7 @@ test "a refused question is refused for its first broken rule, and writes nothin
     };
     try ask(&store, &request, &testing.now, &decision);
     try std.testing.expectEqual(1, decision.number);
+    try testing.expect_counts(&store);
 }
 
 /// The board's counts a limit test sets by SQL: its decided decisions (D-1,
@@ -1132,7 +1134,8 @@ fn test_expect_limit(store: *Store) !void {
 
 // The counts are set by SQL. With 999,999 decisions on the board, one open and
 // the rest decided, so both states count, the next is asked, the 1,000,000th,
-// and the one after is refused, after its text.
+// and the one after is refused, after its text. The board's total is set
+// alone, with no roll-up rows, so the counts check does not apply.
 test "the 1,000,000th decision is asked and the next is refused, after its text" {
     var directory = testing.temporary_directory();
     defer directory.cleanup();
@@ -1177,6 +1180,7 @@ test "decision number 99,999,999 is given and the next is refused, after its tex
     try ask(&store, &last, &testing.now, &decision);
     try std.testing.expectEqual(board.limits.generated_number_max, decision.number);
     try test_expect_limit(&store);
+    try testing.expect_counts(&store);
 }
 
 // An agent records two decisions on TL-2, one by its second option and one by
@@ -1230,6 +1234,7 @@ test "an agent's own decision is recorded decided, and counts as decided up its 
         try std.testing.expectEqual(0, totals.open);
         try std.testing.expectEqual(2, totals.decided);
     }
+    try testing.expect_counts(&store);
 }
 
 // A record breaks one or more rules; the refusal is the first in the order,
@@ -1287,6 +1292,7 @@ test "a refused record is refused for its first broken rule, and writes nothing"
     const last: Record = .{ .ask = question, .answer = .{ .option_index = 1 }, .note = "" };
     try record(&store, &last, &testing.now, &decision);
     try std.testing.expectEqual(1, decision.number);
+    try testing.expect_counts(&store);
 }
 
 // The operator decides D-1 on TL-3 at depth 3 by its first option and D-2 by
@@ -1319,6 +1325,7 @@ test "the operator decides an open decision, which moves to decided up its trail
         try std.testing.expectEqual(0, totals.open);
         try std.testing.expectEqual(2, totals.decided);
     }
+    try testing.expect_counts(&store);
 }
 
 // The same answer again, by option or by the same "Other" text after the
@@ -1353,6 +1360,7 @@ test "the same answer again changes nothing, and another is AlreadyDecided" {
     const totals = try test_totals(&store, Statements.ticket_board);
     try std.testing.expectEqual(0, totals.open);
     try std.testing.expectEqual(2, totals.decided);
+    try testing.expect_counts(&store);
 }
 
 // Each case breaks one or more rules; the refusal is the first in the order:
@@ -1406,6 +1414,7 @@ test "a refused decide is refused for its first broken rule, and changes nothing
     const totals = try test_totals(&store, Statements.ticket_board);
     try std.testing.expectEqual(1, totals.open);
     try std.testing.expectEqual(1, totals.decided);
+    try testing.expect_counts(&store);
 }
 
 // A decision missing one of its roll-up rows is a damaged file: deciding it
@@ -1469,6 +1478,7 @@ test "a decided decision is reopened, whoever decided it, and moves back to open
     const totals = try test_totals(&store, Statements.ticket_board);
     try std.testing.expectEqual(1, totals.open);
     try std.testing.expectEqual(1, totals.decided);
+    try testing.expect_counts(&store);
 }
 
 // A decision not on the board is `NotFound`; one missing a roll-up row is a
@@ -1531,6 +1541,7 @@ test "a removed ticket takes its decisions and their counts with it, at depth 1 
         try left.bind_all(&.{.{ .integer = depth }});
         try std.testing.expectEqual(.row, try left.step());
         try std.testing.expectEqual(0, left.column_integer(0));
+        try testing.expect_counts(&store);
     }
 }
 
@@ -1621,6 +1632,7 @@ test "a decision at depth 32 is listed on every ticket above it and on the board
         try list(&store.readers[0], &.{ .ticket = scope, .state = .decided, .after = null }, &page);
         try std.testing.expectEqual(0, page.decision_count);
     }
+    try testing.expect_counts(&store);
 }
 
 // 45 decisions on TL-1: the open list pages them oldest first, a page at a
@@ -1653,6 +1665,7 @@ test "decisions page to the end, open oldest first and decided newest first" {
     const decided = try test_list_all(&store, decided_first, decided_totals, &numbers);
     try std.testing.expectEqual(count, decided.len);
     for (decided, 0..) |listed, index| try std.testing.expectEqual(count - index, listed);
+    try testing.expect_counts(&store);
 }
 
 // Ten more open decisions than a page holds. After the first page, D-5
@@ -1691,6 +1704,7 @@ test "paging open decisions while some are decided and reopened skips and repeat
     try list(&store.readers[0], &cursor, &page);
     try std.testing.expectEqual(1, page.decision_count);
     try std.testing.expectEqual(5, page.decisions[0].number);
+    try testing.expect_counts(&store);
 }
 
 test "a list of a ticket not on the board is NotFound" {
@@ -1736,6 +1750,7 @@ test "a list and its totals keep to their scope" {
     try list(&store.readers[0], &.{ .ticket = null, .state = .open, .after = null }, &page);
     try std.testing.expectEqual(2, page.decision_count);
     try std.testing.expectEqual(2, page.totals.open);
+    try testing.expect_counts(&store);
 }
 
 // A chain TL-1, TL-2, TL-3 with an open decision on TL-3 and one on TL-2 that
@@ -1782,4 +1797,80 @@ test "a level gives its scope's decision totals and each card its open ones" {
     try std.testing.expectEqual(0, level.decisions.open);
     try std.testing.expectEqual(2, level.decisions.decided);
     try std.testing.expectEqual(0, level.columns.get(.backlog).page.cards[0].decision_open_count);
+    try testing.expect_counts(&store);
+}
+
+// Two decisions on TL-2 under TL-1, one open and one decided, give no
+// mismatch; each damage by SQL is found, each by the decision check meant for
+// it.
+test "the counts check finds each decision count that disagrees" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 2);
+
+    var decision: Decision = undefined;
+    var question = test_question;
+    question.ticket = 2;
+    try ask(&store, &question, &testing.now, &decision);
+    try ask(&store, &question, &testing.now, &decision);
+    try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);
+    try std.testing.expectEqual(0, try testing.mismatch_count(&store));
+    const Case = struct { sql: [:0]const u8, mismatches: u32 };
+    const damaged = [_]Case{
+        // A roll-up row missing: the roll-up check, and the totals check for
+        // TL-1's open total that counts it.
+        .{
+            .sql = "DELETE FROM decision_rollup WHERE ancestor = 1 AND decision = 1",
+            .mismatches = 2,
+        },
+        // A roll-up row in the wrong state: the roll-up check (one row missing
+        // and one extra), and the totals check for TL-1's two totals.
+        .{
+            .sql = "UPDATE decision_rollup SET open = 0 WHERE ancestor = 1 AND decision = 1",
+            .mismatches = 4,
+        },
+        // The two decisions' rows under TL-1 swap states, so every total
+        // still agrees: the roll-up check alone, for two rows missing and two
+        // extra.
+        .{
+            .sql = "UPDATE decision_rollup SET open = 1 - open WHERE ancestor = 1",
+            .mismatches = 4,
+        },
+        // A board total wrong: the totals check alone.
+        .{
+            .sql = "UPDATE decision_total SET count = 5 WHERE ticket = 0 AND open = 1",
+            .mismatches = 1,
+        },
+        // A total missing, and one at 0 where rows are, which is the same.
+        .{ .sql = "DELETE FROM decision_total WHERE ticket = 2 AND open = 0", .mismatches = 1 },
+        .{
+            .sql = "UPDATE decision_total SET count = 0 WHERE ticket = 2 AND open = 0",
+            .mismatches = 1,
+        },
+        // A total of a ticket not on the board: the totals check, for a count
+        // with no rows, and the removed-ticket check.
+        .{
+            .sql = "INSERT INTO decision_total (ticket, open, count) VALUES (9, 1, 1)",
+            .mismatches = 2,
+        },
+        // The same at 0: the removed-ticket check alone.
+        .{
+            .sql = "INSERT INTO decision_total (ticket, open, count) VALUES (9, 1, 0)",
+            .mismatches = 1,
+        },
+    };
+    for (damaged) |case| {
+        try store.writer.database.exec("SAVEPOINT damage");
+        try store.writer.database.exec(case.sql);
+        const mismatches = try testing.mismatch_count(&store);
+        std.testing.expectEqual(case.mismatches, mismatches) catch |failure| {
+            std.debug.print("case: {s}\n", .{case.sql});
+            return failure;
+        };
+        try store.writer.database.exec("ROLLBACK TO damage");
+        try store.writer.database.exec("RELEASE damage");
+    }
 }

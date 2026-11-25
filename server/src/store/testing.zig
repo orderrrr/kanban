@@ -153,7 +153,7 @@ fn scan_allowed(table: []const u8) bool {
 }
 
 /// The queries the counts check runs, each giving how many counts disagree
-/// with the tickets and comments themselves.
+/// with the tickets, comments and decisions themselves.
 const count_checks = [_][:0]const u8{
     // A column of tickets whose count is missing or wrong.
     \\SELECT count(*) FROM (
@@ -225,12 +225,49 @@ const count_checks = [_][:0]const u8{
         \\  + (SELECT count(*) FROM kept LEFT JOIN real USING (ticket, stage)
         \\    WHERE real.count IS NULL)
     , .{lookup.ancestor_count_max}),
+    // Decision roll-up rows that are not exactly a decision's ticket, every
+    // ticket above it and the board (ticket 0), each in the decision's state:
+    // each row missing from the real chain, and each row not on it. The walk
+    // stops at the deepest level, as the comment chain's does.
+    std.fmt.comptimePrint(
+        \\WITH RECURSIVE chain(decision, ancestor, open, hops) AS (
+        \\  SELECT number, ticket, decided_at IS NULL, 0 FROM decision
+        \\  UNION ALL
+        \\  SELECT chain.decision, ticket.parent, chain.open, chain.hops + 1 FROM chain
+        \\  JOIN ticket ON ticket.number = chain.ancestor
+        \\  WHERE ticket.parent IS NOT NULL AND chain.hops < {d}),
+        \\real AS (SELECT decision, ancestor, open FROM chain
+        \\  UNION ALL SELECT number, 0, decided_at IS NULL FROM decision)
+        \\SELECT (SELECT count(*) FROM (SELECT decision, ancestor, open FROM real
+        \\    EXCEPT SELECT decision, ancestor, open FROM decision_rollup))
+        \\  + (SELECT count(*) FROM (SELECT decision, ancestor, open FROM decision_rollup
+        \\    EXCEPT SELECT decision, ancestor, open FROM real))
+    , .{lookup.ancestor_count_max}),
+    // A decision total, of a ticket or the board, that is not its count of
+    // roll-up rows in that state: each wrong or missing total, and each total
+    // with no rows. A row at 0 is the same as no row.
+    \\WITH real AS (SELECT ancestor AS ticket, open, count(*) AS count FROM decision_rollup
+    \\  GROUP BY 1, 2),
+    \\kept AS (SELECT ticket, open, count FROM decision_total WHERE count != 0)
+    \\SELECT (SELECT count(*) FROM real LEFT JOIN kept USING (ticket, open)
+    \\    WHERE kept.count IS NOT real.count)
+    \\  + (SELECT count(*) FROM kept LEFT JOIN real USING (ticket, open)
+    \\    WHERE real.count IS NULL)
+    ,
+    // A decision total row of a ticket not on the board: a removed ticket
+    // takes its rows, even those at 0.
+    \\SELECT count(*) FROM decision_total
+    \\WHERE ticket != 0 AND ticket NOT IN (SELECT number FROM ticket)
+    ,
 };
 
-/// How many counts disagree with the tickets and comments: the column counts,
+/// How many counts disagree with the tickets, comments and decisions: the
+/// column counts,
 /// the count rows of removed parents, the board's totals, each ticket's own
 /// comment count, each comment's roll-up rows, each ticket's comment total,
-/// and each ticket's stage totals. `rekey_count` counts no tickets, so no
+/// each ticket's stage totals, each decision's roll-up rows, the decision
+/// totals of each ticket and the board, and the decision total rows of
+/// removed tickets. `rekey_count` counts no tickets, so no
 /// ticket row says what it should be, and it is not checked. It reads on the
 /// writer, so it also sees a test's own open changes. It is one of the tests'
 /// own SQL reads: no store read gives the real counts.
@@ -247,7 +284,7 @@ pub fn mismatch_count(store: *Store) !u32 {
     return mismatches;
 }
 
-/// Checks that every count agrees with the tickets and comments. Each change test ends
+/// Checks that every count agrees with the tickets, comments and decisions. Each change test ends
 /// with it.
 pub fn expect_counts(store: *Store) !void {
     try std.testing.expectEqual(0, try mismatch_count(store));
