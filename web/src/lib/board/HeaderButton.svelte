@@ -1,8 +1,8 @@
-<!-- A header button: the Decisions and Comments buttons, each an icon with a
-	count where there is one, all one size. It opens and closes what it
-	controls, says whether that is open, and is marked as a control that opens
-	a sidebar, so a press on it does not count as a press outside an open
-	sidebar (`overlay-keys.ts`). Its label names it for a screen
+<!-- A header button: the Search, Decisions and Comments buttons, each an icon
+	with a count where there is one, all one size. It opens what it controls (a
+	sidebar, or the search over the page), says whether that is open, and is marked
+	(`data-opens-sidebar`), so a press on it does not count as a press outside
+	an open sidebar (`overlay-keys.ts`). Its label names it for a screen
 	reader and shows as a tip. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';

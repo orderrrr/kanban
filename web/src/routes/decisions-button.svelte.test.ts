@@ -64,7 +64,7 @@ describe('the Decisions button', () => {
 		const buttons = header()
 			.getAllByRole('button')
 			.map((button) => button.getAttribute('aria-label'));
-		expect(buttons).toEqual(['Decisions, 1 open', 'Comments, 4']);
+		expect(buttons).toEqual(['Search (Ctrl+K)', 'Decisions, 1 open', 'Comments, 4']);
 		const details = within(screen.getByRole('region', { name: 'Ticket details' }));
 		expect(details.queryByRole('button', { name: /^Comments/ })).toBeNull();
 	});

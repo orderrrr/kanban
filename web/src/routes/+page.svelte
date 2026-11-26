@@ -17,12 +17,15 @@
 		withTab,
 		withTabRead
 	} from '../lib/board/decisions';
-	import { closeKeepingFocus } from '../lib/board/overlay-keys';
+	import { closeKeepingFocus, focusOpener } from '../lib/board/overlay-keys';
 	import DecisionPane from '../lib/board/DecisionPane.svelte';
 	import SmallButton from '../lib/board/SmallButton.svelte';
 	import type { DecisionPage, DecisionTab } from '../lib/types';
 	import { decisionTabs } from '../lib/types';
 	import PageHeader from '../lib/board/PageHeader.svelte';
+	import { opensSearch, searchDialogId } from '../lib/board/search-keys';
+	import SearchButton from '../lib/board/SearchButton.svelte';
+	import SearchDialog from '../lib/board/SearchDialog.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
 	import { failureMessage, isPageFault, readsComments, send } from '../lib/board/edits';
@@ -748,7 +751,43 @@
 			return false;
 		}
 	}
+
+	// It is true while the search is open over the page.
+	let searchOpen = $state(false);
+	// It is what had focus when the search opened, which gets it back when the
+	// search closes.
+	let focusBeforeSearch: Element | null = null;
+
+	function openSearch(): void {
+		if (searchOpen) return;
+		focusBeforeSearch = document.activeElement;
+		searchOpen = true;
+	}
+
+	// Closes the search, and gives focus back to where it was, or to the
+	// Search button when that is gone (as it is when the view changed).
+	async function closeSearch(): Promise<void> {
+		searchOpen = false;
+		await tick();
+		const before = focusBeforeSearch;
+		focusBeforeSearch = null;
+		if (before instanceof HTMLElement && before !== document.body && before.isConnected) {
+			before.focus();
+		} else {
+			focusOpener(searchDialogId);
+		}
+	}
+
+	// Cmd+K on a Mac, or Ctrl+K elsewhere, opens the search, in place of what
+	// the browser would do with the keys (see `opensSearch` for where not).
+	function searchOnKeys(event: KeyboardEvent): void {
+		if (!opensSearch(event)) return;
+		event.preventDefault();
+		openSearch();
+	}
 </script>
+
+<svelte:window onkeydown={searchOnKeys} />
 
 <!-- The tab is named after the open ticket, so several open tabs can be told apart. -->
 <svelte:head>
@@ -786,6 +825,7 @@
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 				<PageHeader steps={[]} current={null}>
 					{#snippet actions()}
+						{@render searchButton()}
 						<!-- The level is loaded here, but a snippet loses that narrowing, so
 						     the count is read under its own check. -->
 						<DecisionsButton
@@ -832,12 +872,27 @@
 						decisions={decisionsSidebar}
 						onMore={loadMore}
 						onMoreComments={loadOlderComments}
+						search={searchButton}
 					/>
 				</div>
 			{/key}
 		{/if}
 	{/if}
 </main>
+
+{#if searchOpen}
+	<SearchDialog
+		search={(query) => api.searchTickets(query)}
+		onOpen={() => {}}
+		onClose={() => void closeSearch()}
+		onFault={(error) => console.error(error)}
+	/>
+{/if}
+
+<!-- The header shows this Search button on every view. -->
+{#snippet searchButton()}
+	<SearchButton expanded={searchOpen} onOpen={openSearch} />
+{/snippet}
 
 <!-- The decisions pane lies over the board's right side, below the header, as
      the comments sidebar does, at the top level and on a ticket's level. -->

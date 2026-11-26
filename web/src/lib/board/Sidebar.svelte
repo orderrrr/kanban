@@ -13,6 +13,7 @@
 	import {
 		closeOnPressOutside,
 		escapeIsFree,
+		fieldSelector,
 		focusIfLost,
 		focusOpener,
 		sidebarOpeners
@@ -52,9 +53,7 @@
 		leaving = true;
 		const focus = document.activeElement;
 		const inField =
-			focus !== null &&
-			!(aside?.contains(focus) ?? false) &&
-			focus.closest('input, textarea, select, form') !== null;
+			focus !== null && !(aside?.contains(focus) ?? false) && focus.closest(fieldSelector) !== null;
 		onClose();
 		await tick();
 		if (!inField) focusOpener(id);

@@ -6,19 +6,21 @@ import { tick } from 'svelte';
 // `HiddenSteps.svelte`). Each closes and takes focus the same way.
 
 // This finds the controls that open a sidebar, each marked
-// `data-opens-sidebar`: the Comments button, the Decisions button and a
-// card's "Waiting on a decision". A press on one is left to its own click,
-// which opens its sidebar and closes any other.
+// `data-opens-sidebar`: the Comments button, the Decisions button, a card's
+// "Waiting on a decision", and the Search button. A press on one is left to
+// its own click: a sidebar's opener opens its sidebar and closes any other,
+// and the Search button opens the search and leaves an open sidebar as it is.
 export const sidebarOpeners = '[data-opens-sidebar]';
+
+// This finds a text field, or a form, where a key belongs to what is typed.
+export const fieldSelector = 'input, textarea, select, form';
 
 // Says whether an Escape keypress is free for a sidebar or a list to close
 // on: nothing else heard it first and marked it so, and it was not pressed in
 // a field, where it gives up what was typed.
 export function escapeIsFree(event: KeyboardEvent): boolean {
 	if (event.key !== 'Escape' || event.defaultPrevented) return false;
-	const inField =
-		event.target instanceof Element &&
-		event.target.closest('input, textarea, select, form') !== null;
+	const inField = event.target instanceof Element && event.target.closest(fieldSelector) !== null;
 	return !inField;
 }
 
@@ -30,8 +32,8 @@ export function focusIfLost(opened: HTMLElement): void {
 	opened.querySelector('button')?.focus();
 }
 
-// Gives focus to the button that opens the sidebar or list `id`, the one
-// whose `aria-controls` names it, when it is on the page.
+// Gives focus to the button that opens the element `id`, the one whose
+// `aria-controls` names it, when it is on the page.
 export function focusOpener(id: string): void {
 	const opener = document.querySelector(`button[aria-controls="${id}"]`);
 	if (opener instanceof HTMLElement) opener.focus();
@@ -53,6 +55,10 @@ export async function closeKeepingFocus(id: string, close: () => void): Promise<
 // of hidden steps close this way.
 export function closeOnPressOutside(event: PointerEvent, inside: Element, close: () => void): void {
 	if (!(event.target instanceof Element) || inside.contains(event.target)) return;
+	// A press in a modal dialog over the page (the search), its backdrop
+	// included, is the dialog's own: any open dialog, as a modal one makes
+	// the rest of the page inert.
+	if (event.target.closest('dialog[open]') !== null) return;
 	event.preventDefault();
 	event.stopPropagation();
 	dropNextPointerClick();

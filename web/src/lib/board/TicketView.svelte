@@ -50,6 +50,8 @@
 		onMore: (column: Column) => void;
 		// Asks for the sidebar's next older page of comments.
 		onMoreComments: () => void;
+		// It is the page's Search button, which every view's header shows.
+		search: Snippet;
 	}
 
 	let {
@@ -65,7 +67,8 @@
 		onCardDecisions,
 		decisions,
 		onMore,
-		onMoreComments
+		onMoreComments,
+		search
 	}: Props = $props();
 
 	// The open ticket, which the level is under.
@@ -122,6 +125,7 @@
 					<ProgressBar {progress} />
 				</div>
 			{/if}
+			{@render search()}
 			<span class="decisions-box">
 				<DecisionsButton
 					openCount={level.decisions.open}

@@ -15,6 +15,7 @@
 	import type { Box } from './select';
 	import { overlaps, visiblePart, pressToSelect } from './select';
 	import NewTicketLine from './NewTicketLine.svelte';
+	import { fieldSelector } from './overlay-keys';
 	import StageTabs from './StageTabs.svelte';
 	import TicketCard from './TicketCard.svelte';
 
@@ -474,7 +475,7 @@
 	function clearOnEscape(event: KeyboardEvent): void {
 		// A carry or a box being drawn hears Escape first and marks it used.
 		if (event.key !== 'Escape' || event.defaultPrevented) return;
-		if (event.target instanceof Element && event.target.closest('input, textarea, select, form')) {
+		if (event.target instanceof Element && event.target.closest(fieldSelector)) {
 			return;
 		}
 		selected = [];

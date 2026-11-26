@@ -15,6 +15,7 @@
 	import MarkedText from './MarkedText.svelte';
 	import Moment from './Moment.svelte';
 	import Problem from './Problem.svelte';
+	import { searchDialogId } from './search-keys';
 
 	interface Props {
 		// It runs one search on the board.
@@ -119,8 +120,17 @@
 		if (chosen !== undefined) onOpen(chosen);
 	}
 
-	// Escape cancels a modal dialog; the owner closes it.
+	// A close request other than Escape (which `onEscape` takes) cancels the
+	// dialog; the owner closes it.
 	function onCancel(event: Event): void {
+		event.preventDefault();
+		onClose();
+	}
+
+	// Escape closes the search and is marked as used, so a sidebar under it,
+	// or the board's selection, does not take it as well (`escapeIsFree`).
+	function onEscape(event: KeyboardEvent): void {
+		if (event.key !== 'Escape') return;
 		event.preventDefault();
 		onClose();
 	}
@@ -142,10 +152,12 @@
 </script>
 
 <dialog
+	id={searchDialogId}
 	class="search"
 	aria-label="Search"
 	{@attach showModal}
 	oncancel={onCancel}
+	onkeydown={onEscape}
 	onclose={onClose}
 	onmousedown={(event) => (pressedOn = event.target)}
 	onclick={onPress}
