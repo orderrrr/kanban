@@ -2,7 +2,7 @@
 //! fixed times, the same in every run. A slow answer moves no later send's
 //! due time. A send held up by its own previous answer counts from when it
 //! was due (open loop); one the operating system woke late counts from when
-//! it was sent (`timed_from`).
+//! it was sent (`Moments.timed_from`).
 
 const std = @import("std");
 const Arguments = @import("Arguments.zig");
@@ -89,7 +89,7 @@ pub fn offset_nanoseconds(pacing: *const Pacing, slot_index: u32) u64 {
 /// How long to wait before send `slot_index`, `elapsed_nanoseconds` after the
 /// run's start: until it is due, or not at all when it is already due. A late
 /// send keeps its due time; which moment its time counts from is
-/// `timed_from`'s.
+/// `Moments.timed_from`'s.
 pub fn wait_nanoseconds(pacing: *const Pacing, slot_index: u32, elapsed_nanoseconds: u64) u64 {
     const due_nanoseconds = pacing.offset_nanoseconds(slot_index);
     if (elapsed_nanoseconds < due_nanoseconds) {
@@ -117,21 +117,21 @@ pub const Moments = struct {
         std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
         return moments.free_at.nanoseconds > moments.due_at.nanoseconds;
     }
-};
 
-/// The moment a send's time counts from. When its own previous answer held
-/// it up, from when it was due: a slow answer delays the next send, and that
-/// delay counts (open loop), with the bench's own work on that answer. When
-/// the client was free by then, from when it really sent: a late wake from
-/// its sleep is the operating system's, not the server's.
-pub fn timed_from(moments: *const Moments) std.Io.Timestamp {
-    std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
-    if (moments.held_up()) {
-        std.debug.assert(moments.due_at.nanoseconds < moments.sent_at.nanoseconds);
-        return moments.due_at;
+    /// The moment a send's time counts from. When its own previous answer
+    /// held it up, from when it was due: a slow answer delays the next send,
+    /// and that delay counts (open loop), with the bench's own work on that
+    /// answer. When the client was free by then, from when it really sent: a
+    /// late wake from its sleep is the operating system's, not the server's.
+    pub fn timed_from(moments: *const Moments) std.Io.Timestamp {
+        std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
+        if (moments.held_up()) {
+            std.debug.assert(moments.due_at.nanoseconds < moments.sent_at.nanoseconds);
+            return moments.due_at;
+        }
+        return moments.sent_at;
     }
-    return moments.sent_at;
-}
+};
 
 fn assert_valid(pacing: *const Pacing) void {
     std.debug.assert(pacing.client_count >= 1);
@@ -287,7 +287,8 @@ fn test_timed_from(
     free_at: std.Io.Timestamp,
     sent_at: std.Io.Timestamp,
 ) std.Io.Timestamp {
-    return timed_from(&.{ .due_at = due_at, .free_at = free_at, .sent_at = sent_at });
+    const moments: Moments = .{ .due_at = due_at, .free_at = free_at, .sent_at = sent_at };
+    return moments.timed_from();
 }
 
 // A send due at 100 ms. Held up by its own previous answer until 120 ms, it

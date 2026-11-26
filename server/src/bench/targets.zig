@@ -69,7 +69,7 @@ pub const Operation = enum {
         const target = operation.target_microseconds() orelse return .recorded;
         const duration_microseconds_p99 = histogram.percentile(99) orelse return .missed;
         std.debug.assert(histogram.total_count >= 1);
-        std.debug.assert(duration_microseconds_p99 <= histogram.duration_microseconds_max);
+        std.debug.assert(duration_microseconds_p99 <= histogram.duration_max().?);
         return verdict_measured(duration_microseconds_p99, target);
     }
 };

@@ -24,8 +24,8 @@ stop_requested: std.atomic.Value(bool) = .init(false),
 /// The checkpoints that folded the whole WAL.
 checkpoint_count: std.atomic.Value(u32) = .init(0),
 /// The writer's commit count at the newest complete checkpoint: the commits
-/// it folded. It starts one short of the count at the start, so the first
-/// due look folds what the migrations left.
+/// it folded. It starts at the count when the checkpointer starts; `run`
+/// folds what the board was opened with whatever the counts.
 commit_count_folded: std.atomic.Value(u32),
 thread: std.Thread,
 
@@ -79,7 +79,7 @@ pub fn start(
         .wal = &store.wal,
         .io = io,
         .options = options,
-        .commit_count_folded = .init(store.wal.commit_count.load(.acquire) -% 1),
+        .commit_count_folded = .init(store.wal.commit_count.load(.acquire)),
         .thread = undefined,
     };
     errdefer checkpointer.* = undefined;
@@ -114,6 +114,11 @@ fn run(checkpointer: *Checkpointer) void {
     // bound, and this thread's own.
     var writer_failure_logged = false;
     var thread_failure_logged = false;
+    // Until a complete checkpoint has folded the WAL the board was opened
+    // with, each due look tries one whatever the counts: that WAL has no
+    // commits of this run to show it. A try that is busy or stopped part-way
+    // is tried again when due, as any other.
+    var opened_wal_folded = false;
     // The first look runs as soon as the thread starts; the pause comes after
     // each look, `continue` too. The thread is never cancelled; `stop` ends it.
     const pause: std.Io.Duration = .fromMilliseconds(look_pause_milliseconds);
@@ -128,7 +133,9 @@ fn run(checkpointer: *Checkpointer) void {
             }
         }
         const commit_count = checkpointer.wal.commit_count.load(.acquire);
-        if (commit_count == checkpointer.commit_count_folded.load(.monotonic)) continue;
+        if (opened_wal_folded) {
+            if (commit_count == checkpointer.commit_count_folded.load(.monotonic)) continue;
+        }
         const now = std.Io.Clock.awake.now(checkpointer.io);
         std.debug.assert(tried_at.nanoseconds <= now.nanoseconds);
         if (!checkpointer.run_due(tried_at.durationTo(now))) continue;
@@ -151,6 +158,7 @@ fn run(checkpointer: *Checkpointer) void {
         // `.acquire` sees the count too.
         _ = checkpointer.checkpoint_count.fetchAdd(1, .monotonic);
         checkpointer.commit_count_folded.store(commit_count, .release);
+        opened_wal_folded = true;
     }
 }
 
@@ -166,12 +174,23 @@ fn run_due(checkpointer: *const Checkpointer, waited: std.Io.Duration) bool {
 
 const testing = @import("testing.zig");
 
-/// Waits up to 2 s for `checkpointer` to have folded every commit of
-/// `store` so far.
-fn test_fold_wait(checkpointer: *Checkpointer, store: *const Store) !void {
+/// Waits up to 2 s for `checkpointer` to have made `checkpoint_count_min`
+/// complete checkpoints and folded every commit of `store` so far. The count
+/// is waited for too, as the folded commits equal the commits from the start.
+fn test_fold_wait(
+    checkpointer: *Checkpointer,
+    store: *const Store,
+    checkpoint_count_min: u32,
+) !void {
+    std.debug.assert(checkpoint_count_min >= 1);
     const commit_count = store.wal.commit_count.load(.acquire);
     for (0..200) |_| {
-        if (checkpointer.commit_count_folded.load(.acquire) == commit_count) return;
+        // Loaded first: a fold counts before it publishes its commits.
+        const folded = checkpointer.commit_count_folded.load(.acquire);
+        const checkpoint_count = checkpointer.checkpoint_count.load(.monotonic);
+        if (folded == commit_count) {
+            if (checkpoint_count >= checkpoint_count_min) return;
+        }
         try std.testing.io.sleep(.fromMilliseconds(10), .awake);
     }
     return error.TestNoCheckpoint;
@@ -196,11 +215,11 @@ test "the checkpointer folds the WAL once it reaches its size" {
     });
     defer checkpointer.stop();
 
-    try test_fold_wait(&checkpointer, &store);
+    try test_fold_wait(&checkpointer, &store, 1);
     const reader = try testing.snapshot_hold(&store);
     try testing.tickets_make(&store, 20);
     try reader.rollback();
-    try test_fold_wait(&checkpointer, &store);
+    try test_fold_wait(&checkpointer, &store, 2);
     // A look that read the commit count before the last commit can fold
     // once more, with nothing left; every fold after the first came from the
     // size, as the interval is an hour.
@@ -231,9 +250,9 @@ test "the checkpointer folds a small WAL once its interval passes" {
     });
     defer checkpointer.stop();
 
-    try test_fold_wait(&checkpointer, &store);
+    try test_fold_wait(&checkpointer, &store, 1);
     try testing.tickets_make(&store, 1);
-    try test_fold_wait(&checkpointer, &store);
+    try test_fold_wait(&checkpointer, &store, 2);
     try std.testing.expectEqual(2, checkpointer.checkpoint_count.load(.monotonic));
 }
 
@@ -257,7 +276,7 @@ test "the checkpointer folds what the migrations left" {
 
     // The hook saw the migrations' commits.
     try std.testing.expect(store.wal.commit_count.load(.monotonic) >= 1);
-    try test_fold_wait(&checkpointer, &store);
+    try test_fold_wait(&checkpointer, &store, 1);
     try std.testing.expectEqual(1, checkpointer.checkpoint_count.load(.monotonic));
 }
 

@@ -88,19 +88,8 @@ pub fn apply_writer(writer: *sqlite.Database) Error!void {
     // SQLite answers a request for a journal mode with the mode it now uses,
     // which is not WAL on a file system that cannot share memory between
     // connections, or for a database in memory.
-    var journal = try writer.prepare("PRAGMA journal_mode = WAL");
-    defer journal.finalize();
-
-    const first = try journal.step();
-    std.debug.assert(first == .row);
-    const journal_mode_is_wal = std.mem.eql(u8, journal.column_text(0), "wal");
-    const second = try journal.step();
-    std.debug.assert(second == .done);
-    if (journal_mode_is_wal) {
-        std.debug.assert(!writer.in_transaction());
-    } else {
-        return error.WalUnavailable;
-    }
+    if (!try journal_mode_is_wal(writer, "PRAGMA journal_mode = WAL")) return error.WalUnavailable;
+    std.debug.assert(!writer.in_transaction());
 }
 
 /// Sets up a connection that only reads, before any transaction.
@@ -120,19 +109,23 @@ pub fn apply_reader(reader: *sqlite.Database) sqlite.Error!void {
 pub fn apply_checkpointer(database: *sqlite.Database) Error!void {
     std.debug.assert(!database.in_transaction());
     try database.exec(shared ++ checkpointer_only);
-    var journal = try database.prepare("PRAGMA journal_mode");
+    if (!try journal_mode_is_wal(database, "PRAGMA journal_mode")) return error.WalUnavailable;
+    std.debug.assert(!database.in_transaction());
+}
+
+/// Whether `pragma`, a read or a set of the journal mode, answers WAL: both
+/// answer with the one mode the file now uses.
+fn journal_mode_is_wal(database: *sqlite.Database, pragma: [:0]const u8) sqlite.Error!bool {
+    std.debug.assert(std.mem.startsWith(u8, pragma, "PRAGMA journal_mode"));
+    var journal = try database.prepare(pragma);
     defer journal.finalize();
 
     const first = try journal.step();
     std.debug.assert(first == .row);
-    const journal_mode_is_wal = std.mem.eql(u8, journal.column_text(0), "wal");
+    const is_wal = std.mem.eql(u8, journal.column_text(0), "wal");
     const second = try journal.step();
     std.debug.assert(second == .done);
-    if (journal_mode_is_wal) {
-        std.debug.assert(!database.in_transaction());
-    } else {
-        return error.WalUnavailable;
-    }
+    return is_wal;
 }
 
 test "the writer's settings read back" {

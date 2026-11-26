@@ -218,18 +218,13 @@ fn write_operation(
     var p99_buffer: [decimal_bytes_max]u8 = undefined;
     var duration_microseconds_max_buffer: [decimal_bytes_max]u8 = undefined;
     var target_buffer: [decimal_bytes_max]u8 = undefined;
-    // The longest time is 0 when nothing was counted: shown as none.
-    const duration_microseconds_max: ?u32 = if (histogram.total_count == 0)
-        null
-    else
-        histogram.duration_microseconds_max;
     if (histogram.total_count == 0) std.debug.assert(histogram.percentile(50) == null);
     try writer.print(table_line_format, .{
         @tagName(operation),
         histogram.total_count,
         milliseconds_or_dash(&p50_buffer, histogram.percentile(50)),
         milliseconds_or_dash(&p99_buffer, histogram.percentile(99)),
-        milliseconds_or_dash(&duration_microseconds_max_buffer, duration_microseconds_max),
+        milliseconds_or_dash(&duration_microseconds_max_buffer, histogram.duration_max()),
         milliseconds_or_dash(&target_buffer, operation.target_microseconds()),
         report.records.failure_counts.get(operation),
         report.operation_verdict(operation),
@@ -275,7 +270,7 @@ fn decimal_print(
 test "a report from known records" {
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
-    records.init();
+    records.* = .{};
     const level_reads = records.histograms.getPtr(.level_read);
     for ([_]u32{ 1_000, 2_000, 3_000 }) |duration_microseconds| {
         level_reads.record(duration_microseconds);
@@ -347,7 +342,7 @@ test "a report from known records" {
 test "a report where everything met passes" {
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
-    records.init();
+    records.* = .{};
     for (std.enums.values(targets.Operation)) |operation| {
         records.histograms.getPtr(operation).record(10);
     }
@@ -371,7 +366,7 @@ test "a report where everything met passes" {
 test "a report without the one-level case missed" {
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
-    records.init();
+    records.* = .{};
     for (std.enums.values(targets.Operation)) |operation| {
         if (std.mem.startsWith(u8, @tagName(operation), "one_level_")) continue;
         records.histograms.getPtr(operation).record(10);

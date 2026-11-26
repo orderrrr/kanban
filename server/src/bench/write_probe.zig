@@ -55,16 +55,12 @@ comptime {
 
 const Kind = enum { comment_add, ticket_create, move_first, comment_remove, ticket_remove };
 
-/// One probe's times, a histogram for each kind of change.
+/// One probe's times, a histogram for each kind of change. At 2 MB it is
+/// made in place, on the heap, and emptied with `times.* = .{}`, which writes
+/// the defaults straight into it, with no copy on the stack.
 const Times = struct {
-    histograms: std.EnumArray(Kind, Histogram),
-    spike_count: u32,
-
-    fn init(times: *Times) void {
-        for (&times.histograms.values) |*histogram| histogram.* = .{};
-        times.spike_count = 0;
-        std.debug.assert(times.histograms.getPtrConst(.comment_add).total_count == 0);
-    }
+    histograms: std.EnumArray(Kind, Histogram) = .initFill(.{}),
+    spike_count: u32 = 0,
 
     fn record(times: *Times, kind: Kind, duration_microseconds: u32) void {
         const histogram = times.histograms.getPtr(kind);
@@ -83,12 +79,13 @@ const Times = struct {
         std.debug.print("  spikes: {d}\n", .{times.spike_count});
         for (std.enums.values(Kind)) |kind| {
             const histogram = times.histograms.getPtrConst(kind);
+            // Every kind has its rounds' times, so each figure below has one.
             std.debug.assert(histogram.total_count == round_count);
             std.debug.print("  {t:<16} p50 {d:>7} us  p99 {d:>7} us  max {d:>7} us\n", .{
                 kind,
-                histogram.percentile(50) orelse 0,
-                histogram.percentile(99) orelse 0,
-                histogram.duration_microseconds_max,
+                histogram.percentile(50).?,
+                histogram.percentile(99).?,
+                histogram.duration_max().?,
             });
         }
     }
@@ -143,15 +140,18 @@ fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
 }
 
 /// Opens the store on an existing clone at `path`: a missing one is an
-/// error, not a new empty board. A failure prints SQLite's own words.
-fn store_open(board_store: *store.Store, io: std.Io, path: [:0]const u8) !void {
+/// error, not a new empty board. A failure's words go in `diagnostics`, for
+/// the test to print once with the error.
+fn store_open(
+    board_store: *store.Store,
+    io: std.Io,
+    path: [:0]const u8,
+    diagnostics: *store.Diagnostics,
+) !void {
     std.debug.assert(path.len >= 1);
+    std.debug.assert(diagnostics.text() == null);
     _ = try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true });
-    var diagnostics: store.Diagnostics = .{};
-    board_store.open(path, reader_count, &diagnostics) catch |open_error| {
-        std.debug.print("cannot open {s}: {s}\n", .{ path, diagnostics.text() orelse "" });
-        return open_error;
-    };
+    try board_store.open(path, reader_count, diagnostics);
 }
 
 /// The size of the log beside the file at `path`, 0 when there is none.
@@ -177,11 +177,16 @@ fn path_join(buffer: []u8, directory: []const u8, name: []const u8) ![:0]const u
 }
 
 /// A: the default auto-checkpoint.
-fn probe_a(io: std.Io, directory: []const u8, times: *Times) !void {
+fn probe_a(
+    io: std.Io,
+    directory: []const u8,
+    times: *Times,
+    diagnostics: *store.Diagnostics,
+) !void {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = try path_join(&path_buffer, directory, "probe-a.db");
     var board_store: store.Store = undefined;
-    try store_open(&board_store, io, path);
+    try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
     // SQLite's own auto-checkpoint, as before the store's checkpointer.
     try board_store.writer.database.exec(autocheckpoint_sqlite);
@@ -192,22 +197,27 @@ fn probe_a(io: std.Io, directory: []const u8, times: *Times) !void {
         setting.column_integer(0),
         try wal_bytes(io, path),
     });
-    times.init();
+    times.* = .{};
     try rounds_run(&board_store, io, times);
     times.print("A, default auto-checkpoint");
 }
 
 /// B: no auto-checkpoint, then one checkpoint of everything, timed.
-fn probe_b(io: std.Io, directory: []const u8, times: *Times) !void {
+fn probe_b(
+    io: std.Io,
+    directory: []const u8,
+    times: *Times,
+    diagnostics: *store.Diagnostics,
+) !void {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = try path_join(&path_buffer, directory, "probe-b.db");
     var board_store: store.Store = undefined;
-    try store_open(&board_store, io, path);
+    try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
     // No checkpoint at all.
     try board_store.writer.database.exec(autocheckpoint_off);
     const wal_before = try wal_bytes(io, path);
-    times.init();
+    times.* = .{};
     try rounds_run(&board_store, io, times);
     times.print("B, auto-checkpoint off");
     const wal_after = try wal_bytes(io, path);
@@ -237,7 +247,13 @@ fn probe_b(io: std.Io, directory: []const u8, times: *Times) !void {
 
 /// C: the first moves after opening the clone `name`, which has a large log
 /// left over, with the auto-checkpoint on or off.
-fn probe_c(io: std.Io, directory: []const u8, name: []const u8, checkpoint_on: bool) !void {
+fn probe_c(
+    io: std.Io,
+    directory: []const u8,
+    name: []const u8,
+    checkpoint_on: bool,
+    diagnostics: *store.Diagnostics,
+) !void {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = try path_join(&path_buffer, directory, name);
     const wal_before = try wal_bytes(io, path);
@@ -249,7 +265,7 @@ fn probe_c(io: std.Io, directory: []const u8, name: []const u8, checkpoint_on: b
     try std.testing.expect(wal_before >= 1);
     var started_at = std.Io.Clock.awake.now(io);
     var board_store: store.Store = undefined;
-    try store_open(&board_store, io, path);
+    try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
     std.debug.print("  open: {d} us\n", .{microseconds_since(io, started_at)});
     // On: SQLite's own auto-checkpoint, as when the outlier was seen; off:
@@ -281,8 +297,24 @@ test "write probe (by hand: KANBAN_PROBE_DIR)" {
     const io = std.testing.io;
     const times = try std.testing.allocator.create(Times);
     defer std.testing.allocator.destroy(times);
-    try probe_a(io, directory, times);
-    try probe_b(io, directory, times);
-    try probe_c(io, directory, "probe-one.db", true);
-    try probe_c(io, directory, "probe-one-off.db", false);
+    var diagnostics: store.Diagnostics = .{};
+    probes_run(io, directory, times, &diagnostics) catch |probe_error| {
+        // The one place a failure is said: SQLite's words, when a store did
+        // not open, beside the error the test runner shows.
+        std.debug.print("write probe failed: {s}\n", .{diagnostics.text() orelse "-"});
+        return probe_error;
+    };
+}
+
+fn probes_run(
+    io: std.Io,
+    directory: []const u8,
+    times: *Times,
+    diagnostics: *store.Diagnostics,
+) !void {
+    std.debug.assert(directory.len >= 1);
+    try probe_a(io, directory, times, diagnostics);
+    try probe_b(io, directory, times, diagnostics);
+    try probe_c(io, directory, "probe-one.db", true, diagnostics);
+    try probe_c(io, directory, "probe-one-off.db", false, diagnostics);
 }

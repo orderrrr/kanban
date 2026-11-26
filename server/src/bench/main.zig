@@ -88,7 +88,7 @@ fn run(gpa: std.mem.Allocator, io: std.Io, given: *const Arguments) !bool {
 
     const records = try gpa.create(load.Records);
     defer gpa.destroy(records);
-    records.init();
+    records.* = .{};
     const board_server = try load_serve(gpa, io, given, records, board_path, &board.shape);
     // A failed one-level case still leaves the load run to report: it is
     // logged here, and the report says the case did not run and missed.
@@ -268,7 +268,7 @@ test "a served board gives its start-up time, memory and size" {
     try seed.write_one_level(path, sub_ticket_count);
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
-    records.init();
+    records.* = .{};
     const io = std.testing.io;
     const served = try one_level_serve(std.testing.allocator, io, records, path, sub_ticket_count);
     try std.testing.expect(served.start_up_microseconds >= 1);

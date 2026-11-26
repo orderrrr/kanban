@@ -13,6 +13,8 @@ const std = @import("std");
 counts: [bucket_count]u32 = @splat(0),
 /// Times past `buckets_microseconds_max`.
 over_count: u32 = 0,
+/// The longest time counted, and 0 before any: read it with `duration_max`,
+/// which gives null then, as 0 is also a real time.
 duration_microseconds_max: u32 = 0,
 /// Every time counted: the buckets' counts and `over_count` together.
 total_count: u32 = 0,
@@ -53,6 +55,20 @@ pub fn record(histogram: *Histogram, duration_microseconds: u32) void {
     );
     std.debug.assert(histogram.duration_microseconds_max >= duration_microseconds);
     std.debug.assert(histogram.over_count <= histogram.total_count);
+}
+
+/// The longest time counted, or null when no time was counted, as
+/// `percentile` gives.
+pub fn duration_max(histogram: *const Histogram) ?u32 {
+    if (histogram.total_count == 0) {
+        std.debug.assert(histogram.duration_microseconds_max == 0);
+        return null;
+    }
+    // A time past the buckets is the longest whenever there is one.
+    if (histogram.over_count >= 1) {
+        std.debug.assert(histogram.duration_microseconds_max > buckets_microseconds_max);
+    }
+    return histogram.duration_microseconds_max;
 }
 
 /// The time at the `percent` percentile, by nearest rank: the smallest time
@@ -97,7 +113,7 @@ test "percentiles are the times at their nearest rank" {
     try std.testing.expectEqual(50_000, histogram.percentile(50));
     try std.testing.expectEqual(99_000, histogram.percentile(99));
     try std.testing.expectEqual(100_000, histogram.percentile(100));
-    try std.testing.expectEqual(100_000, histogram.duration_microseconds_max);
+    try std.testing.expectEqual(100_000, histogram.duration_max());
 }
 
 // The SSE target is 200 ms: 99 deliveries at 150 ms and one stray at 300 ms
@@ -160,4 +176,14 @@ test "an empty histogram has no percentile" {
     defer std.testing.allocator.destroy(histogram);
     histogram.* = .{};
     try std.testing.expectEqual(null, histogram.percentile(99));
+    try std.testing.expectEqual(null, histogram.duration_max());
+}
+
+// A histogram of only 0 µs times has a longest time of 0, not none.
+test "a longest time of 0 is a time" {
+    const histogram = try std.testing.allocator.create(Histogram);
+    defer std.testing.allocator.destroy(histogram);
+    histogram.* = .{};
+    histogram.record(0);
+    try std.testing.expectEqual(0, histogram.duration_max());
 }

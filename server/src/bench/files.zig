@@ -221,9 +221,10 @@ fn kept(path: [:0]const u8, board: *const Board) !bool {
     if (try statement.step() != .row) return false;
     if (statement.column_integer(0) != board.ticket_count()) return false;
     if (statement.column_integer(1) != board.comment_count()) return false;
-    // The table has one row.
-    const after = try statement.step();
-    std.debug.assert(after == .done);
+    // A finished seed writes one row. The file comes from outside the code
+    // (`--dir`), so more rows are not a bug here: the file is not one the
+    // seed made, and is not kept.
+    if (try statement.step() != .done) return false;
     return true;
 }
 
@@ -388,6 +389,8 @@ test "a board is built, kept, rebuilt when not whole, and spot-checked" {
 }
 
 // The one-level board is built and spot-checked, and a second run keeps it.
+// A file whose totals have a second row, even with the right counts, was not
+// made by the seed, so it is not kept.
 test "a one-level board is built, then kept" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -397,4 +400,16 @@ test "a one-level board is built, then kept" {
     const allocator = std.testing.allocator;
     try std.testing.expectEqual(.built, try ensure(allocator, std.testing.io, path, &board));
     try std.testing.expectEqual(.kept, try ensure(allocator, std.testing.io, path, &board));
+    {
+        var database = try sqlite.Database.open(path, .read_write_create);
+        defer database.close();
+        try database.exec(
+            \\CREATE TABLE totals_copy AS SELECT tickets, comments FROM totals;
+            \\DROP TABLE totals;
+            \\CREATE TABLE totals AS
+            \\  SELECT tickets, comments FROM totals_copy
+            \\  UNION ALL SELECT tickets, comments FROM totals_copy;
+        );
+    }
+    try std.testing.expect(!try kept(path, &board));
 }

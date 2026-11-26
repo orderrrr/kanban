@@ -6,7 +6,6 @@ const std = @import("std");
 const api = @import("api");
 const sqlite = @import("sqlite");
 const seed = @import("seed.zig");
-const socket = @import("socket.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const bench_options = @import("bench_options");
 
@@ -59,6 +58,14 @@ pub const Answer = struct {
         if (answer.status < 200) return false;
         return answer.status <= 299;
     }
+
+    /// Whether the server refused a change, so it committed nothing: a 4xx.
+    /// A 5xx may come after a commit, so it is not one.
+    pub fn refused(answer: *const Answer) bool {
+        std.debug.assert(!answer.success());
+        if (answer.status < 400) return false;
+        return answer.status < 500;
+    }
 };
 
 const Client = @This();
@@ -95,7 +102,7 @@ pub fn send(
     });
     defer stream.close(io);
 
-    try socket.read_timeout_set(stream, answer_wait_seconds_max);
+    try read_timeout_set(stream, answer_wait_seconds_max);
     // The write needs no limit: a request is at most a head and a 64 KiB
     // body, which the loopback socket's buffer takes whole.
     try client.send_request_write(io, stream, request);
@@ -108,6 +115,21 @@ pub fn send(
         .body = head.body,
         .duration_microseconds = @intCast(@min(duration, std.math.maxInt(u32))),
     };
+}
+
+/// Makes each read on `stream` fail with `WouldBlock` after `seconds`, so a
+/// server that stops sending cannot stop the bench. The bench's other
+/// connections (the event streams, the server's start-up probe) use it too.
+pub fn read_timeout_set(stream: std.Io.net.Stream, seconds: u16) !void {
+    std.debug.assert(seconds >= 1);
+    const handle = stream.socket.handle;
+    std.debug.assert(handle >= 0);
+    const timeout: std.c.timeval = .{ .sec = seconds, .usec = 0 };
+    const bytes = std.mem.asBytes(&timeout);
+    const length: std.c.socklen_t = @intCast(bytes.len);
+    if (std.c.setsockopt(handle, std.c.SOL.SOCKET, std.c.SO.RCVTIMEO, bytes.ptr, length) != 0) {
+        return error.SocketOption;
+    }
 }
 
 /// Sends `request` now, timed from now; an answer that is not 2xx is
@@ -196,7 +218,7 @@ fn answer_parse(text: []const u8) !Head {
     if (status < 100) return error.AnswerMalformed;
     const head_end = std.mem.indexOf(u8, text, "\r\n\r\n") orelse return error.AnswerMalformed;
     const body = text[head_end + 4 ..];
-    if (answer_parse_length(text[0..head_end])) |length| {
+    if (try answer_parse_length(text[0..head_end])) |length| {
         if (body.len < length) return error.AnswerShort;
         if (body.len > length) return error.AnswerMalformed;
     }
@@ -205,8 +227,10 @@ fn answer_parse(text: []const u8) !Head {
 }
 
 /// The `content-length` the head gives (its name in any case), or null when
-/// it gives none, as an answer that ends at the close does.
-fn answer_parse_length(head: []const u8) ?u64 {
+/// it gives none, as an answer that ends at the close does. A value that is
+/// not a number is `AnswerMalformed`, not "no length": the server sent a
+/// broken head.
+fn answer_parse_length(head: []const u8) error{AnswerMalformed}!?u64 {
     const name = "\r\ncontent-length:";
     var index: usize = 0;
     while (index + name.len <= head.len) : (index += 1) {
@@ -214,7 +238,7 @@ fn answer_parse_length(head: []const u8) ?u64 {
         const rest = head[index + name.len ..];
         const line_end = std.mem.indexOf(u8, rest, "\r\n") orelse rest.len;
         const value = std.mem.trim(u8, rest[0..line_end], " ");
-        return std.fmt.parseInt(u64, value, 10) catch null;
+        return std.fmt.parseInt(u64, value, 10) catch return error.AnswerMalformed;
     }
     return null;
 }
@@ -239,6 +263,7 @@ test "an answer's status and body are read, and a broken one is refused" {
         "HTTP/1.1 +20 OK\r\n\r\n",
         "HTTP/1.1 200 OK\r\nno blank line",
         "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{}",
+        "HTTP/1.1 200 OK\r\nContent-Length: two\r\n\r\n{}",
     };
     for (malformed) |text| {
         try std.testing.expectError(error.AnswerMalformed, answer_parse(text));

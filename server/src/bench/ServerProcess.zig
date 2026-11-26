@@ -7,7 +7,7 @@ const api = @import("api");
 const sqlite = @import("sqlite");
 const seed = @import("seed.zig");
 const targets = @import("targets.zig");
-const socket = @import("socket.zig");
+const Client = @import("Client.zig");
 const bench_options = @import("bench_options");
 
 child: std.process.Child,
@@ -176,7 +176,7 @@ fn top_answers(io: std.Io, port: u16) !bool {
         else => return connect_error,
     };
     defer stream.close(io);
-    try socket.read_timeout_set(stream, try_read_seconds);
+    try Client.read_timeout_set(stream, try_read_seconds);
     const handle = stream.socket.handle;
 
     var request_buffer: [request_bytes_max]u8 = undefined;

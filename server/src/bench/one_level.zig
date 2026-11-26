@@ -260,7 +260,7 @@ test "the one-level case drives a real server on a small column" {
     defer std.testing.allocator.destroy(answer_buffer);
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
-    records.init();
+    records.* = .{};
     var server: ServerProcess = undefined;
     try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
     // Only until `stop`, which ends the process itself and leaves `server`

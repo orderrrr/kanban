@@ -26,7 +26,8 @@
 const std = @import("std");
 const api = @import("api");
 const load = @import("load.zig");
-const socket = @import("socket.zig");
+const log = @import("log");
+const Client = @import("Client.zig");
 const targets = @import("targets.zig");
 
 /// The streams that listen during the load run (design section 4: "two
@@ -188,7 +189,7 @@ pub const Listener = struct {
             .timeout = .none,
         });
         errdefer stream.close(io);
-        try socket.read_timeout_set(stream, read_wait_seconds);
+        try Client.read_timeout_set(stream, read_wait_seconds);
         var request_buffer: [buffer_bytes]u8 = undefined;
         const request = std.fmt.bufPrint(&request_buffer, request_format, .{port}) catch {
             unreachable; // The longest port fits (asserted at comptime).
@@ -247,16 +248,28 @@ pub const Listener = struct {
     pub fn run(listener: *Listener) void {
         std.debug.assert(listener.buffered_count <= buffer_bytes);
         while (!listener.stop.load(.acquire)) {
-            // A stream that fails or closes ends here, and its cause is not
-            // kept: the run counts each change it never had as a failed
-            // delivery, as it counts a failed send.
+            // A stream that fails or closes ends here: the run counts each
+            // change it never had as a failed delivery, as it counts a failed
+            // send. A failure is logged once, as it ends the stream, so its
+            // cause (`EventAhead` above all: a change the run did not make)
+            // reaches the operator.
             const read_count = listener.read_more() catch |read_error| switch (read_error) {
                 error.WouldBlock => continue, // No event within the wait.
-                else => return,
+                else => {
+                    log.Logger.err("an event stream's read failed ({t}); it stops", .{
+                        read_error,
+                    }, @src());
+                    return;
+                },
             };
             if (read_count == 0) return; // The server closed the stream.
             const arrived_at = std.Io.Clock.awake.now(listener.io);
-            listener.blocks_parse(arrived_at) catch return;
+            listener.blocks_parse(arrived_at) catch |parse_error| {
+                log.Logger.err("an event stream's events are wrong ({t}); it stops", .{
+                    parse_error,
+                }, @src());
+                return;
+            };
         }
     }
 
@@ -398,7 +411,7 @@ test "each change is timed to the first event its bound reaches" {
     const io = std.testing.io;
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
-    records.init();
+    records.* = .{};
     var entries: [4]Answers.Entry = undefined;
     var answers: Answers = .{ .entries = &entries };
     var stop: std.atomic.Value(bool) = .init(false);
@@ -421,7 +434,7 @@ test "each change is timed to the first event its bound reaches" {
     answers.bounds_cap(io);
     try std.testing.expectEqual(2, listener.delivered_count_read());
     try std.testing.expectEqual(2, histogram.total_count);
-    try std.testing.expectEqual(5_000, histogram.duration_microseconds_max);
+    try std.testing.expectEqual(5_000, histogram.duration_max());
     try std.testing.expectEqual(1, histogram.counts[300]);
     answers.begin(io);
     try listener.deliver(.{ .id = 3, .arrived_at = test_at(20) });

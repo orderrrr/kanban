@@ -34,31 +34,23 @@ pub const Options = struct {
 
 /// What a run measured, shared by its client threads under `mutex`: one set
 /// for the run, not one for each thread, at about 9 MB. It is made in place,
-/// once, by `init`, as a histogram is too large to copy.
+/// once, on the heap, with `records.* = .{}`, as a histogram is too large to
+/// copy: Zig writes the defaults straight into `records`, with no copy on the
+/// stack.
 pub const Records = struct {
-    histograms: std.EnumArray(targets.Operation, Histogram),
+    histograms: std.EnumArray(targets.Operation, Histogram) = .initFill(.{}),
     /// Sends with no answer read, an answer that is not 2xx, or one whose ID
     /// or cursor cannot be read.
-    failure_counts: std.EnumArray(targets.Operation, u32),
+    failure_counts: std.EnumArray(targets.Operation, u32) = .initFill(0),
     /// Creates, adds and removes whose result is not known, and what a client
     /// still held at the end and could not remove. Each may have changed the
     /// board's size, so the next run builds a new file.
-    changed_count: u32,
+    changed_count: u32 = 0,
     /// Sends held up by their client's own previous answer, timed from when
-    /// they were due (`Pacing.timed_from`): how often the server's answers
-    /// made the clients fall behind.
-    held_up_count: u32,
-    mutex: std.Io.Mutex,
-
-    pub fn init(records: *Records) void {
-        for (&records.histograms.values) |*histogram| histogram.* = .{};
-        records.failure_counts = .initFill(0);
-        records.changed_count = 0;
-        records.held_up_count = 0;
-        records.mutex = .init;
-        std.debug.assert(records.histograms.getPtr(.level_read).total_count == 0);
-        std.debug.assert(records.failure_counts.get(.level_read) == 0);
-    }
+    /// they were due (`Pacing.Moments.timed_from`): how often the server's
+    /// answers made the clients fall behind.
+    held_up_count: u32 = 0,
+    mutex: std.Io.Mutex = .init,
 
     pub fn record(
         records: *Records,
@@ -375,7 +367,7 @@ const Sender = struct {
             .sent_at = std.Io.Clock.awake.now(sender.io),
         };
         if (moments.held_up()) sender.records.held_up_add(sender.io);
-        const timed_from = Pacing.timed_from(&moments);
+        const timed_from = moments.timed_from();
         // Counted before it is sent, so an answer's bound covers it. It takes
         // the answers' lock inside the timed time, which a listener holds for
         // microseconds while it records.
@@ -393,7 +385,7 @@ const Sender = struct {
             // A refused change commits nothing; a refused remove leaves what
             // it held on the board.
             if (kind == .change) {
-                if (refused(&answer)) sender.answers.refuse(sender.io);
+                if (answer.refused()) sender.answers.refuse(sender.io);
             }
             sender.held_forget(&choice);
             sender.records.fail(sender.io, &choice, size_change == .removes);
@@ -419,7 +411,7 @@ const Sender = struct {
 
     /// Sleeps until slot `slot_index` is due, and gives when it was due. A
     /// send already due waits for nothing. Which moment its time counts from
-    /// is `Pacing.timed_from`'s.
+    /// is `Pacing.Moments.timed_from`'s.
     fn wait_until_due(sender: *const Sender, slot_index: u32) std.Io.Timestamp {
         const due_nanoseconds = sender.pacing.offset_nanoseconds(slot_index);
         const due_at = sender.start.addDuration(.fromNanoseconds(due_nanoseconds));
@@ -555,7 +547,7 @@ const Sender = struct {
                 continue;
             };
             if (!answer.success()) {
-                if (refused(&answer)) sender.answers.refuse(sender.io);
+                if (answer.refused()) sender.answers.refuse(sender.io);
                 sender.records.fail(sender.io, &choice, true);
                 continue;
             }
@@ -564,14 +556,6 @@ const Sender = struct {
         sender.held = .{};
     }
 };
-
-/// Whether the server refused a change, so it committed nothing: a 4xx. A
-/// 5xx may come after a commit, so it is not one.
-fn refused(answer: *const Client.Answer) bool {
-    std.debug.assert(!answer.success());
-    if (answer.status < 400) return false;
-    return answer.status < 500;
-}
 
 fn request_build_method(choice: *const Mix.Choice) Client.Request.Method {
     return switch (choice.*) {
@@ -631,7 +615,7 @@ fn test_run(
     var server: ServerProcess = undefined;
     try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
     errdefer ServerProcess.abort(&server.child, io);
-    records.init();
+    records.* = .{};
     const options: Options = .{
         .port = server.port,
         .shape = mix_shape,
@@ -706,7 +690,7 @@ test "the load run drives a real server, and the board keeps its size" {
     // tighter bound fails on a loaded machine; the late ones are counted as
     // failures, which the check above finds.
     const delivery_wait_microseconds_max = Client.answer_wait_seconds_max * std.time.us_per_s;
-    try std.testing.expect(deliveries.duration_microseconds_max < delivery_wait_microseconds_max);
+    try std.testing.expect(deliveries.duration_max().? < delivery_wait_microseconds_max);
     // The page's re-read ran after the events, and none failed.
     try std.testing.expect(records.histograms.getPtr(.re_read).total_count >= 1);
     try test_expect_size(path);
