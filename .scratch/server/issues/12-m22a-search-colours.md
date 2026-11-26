@@ -95,8 +95,9 @@ SearchResult: {
        | { in: "description", text, marks }         (text: a snippet)
        | { in: "comment", text, marks, commentId: "C-412", at: "…" }
 }
-marks: [start, end][]   (one or more; offsets into the marked text, [start, end), in order,
-                         not overlapping; changed in M22a.13 so a name or ID match is
+marks: [start, end][]   (one or more, always, a fuzzy match included: it marks the parts
+                         that matched; offsets into the marked text, [start, end), in
+                         order, not overlapping, one may end where the next starts; changed in M22a.13 so a name or ID match is
                          marked too, as the mockup shows)
 ```
 
@@ -207,7 +208,7 @@ search half of 17, 20, 21, 22 and 23. Then the field, 15, 18, 19 and the
 colour half of 17.
 
 - [ ] 13. **Types.** `TicketColour` and `ticketColours`; `colour` on `Ticket`
-  and `TicketCard`; `SearchResult`, `Snippet`, `SearchPage`; the limits;
+  and `TicketCard`; `SearchResult`, `Mark`, `SearchMatch`, `SearchPage`; the limits;
   `bad_colour` in `apiErrorCodes`. Tests: the type guards on valid, invalid
   and boundary values.
 - [ ] 14. **Tint values.** `ticketTints: Record<TicketColour, { tint, border }>`
