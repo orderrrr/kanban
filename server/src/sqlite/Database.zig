@@ -494,6 +494,17 @@ test "the linked library is the vendored release" {
     try std.testing.expectEqualStrings(version, linked_version());
 }
 
+test "the linked library has FTS5, which the search index needs" {
+    var database = try Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    var statement = try database.prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5')");
+    defer statement.finalize();
+
+    try std.testing.expectEqual(.row, try statement.step());
+    try std.testing.expectEqual(1, statement.column_integer(0));
+}
+
 /// What the tests' WAL hook saw: each commit's pages, the largest, the
 /// checkpoints that failed, and whether it asks for a checkpoint at every
 /// commit.

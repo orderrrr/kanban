@@ -26,6 +26,9 @@ pub fn build(b: *std.Build) void {
             "-DSQLITE_OMIT_LOAD_EXTENSION",
             // Nothing calls the deprecated API, so it is left out and cannot be used by mistake.
             "-DSQLITE_OMIT_DEPRECATED",
+            // The search index is an FTS5 table, and the amalgamation leaves FTS5 out
+            // unless asked.
+            "-DSQLITE_ENABLE_FTS5",
         },
     });
     const library = b.addLibrary(.{
