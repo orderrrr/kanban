@@ -78,6 +78,21 @@ describe('searchTickets on the fake', () => {
 			expect(await search(api, 'z abc')).toEqual([]);
 		});
 
+		it('does not count a word with a NUL as one the index can find, but still matches it', async () => {
+			const api = emptyApi();
+			const id = await addTicket(api, 'ab\0cde form');
+			expect(await search(api, 'ab\0cde')).toEqual([]);
+			const [result] = await search(api, 'ab\0cde form');
+			expect(result?.ticketId).toBe(id);
+			expect(result?.match).toEqual({
+				in: 'name',
+				marks: [
+					[0, 6],
+					[7, 11]
+				]
+			});
+		});
+
 		it(`searches from ${searchQueryCharsMin} characters`, async () => {
 			const api = emptyApi();
 			const id = await addTicket(api, 'abc');

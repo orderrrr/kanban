@@ -35,7 +35,11 @@ export function searchBoard(
 	if (charCount(trimmed) > searchQueryCharsMax) throw new ApiError('too_long');
 	if (charCount(trimmed) < searchQueryCharsMin) return { results: [] };
 	const words = trimmed.split(/[ \t\r\n]+/).map(folded);
-	if (!words.some((word) => word.length >= searchQueryCharsMin)) return { results: [] };
+	// The index finds a word by three characters at a time, and a NUL ends an
+	// index query's text, so only a word that long without one can be found
+	// there; the others must still match.
+	const findable = (word: string[]) => word.length >= searchQueryCharsMin && !word.includes('\0');
+	if (!words.some(findable)) return { results: [] };
 	const found = tickets.flatMap((ticket) => {
 		const best = bestMatch(ticket, ownComments(comments, ticket.id), words);
 		return best === null ? [] : [{ ticket, best }];
