@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written 26/11/2026, waiting for the operator's approval. No code before it.
+Status: plan approved by the operator on 26/11/2026, with the lean scope (items 1 to 5, web only) and the points under "Decided". Order: M23.2, then M23.3 as far as it can go, then M23.1 once M22a.17's colour half is on main.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-210 (under TL-2), with items M23.1 to M23.5 as TL-211 to TL-215 in To do.
@@ -157,9 +157,9 @@ Tests come first (the `tdd` skill).
   so 20 pages is easy to reach, and a copy is 120 MiB, not the full-size
   file's 5.5 GiB.
 
-## Real decisions for the operator
+## Real decisions for the operator (answered)
 
-1. **Scope.** Recommended: the lean scope above (polling, the MCP test, the
+1. **Scope.** Answered 26/11/2026: the lean scope. Recommended: the lean scope above (polling, the MCP test, the
    200 ms check, docs; 5 items, web only). The other option is the design's
    full section 5 (event kinds, `rank`, buffer, `reload`): about 15 to 20
    items over the server and the page, for no change the operator would see.
