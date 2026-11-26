@@ -20,6 +20,7 @@ pub const tickets = @import("tickets.zig");
 pub const comments = @import("comments.zig");
 pub const decisions = @import("decisions.zig");
 pub const levels = @import("levels.zig");
+pub const search = @import("search.zig");
 pub const Trail = @import("Trail.zig");
 pub const time = @import("time.zig");
 

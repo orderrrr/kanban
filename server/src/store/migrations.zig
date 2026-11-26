@@ -10,6 +10,7 @@ const testing = @import("testing.zig");
 const board = @import("board");
 const lookup = @import("lookup.zig");
 const time = @import("time.zig");
+const search = @import("search.zig");
 
 /// One schema change: its number, which `user_version` records once it has run,
 /// the file its SQL comes from, and its SQL.
@@ -29,6 +30,7 @@ pub const all = [_]Migration{
     embedded(6, "0006_decisions.sql"),
     embedded(7, "0007_ticket_colour.sql"),
     embedded(8, "0008_integer_types.sql"),
+    embedded(9, "0009_ticket_search.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -141,7 +143,8 @@ const version_digits_max = 10;
 /// `history_check`): a changed migration is refused before anything else.
 /// Then it is copied beside itself, so a failed migration loses nothing.
 /// What the operator needs to know about a failure goes in
-/// `diagnostics`.
+/// `diagnostics`. First it adds the server's SQL functions to `writer`
+/// (`search.functions_register`): migration 9 calls them.
 pub fn migrate(
     writer: *sqlite.Database,
     list: []const Migration,
@@ -149,6 +152,7 @@ pub fn migrate(
 ) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(list.len > 0);
+    try search.functions_register(writer);
     const schema_version_before = try schema_version(writer);
     if (schema_version_before > list.len) return error.SchemaNewer;
     if (schema_version_before > 0) {
@@ -583,6 +587,14 @@ fn migrate_apply_locked(
     try writer.commit();
 }
 
+/// Makes the newest schema in `database` by running every migration's SQL, with
+/// no history or version, as the tests that need only the tables do. The
+/// server's SQL functions come first, as `migrate` adds them.
+pub fn test_schema_make(database: *sqlite.Database) !void {
+    try search.functions_register(database);
+    for (all) |migration| try database.exec(migration.sql);
+}
+
 /// The most schema objects a snapshot reads; migration 1 makes 9.
 const schema_object_count_max = 64;
 
@@ -598,7 +610,7 @@ test "the migrations make the schema in the design" {
     var database = try sqlite.Database.open(path, .read_write_create);
     defer database.close();
 
-    for (all) |migration| try database.exec(migration.sql);
+    try test_schema_make(&database);
 
     var schema: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer schema.deinit();
@@ -1134,6 +1146,67 @@ test "migration 8 refuses a fraction where a range CHECK would pass it" {
     }
 }
 
+// A board at version 8, with tickets and comments, is migrated to 9: the
+// search index holds each ticket's name, ID and description and each comment's
+// text, at the rowids `search.zig` gives, and finds part words in any case.
+test "migration 9 indexes each ticket and comment of a board made before it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, all[0..8], &diagnostics);
+    try database.exec(
+        \\UPDATE ticket SET name = 'İstanbul' WHERE number = 2;
+        \\UPDATE ticket SET description = 'Users sign in with Éclair.' WHERE number = 1;
+        \\INSERT INTO comment (number, ticket, text, at) VALUES
+        \\  (3, 2, 'The form fails on submit.', 't'), (4, 1, 'Looks right.', 't');
+    );
+    try migrate(&database, all[0..9], &diagnostics);
+    try std.testing.expectEqual(9, try schema_version(&database));
+
+    const on_form = search.comment_rowid(.{ .ticket_number = 2, .comment_number = 3 });
+    const on_login = search.comment_rowid(.{ .ticket_number = 1, .comment_number = 4 });
+    const Case = struct { query: [:0]const u8, rowids: []const i64 };
+    const cases = [_]Case{
+        // The index holds folded text, so a query is folded too.
+        .{ .query = "name : \"logi\"", .rowids = &.{1} },
+        .{ .query = "name : \"ista\"", .rowids = &.{2} },
+        .{ .query = "name : \"İsta\"", .rowids = &.{} },
+        .{ .query = "id : \"tl-2\"", .rowids = &.{2} },
+        .{ .query = "description : \"éclair\"", .rowids = &.{1} },
+        .{ .query = "comment : \"submit\"", .rowids = &.{on_form} },
+        .{ .query = "\"right\"", .rowids = &.{on_login} },
+        // The comment column of a ticket's row and the other columns of a
+        // comment's row are empty.
+        .{ .query = "comment : \"login\"", .rowids = &.{} },
+        .{ .query = "name : \"form fails\"", .rowids = &.{} },
+    };
+    var rows = try database.prepare(
+        "SELECT rowid FROM ticket_search WHERE ticket_search MATCH ?1 ORDER BY rowid",
+    );
+    defer rows.finalize();
+
+    for (&cases) |*case| {
+        try rows.bind_all(&.{.{ .text = case.query }});
+        defer rows.reset();
+        for (case.rowids) |rowid| {
+            try std.testing.expectEqual(.row, try rows.step());
+            try std.testing.expectEqual(rowid, rows.column_integer(0));
+        }
+        std.testing.expectEqual(.done, try rows.step()) catch |failure| {
+            std.debug.print("more rows for: {s}\n", .{case.query});
+            return failure;
+        };
+    }
+}
+
 // Removing a ticket takes its decisions, their options and their roll-up rows
 // by the cascades, which find them through indexes, not scans.
 test "migration 6's cascades take a removed ticket's decisions through indexes" {
@@ -1504,6 +1577,20 @@ test "migration 7's colour check covers exactly the board's colours" {
         break :check text ++ "))";
     };
     try std.testing.expect(std.mem.indexOf(u8, all[6].sql, check) != null);
+}
+
+// Looks for migration 9's ticket ID built from `board.ticket_id`'s prefix, so
+// the index holds the IDs the API writes.
+test "migration 9's ticket IDs are the API's" {
+    const id = std.fmt.comptimePrint("search_fold('{s}' || number)", .{board.ticket_id.id_prefix});
+    try std.testing.expect(std.mem.indexOf(u8, all[8].sql, id) != null);
+}
+
+// Looks for migration 9's comment rowid built from `search.comment_rowid_base`,
+// so the index and the search agree on where a comment sits.
+test "migration 9's comment rowids are the search's" {
+    const rowid = std.fmt.comptimePrint("ticket * {d} + number", .{search.comment_rowid_base});
+    try std.testing.expect(std.mem.indexOf(u8, all[8].sql, rowid) != null);
 }
 
 // Looks for migration 5's walk cap built from `lookup.ancestor_count_max`, so

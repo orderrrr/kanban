@@ -210,7 +210,7 @@ const test_insert = "INSERT INTO decision (" ++ columns_list("") ++ ") VALUES ";
 
 /// A board with tickets 1 and 2, for the tests.
 fn test_board(database: *sqlite.Database) !void {
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(database);
     try database.exec(
         \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
         \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 0, 'V', 'Form', 't', 't');

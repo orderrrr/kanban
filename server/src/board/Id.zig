@@ -21,6 +21,8 @@ comptime {
 pub fn Id(comptime prefix: []const u8) type {
     comptime std.debug.assert(prefix.len >= 1);
     return struct {
+        /// The text before the number, such as "TL-".
+        pub const id_prefix = prefix;
         /// The longest ID: the prefix and 8 digits.
         pub const id_bytes_max: u8 = prefix.len + digits_max;
 

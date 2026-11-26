@@ -7,6 +7,7 @@ pub const Colour = @import("colour.zig").Colour;
 pub const comment_id = @import("Id.zig").Id("C-");
 pub const Decimal = @import("Decimal.zig");
 pub const decision = @import("decision.zig");
+pub const fold = @import("fold.zig");
 /// A decision's ID as the API writes it: "D-" and its number.
 pub const decision_id = @import("Id.zig").Id("D-");
 pub const limits = @import("limits.zig");

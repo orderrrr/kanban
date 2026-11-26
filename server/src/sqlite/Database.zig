@@ -147,6 +147,76 @@ pub fn wal_hook_set(database: *Database, comptime Context: type, context: *Conte
     std.debug.assert(!database.in_transaction());
 }
 
+/// Adds `name` to this connection: an SQL function of one argument that gives
+/// text. `Function.input_bytes_max` is the longest text it takes (longer is
+/// refused as too big), `Function.bytes_max(input_bytes)` gives the bytes its
+/// answer may need, which SQLite allocates, and `Function.apply(input,
+/// output)` writes the answer into them and gives it. NULL gives NULL; any
+/// other value is read as text. It is deterministic and innocuous, so a trigger may call it. Each
+/// connection that runs such a trigger needs it: without it the write fails.
+pub fn text_function_create(
+    database: *Database,
+    comptime name: [:0]const u8,
+    comptime Function: type,
+) errors.Error!void {
+    std.debug.assert(!database.in_transaction());
+    const Callback = struct {
+        fn call(
+            context: ?*c.sqlite3_context,
+            argument_count: c_int,
+            arguments: [*c]?*c.sqlite3_value,
+        ) callconv(.c) void {
+            std.debug.assert(argument_count == 1);
+            const value = arguments[0];
+            if (c.sqlite3_value_type(value) == c.SQLITE_NULL) {
+                c.sqlite3_result_null(context);
+                return;
+            }
+            // `sqlite3_value_text` before `sqlite3_value_bytes`, as SQLite asks,
+            // so the count is of the UTF-8 text.
+            const input_start = c.sqlite3_value_text(value);
+            const input_bytes: u32 = @intCast(c.sqlite3_value_bytes(value));
+            if (input_bytes > Function.input_bytes_max) {
+                c.sqlite3_result_error_toobig(context);
+                return;
+            }
+            // SQLite gives a null pointer when it runs out of memory reading
+            // the text, and for empty text.
+            if (input_start == null and input_bytes > 0) {
+                c.sqlite3_result_error_nomem(context);
+                return;
+            }
+            const input: []const u8 = if (input_bytes == 0) "" else input_start[0..input_bytes];
+            // At least one byte: SQLite gives null for an allocation of zero.
+            const output_bytes = @max(1, Function.bytes_max(input_bytes));
+            const output_start: ?[*]u8 = @ptrCast(c.sqlite3_malloc64(output_bytes));
+            const output = (output_start orelse {
+                c.sqlite3_result_error_nomem(context);
+                return;
+            })[0..output_bytes];
+            const answer = Function.apply(input, output);
+            std.debug.assert(answer.len <= output.len);
+            std.debug.assert(answer.ptr == output.ptr);
+            // SQLite owns the bytes from here and frees them with `sqlite3_free`.
+            c.sqlite3_result_text64(context, answer.ptr, answer.len, c.sqlite3_free, c.SQLITE_UTF8);
+        }
+    };
+    const flags = c.SQLITE_UTF8 | c.SQLITE_DETERMINISTIC | c.SQLITE_INNOCUOUS;
+    const code = c.sqlite3_create_function_v2(
+        database.handle,
+        name,
+        1, // nArg: one argument.
+        flags,
+        null, // pApp: no data of its own.
+        Callback.call, // xFunc: a scalar function...
+        null, // xStep: ...not an aggregate,
+        null, // xFinal: ...so no final step,
+        null, // xDestroy: and nothing to free.
+    );
+    if (code != c.SQLITE_OK) return errors.error_from_code(code);
+    std.debug.assert(!database.in_transaction());
+}
+
 /// Folds what it can of the WAL into the file, without waiting for readers or
 /// for a lock (PASSIVE): it stops at the oldest snapshot a reader still holds,
 /// and gives `Busy` at once when another checkpoint has the lock.
@@ -492,6 +562,57 @@ test "a file's name is its full path, and a database in memory has none" {
 
 test "the linked library is the vendored release" {
     try std.testing.expectEqualStrings(version, linked_version());
+}
+
+/// A text function for the tests: ASCII in upper case, other bytes as they are.
+const TestUpper = struct {
+    pub const input_bytes_max: u32 = 64;
+
+    pub fn bytes_max(input_bytes: u32) u32 {
+        return input_bytes;
+    }
+
+    pub fn apply(input: []const u8, output: []u8) []const u8 {
+        return std.ascii.upperString(output[0..input.len], input);
+    }
+};
+
+test "a text function answers in queries and triggers, and NULL gives NULL" {
+    var database = try Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try database.text_function_create("test_upper", TestUpper);
+    try database.exec(
+        \\CREATE TABLE note (text TEXT);
+        \\CREATE TABLE shout (text TEXT);
+        \\CREATE TRIGGER note_shout AFTER INSERT ON note BEGIN
+        \\  INSERT INTO shout VALUES (test_upper(NEW.text));
+        \\END;
+        \\INSERT INTO note VALUES ('Hello é'), (''), (NULL), (42);
+    );
+    var rows = try database.prepare("SELECT quote(text) FROM shout ORDER BY rowid");
+    defer rows.finalize();
+
+    for ([_][]const u8{ "'HELLO é'", "''", "NULL", "'42'" }) |expected| {
+        try std.testing.expectEqual(.row, try rows.step());
+        try std.testing.expectEqualStrings(expected, rows.column_text(0));
+    }
+    try std.testing.expectEqual(.done, try rows.step());
+}
+
+test "a trigger that calls a function the connection lacks fails the write" {
+    var database = try Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try database.exec(
+        \\CREATE TABLE note (text TEXT);
+        \\CREATE TRIGGER note_check AFTER INSERT ON note BEGIN
+        \\  SELECT test_upper(NEW.text);
+        \\END;
+    );
+    try std.testing.expectError(error.Other, database.exec("INSERT INTO note VALUES ('a')"));
+    const said = database.message() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.indexOf(u8, said, "no such function: test_upper") != null);
 }
 
 test "the linked library has FTS5, which the search index needs" {

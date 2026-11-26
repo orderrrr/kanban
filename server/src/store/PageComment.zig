@@ -58,7 +58,7 @@ const test_rows =
 /// A board with ticket 1 named `name` and one comment on it, for the tests.
 /// Foreign keys are off, so no other row needs to agree.
 fn test_board(database: *sqlite.Database, name: []const u8) !void {
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(database);
     try database.exec("PRAGMA foreign_keys = OFF");
     var insert_buffer: [512]u8 = undefined;
     const insert = try std.fmt.bufPrintSentinel(&insert_buffer, test_rows, .{name}, 0);

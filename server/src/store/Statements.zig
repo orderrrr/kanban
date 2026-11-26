@@ -358,7 +358,7 @@ pub fn get(statements: *Statements, name: Name) *sqlite.Statement {
 test "every statement prepares on the newest schema" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(&database);
 
     var statements: Statements = undefined;
     try statements.prepare(&database);
@@ -371,7 +371,7 @@ test "every statement prepares on the newest schema" {
 test "a statement that fails to prepare finalizes the ones before it" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(&database);
     try database.exec("DROP TABLE totals");
 
     var statements: Statements = undefined;
@@ -388,7 +388,7 @@ test "a statement that fails to prepare finalizes the ones before it" {
 test "no statement reads a whole table that grows" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(&database);
     try database.exec("PRAGMA foreign_keys = ON");
 
     for (std.enums.values(Name)) |name| {
@@ -418,7 +418,7 @@ test "no statement reads a whole table that grows" {
 test "the cascade from a removed ticket's comments reads no whole table" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(&database);
     try database.exec("PRAGMA foreign_keys = ON");
 
     const nested = "DELETE FROM comment WHERE ticket = ?1";
@@ -434,7 +434,7 @@ test "the cascade from a removed ticket's comments reads no whole table" {
 test "the cascade from a removed ticket's decisions reads no whole table" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(&database);
     try database.exec("PRAGMA foreign_keys = ON");
 
     const nested = "DELETE FROM decision WHERE ticket = ?1";
@@ -450,7 +450,7 @@ test "the cascade from a removed ticket's decisions reads no whole table" {
 test "the decision statements find their rows by index and sort none" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
-    for (migrations.all) |migration| try database.exec(migration.sql);
+    try migrations.test_schema_make(&database);
     try database.exec("PRAGMA foreign_keys = ON");
 
     const Expected = struct { name: Name, index: []const u8 };
