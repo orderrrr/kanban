@@ -28,6 +28,7 @@ pub const all = [_]Migration{
     embedded(5, "0005_stage_total.sql"),
     embedded(6, "0006_decisions.sql"),
     embedded(7, "0007_ticket_colour.sql"),
+    embedded(8, "0008_integer_types.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -1066,6 +1067,64 @@ test "migration 7 gives each ticket a colour, none at first, kept to the six" {
         "UPDATE ticket SET colour = -1 WHERE number = 1",
         "UPDATE ticket SET colour = 2.5 WHERE number = 1",
         "UPDATE ticket SET colour = 'red' WHERE number = 1",
+    };
+    for (refused) |statement| {
+        std.testing.expectError(error.Constraint, database.exec(statement)) catch |failure| {
+            std.debug.print("not refused: {s}\n", .{statement});
+            return failure;
+        };
+    }
+}
+
+// A board at version 6 is migrated to 8. Each column whose CHECK is a range
+// refuses a fraction, which that CHECK lets through, on an insert and on an
+// update; a whole number in range still passes.
+test "migration 8 refuses a fraction where a range CHECK would pass it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, all[0..8], &diagnostics);
+    try std.testing.expectEqual(8, try schema_version(&database));
+
+    const insert_ticket = "INSERT INTO ticket (parent, depth, stage, rank, name, " ++
+        "created_at, updated_at) VALUES ";
+    const insert_option = "INSERT INTO decision_option (decision, option_index, label, cost) " ++
+        "VALUES ";
+    const passed = [_][:0]const u8{
+        insert_ticket ++ "(NULL, 1, 2, 'a', 'Whole', 't', 't')",
+        "UPDATE ticket SET depth = 2, stage = 3 WHERE number = 2",
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (2, 0, 0)",
+        "UPDATE stage_total SET stage = 2 WHERE ticket = 2 AND stage = 0",
+        test_insert_decision ++ "(4, 2, 'Q', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        "UPDATE decision SET option_count = 3 WHERE number = 1",
+        insert_option ++ "(1, 2, 'L', 'C')",
+        "UPDATE decision_option SET option_index = 3 WHERE decision = 1 AND option_index = 2",
+    };
+    for (passed) |statement| {
+        database.exec(statement) catch |failure| {
+            std.debug.print("refused: {s}\n", .{statement});
+            return failure;
+        };
+    }
+    const refused = [_][:0]const u8{
+        insert_ticket ++ "(NULL, 1.5, 0, 'b', 'Half deep', 't', 't')",
+        insert_ticket ++ "(NULL, 1, 2.5, 'b', 'Half stage', 't', 't')",
+        "UPDATE ticket SET depth = 1.5 WHERE number = 1",
+        "UPDATE ticket SET stage = 2.5 WHERE number = 1",
+        "INSERT INTO stage_total (ticket, stage, count) VALUES (2, 2.5, 0)",
+        "UPDATE stage_total SET stage = 2.5 WHERE ticket = 2",
+        test_insert_decision ++ "(5, 2, 'Q', 2.5, 0, 'a', 't', NULL, NULL, NULL, NULL, '')",
+        "UPDATE decision SET option_count = 2.5 WHERE number = 1",
+        insert_option ++ "(1, 0.5, 'L', 'C')",
+        "UPDATE decision_option SET option_index = 0.5 WHERE decision = 1 AND option_index = 0",
     };
     for (refused) |statement| {
         std.testing.expectError(error.Constraint, database.exec(statement)) catch |failure| {

@@ -125,3 +125,54 @@ CREATE TABLE totals (
   comments INTEGER NOT NULL
 )
 
+trigger decision__option_count_integer_insert
+CREATE TRIGGER decision__option_count_integer_insert BEFORE INSERT ON decision
+WHEN typeof(NEW.option_count) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'decision.option_count is a whole number'); END
+
+trigger decision__option_count_integer_update
+CREATE TRIGGER decision__option_count_integer_update BEFORE UPDATE OF option_count ON decision
+WHEN typeof(NEW.option_count) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'decision.option_count is a whole number'); END
+
+trigger decision_option__option_index_integer_insert
+CREATE TRIGGER decision_option__option_index_integer_insert BEFORE INSERT ON decision_option
+WHEN typeof(NEW.option_index) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'decision_option.option_index is a whole number'); END
+
+trigger decision_option__option_index_integer_update
+CREATE TRIGGER decision_option__option_index_integer_update
+BEFORE UPDATE OF option_index ON decision_option
+WHEN typeof(NEW.option_index) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'decision_option.option_index is a whole number'); END
+
+trigger stage_total__stage_integer_insert
+CREATE TRIGGER stage_total__stage_integer_insert BEFORE INSERT ON stage_total
+WHEN typeof(NEW.stage) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'stage_total.stage is a whole number'); END
+
+trigger stage_total__stage_integer_update
+CREATE TRIGGER stage_total__stage_integer_update BEFORE UPDATE OF stage ON stage_total
+WHEN typeof(NEW.stage) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'stage_total.stage is a whole number'); END
+
+trigger ticket__depth_integer_insert
+CREATE TRIGGER ticket__depth_integer_insert BEFORE INSERT ON ticket
+WHEN typeof(NEW.depth) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'ticket.depth is a whole number'); END
+
+trigger ticket__depth_integer_update
+CREATE TRIGGER ticket__depth_integer_update BEFORE UPDATE OF depth ON ticket
+WHEN typeof(NEW.depth) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'ticket.depth is a whole number'); END
+
+trigger ticket__stage_integer_insert
+CREATE TRIGGER ticket__stage_integer_insert BEFORE INSERT ON ticket
+WHEN typeof(NEW.stage) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'ticket.stage is a whole number'); END
+
+trigger ticket__stage_integer_update
+CREATE TRIGGER ticket__stage_integer_update BEFORE UPDATE OF stage ON ticket
+WHEN typeof(NEW.stage) <> 'integer'
+BEGIN SELECT RAISE(ABORT, 'ticket.stage is a whole number'); END
+

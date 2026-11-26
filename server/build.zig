@@ -41,8 +41,8 @@ pub fn build(b: *std.Build) void {
     _ = binary_run.addOutputFileArg("board.db");
     binary_run.addArg("--check");
     binary_run.expectExitCode(0);
-    // Its log line shows that it made a new board at schema version 7.
-    binary_run.expectStdErrMatch("is ready (made a new board): schema version 7,");
+    // Its log line shows that it made a new board at schema version 8.
+    binary_run.expectStdErrMatch("is ready (made a new board): schema version 8,");
     test_server.dependOn(&binary_run.step);
     test_all.dependOn(&binary_run.step);
 
