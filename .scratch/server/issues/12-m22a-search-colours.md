@@ -461,3 +461,16 @@ colour half of 17.
   code-style: the type check uses `requireString`, as `createTicket` does
   for a value that may be null. WEB_STYLE: nothing. The contract cases are
   item 24.
+- **M22a.18** (`82157d9`). mr-review: every state the plan lists checked
+  (the decision pill, the selection outline, the hover strip takes the
+  tint, the overdue red border wins, the carried card is a TicketCard and
+  keeps its tint); the trash icon's hover square was the red tint itself,
+  so it was lost on a red card: now the red border shade (decided: a small
+  look change on other cards, the icon still turns red). code-style and
+  WEB_STYLE: one name for the pair (`shades`) and `--card-border`, no
+  `?? null`, a test named for what it checks. Real-browser screenshot of the
+  six tints and none, with an overdue card and a decision line, in Chromium.
+- **Rebased twice onto main** (TL-207's header fix, then main at
+  `f4b0c21`): the branch commits are now, by item: 13 `9839a6c`, 14
+  `0b7ac71`, 16 `2fec220`, 20 `fe1119e`, 21 `d18e516`, 22 `c446c48`, 23
+  `7600c92`, 15 `5a4b656`, 18 `82157d9`.
