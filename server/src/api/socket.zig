@@ -12,8 +12,9 @@ pub const Timeouts = struct { read_timeout_ms: u32, write_timeout_ms: u32 };
 /// `SO` constant, as those are untyped and could take the timeout's place.
 pub const Direction = enum { read, write };
 
-/// The flags each write passes: on Linux `MSG.NOSIGNAL`, as it has no socket
-/// option against `SIGPIPE` when the peer has gone; elsewhere none.
+/// The flags each write passes: `MSG.NOSIGNAL` where the system has no
+/// `SO.NOSIGPIPE` (Linux), so a write to a peer that has gone raises no
+/// `SIGPIPE`; elsewhere none, as `options_set` sets `SO.NOSIGPIPE`.
 pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
 
 /// Sets the socket's read and write timeouts, and on systems that have it,

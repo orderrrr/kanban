@@ -369,8 +369,8 @@ fn slot_join(streams: *Streams, index: u32) error{StreamGone}!void {
     // The request thread set this socket's timeouts for a request. The one
     // stream thread writes to every stream, so a stuck client must hold it
     // for less than that (`limits.stream_write_timeout_ms`). The pool never
-    // reads: the read timeout takes the same value only as `options_set`
-    // sets both.
+    // waits on a read (`slot_gone` peeks with `MSG.DONTWAIT`): the read
+    // timeout takes the same value only as `options_set` sets both.
     const timeout_ms = streams.timings.write_timeout_ms;
     const timeouts: socket.Timeouts = .{
         .read_timeout_ms = timeout_ms,

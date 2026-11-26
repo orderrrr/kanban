@@ -99,6 +99,9 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     std.debug.assert(options.stream_timings.write_timeout_ms >= 1);
     std.debug.assert(options.stream_timings.heartbeat_ms >
         options.stream_timings.write_timeout_ms);
+    // A stream waits on a stuck client less than a request does: the one
+    // stream thread serves every stream (`Streams.slot_join`).
+    std.debug.assert(options.stream_timings.write_timeout_ms < options.socket_timeout_ms);
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
