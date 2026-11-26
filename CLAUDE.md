@@ -5,7 +5,7 @@ A kanban board of tickets: tickets nest as sub-tickets to any depth, each with d
 Modules follow the module plan; each gets a `BRIEF.md` and `MILESTONES.md`, listed here as they are written. MVP0 modules: `web`, `sqlite`, `board`, `store`, `api`, `mcp`, `server`.
 
 - web: see `web/BRIEF.md` and `web/MILESTONES.md`; tracker in `.scratch/web/`.
-- server: see `server/BRIEF.md` and `server/MILESTONES.md`; design and tracker in `.scratch/server/`. It holds the Zig modules (`api`, `board`, `mcp`, `sqlite` and `store`).
+- server: see `server/BRIEF.md` and `server/MILESTONES.md`; design and tracker in `.scratch/server/`. It holds the Zig modules (`api`, `bench`, `board`, `mcp`, `sqlite` and `store`).
 
 Vendored Zig code for the later modules is in `vendor/` (see `vendor/README.md`).
 
