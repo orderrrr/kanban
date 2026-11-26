@@ -359,14 +359,18 @@ fn stopping_now(streams: *Streams) bool {
     return streams.stopping;
 }
 
-/// Sets the write timeout of the stream joining in slot `index` and writes
-/// its head. `StreamGone` when the slot was freed.
+/// Sets the socket options of the stream joining in slot `index`
+/// (`socket.options_set`) and writes its head and `retry` field. `StreamGone`
+/// when the slot was freed.
 fn slot_join(streams: *Streams, index: u32) error{StreamGone}!void {
     std.debug.assert(index < limits.stream_count_max);
     // Only the stream thread frees a slot, and it passes one it found open.
     const open = streams.slots[index] orelse unreachable;
-    // The client's request thread set its socket's timeouts; the pool sets
-    // them again, with its own write timeout for both.
+    // The request thread set this socket's timeouts for a request. The one
+    // stream thread writes to every stream, so a stuck client must hold it
+    // for less than that (`limits.stream_write_timeout_ms`). The pool never
+    // reads: the read timeout takes the same value only as `options_set`
+    // sets both.
     const timeout_ms = streams.timings.write_timeout_ms;
     const timeouts: socket.Timeouts = .{
         .read_timeout_ms = timeout_ms,
