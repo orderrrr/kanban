@@ -4,6 +4,7 @@
 //! queue at once; neither it nor a change ever waits on a stream's socket.
 
 const std = @import("std");
+const socket = @import("socket.zig");
 const limits = @import("limits.zig");
 const Client = @import("Client.zig");
 
@@ -1113,7 +1114,7 @@ test "a TCP client that reset its stream is gone" {
         try std.testing.expect(!streams.slot_gone(0));
         const linger: std.c.linger = .{ .onoff = 1, .linger = 0 };
         const handle = pair.client.socket.handle;
-        try Client.option_set(handle, std.c.SO.LINGER, std.mem.asBytes(&linger));
+        try socket.option_set(handle, std.c.SO.LINGER, std.mem.asBytes(&linger));
     }
     pair.client.close(std.testing.io);
     try test_wait_gone(&streams, 0);

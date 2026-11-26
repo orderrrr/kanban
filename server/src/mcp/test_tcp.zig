@@ -77,7 +77,7 @@ fn connect(port: u16) !std.Io.net.Stream {
     const stream = try address.connect(io, connect_options);
     errdefer stream.close(io);
 
-    try api.Client.timeout_set(stream.socket.handle, .read, read_timeout_ms);
+    try api.socket.timeout_set(stream.socket.handle, .read, read_timeout_ms);
     return stream;
 }
 

@@ -99,8 +99,8 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
 /// closes its store and exits 0; any other end is `error.StopUnclean`, so
 /// every bench run checks the clean stop of a real process. The wait collects
 /// its resource use (`Child.kill` waits without it).
-/// When the stop fails, it tries to end and collect the process, and logs a
-/// kill or a wait that fails then.
+/// When the signal or the wait fails, it tries to end and collect the
+/// process, and logs a kill or a wait that fails then.
 pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
     const pid = server.child.id.?;
     std.debug.assert(pid > 0);
@@ -130,8 +130,10 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
 
 /// Ends the started server on an error path and collects it, as
 /// `child_abort` does. After a failed `stop`, which tried that already, it
-/// does nothing unless that try failed before its wait. A `stop` that
-/// succeeds leaves `server` undefined, so no errdefer may reach it then.
+/// does nothing, unless that stop's `SIGTERM` and the `SIGKILL` after it both
+/// failed: then `child.id` is still set, and it sends `SIGKILL` again. A
+/// `stop` that succeeds leaves `server` undefined, so no errdefer may reach
+/// it then.
 pub fn abort(server: *ServerProcess, io: std.Io) void {
     // Set by `start`, so a `server` that never started cannot get here.
     std.debug.assert(server.port >= 1);
@@ -147,6 +149,7 @@ pub fn abort(server: *ServerProcess, io: std.Io) void {
 /// the server: `start` ends the child before `server` is set.
 fn child_abort(child: *std.process.Child, io: std.Io) void {
     const pid = child.id orelse return;
+    std.debug.assert(pid > 0);
     if (!pid_kill(pid)) return;
     _ = child.wait(io) catch |wait_error| {
         // The failed wait cleared `child.id`, as in `stop`: collect the
@@ -184,7 +187,7 @@ fn pid_collect(pid: std.posix.pid_t) void {
             // A signal broke the wait: wait again.
             .INTR => continue,
             else => |wait_errno| {
-                log.Logger.err("server {d}: wait failed: {t}", .{ pid, wait_errno }, @src());
+                log.Logger.err("server {d}: waitpid failed: {t}", .{ pid, wait_errno }, @src());
                 return;
             },
         }

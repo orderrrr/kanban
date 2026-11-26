@@ -7,6 +7,7 @@
 //! decision on the plan).
 
 const std = @import("std");
+const socket = @import("socket.zig");
 const log = @import("log");
 const store_module = @import("store");
 const Store = store_module.Store;
@@ -213,7 +214,7 @@ pub fn listener_open(port_wanted: u16) ListenError!std.Io.net.Server {
     errdefer _ = std.c.close(handle);
 
     const on: c_int = 1;
-    Client.option_set(handle, std.c.SO.REUSEADDR, std.mem.asBytes(&on)) catch {
+    socket.option_set(handle, std.c.SO.REUSEADDR, std.mem.asBytes(&on)) catch {
         return error.ListenFailed;
     };
     const loopback: u32 = std.mem.nativeToBig(u32, 0x7f00_0001); // 127.0.0.1

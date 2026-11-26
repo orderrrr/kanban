@@ -19,6 +19,7 @@ pub const Route = @import("route.zig").Route;
 pub const routes = @import("routes.zig");
 pub const Server = @import("Server.zig");
 pub const Site = @import("Site.zig");
+pub const socket = @import("socket.zig");
 pub const status = @import("status.zig");
 pub const Streams = @import("Streams.zig");
 pub const web = @import("web.zig");

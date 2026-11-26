@@ -5,6 +5,7 @@
 //! fails the test rather than hang it.
 
 const std = @import("std");
+const socket = @import("socket.zig");
 const board = @import("board");
 const store = @import("store");
 const limits = @import("limits.zig");
@@ -127,7 +128,7 @@ const TestServer = struct {
         const stream = try address.connect(io, options);
         errdefer stream.close(io);
 
-        try Client.timeout_set(stream.socket.handle, .read, test_read_timeout_ms);
+        try socket.timeout_set(stream.socket.handle, .read, test_read_timeout_ms);
         return stream;
     }
 
@@ -142,15 +143,15 @@ const TestServer = struct {
         std.debug.assert(handle >= 0);
         const port = test_server.server.port();
         std.debug.assert(port >= 1);
-        const socket: std.Io.net.Socket = .{
+        const net_socket: std.Io.net.Socket = .{
             .handle = handle,
             .address = .{ .ip4 = .loopback(port) },
         };
-        const stream: Stream = .{ .socket = socket };
+        const stream: Stream = .{ .socket = net_socket };
         errdefer stream.close(io);
 
         const receive_buffer_bytes: c_int = test_receive_buffer_bytes;
-        try Client.option_set(handle, std.c.SO.RCVBUF, std.mem.asBytes(&receive_buffer_bytes));
+        try socket.option_set(handle, std.c.SO.RCVBUF, std.mem.asBytes(&receive_buffer_bytes));
         const loopback: u32 = 0x7f00_0001;
         const address: std.c.sockaddr.in = .{
             .family = std.c.AF.INET,
@@ -160,7 +161,7 @@ const TestServer = struct {
         const address_length: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
         if (std.c.connect(handle, @ptrCast(&address), address_length) != 0) return error.Connect;
 
-        try Client.timeout_set(handle, .read, test_read_timeout_ms);
+        try socket.timeout_set(handle, .read, test_read_timeout_ms);
         return stream;
     }
 
@@ -281,7 +282,7 @@ fn reset(stream: Stream) !void {
     defer stream.close(io);
 
     const linger: std.c.linger = .{ .onoff = 1, .linger = 0 };
-    try Client.option_set(stream.socket.handle, std.c.SO.LINGER, std.mem.asBytes(&linger));
+    try socket.option_set(stream.socket.handle, std.c.SO.LINGER, std.mem.asBytes(&linger));
 }
 
 /// Reads until the server closes the connection. A read that times out is

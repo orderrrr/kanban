@@ -138,7 +138,7 @@ pub fn request_open(
     errdefer stream.close(io);
 
     // The api's own socket option, which the server and its tests set too.
-    try api.Client.timeout_set(
+    try api.socket.timeout_set(
         stream.socket.handle,
         .read,
         @as(u32, connection.read_wait_seconds) * std.time.ms_per_s,
