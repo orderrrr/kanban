@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: in progress (plan and seams approved by the operator, 25/11/2026)
+Status: done (signed off by the operator, 26/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 07 (M20, signed off 25/11/2026)
@@ -487,6 +487,7 @@ Scope: the M21 commits fa1084e (M21.1) to d775530 (M21.18) and the two fixes mad
 - **Round 9** (26/11/2026, over 2489004). No must-fix; STYLE.md found nothing; mr-review passed. TIGER_STYLE.md: the new comment said "the pool never reads", but `slot_gone` peeks; it now says the pool never waits on a read. Nits: `send_flags`' doc states the real condition (no `SO.NOSIGPIPE`), not the OS; the round 8 line above named "both timeouts" for a doc that names the socket options. mr-review (TIGER_STYLE.md, assert relationships): `Server.start` now asserts at run time that the stream write timeout is below the socket timeout, which only the constants in `api.limits` checked before.
 - **Round 10** (26/11/2026, over 3731382). Nothing new: mr-review passed (the new assert holds for every caller of `Server.start`), STYLE.md and TIGER_STYLE.md clean. The review rounds are done.
 - **The gate's bench run** (design section 4: the bench runs at every gate). Defaults (10 clients, 60 s), main 3731382, report `report-gate-3731382.txt` in `~/wrk/devex/kanban-bench/`. Reads p99 1.78 to 3.13 ms, met; 7 of 10 change kinds met (1.08 to 4.79 ms); missed: `schedule` 7.56 ms, `move_near` 6.83 ms, `ticket_create` 6.57 ms, each by its slowest few sends (largest times 10.5 to 13.0 ms); no failures; SSE delivery 0.07 ms; re-read 5.69 ms; one-level targets met (next page 9.38 ms, just under 10); move to the middle 22.46 ms, re-key 4.39 s (recorded); start-up 0.659 s and 0.022 s, memory 38.2 and 218.9 MiB, met. Against the measurement in design section 4 (only `schedule` missed), the kinds that miss changed again, as TL-166 describes; the largest times are lower (reads up to 19.6 ms, not 57.6). Gate passed on 26/11/2026; M21 waits for the operator's sign-off.
+- **Sign-off** (26/11/2026). The operator signed off M21, with the gate's misses recorded as decision D-2 allows (`schedule`, `move_near` and `ticket_create` over 5 ms by their slowest few sends; TL-166 tracks the rare stalls), and approved the deploy of M21.17c and M21.17d to 4180 (the server binary only). M21 is resolved.
 
 ## Fixes outside the plan
 
