@@ -10,6 +10,7 @@ const Client = @import("Client.zig");
 const Report = @import("Report.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const Shape = @import("Shape.zig");
+const SlowSends = @import("SlowSends.zig");
 const files = @import("files.zig");
 const sqlite = @import("sqlite");
 const load = @import("load.zig");
@@ -22,6 +23,11 @@ const bench_options = @import("bench_options");
 const argument_buffer_count: u32 = Arguments.argument_count_max + 1;
 /// The report's file in `--dir`, rewritten by each run.
 const report_file_name = "report.txt";
+/// The load's slow sends (`SlowSends`), in `--dir`, rewritten by each run.
+const slow_sends_file_name = "slow-sends.txt";
+/// The buffer the slow sends are written through: 4 KiB, about 80 lines,
+/// so a full file of `SlowSends.count_max` lines takes about 50 writes.
+const slow_sends_buffer_bytes: u32 = 4 * 1024;
 
 comptime {
     std.debug.assert(argument_buffer_count <= std.math.maxInt(u8));
@@ -114,6 +120,9 @@ fn run(gpa: std.mem.Allocator, io: std.Io, given: *const Arguments) !bool {
         .board_server = board_server,
         .one_level_server = one_level_server,
     };
+    // The slow sends first: a failed report then leaves no slow sends of an
+    // earlier run that look like this one's.
+    try slow_sends_write(io, given.directory, &records.slow_sends);
     try report_write(io, given.directory, &report);
     return report.passed();
 }
@@ -236,6 +245,40 @@ fn served_stop(
         .start_up_microseconds = start_up_microseconds,
         .memory_bytes_peak = memory_bytes_peak,
     };
+}
+
+/// Writes the load's slow sends to `slow_sends_file_name` in `directory`,
+/// in place of the last run's, through a small buffer: the file grows with
+/// the slow sends, up to `SlowSends.count_max` lines.
+fn slow_sends_write(io: std.Io, directory: []const u8, slow_sends: *const SlowSends) !void {
+    std.debug.assert(directory.len >= 1);
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = try files.path_join(&path_buffer, .{
+        .directory = directory,
+        .name = slow_sends_file_name,
+    });
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{
+        .read = false,
+        .truncate = true,
+        .exclusive = false,
+        .lock = .none,
+        .lock_nonblocking = false,
+        .permissions = .default_file,
+        .resolve_beneath = false,
+    });
+    defer file.close(io);
+    var buffer: [slow_sends_buffer_bytes]u8 = undefined;
+    var file_writer = file.writer(io, &buffer);
+    // A failed write leaves its cause in `file_writer.err`, when the file
+    // gave one.
+    slow_sends.write(&file_writer.interface) catch return file_writer.err orelse error.WriteFailed;
+    file_writer.interface.flush() catch return file_writer.err orelse error.WriteFailed;
+    std.debug.assert(file_writer.interface.buffered().len == 0);
+    log.Logger.info("{d} slow sends written to {s}, {d} more not kept", .{
+        slow_sends.count,
+        path,
+        slow_sends.dropped_count,
+    }, @src());
 }
 
 /// Prints the report and writes it to `report_file_name` in `directory`.

@@ -125,6 +125,15 @@ operator decides the next step.
 10. **M22.10 The gate.** The three reviews until a round finds nothing new,
     and the gate's bench run at defaults.
 
+## Item reviews
+
+- **M22.1 Slow sends in the bench** (26/11/2026). New `bench/SlowSends.zig`: each successful load send over 5 ms (`targets.change_microseconds_max`) is kept with its wall-clock start, operation, client, time and whether its client's previous answer held it up; at most 4,096 are kept and the rest counted; the bench writes them to `slow-sends.txt` in `--dir` before the report. Four review rounds (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent).
+  - Round 1: the wall-clock anchor was `start`, which a send that wakes a tick early can precede (an assert, and undefined behaviour in ReleaseFast): now `SlowSends.Clocks`, read once when the senders are made, a pure mapping with a hand-worked test; a wall clock before 1970 is an error where it is read (STYLE.md 4.5); the slow check is in the caller, so a fast send takes the lock once; `Entry` is 16 bytes with a u64 wall start; the file is streamed through a 4 KiB buffer, not a heap buffer with a hand-counted bound; `Entry` before the `@This()` alias; no ticket id in code.
+  - Decided: a `held` column (one stall can make a run of held-up slow sends on one client; M22.3 counts the first of each run), and only successful sends are kept (a failed one has no time; the report counts failures). Both were judgement calls the mr-review raised.
+  - Round 2: same job, one implementation: the report's number printing (`Report.decimal_print`) is now `board.Decimal`, used by the report and the slow sends; `board` is the std-only module every other imports, so M22.2's server log can print through it too. Also `*const Clocks`, no `created_at` alias, `createFile` options written out, the dropped count in the log, an empty-write test, the count postcondition and a dropped-implies-full assert in `add`.
+  - Round 3: `*const Decimal`; `printInt` options written out; the `catch unreachable` names its invariant; the threshold is the change target, not a second 5,000; u64 sums in the asserts; the served line prints through `{f}` with no buffers (the table keeps `print`, as it pads columns); docs claim no server use yet.
+  - Round 4 (STYLE.md and TIGER_STYLE.md: no should-fix): the module doc says "the server's log" until M22.2 adds it; the slow sends are written before the report, so a failed report leaves no earlier run's slow sends that look current; nits (a comment, import order, a test helper by pointer, a named `Decimal`). `zig build test`: 479 of 480 pass, the write probe skipped.
+
 ## Out of M22
 
 - Live updates (the event kinds, the event buffer, `reload` after a gap):

@@ -7,6 +7,7 @@
 //! no time has missed too, as it was not measured.
 
 const std = @import("std");
+const board = @import("board");
 const load = @import("load.zig");
 const targets = @import("targets.zig");
 
@@ -22,17 +23,12 @@ one_level_server: ?Served,
 
 /// The longest report: a line for each operation and a few more.
 pub const text_bytes_max: u32 = 8 * 1024;
-/// The longest decimal the report prints: a `u64` and its places.
-const decimal_bytes_max: u32 = 24;
 const table_head = "Operation                Count   p50 ms   p99 ms   Max ms Target ms Failures" ++
     "  Verdict\n";
 const table_line_format = "{s:<22}{d:>8}{s:>9}{s:>9}{s:>9}{s:>10}{d:>9}  {t}\n";
-const served_format = "{s} server: {s}, {s} MiB; start-up {s} s (target {s} s): {t};" ++
-    " memory {s} MiB (target {s} MiB): {t}\n";
+const served_format = "{s} server: {s}, {f} MiB; start-up {f} s (target {f} s): {t};" ++
+    " memory {f} MiB (target {f} MiB): {t}\n";
 const bytes_per_mebibyte: u64 = 1024 * 1024;
-
-/// The most decimal places the report prints.
-const places_max: u8 = 3;
 
 /// The longest operation name the table's first column holds.
 const operation_name_bytes_max: u32 = 21;
@@ -44,10 +40,6 @@ const other_line_bytes_max: u32 = 512;
 const other_line_count: u32 = 9;
 
 comptime {
-    const places_format = std.fmt.comptimePrint("{{d}}.{{d:0>{d}}}", .{places_max});
-    const part_max = std.math.pow(u64, 10, places_max) - 1;
-    const longest = std.fmt.count(places_format, .{ std.math.maxInt(u64), part_max });
-    std.debug.assert(longest <= decimal_bytes_max);
     for (std.enums.values(targets.Operation)) |operation| {
         std.debug.assert(@tagName(operation).len <= operation_name_bytes_max);
     }
@@ -104,45 +96,40 @@ pub const Served = struct {
     fn write(served: *const Served, writer: *std.Io.Writer, name: []const u8) !void {
         std.debug.assert(name.len >= 1);
         std.debug.assert(served.file_name.len >= 1);
-        var size_buffer: [decimal_bytes_max]u8 = undefined;
-        var start_up_buffer: [decimal_bytes_max]u8 = undefined;
-        var start_up_target_buffer: [decimal_bytes_max]u8 = undefined;
-        var memory_buffer: [decimal_bytes_max]u8 = undefined;
-        var memory_target_buffer: [decimal_bytes_max]u8 = undefined;
         const microseconds_per_second: u64 = std.time.us_per_s;
         try writer.print(served_format, .{
             name,
             served.file_name,
-            decimal_print(&size_buffer, .{
+            board.Decimal{
                 .value = served.file_bytes,
                 .unit = bytes_per_mebibyte,
-            }, 1),
-            decimal_print(&start_up_buffer, .{
+                .places = 1,
+            },
+            board.Decimal{
                 .value = served.start_up_microseconds,
                 .unit = microseconds_per_second,
-            }, 3),
-            decimal_print(
-                &start_up_target_buffer,
-                .{ .value = targets.start_up_microseconds_max, .unit = microseconds_per_second },
-                0,
-            ),
+                .places = 3,
+            },
+            board.Decimal{
+                .value = targets.start_up_microseconds_max,
+                .unit = microseconds_per_second,
+                .places = 0,
+            },
             served.start_up_verdict(),
-            decimal_print(&memory_buffer, .{
+            board.Decimal{
                 .value = served.memory_bytes_peak,
                 .unit = bytes_per_mebibyte,
-            }, 1),
-            decimal_print(
-                &memory_target_buffer,
-                .{ .value = targets.memory_bytes_max, .unit = bytes_per_mebibyte },
-                0,
-            ),
+                .places = 1,
+            },
+            board.Decimal{
+                .value = targets.memory_bytes_max,
+                .unit = bytes_per_mebibyte,
+                .places = 0,
+            },
             served.memory_verdict(),
         });
     }
 };
-
-/// A value and the unit it is printed in.
-const Decimal = struct { value: u64, unit: u64 };
 
 const Report = @This();
 
@@ -219,10 +206,10 @@ fn write_operation(
     operation: targets.Operation,
 ) !void {
     const histogram = report.records.histograms.getPtrConst(operation);
-    var p50_buffer: [decimal_bytes_max]u8 = undefined;
-    var p99_buffer: [decimal_bytes_max]u8 = undefined;
-    var duration_microseconds_max_buffer: [decimal_bytes_max]u8 = undefined;
-    var target_buffer: [decimal_bytes_max]u8 = undefined;
+    var p50_buffer: [board.Decimal.bytes_max]u8 = undefined;
+    var p99_buffer: [board.Decimal.bytes_max]u8 = undefined;
+    var duration_microseconds_max_buffer: [board.Decimal.bytes_max]u8 = undefined;
+    var target_buffer: [board.Decimal.bytes_max]u8 = undefined;
     if (histogram.total_count == 0) std.debug.assert(histogram.percentile(50) == null);
     try writer.print(table_line_format, .{
         @tagName(operation),
@@ -237,32 +224,12 @@ fn write_operation(
 }
 
 /// `microseconds` in milliseconds to 0.01 ms, rounded down, or "-" for none.
-fn milliseconds_or_dash(buffer: *[decimal_bytes_max]u8, microseconds: ?u32) []const u8 {
+fn milliseconds_or_dash(buffer: *[board.Decimal.bytes_max]u8, microseconds: ?u32) []const u8 {
     const value = microseconds orelse return "-";
-    const text = decimal_print(buffer, .{ .value = value, .unit = std.time.us_per_ms }, 2);
+    const decimal: board.Decimal = .{ .value = value, .unit = std.time.us_per_ms, .places = 2 };
+    const text = decimal.print(buffer);
     std.debug.assert(text.len >= "0.00".len);
     return text;
-}
-
-/// `decimal.value` in units of `decimal.unit`, with `places` decimal places,
-/// rounded down.
-fn decimal_print(
-    buffer: *[decimal_bytes_max]u8,
-    decimal: Decimal,
-    comptime places: u8,
-) []const u8 {
-    comptime std.debug.assert(places <= places_max);
-    std.debug.assert(decimal.unit >= 1);
-    const scale = comptime std.math.pow(u64, 10, places);
-    const whole = @divFloor(decimal.value, decimal.unit);
-    // The rest scaled to the places, in u128 so a large unit cannot overflow.
-    const rest: u128 = decimal.value % decimal.unit;
-    const part: u64 = @intCast(@divFloor(rest * scale, decimal.unit));
-    std.debug.assert(part < scale);
-    // A u64 and its places fit the buffer (`decimal_bytes_max`).
-    if (places == 0) return std.fmt.bufPrint(buffer, "{d}", .{whole}) catch unreachable;
-    const format = std.fmt.comptimePrint("{{d}}.{{d:0>{d}}}", .{places});
-    return std.fmt.bufPrint(buffer, format, .{ whole, part }) catch unreachable;
 }
 
 // Known records, worked by hand. Level reads of 1, 2 and 3 ms: p50 by

@@ -15,6 +15,7 @@ const Mix = @import("Mix.zig");
 const Pacing = @import("Pacing.zig");
 const Rereader = @import("Rereader.zig");
 const Shape = @import("Shape.zig");
+const SlowSends = @import("SlowSends.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const seed = @import("seed.zig");
 const delivery = @import("delivery.zig");
@@ -51,6 +52,8 @@ pub const Records = struct {
     /// they were due (`Pacing.Moments.timed_from`): how often the server's
     /// answers made the clients fall behind.
     held_up_count: u32 = 0,
+    /// The load's slow sends, for lining up with the server's log.
+    slow_sends: SlowSends = .{},
     mutex: std.Io.Mutex = .init,
 
     /// Counts one send of `operation` that took `duration_microseconds`.
@@ -67,6 +70,15 @@ pub const Records = struct {
         const count_before = histogram.total_count;
         histogram.record(duration_microseconds);
         std.debug.assert(histogram.total_count == count_before + 1);
+    }
+
+    /// Keeps a slow load send (`SlowSends.add`). Only a slow send calls it,
+    /// so the other sends take the lock once, in `record`.
+    fn slow_send_add(records: *Records, io: std.Io, entry: SlowSends.Entry) void {
+        std.debug.assert(SlowSends.slow(entry.duration_microseconds));
+        records.mutex.lockUncancelable(io);
+        defer records.mutex.unlock(io);
+        records.slow_sends.add(entry);
     }
 
     /// Counts a send its client's own previous answer held up.
@@ -262,8 +274,8 @@ fn senders_run(
 
     // Every client is free from before the start: its first send counts from
     // when it really sent, even if its thread wakes a tick early.
-    const created_at = std.Io.Clock.awake.now(io);
-    const start = created_at.addDuration(.fromMilliseconds(start_delay_milliseconds));
+    const clocks: SlowSends.Clocks = try .read(io);
+    const start = clocks.awake.addDuration(.fromMilliseconds(start_delay_milliseconds));
     const slot_count = Pacing.slot_count(options.duration_seconds);
     var threads: [Arguments.client_count_max]std.Thread = undefined;
     var started_count: u8 = 0;
@@ -276,12 +288,13 @@ fn senders_run(
             .answers = answers,
             .io = io,
             .start = start,
+            .clocks = clocks,
             .slot_count = slot_count,
             .client = .{ .port = options.port, .answer_buffer = &answer_buffers[started_count] },
             .pacing = .{ .client_index = started_count, .client_count = options.client_count },
             .mix = .{ .shape = options.shape },
             .pages = .{ .next = cursors_first.*, .first = cursors_first },
-            .free_at = created_at,
+            .free_at = clocks.awake,
         };
         threads[started_count] = try std.Thread.spawn(thread_config, Sender.run, .{sender});
     }
@@ -326,6 +339,10 @@ const Sender = struct {
     io: std.Io,
     /// When the run's times count from, on the awake clock.
     start: std.Io.Timestamp,
+    /// The moment the senders were made, before `start`, on both clocks: the
+    /// anchor for a slow send's wall-clock start. A send may time from just
+    /// before `start`, as a sleep to `start` may end a tick early.
+    clocks: SlowSends.Clocks,
     slot_count: u32,
     client: Client,
     pacing: Pacing,
@@ -404,6 +421,15 @@ const Sender = struct {
             return;
         };
         sender.records.record(sender.io, choice.operation(), answer.duration_microseconds);
+        if (SlowSends.slow(answer.duration_microseconds)) {
+            sender.records.slow_send_add(sender.io, .{
+                .started_wall_microseconds = sender.clocks.wall_microseconds_of(timed_from),
+                .duration_microseconds = answer.duration_microseconds,
+                .operation = choice.operation(),
+                .client_index = sender.pacing.client_index,
+                .held_up = moments.held_up(),
+            });
+        }
     }
 
     /// Adds a committed change's answer, read `duration_microseconds` after
