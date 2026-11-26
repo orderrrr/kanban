@@ -432,3 +432,19 @@ colour half of 17.
   `focusOpener` and `HeaderButton`; one `afterEach`. Round 2 mr-review: the
   plan's items 21 and 23 and the decisions (`6165ab9`). Round 2 WEB_STYLE:
   nothing.
+- **M22a.22** (`13cd1e5`). mr-review: the scroll to the marked comment
+  waits for the update, so the list keeping its place as an older page goes
+  in does not undo it (to prove in the browser check, item 25: jsdom cannot
+  lay out); a result that comes back after the search closed opens nothing
+  (a session count, with a test); the ticket already open gives focus to
+  the Search button; a new result drops the sought comment; the mark
+  scrolls once and fades out. Decided: the existence check reads the level
+  twice (the `Api` has no lighter ticket read; the plan asks the dialog to
+  stay open on a gone ticket); the gone ticket shows the shared refusal
+  words, "That ticket, comment or decision is no longer on the board."
+  (Web 4.2), not the plan's "That ticket is gone". code-style: the sought
+  comment carries its ticket, and the mark is derived, not set in an
+  effect; one `openComments` for the button and the search. WEB_STYLE: the
+  mark colour once, as `--mark`; no test reaches into the structure; tests
+  for a gone comment, the mark's two seconds, an ID and a description
+  match.
