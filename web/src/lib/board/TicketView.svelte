@@ -12,6 +12,7 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import DecisionsButton from './DecisionsButton.svelte';
+	import ColourPicker from './ColourPicker.svelte';
 	import CommentsButton from './CommentsButton.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -183,6 +184,8 @@
 					<div class="details-progress"><ProgressBar {progress} /></div>
 				{/if}
 			{/if}
+			<!-- The colour sits under the name, as the mockup has it. -->
+			<ColourPicker {ticket} {onEdit} />
 			{#if !editing}
 				{#if hasMeta}
 					<!-- The heading points here with aria-describedby, so a screen reader reads this line with the name. -->

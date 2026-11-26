@@ -2,7 +2,7 @@ import type { Api } from '../api';
 import type { CommentPages } from './comment-pages';
 import type { LevelState } from './level';
 import { parentOf, withChanged, withCreated, withMoved, withoutCard } from './level';
-import type { ApiErrorCode, Column, Schedule, Ticket } from '../types';
+import type { ApiErrorCode, Column, Schedule, Ticket, TicketColour } from '../types';
 import {
 	ApiError,
 	answerCharsMax,
@@ -30,6 +30,7 @@ export type Edit =
 	| { kind: 'renameTicket'; ticketId: string; name: string }
 	| { kind: 'setSchedule'; ticketId: string; schedule: Schedule }
 	| { kind: 'setDescription'; ticketId: string; description: string }
+	| { kind: 'setColour'; ticketId: string; colour: TicketColour | null }
 	| { kind: 'moveTicket'; ticketId: string; column: Column; index: number }
 	| { kind: 'removeTicket'; ticketId: string }
 	| { kind: 'addComment'; ticketId: string; text: string }
@@ -69,6 +70,8 @@ export async function send(api: Api, edit: Edit): Promise<PageChange> {
 			return replaceWith(await api.setSchedule(edit.ticketId, edit.schedule));
 		case 'setDescription':
 			return replaceWith(await api.setDescription(edit.ticketId, edit.description));
+		case 'setColour':
+			return replaceWith(await api.setColour(edit.ticketId, edit.colour));
 		case 'moveTicket': {
 			const ticket = await api.moveTicket(edit.ticketId, edit.column, edit.index);
 			return ({ level, comments }) => ({ level: withMoved(level, ticket, edit.index), comments });
