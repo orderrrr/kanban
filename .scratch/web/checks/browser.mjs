@@ -196,3 +196,25 @@ export async function openBrowser(name, scratch) {
 	else await openChromium(scratch);
 	page.close = () => page.browser?.kill();
 }
+
+// How many looks in a row with no new card end a scroll.
+const scrollStillLooksMax = 20;
+
+// Scrolls the list of the column `column` to its end until it holds `target`
+// cards or stops growing; gives the count of cards it holds.
+export async function scrollColumnTo(column, target) {
+	const listExpression = `document.querySelector('[data-column="${column}"] > ul')`;
+	const countExpression = `document.querySelectorAll('[data-column="${column}"] article').length`;
+	let shown = 0;
+	let stillLooks = 0;
+	while (stillLooks < scrollStillLooksMax) {
+		await page.evaluate(`(() => { const list = ${listExpression}; list.scrollTop = list.scrollHeight; })()`);
+		await pause(100);
+		const cardCount = await page.evaluate(countExpression);
+		if (cardCount >= target) return cardCount;
+		stillLooks = cardCount === shown ? stillLooks + 1 : 0;
+		shown = cardCount;
+	}
+	return shown;
+}
+

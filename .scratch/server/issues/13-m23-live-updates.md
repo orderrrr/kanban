@@ -170,3 +170,17 @@ Tests come first (the `tdd` skill).
   - Applied: the status is checked before the body is parsed, with the body in the failure message; all three tests start the server through `startServer()`; a comment on the first open, and on why the MCP request carries its method, tool and revision both in the headers and the body; the `serverTarget` comment says what it is.
   - Not applied: "the `() => {}` callbacks drop watch failures" (WEB_STYLE 4.4). That argument is `onNewVersion`, which these tests do not look at; a missed change already fails `vi.waitFor`.
   - `npm run check`: 0 errors, 0 warnings. `npm test`: 46 files, 1,076 tests pass. Prettier clean.
+- **M23.3 The 200 ms check** (26/11/2026). `live-real.mjs` times each outside rename (HTTP API and MCP) from just before its request to the paint after the new name shows (a `MutationObserver` set before the change, then the next frame), at the top level, on TL-1's level, and on TL-1's level with Backlog scrolled 20 pages (1,950 cards). Each fails over 200 ms; the script exits 1 on any line that is not a PASS. Reviews (mr-review, code-style, WEB_STYLE.md, each in its own subagent):
+  - Applied: a name already on the page is an error, not a quick pass; the time runs to the paint, not the DOM change; the time starts before the request (an upper bound, never below 0); a card is found by its exact name in `h3 button`; the deep case waits until no page load is under way; a failed name-back is reported; `renameByApi` beside `renameByMcp`, passed with its label, not a string flag; the 20 pages counted from the server's pages, not copied page sizes; guards for an empty top level and a short scroll; names (`showMilliseconds`, `cursor`, `left` and `right`); `undo` beside `report`.
+  - Shared, not copied: `scrollColumnTo` is now in `browser.mjs`, and `level-reads.mjs` uses it in place of its own `scrollBacklogTo` (one component per job).
+  - Runs on a copy of the bench's one-level file (`one-level-v7-t999999.db`), the server and web build of this branch, port 4199, no load. Two runs in each browser, all 7 lines PASS:
+
+    | Case | Chromium | Zen |
+    |---|---|---|
+    | TL-1's level, API / MCP | 16 to 18 / 11 to 26 ms | 9 / 9 to 10 ms |
+    | Scrolled 20 pages, API / MCP | 102 to 129 / 81 to 126 ms | 73 to 123 / 78 to 169 ms |
+    | Top level, API / MCP | 3 to 4 / 12 to 24 ms | 5 to 6 / 12 to 23 ms |
+
+  - The deep case is far slower than the plan's inferred 12 ms. A plain client reading TL-1's level and 19 next pages one after another took 59 to 92 ms with no load (about 3 to 4 ms a page from this deep in the column, against the bench's 0.61 ms p99 for a next page). So most of the time is the 20 sequential reads; the rest is the page's render. The margin to 200 ms is 31 ms at worst. A column scrolled further, or a change under the bench's load, could miss the target.
+  - Found, not changed: `level-reads.mjs` fails at its sidebar step (`.comments-toggle` no longer exists) on main as well; it is older than M23. Its steps before that all pass with the shared `scrollColumnTo`.
+  - The first Chromium run was stopped by a 5-minute timeout after its first two renames, and left their names on the board copy (now put back). Later runs found no hang; the cause was not found.

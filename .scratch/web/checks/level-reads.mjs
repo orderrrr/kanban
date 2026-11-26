@@ -17,7 +17,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openBrowser, page, pause } from './browser.mjs';
+import { openBrowser, page, pause, scrollColumnTo } from './browser.mjs';
 
 const [browserName] = process.argv.slice(2);
 const scratch = process.env.CHECK_SCRATCH ?? join(tmpdir(), 'kanban-level-reads');
@@ -72,25 +72,9 @@ await new Promise((resolve, reject) => {
 	server.once('exit', (code) => reject(new Error(`server exited ${code}: ${text}`)));
 });
 
-// The page's own calls, run in the page.
-const backlog = `document.querySelector('[data-column="backlog"] > ul')`;
+// The page's own call, run in the page.
 const shownIn = (column) =>
 	`[...document.querySelectorAll('[data-column="${column}"] article')].map((card) => card.getAttribute('aria-label').split(' ')[0])`;
-
-// Scrolls Backlog's list to its end until it holds `target` cards or stops growing.
-async function scrollBacklogTo(target) {
-	let shown = 0;
-	let still = 0;
-	while (still < 20) {
-		await page.evaluate(`(() => { const list = ${backlog}; list.scrollTop = list.scrollHeight; })()`);
-		await pause(100);
-		const now = await page.evaluate(`${shownIn('backlog')}.length`);
-		if (now >= target) return now;
-		still = now === shown ? still + 1 : 0;
-		shown = now;
-	}
-	return shown;
-}
 
 try {
 	const filling = Date.now();
@@ -119,7 +103,7 @@ try {
 	check('Backlog says 5,000', count === String(wide), String(count));
 
 	// A third page, then a change from another client.
-	const third = await scrollBacklogTo(250);
+	const third = await scrollColumnTo('backlog', 250);
 	await call('PUT', '/api/tickets/TL-200/name', { name: 'Renamed elsewhere' });
 	const changed = Date.now();
 	let seen = false;
@@ -136,7 +120,7 @@ try {
 
 	// To the end.
 	const scrolling = Date.now();
-	const all = await scrollBacklogTo(wide);
+	const all = await scrollColumnTo('backlog', wide);
 	const ids = await page.evaluate(shownIn('backlog'));
 	const inOrder = ids.every((id, index) => id === `TL-${index + 1}`);
 	check('scrolling loads Backlog to its end, each card once, in order', all === wide && inOrder && new Set(ids).size === wide, `${all} cards in ${Date.now() - scrolling} ms`);
