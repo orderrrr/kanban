@@ -162,6 +162,9 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		async setDescription(id, description) {
 			return change('PUT', `${ticketPath(id)}/description`, { description });
 		},
+		async setColour(id, colour) {
+			return change('PUT', `${ticketPath(id)}/colour`, { colour });
+		},
 		async moveTicket(id, column, index) {
 			return change('PUT', `${ticketPath(id)}/place`, { column, index });
 		},

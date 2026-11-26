@@ -186,6 +186,22 @@ describe('the ticket requests', () => {
 		expect(sent[0]?.options).toEqual(jsonOptions('POST', body));
 	});
 
+	it('sets and clears a colour with one PUT each', async () => {
+		const blue: Ticket = { ...form, colour: 'blue' };
+		const { api, sent } = stubFetch(json(200, blue));
+		expect(await api.setColour('TL-2', 'blue')).toEqual(blue);
+		await api.setColour('TL-2', null);
+		expect(sent).toEqual([
+			{ path: '/api/tickets/TL-2/colour', options: jsonOptions('PUT', { colour: 'blue' }) },
+			{ path: '/api/tickets/TL-2/colour', options: jsonOptions('PUT', { colour: null }) }
+		]);
+	});
+
+	it('takes bad_colour, answered 422, as a refusal', async () => {
+		const { api } = stubFetch(json(422, { code: 'bad_colour' }));
+		expect(await rejection(api.setColour('TL-2', 'blue'))).toEqual(new ApiError('bad_colour'));
+	});
+
 	it('renames, reschedules, describes and moves a ticket with one PUT each', async () => {
 		const { api, sent } = stubFetch(json(200, form));
 		expect(await api.renameTicket('TL-2', 'Form')).toEqual(form);

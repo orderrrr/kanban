@@ -47,6 +47,7 @@ import {
 	questionCharsMax,
 	isSchedule,
 	isTicket,
+	isTicketColour,
 	isTicketId,
 	textCharsMax,
 	ticketCommentsMax,
@@ -227,6 +228,14 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			const text = trimText(description);
 			if (charCount(text) > descriptionCharsMax) throw new ApiError('too_long');
 			return update(id, (ticket) => ({ ...ticket, description: text }));
+		},
+
+		async setColour(id, colour) {
+			requireString(id, 'id');
+			if (colour !== null) requireString(colour, 'colour');
+			findTicket(board, id);
+			if (colour !== null && !isTicketColour(colour)) throw new ApiError('bad_colour');
+			return update(id, (ticket) => ({ ...ticket, colour }));
 		},
 
 		async setSchedule(id, schedule) {

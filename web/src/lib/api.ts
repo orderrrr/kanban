@@ -11,6 +11,7 @@ import type {
 	Schedule,
 	SearchPage,
 	Ticket,
+	TicketColour,
 	TicketComment
 } from './types';
 
@@ -53,6 +54,9 @@ export interface Api {
 	// Replaces the description. An empty one (after trimming) clears it; one
 	// over `descriptionCharsMax` is `too_long`.
 	setDescription(id: string, description: string): Promise<Ticket>;
+	// Gives the ticket a colour, which tints its card, or none (null). A
+	// name that is not one of `ticketColours` is `bad_colour`.
+	setColour(id: string, colour: TicketColour | null): Promise<Ticket>;
 	// Puts the ticket at `index` in `column` among the tickets under the same
 	// parent, counted as if it were already taken out of its current place: 0
 	// is the top, and the column's length (without it) is the bottom. A safe

@@ -12,7 +12,7 @@ import {
 } from './fake-api';
 import { seedComments, seedTickets } from './seed';
 import { levelOf } from './tickets';
-import type { ApiErrorCode, Column, Schedule, Ticket } from './types';
+import type { ApiErrorCode, Column, Schedule, Ticket, TicketColour } from './types';
 import {
 	ApiError,
 	commentCharsMax,
@@ -795,5 +795,52 @@ describe("the fake's watch", () => {
 		await api.createTicket('Watched', null, null);
 		expect(calls).toBe(0);
 		expect(() => stop()).not.toThrow();
+	});
+});
+
+describe('setColour', () => {
+	it('sets, changes and clears a colour, and the level shows it', async () => {
+		const { api } = freshApi();
+		const ticket = await api.createTicket('Painted', null, null);
+		expect((await api.setColour(ticket.id, 'blue')).colour).toBe('blue');
+		expect((await api.setColour(ticket.id, 'red')).colour).toBe('red');
+		const level = await api.getLevel(null);
+		const card = level.columns.backlog.cards.find((each) => each.id === ticket.id);
+		expect(card?.colour).toBe('red');
+		expect((await api.setColour(ticket.id, null)).colour).toBeNull();
+	});
+
+	it('keeps the colour after a reload', async () => {
+		const { api, storage } = freshApi();
+		const ticket = await api.createTicket('Painted', null, null);
+		await api.setColour(ticket.id, 'green');
+		const again = createFakeApi(storage, today, clock);
+		const level = await again.getLevel(null);
+		const card = level.columns.backlog.cards.find((each) => each.id === ticket.id);
+		expect(card?.colour).toBe('green');
+	});
+
+	it('refuses in the error order: the ID, then the colour, and keeps the old colour', async () => {
+		const { api } = freshApi();
+		await api.setColour('TL-1', 'blue');
+		const bad: unknown = 'pink';
+		// @ts-expect-error A typed page cannot send this; the test sends it on purpose.
+		const pink: TicketColour = bad;
+		await expect(api.setColour('TL-0', pink)).rejects.toEqual(new ApiError('invalid_id'));
+		await expect(api.setColour('TL-999', pink)).rejects.toEqual(new ApiError('not_found'));
+		await expect(api.setColour('TL-1', pink)).rejects.toEqual(new ApiError('bad_colour'));
+		const level = await api.getLevel(null);
+		const card = Object.values(level.columns)
+			.flatMap((column) => column.cards)
+			.find((each) => each.id === 'TL-1');
+		expect(card?.colour).toBe('blue');
+	});
+
+	it('refuses a colour that is not text or null as a malformed request', async () => {
+		const { api } = freshApi();
+		const bad: unknown = 3;
+		// @ts-expect-error A typed page cannot send this; the test sends it on purpose.
+		const three: TicketColour = bad;
+		await expect(api.setColour('TL-1', three)).rejects.toBeInstanceOf(MalformedRequest);
 	});
 });
