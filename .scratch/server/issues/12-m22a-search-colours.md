@@ -141,6 +141,9 @@ word of 3 or more; the Unicode version of the lower-case table.
    one character different (same length). A word of 5 or more characters also
    matches where the text holds it with one character more (the word is
    missing that character). The match is the run of the text that matched.
+   An exact match anywhere in the text wins; else the fuzzy match with the
+   earliest start, and at the same start a wrong character (same length)
+   before a missing one (one longer).
    (A wrong letter in the middle of a 5-character word leaves none of its
    trigrams, so finding it would read every row.)
 4. **A field matches** when every word of the query matches in it. Its marks
