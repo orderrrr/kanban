@@ -14,10 +14,27 @@ pub const version = "3.54.1";
 
 /// How a connection may use its file.
 pub const Mode = enum {
-    /// Reads and writes, and makes the file if it is missing: the one writer.
+    /// Reads and writes, and makes the file if it is missing: the writer, and
+    /// the checkpointer, which writes only checkpoints.
     read_write_create,
     /// Only reads, and never makes the file: the readers.
     read_only,
+};
+
+/// What a commit's WAL hook asks for: nothing, or a checkpoint now.
+pub const WalAction = enum { none, checkpoint };
+
+/// What a checkpoint did: the frames (pages) in the WAL, and those it folded
+/// into the file.
+pub const Checkpoint = struct {
+    frames_wal: u32,
+    frames_folded: u32,
+
+    /// Whether it folded the whole WAL.
+    pub fn complete(checkpoint: Checkpoint) bool {
+        std.debug.assert(checkpoint.frames_folded <= checkpoint.frames_wal);
+        return checkpoint.frames_folded == checkpoint.frames_wal;
+    }
 };
 
 const Database = @This();
@@ -78,6 +95,84 @@ pub fn exec(database: *Database, sql: [:0]const u8) errors.Error!void {
         std.debug.assert(c.sqlite3_extended_errcode(database.handle) == code);
         return errors.error_from_code(code);
     }
+}
+
+/// Calls `Context.on_commit(context, pages)` after each commit on this
+/// connection in WAL mode, with the pages now in its WAL. It takes the place
+/// of SQLite's own auto-checkpoint, which is such a hook too: set
+/// `wal_autocheckpoint = 0` first, and setting it again afterwards replaces
+/// this hook. When it asks for a checkpoint, a PASSIVE one runs at once,
+/// inside the commit, as SQLite's own would. A checkpoint that fails for a
+/// reason other than Busy (another checkpoint has the lock), such as an I/O
+/// error, a full disk or no memory, is given to
+/// `Context.on_checkpoint_failed(context)`: the hook gives SQLite no failure,
+/// so the context is the only one that can say so.
+pub fn wal_hook_set(database: *Database, comptime Context: type, context: *Context) void {
+    std.debug.assert(!database.in_transaction());
+    const Hook = struct {
+        fn hook(
+            context_raw: ?*anyopaque,
+            handle: ?*c.sqlite3,
+            name: [*c]const u8,
+            pages: c_int,
+        ) callconv(.c) c_int {
+            std.debug.assert(pages >= 1);
+            std.debug.assert(handle != null);
+            const hook_context: *Context = @ptrCast(@alignCast(context_raw.?));
+            const action: WalAction = Context.on_commit(hook_context, @intCast(pages));
+            switch (action) {
+                .none => return c.SQLITE_OK,
+                .checkpoint => {},
+            }
+            const mode = c.SQLITE_CHECKPOINT_PASSIVE;
+            const code = c.sqlite3_wal_checkpoint_v2(handle, name, mode, null, null);
+            // The commit has happened, so the hook gives SQLite no failure:
+            // the WAL stays as it was, for a later checkpoint. A lock taken
+            // by another checkpoint is expected; anything else goes to the
+            // context.
+            // Misuse is a fault in this code, as in `errors.error_from_code`.
+            std.debug.assert(code & errors.primary_code_mask != c.SQLITE_MISUSE);
+            switch (code & errors.primary_code_mask) {
+                c.SQLITE_OK, c.SQLITE_BUSY => {},
+                else => Context.on_checkpoint_failed(hook_context),
+            }
+            return c.SQLITE_OK;
+        }
+    };
+    const previous = c.sqlite3_wal_hook(database.handle, Hook.hook, context);
+    // SQLite gives back the previous hook's argument, not the hook. Its own
+    // auto-checkpoint passes its page count, never zero, so null means
+    // `wal_autocheckpoint = 0` removed it, and no hook replaces another unseen.
+    std.debug.assert(previous == null);
+    std.debug.assert(!database.in_transaction());
+}
+
+/// Folds what it can of the WAL into the file, without waiting for readers or
+/// for a lock (PASSIVE): it stops at the oldest snapshot a reader still holds,
+/// and gives `Busy` at once when another checkpoint has the lock.
+pub fn checkpoint_passive(database: *Database) errors.Error!Checkpoint {
+    std.debug.assert(!database.in_transaction());
+    var frames_wal: c_int = 0;
+    var frames_folded: c_int = 0;
+    const code = c.sqlite3_wal_checkpoint_v2(
+        database.handle,
+        null,
+        c.SQLITE_CHECKPOINT_PASSIVE,
+        &frames_wal,
+        &frames_folded,
+    );
+    if (code != c.SQLITE_OK) {
+        std.debug.assert(c.sqlite3_extended_errcode(database.handle) == code);
+        return errors.error_from_code(code);
+    }
+    // Not in WAL mode, both are -1; a connection in WAL mode has read the file.
+    std.debug.assert(frames_wal >= 0);
+    std.debug.assert(frames_folded >= 0);
+    std.debug.assert(frames_folded <= frames_wal);
+    return .{
+        .frames_wal = @intCast(frames_wal),
+        .frames_folded = @intCast(frames_folded),
+    };
 }
 
 /// Prepares `sql`, exactly one statement. SQL in this code is fixed text, so
@@ -397,4 +492,77 @@ test "a file's name is its full path, and a database in memory has none" {
 
 test "the linked library is the vendored release" {
     try std.testing.expectEqualStrings(version, linked_version());
+}
+
+/// What the tests' WAL hook saw: each commit's pages, the largest, the
+/// checkpoints that failed, and whether it asks for a checkpoint at every
+/// commit.
+const TestWal = struct {
+    commit_count: u32 = 0,
+    pages_max: u32 = 0,
+    checkpoint_count_failed: u32 = 0,
+    checkpoint_always: bool,
+
+    pub fn on_commit(wal: *TestWal, pages: u32) WalAction {
+        wal.commit_count += 1;
+        wal.pages_max = @max(wal.pages_max, pages);
+        if (wal.checkpoint_always) return .checkpoint;
+        return .none;
+    }
+
+    pub fn on_checkpoint_failed(wal: *TestWal) void {
+        wal.checkpoint_count_failed += 1;
+    }
+};
+
+/// The inserts `test_wal_run` makes, each its own commit.
+const test_insert_count: u32 = 20;
+
+/// A WAL file with its own auto-checkpoint off, a table, and `wal` as its
+/// hook; `test_insert_count` inserts, each its own commit.
+fn test_wal_run(database: *Database, wal: *TestWal) !void {
+    try database.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0");
+    try database.exec("CREATE TABLE row (number INTEGER)");
+    database.wal_hook_set(TestWal, wal);
+    for (0..test_insert_count) |_| try database.exec("INSERT INTO row VALUES (1)");
+}
+
+// With no checkpoint, the WAL grows with every commit, and the hook sees each
+// one; a passive checkpoint then folds every frame into the file.
+test "the WAL hook sees each commit, and a passive checkpoint folds the WAL" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    var wal: TestWal = .{ .checkpoint_always = false };
+    try test_wal_run(&database, &wal);
+    try std.testing.expectEqual(test_insert_count, wal.commit_count);
+    try std.testing.expect(wal.pages_max >= test_insert_count);
+    const checkpoint = try database.checkpoint_passive();
+    try std.testing.expect(checkpoint.frames_wal >= test_insert_count);
+    try std.testing.expect(checkpoint.complete());
+}
+
+// A hook that asks for a checkpoint at each commit folds the WAL inside the
+// commit, so the next commit starts the WAL again and it never grows.
+test "a hook that asks for a checkpoint keeps the WAL small" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    var wal: TestWal = .{ .checkpoint_always = true };
+    try test_wal_run(&database, &wal);
+    try std.testing.expectEqual(test_insert_count, wal.commit_count);
+    // The first insert's WAL also holds the table's creation (the schema page
+    // and the table's root, which is its one leaf): 3 pages. Each later
+    // insert, after a fold, writes 1. So 4 leaves a page of room; without the
+    // folds the WAL passes `test_insert_count` (the test above).
+    try std.testing.expect(wal.pages_max <= 4);
+    try std.testing.expectEqual(0, wal.checkpoint_count_failed);
 }

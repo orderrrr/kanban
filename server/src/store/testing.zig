@@ -1,5 +1,5 @@
-//! What the store's tests share: a fixed time, a store on a new file, and
-//! text at a limit.
+//! What the store's tests share: a fixed time, a store on a new file, text
+//! at a limit, tickets made one commit each, and a reader's snapshot held.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -407,4 +407,31 @@ pub fn expect_stage_totals(database: *sqlite.Database, expected: []const StageTo
         try std.testing.expectEqual(@as(i64, total.count), rows.column_integer(2));
     }
     try std.testing.expectEqual(.done, try rows.step());
+}
+
+/// Makes `count` tickets at the top, each its own commit.
+pub fn tickets_make(store: *Store, count: u32) !void {
+    std.debug.assert(count >= 1);
+    for (0..count) |_| {
+        var made: Ticket = undefined;
+        const new: tickets.New = .{ .parent = null, .name = "Ticket", .dates = null };
+        try tickets.create(store, &new, &now, &made);
+    }
+}
+
+/// Starts a read on the store's first reader and reads a row, which takes
+/// its snapshot: no checkpoint folds past it until `rollback`.
+pub fn snapshot_hold(store: *Store) !*sqlite.Database {
+    std.debug.assert(store.reader_count >= 1);
+    const reader = &store.readers[0].database;
+    try reader.begin_read();
+    // A read transaction holds no change, so its rollback cannot fail.
+    errdefer reader.rollback() catch unreachable;
+
+    var count_rows = try reader.prepare("SELECT count(*) FROM ticket");
+    defer count_rows.finalize();
+
+    try std.testing.expectEqual(.row, try count_rows.step());
+    std.debug.assert(reader.in_transaction());
+    return reader;
 }

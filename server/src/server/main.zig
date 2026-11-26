@@ -64,6 +64,18 @@ fn run(io: std.Io, allocator: std.mem.Allocator, arguments: []const [:0]const u8
     };
     defer board.close();
 
+    // Folds the WAL off the commit path; it stops before the store closes.
+    var checkpointer: store.Checkpointer = undefined;
+    // The options' defaults are the settings' values; only tests change them.
+    checkpointer.start(io, &board, .{}) catch |cause| {
+        log.Logger.err("cannot start the checkpoint thread on {s}: {t}", .{
+            given.path,
+            cause,
+        }, @src());
+        return 1;
+    };
+    defer checkpointer.stop();
+
     const writer = &board.writer.database;
     const schema_version = store.migrations.schema_version(writer) catch |version_error| {
         log.Logger.err("cannot read the schema version of {s}: {t}", .{

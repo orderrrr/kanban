@@ -7,6 +7,7 @@ const migrations = @import("migrations.zig");
 const settings = @import("settings.zig");
 const Diagnostics = @import("Diagnostics.zig");
 const Connection = @import("Connection.zig");
+const Wal = @import("Wal.zig");
 const testing = @import("testing.zig");
 
 writer: Connection,
@@ -17,6 +18,9 @@ reader_count: u8,
 /// The file's schema version when it was opened, before any migration: 0 for a
 /// new file.
 schema_version_opened: u31,
+/// The writer's WAL, as its hook sees it after each commit, for the
+/// checkpointer (`Checkpointer`).
+wal: Wal,
 
 /// The most read connections one store opens: as many as fit the design's
 /// memory target with the writer's cache (checked below, and with the request
@@ -43,7 +47,8 @@ comptime {
 /// writer first, with its settings, then the migrations, then `reader_count`
 /// readers with theirs. Each connection prepares its statements last. The
 /// store is built in place, as it holds up to `reader_count_max` + 1
-/// connections. What the operator needs to know about a
+/// connections, and must not move until `close`: the writer's WAL hook holds
+/// a pointer to `store.wal`. What the operator needs to know about a
 /// failure goes in `diagnostics`, for the caller to log with the error.
 pub fn open(
     store: *Store,
@@ -62,6 +67,7 @@ pub fn open(
         .readers = undefined,
         .reader_count = 0,
         .schema_version_opened = undefined,
+        .wal = .{},
     };
     // Every failure, in any step, leaves the store undefined. It runs last.
     errdefer store.* = undefined;
@@ -70,6 +76,7 @@ pub fn open(
     store.schema_version_opened = open_writer(
         &store.writer,
         &writer_database,
+        &store.wal,
         diagnostics,
     ) catch |open_error| {
         // SQLite's own words, read before the connection closes.
@@ -93,15 +100,16 @@ pub fn open(
     std.debug.assert(store.reader_count == reader_count);
 }
 
-/// Checks the writer's file, sets the writer up, migrates the file, and builds
-/// `writer` from `database` with its statements. Gives the file's schema
-/// version before the migrations: 0 for a new file. A file from a newer
-/// binary, or a file another program made, is refused before anything in it
-/// changes, even its journal mode. On a failure the caller still owns
-/// `database`.
+/// Checks the writer's file, sets the writer up with `wal` as its WAL hook,
+/// migrates the file, and builds `writer` from `database` with its
+/// statements. Gives the file's schema version before the migrations: 0 for
+/// a new file. A file from a newer binary, or a file another program made, is
+/// refused before anything in it changes, even its journal mode. On a failure
+/// the caller still owns `database`.
 fn open_writer(
     writer: *Connection,
     database: *sqlite.Database,
+    wal: *Wal,
     diagnostics: *Diagnostics,
 ) Error!u31 {
     std.debug.assert(!database.in_transaction());
@@ -122,6 +130,10 @@ fn open_writer(
         }
     }
     try settings.apply_writer(database);
+    // The writer's settings turned SQLite's own auto-checkpoint off; this hook
+    // tells the checkpointer the WAL's size, and folds it past the bound, the
+    // migrations' commits too.
+    database.wal_hook_set(Wal, wal);
     try migrations.migrate(database, &migrations.all, diagnostics);
     try Connection.init(writer, database.*);
     std.debug.assert(schema_version_opened <= migrations.all.len);

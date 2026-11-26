@@ -91,6 +91,7 @@ At open, the server sets:
 |---|---|---|
 | `journal_mode` | `WAL` | Readers do not block the writer, and the writer does not block readers. |
 | `synchronous` | `NORMAL` | Safe in WAL mode, because a crash of the server loses no committed change. A power failure can lose the last few changes. It is much faster than `FULL`. |
+| `wal_autocheckpoint` | 0 on the writer (M21.17c) | No change folds the WAL into the file inside its commit. On the full board each change writes about 122 KB of WAL, and SQLite's own 4 MB checkpoint ran inside about one change in 33 for several milliseconds (M21.17b). The checkpoint thread does it instead (below). |
 | `foreign_keys` | `ON` | Comments and sub-tickets cannot point at a missing ticket. |
 | `busy_timeout` | 5000 ms | Only a backup tool would ever hold a lock. |
 | `cache_size` | -65536 (64 MiB) on the writer, -12288 (12 MiB) on each reader | Holds the hot pages of a large board, while the writer and up to 12 readers, each with its request thread's 2 MiB (M16), stay within the 256 MiB memory target with 24 MiB to spare for the rest of the process. |
@@ -100,6 +101,7 @@ At open, the server sets:
   - One write connection, behind a mutex.
   - Every change is one `BEGIN IMMEDIATE` … `COMMIT` transaction. So the server checks the rules and the limits inside the same transaction that writes the change, and two changes cannot race.
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
+- **Checkpoints (M21.17c, `store.Checkpointer`):** one thread with its own connection folds the WAL into the file with a PASSIVE checkpoint, which waits for no reader and no lock, when the WAL reaches 1,000 pages (4 MB, SQLite's own size) or when it has new commits and a second has passed. A checkpoint counts only when it folded the whole WAL; one a reader's snapshot stopped part-way is tried again. The writer's WAL hook gives it the WAL's size, and past 10,000 pages (40 MB) the writer folds the WAL itself, inside the commit, so the WAL stays bounded if the thread falls behind. A fold stops at the oldest snapshot a reader holds, so the bound holds while reads are short, as every read here is (one transaction a request); SQLite's own checkpoint has the same limit. The thread stops before the store closes, so the writer is the last connection and folds the WAL. Its first look folds at once what the board was opened with (the migrations' WAL, or a large one a crashed server left), so no early commit folds it past the bound. Its connection has a 256 KiB cache, as a checkpoint copies frames through a buffer of its own, and its thread a 256 KiB stack; `api.limits` counts both in the memory beyond the page caches.
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
 ### Schema (migrations 1 to 6)

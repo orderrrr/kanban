@@ -18,18 +18,28 @@ const shared =
 pub const cache_kib_writer = 64 * 1024;
 /// Each reader's page cache: 12 MiB. `Store` checks that the writer's and every
 /// reader's caches fit `memory_kib_max`, and `api.limits` that they also leave
-/// room for each request thread and for the rest of the process.
+/// room for each request thread and for the rest of the process, the
+/// checkpointer's cache among it.
 pub const cache_kib_reader = 12 * 1024;
+/// The checkpointer's page cache: 256 KiB. A checkpoint copies the WAL's
+/// frames into the file through a buffer of its own, not the cache.
+pub const cache_kib_checkpointer = 256;
 /// The design's memory target for the whole server: 256 MiB.
 pub const memory_kib_max = 256 * 1024;
 
 /// The writer's own settings:
 /// - `synchronous = NORMAL`: safe in WAL mode (a crash of the server loses no
 ///   committed change) and much faster than `FULL`;
+/// - `wal_autocheckpoint = 0`: no change folds the WAL into the file inside
+///   its commit; `Checkpointer` does it on its own thread, and the writer only
+///   past `wal_pages_bound`. On the full board each change writes about 122 KB
+///   of WAL, so SQLite's own 4 MB checkpoint ran in about one change in 33 and
+///   took several milliseconds of it;
 /// - `foreign_keys`: comments and sub-tickets cannot point at a missing ticket;
 /// - `cache_size`: `cache_kib_writer` (a negative size is in KiB).
 const writer_only = std.fmt.comptimePrint(
     \\PRAGMA synchronous = NORMAL;
+    \\PRAGMA wal_autocheckpoint = 0;
     \\PRAGMA foreign_keys = ON;
     \\PRAGMA cache_size = -{d};
 , .{cache_kib_writer});
@@ -41,6 +51,30 @@ const reader_only = std.fmt.comptimePrint(
     \\PRAGMA query_only = ON;
     \\PRAGMA cache_size = -{d};
 , .{cache_kib_reader});
+
+/// The checkpointer's own settings: `cache_size`, `cache_kib_checkpointer`.
+const checkpointer_only = std.fmt.comptimePrint(
+    \\PRAGMA cache_size = -{d};
+, .{cache_kib_checkpointer});
+
+/// The WAL's pages at which `Checkpointer` folds it into the file: 1,000, 4 MB
+/// at 4 KiB a page, the size SQLite's own auto-checkpoint uses.
+pub const wal_pages_trigger = 1_000;
+/// The WAL's pages past which the writer folds it itself, inside the commit,
+/// as SQLite's own auto-checkpoint would, should the checkpointer fall behind
+/// or not run. A fold stops at the oldest snapshot a reader holds, so this
+/// bounds the WAL while reads are short, as every read here is (one
+/// transaction a request): the same limit SQLite's own checkpoint has.
+pub const wal_pages_bound = 10 * wal_pages_trigger;
+/// The longest the checkpointer waits between two checkpoints of a WAL that
+/// has grown, however little.
+pub const checkpoint_interval_milliseconds = 1_000;
+
+comptime {
+    std.debug.assert(wal_pages_trigger >= 1);
+    std.debug.assert(wal_pages_bound > wal_pages_trigger);
+    std.debug.assert(checkpoint_interval_milliseconds >= 1);
+}
 
 /// SQLite's failures, and `WalUnavailable`: the file cannot use WAL.
 pub const Error = sqlite.Error || error{WalUnavailable};
@@ -76,6 +110,31 @@ pub fn apply_reader(reader: *sqlite.Database) sqlite.Error!void {
     std.debug.assert(!reader.in_transaction());
 }
 
+/// Sets up the checkpointer's connection: its settings, and a read of
+/// the journal mode, which loads the file's WAL state, as a connection that
+/// has read nothing yet cannot checkpoint. The writer set the file's mode
+/// before, but the mode belongs to the file, and another process can change
+/// it, so a mode other than WAL is an error, not an assert. (A PASSIVE
+/// checkpoint never waits for a lock, so the busy timeout in the shared
+/// settings does not apply to it.)
+pub fn apply_checkpointer(database: *sqlite.Database) Error!void {
+    std.debug.assert(!database.in_transaction());
+    try database.exec(shared ++ checkpointer_only);
+    var journal = try database.prepare("PRAGMA journal_mode");
+    defer journal.finalize();
+
+    const first = try journal.step();
+    std.debug.assert(first == .row);
+    const journal_mode_is_wal = std.mem.eql(u8, journal.column_text(0), "wal");
+    const second = try journal.step();
+    std.debug.assert(second == .done);
+    if (journal_mode_is_wal) {
+        std.debug.assert(!database.in_transaction());
+    } else {
+        return error.WalUnavailable;
+    }
+}
+
 test "the writer's settings read back" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -89,6 +148,7 @@ test "the writer's settings read back" {
 
     try expect_setting_text(&writer, "PRAGMA journal_mode", "wal");
     try expect_setting(&writer, "PRAGMA synchronous", 1); // NORMAL
+    try expect_setting(&writer, "PRAGMA wal_autocheckpoint", 0);
     try expect_setting(&writer, "PRAGMA foreign_keys", 1);
     try expect_setting(&writer, "PRAGMA busy_timeout", 5000);
     try expect_setting(&writer, "PRAGMA cache_size", -cache_kib_writer);
@@ -124,6 +184,38 @@ test "a file that cannot use WAL is refused" {
     defer writer.close();
 
     try std.testing.expectError(error.WalUnavailable, apply_writer(&writer));
+}
+
+test "the checkpointer's settings read back" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var writer = try sqlite.Database.open(path, .read_write_create);
+    defer writer.close();
+
+    try apply_writer(&writer);
+    var checkpointer = try sqlite.Database.open(path, .read_write_create);
+    defer checkpointer.close();
+
+    try apply_checkpointer(&checkpointer);
+    try expect_setting(&checkpointer, "PRAGMA cache_size", -cache_kib_checkpointer);
+    try expect_setting(&checkpointer, "PRAGMA busy_timeout", 5000);
+}
+
+test "the checkpointer refuses a file that is not in WAL mode" {
+    // A new file on disk that no writer has set up keeps SQLite's default
+    // journal mode, as one another process changed would.
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try std.testing.expectError(error.WalUnavailable, apply_checkpointer(&database));
 }
 
 /// Checks that the one-row, one-column `pragma` gives `expected`.

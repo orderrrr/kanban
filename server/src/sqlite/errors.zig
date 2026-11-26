@@ -14,7 +14,7 @@ const c = @import("sqlite3");
 pub const Error = error{ Busy, Constraint, Full, CantOpen, ReadOnly, Corrupt, Other };
 
 /// An extended result code keeps its primary code in its low byte.
-const primary_code_mask = 0xff;
+pub const primary_code_mask = 0xff;
 
 comptime {
     std.debug.assert(c.SQLITE_CONSTRAINT_UNIQUE & primary_code_mask == c.SQLITE_CONSTRAINT);

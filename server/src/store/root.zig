@@ -12,6 +12,8 @@ pub const Statements = @import("Statements.zig");
 /// What tests that need a store share: a fixed time, a store on a new file.
 pub const testing = @import("testing.zig");
 pub const Store = @import("Store.zig");
+pub const Checkpointer = @import("Checkpointer.zig");
+pub const Wal = @import("Wal.zig");
 pub const Ticket = @import("Ticket.zig");
 pub const TicketCard = @import("TicketCard.zig");
 pub const tickets = @import("tickets.zig");

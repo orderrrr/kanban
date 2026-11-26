@@ -74,8 +74,9 @@ pub const port_min: u16 = 1024;
 /// one store call's result), made at start-up. `Worker` checks it.
 pub const request_kib_max: u32 = 2 * 1024;
 /// The memory the server holds beyond the page caches and the request
-/// threads: the accept thread, the stream thread, SQLite's own memory (schemas, statements, the
-/// WAL index, in-memory sorts), the live event streams and the binary.
+/// threads: the accept thread, the stream thread, the store's checkpointer
+/// (its cache and stack), SQLite's own memory (schemas, statements, the WAL
+/// index, in-memory sorts), the live event streams and the binary.
 /// The design's bench measures the real total.
 pub const other_kib_reserve: u32 = 24 * 1024;
 /// The longest JSON escape of one character: a surrogate pair such as
@@ -117,8 +118,9 @@ comptime {
     std.debug.assert(first_byte_timeout_ms >= 1);
     std.debug.assert(first_byte_timeout_ms < socket_timeout_ms);
     std.debug.assert(stream_count_max >= 1);
-    // The stream pool is part of the memory beyond the request threads.
-    std.debug.assert(streams_kib_max <= other_kib_reserve);
+    // The stream pool and the checkpointer are part of the memory beyond the
+    // request threads.
+    std.debug.assert(streams_kib_max + store.Checkpointer.memory_kib_max <= other_kib_reserve);
     // Every request thread can have a connection waiting for it.
     std.debug.assert(connection_queue_count >= store.Store.reader_count_max);
     std.debug.assert(port_default >= port_min);

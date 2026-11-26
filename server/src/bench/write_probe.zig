@@ -27,6 +27,11 @@ const Shape = @import("Shape.zig");
 /// Each probe's rounds: a comment added, a ticket created, a top ticket
 /// moved to the top, then the comment and the ticket removed.
 const round_count = 1_000;
+/// SQLite's own auto-checkpoint at its default size, 1,000 pages: the pragma
+/// puts back SQLite's hook in place of the store's.
+const autocheckpoint_sqlite = "PRAGMA wal_autocheckpoint = 1000";
+/// No auto-checkpoint at all: the pragma also takes the store's hook away.
+const autocheckpoint_off = "PRAGMA wal_autocheckpoint = 0";
 const kind_count = std.enums.values(Kind).len;
 const change_count = round_count * kind_count;
 /// A change slower than this is a spike: the change target.
@@ -178,6 +183,8 @@ fn probe_a(io: std.Io, directory: []const u8, times: *Times) !void {
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path);
     defer board_store.close();
+    // SQLite's own auto-checkpoint, as before the store's checkpointer.
+    try board_store.writer.database.exec(autocheckpoint_sqlite);
     var setting = try board_store.writer.database.prepare("PRAGMA wal_autocheckpoint");
     defer setting.finalize();
     try std.testing.expectEqual(.row, try setting.step());
@@ -197,7 +204,8 @@ fn probe_b(io: std.Io, directory: []const u8, times: *Times) !void {
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path);
     defer board_store.close();
-    try board_store.writer.database.exec("PRAGMA wal_autocheckpoint = 0");
+    // No checkpoint at all.
+    try board_store.writer.database.exec(autocheckpoint_off);
     const wal_before = try wal_bytes(io, path);
     times.init();
     try rounds_run(&board_store, io, times);
@@ -244,7 +252,13 @@ fn probe_c(io: std.Io, directory: []const u8, name: []const u8, checkpoint_on: b
     try store_open(&board_store, io, path);
     defer board_store.close();
     std.debug.print("  open: {d} us\n", .{microseconds_since(io, started_at)});
-    if (!checkpoint_on) try board_store.writer.database.exec("PRAGMA wal_autocheckpoint = 0");
+    // On: SQLite's own auto-checkpoint, as when the outlier was seen; off:
+    // none at all. Either pragma takes the store's hook away.
+    const pragma: [:0]const u8 = if (checkpoint_on)
+        autocheckpoint_sqlite
+    else
+        autocheckpoint_off;
+    try board_store.writer.database.exec(pragma);
     // TL-1's first sub-tickets, in its Backlog, moved to its top.
     var move_index: u32 = 0;
     while (move_index < move_count_after_log) : (move_index += 1) {

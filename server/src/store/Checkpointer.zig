@@ -1,0 +1,282 @@
+//! Folds the writer's WAL into the board's file on its own thread, so no
+//! change pays for it inside its commit (the measured cost is in `settings`,
+//! beside `wal_autocheckpoint = 0`). It runs a PASSIVE checkpoint, which
+//! waits for no reader and no lock, on its own connection, when the WAL reaches
+//! `settings.wal_pages_trigger` pages, or when it has new commits and
+//! `settings.checkpoint_interval_milliseconds` has passed. A checkpoint counts
+//! only when it folded the whole WAL; otherwise it is tried again. The
+//! writer's hook (`Wal.on_commit`) gives it the WAL's size, and folds the WAL
+//! itself past `settings.wal_pages_bound`.
+
+const std = @import("std");
+const sqlite = @import("sqlite");
+const log = @import("log");
+const settings = @import("settings.zig");
+const Store = @import("Store.zig");
+const Wal = @import("Wal.zig");
+
+database: sqlite.Database,
+/// The writer's WAL, in the store, which outlives the checkpointer.
+wal: *const Wal,
+io: std.Io,
+options: Options,
+stop_requested: std.atomic.Value(bool) = .init(false),
+/// The checkpoints that folded the whole WAL.
+checkpoint_count: std.atomic.Value(u32) = .init(0),
+/// The writer's commit count at the newest complete checkpoint: the commits
+/// it folded. It starts one short of the count at the start, so the first
+/// due look folds what the migrations left.
+commit_count_folded: std.atomic.Value(u32),
+thread: std.Thread,
+
+/// When it checkpoints; the settings' values unless a test needs others.
+pub const Options = struct {
+    pages_trigger: u32 = settings.wal_pages_trigger,
+    interval_milliseconds: u32 = settings.checkpoint_interval_milliseconds,
+};
+
+/// The pause between two looks at the WAL: short against the interval, and
+/// a look is a few atomic loads, so 100 a second cost nothing measurable.
+const look_pause_milliseconds = 10;
+/// The thread's stack: a checkpoint's own use is SQLite's, a few KiB deep.
+const thread_stack_bytes = 256 * 1024;
+/// Its memory beyond the binary, at most: its page cache and its stack.
+/// `api.limits` counts it in the memory beyond the page caches.
+pub const memory_kib_max = settings.cache_kib_checkpointer +
+    @divExact(thread_stack_bytes, 1024);
+
+comptime {
+    std.debug.assert(look_pause_milliseconds < settings.checkpoint_interval_milliseconds);
+}
+
+const Checkpointer = @This();
+
+/// Opens its own connection to the file `store` has open, and starts its
+/// thread, into `checkpointer`, in place: the thread holds a pointer to
+/// `checkpointer`, which must not move until `stop`. On a failure
+/// `checkpointer` is undefined.
+pub fn start(
+    checkpointer: *Checkpointer,
+    io: std.Io,
+    store: *const Store,
+    options: Options,
+) (settings.Error || std.Thread.SpawnError)!void {
+    std.debug.assert(options.pages_trigger >= 1);
+    std.debug.assert(options.interval_milliseconds >= 1);
+    // Each look pauses for `look_pause_milliseconds`, so a shorter interval
+    // could not work as it says.
+    std.debug.assert(options.interval_milliseconds > look_pause_milliseconds);
+    std.debug.assert(options.pages_trigger < store.wal.pages_bound);
+    // A store's file is on disk, never in memory, so it has a path.
+    const path = store.writer.database.filename().?;
+
+    var database = try sqlite.Database.open(path, .read_write_create);
+    errdefer database.close();
+
+    try settings.apply_checkpointer(&database);
+    checkpointer.* = .{
+        .database = database,
+        .wal = &store.wal,
+        .io = io,
+        .options = options,
+        .commit_count_folded = .init(store.wal.commit_count.load(.acquire) -% 1),
+        .thread = undefined,
+    };
+    errdefer checkpointer.* = undefined;
+
+    const config: std.Thread.SpawnConfig = .{ .stack_size = thread_stack_bytes, .allocator = null };
+    checkpointer.thread = try std.Thread.spawn(config, run, .{checkpointer});
+}
+
+/// Stops the thread and closes its connection. Call it before the store
+/// closes, so the store's writer is the last connection and folds the WAL.
+pub fn stop(checkpointer: *Checkpointer) void {
+    std.debug.assert(!checkpointer.stop_requested.load(.acquire));
+    checkpointer.stop_requested.store(true, .release);
+    checkpointer.thread.join();
+    std.debug.assert(checkpointer.stop_requested.load(.acquire));
+    checkpointer.database.close();
+    checkpointer.* = undefined;
+}
+
+/// Looks at the WAL every `look_pause_milliseconds` until stopped. Not
+/// bounded by a count: `stop` ends it.
+fn run(checkpointer: *Checkpointer) void {
+    std.debug.assert(checkpointer.options.pages_trigger >= 1);
+    std.debug.assert(checkpointer.options.pages_trigger < checkpointer.wal.pages_bound);
+    // As if tried one interval ago, so the first look folds at once what the
+    // board was opened with: the migrations' WAL, or a large one a crashed
+    // server left, before a commit takes it past the bound and folds it
+    // inside that commit.
+    const interval: std.Io.Duration = .fromMilliseconds(checkpointer.options.interval_milliseconds);
+    var tried_at = std.Io.Clock.awake.now(checkpointer.io).subDuration(interval);
+    // Each source of failure is said once: the writer's checkpoints past the
+    // bound, and this thread's own.
+    var writer_failure_logged = false;
+    var thread_failure_logged = false;
+    // The first look runs as soon as the thread starts; the pause comes after
+    // each look, `continue` too. The thread is never cancelled; `stop` ends it.
+    const pause: std.Io.Duration = .fromMilliseconds(look_pause_milliseconds);
+    while (!checkpointer.stop_requested.load(.acquire)) : ({
+        checkpointer.io.sleep(pause, .awake) catch unreachable;
+    }) {
+        if (checkpointer.wal.checkpoint_count_failed.load(.monotonic) != 0) {
+            if (!writer_failure_logged) {
+                const text = "the writer's checkpoint failed; the next ones try again";
+                log.Logger.warn(text, .{}, @src());
+                writer_failure_logged = true;
+            }
+        }
+        const commit_count = checkpointer.wal.commit_count.load(.acquire);
+        if (commit_count == checkpointer.commit_count_folded.load(.monotonic)) continue;
+        const now = std.Io.Clock.awake.now(checkpointer.io);
+        std.debug.assert(tried_at.nanoseconds <= now.nanoseconds);
+        if (!checkpointer.run_due(tried_at.durationTo(now))) continue;
+        tried_at = now;
+        const checkpoint = checkpointer.database.checkpoint_passive() catch |failure| {
+            // Busy: another checkpoint (the writer's, past the bound) has the
+            // lock. Busy or not, it is tried again when due; a failure other
+            // than Busy is said once.
+            if (failure == error.Busy) continue;
+            if (thread_failure_logged) continue;
+            log.Logger.warn("a checkpoint failed ({t}); the next ones try again", .{
+                failure,
+            }, @src());
+            thread_failure_logged = true;
+            continue;
+        };
+        // A reader's snapshot stopped it part-way: tried again when due.
+        if (!checkpoint.complete()) continue;
+        // Counted before it is published: a reader that sees the fold with
+        // `.acquire` sees the count too.
+        _ = checkpointer.checkpoint_count.fetchAdd(1, .monotonic);
+        checkpointer.commit_count_folded.store(commit_count, .release);
+    }
+}
+
+/// Whether a checkpoint is due, with new commits since the last complete one
+/// and `waited` since the last try: the WAL has reached its trigger, or
+/// `waited` has passed the interval.
+fn run_due(checkpointer: *const Checkpointer, waited: std.Io.Duration) bool {
+    std.debug.assert(checkpointer.options.interval_milliseconds >= 1);
+    const pages = checkpointer.wal.pages.load(.acquire);
+    if (pages >= checkpointer.options.pages_trigger) return true;
+    return waited.toMilliseconds() >= checkpointer.options.interval_milliseconds;
+}
+
+const testing = @import("testing.zig");
+
+/// Waits up to 2 s for `checkpointer` to have folded every commit of
+/// `store` so far.
+fn test_fold_wait(checkpointer: *Checkpointer, store: *const Store) !void {
+    const commit_count = store.wal.commit_count.load(.acquire);
+    for (0..200) |_| {
+        if (checkpointer.commit_count_folded.load(.acquire) == commit_count) return;
+        try std.testing.io.sleep(.fromMilliseconds(10), .awake);
+    }
+    return error.TestNoCheckpoint;
+}
+
+// The writer folds nothing itself, and the WAL grows; once it reaches the
+// trigger (a few pages here), the checkpointer folds it, long before its
+// interval (an hour here). The first look's fold is waited for first, so the
+// second fold can only come from the size.
+test "the checkpointer folds the WAL once it reaches its size" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{
+        .pages_trigger = 8,
+        .interval_milliseconds = 3_600_000,
+    });
+    defer checkpointer.stop();
+
+    try test_fold_wait(&checkpointer, &store);
+    const reader = try testing.snapshot_hold(&store);
+    try testing.tickets_make(&store, 20);
+    try reader.rollback();
+    try test_fold_wait(&checkpointer, &store);
+    // A look that read the commit count before the last commit can fold
+    // once more, with nothing left; every fold after the first came from the
+    // size, as the interval is an hour.
+    try std.testing.expect(checkpointer.checkpoint_count.load(.monotonic) >= 2);
+    // After a complete checkpoint, the next commit starts the WAL again: its
+    // pages fall below those before, which proves the fold.
+    const pages_before = store.wal.pages.load(.monotonic);
+    try testing.tickets_make(&store, 1);
+    try std.testing.expect(store.wal.pages.load(.monotonic) < pages_before);
+    try std.testing.expectEqual(0, store.wal.checkpoint_count_writer.load(.monotonic));
+}
+
+// A WAL that has grown a little, under its trigger, is folded once the
+// interval has passed. The first look has folded what the migrations left
+// first, so the second fold can only come from the interval.
+test "the checkpointer folds a small WAL once its interval passes" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{
+        .pages_trigger = 1_000,
+        .interval_milliseconds = 50,
+    });
+    defer checkpointer.stop();
+
+    try test_fold_wait(&checkpointer, &store);
+    try testing.tickets_make(&store, 1);
+    try test_fold_wait(&checkpointer, &store);
+    try std.testing.expectEqual(2, checkpointer.checkpoint_count.load(.monotonic));
+}
+
+// A board just opened has the migrations' WAL (or one a crashed server left),
+// below the trigger: the first look folds it at once, without waiting for the
+// interval (an hour here).
+test "the checkpointer folds what the migrations left" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{
+        .pages_trigger = 1_000,
+        .interval_milliseconds = 3_600_000,
+    });
+    defer checkpointer.stop();
+
+    // The hook saw the migrations' commits.
+    try std.testing.expect(store.wal.commit_count.load(.monotonic) >= 1);
+    try test_fold_wait(&checkpointer, &store);
+    try std.testing.expectEqual(1, checkpointer.checkpoint_count.load(.monotonic));
+}
+
+// Whether a look is due, without a thread or a clock: below the trigger only
+// once the interval has passed, and at the trigger at once.
+test "a look is due at the trigger or after the interval, and not before" {
+    var wal: Wal = .{};
+    const checkpointer: Checkpointer = .{
+        .database = undefined,
+        .wal = &wal,
+        .io = undefined,
+        .options = .{ .pages_trigger = 8, .interval_milliseconds = 1_000 },
+        .commit_count_folded = .init(0),
+        .thread = undefined,
+    };
+    wal.pages.store(7, .monotonic);
+    try std.testing.expect(!checkpointer.run_due(.fromMilliseconds(10)));
+    try std.testing.expect(!checkpointer.run_due(.fromMilliseconds(999)));
+    try std.testing.expect(checkpointer.run_due(.fromMilliseconds(1_000)));
+    wal.pages.store(8, .monotonic);
+    try std.testing.expect(checkpointer.run_due(.fromMilliseconds(0)));
+}
