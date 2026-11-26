@@ -455,3 +455,9 @@ colour half of 17.
   selector, a named box, the swallowed-error comment. WEB_STYLE: nothing.
   `search.mjs` passes in Chromium and Zen at 390 and 1440 px; the sidebar
   check still passes in both.
+- **M22a.15, with the colour half of 17** (`5fbf788`). mr-review: the
+  fake's refusal order matches the server's `set_colour` (`invalid_id`,
+  `not_found`, `bad_colour`); a test that a refusal keeps the old colour.
+  code-style: the type check uses `requireString`, as `createTicket` does
+  for a value that may be null. WEB_STYLE: nothing. The contract cases are
+  item 24.
