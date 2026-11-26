@@ -106,8 +106,16 @@ export const searchQueryCharsMin = 3;
 export const searchQueryCharsMax = 100;
 // A search gives at most this many results, the best first.
 export const searchResultsMax = 50;
-// A description or comment match shows this much of the text at most.
+// A description or comment match shows this much of the text at most,
+// starting this many characters before its first mark where it can.
 export const snippetCharsMax = 160;
+export const snippetLeadChars = 40;
+// A word of the query this long or longer also matches with one character
+// missing; one of the longer length also with one character wrong. Shorter
+// words are not forgiven, as the index could not find them without reading
+// every row.
+export const missingCharWordCharsMin = 5;
+export const wrongCharWordCharsMin = 6;
 
 // A refusal carries one of these codes; the list lets a client check an
 // answer's code.

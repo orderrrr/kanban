@@ -23,6 +23,7 @@ import {
 	isDecision,
 	isDecisionPage,
 	isLevel,
+	isSearchPage,
 	isTicket,
 	levelPageCards,
 	trimText
@@ -231,6 +232,12 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 			return decisionChange('DELETE', path, undefined, (decision) => {
 				return decision.id === id && decision.state.open;
 			});
+		},
+		async searchTickets(query) {
+			// A lone surrogate (half of a pasted emoji) cannot be sent in an
+			// address, so it goes as the replacement character.
+			const path = `/api/search?q=${encodeURIComponent(query.toWellFormed())}`;
+			return answerOf(await send('GET', path), isSearchPage, `GET ${path}`);
 		},
 
 		// The server sends `changed` after each change it commits. The stream

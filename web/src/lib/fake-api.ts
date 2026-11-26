@@ -1,4 +1,5 @@
 import type { Api } from './api';
+import { searchBoard } from './fake-search';
 import { seedComments, seedTickets } from './seed';
 import { childrenOf, columnPage, familyOf, levelOf, placeAt, trailTo } from './tickets';
 import type {
@@ -406,6 +407,11 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 			const decision = findDecision(board, id);
 			if (decision.state.open) return given(decision);
 			return setState(decision, { open: true });
+		},
+
+		async searchTickets(query) {
+			requireString(query, 'query');
+			return searchBoard(board.tickets, board.comments, query);
 		},
 
 		// The fake keeps the board in this page alone, so nothing changes it

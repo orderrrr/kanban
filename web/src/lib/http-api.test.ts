@@ -827,3 +827,41 @@ describe('the decision requests', () => {
 		);
 	});
 });
+
+describe('the search request', () => {
+	const page = {
+		results: [
+			{
+				ticketId: 'TL-1',
+				ticketName: 'Login',
+				column: 'backlog',
+				match: { in: 'name', marks: [[0, 5]] }
+			}
+		]
+	};
+
+	it('sends the query in the address and reads the results', async () => {
+		const { api, sent } = stubFetch(json(200, page));
+		expect(await api.searchTickets('log in & é')).toEqual(page);
+		expect(sent.map((request) => [request.path, request.options.method])).toEqual([
+			['/api/search?q=log%20in%20%26%20%C3%A9', 'GET']
+		]);
+	});
+
+	it('sends a lone surrogate as the replacement character', async () => {
+		const { api, sent } = stubFetch(json(200, page));
+		await api.searchTickets('log\uD83D');
+		expect(sent.map((request) => request.path)).toEqual(['/api/search?q=log%EF%BF%BD']);
+	});
+
+	it('fails an answer that is not a search page as a fault', async () => {
+		const twice = { results: [page.results[0], page.results[0]] };
+		await expectFault(stubFetch(json(200, twice)).api.searchTickets('login'), 'not the shape');
+		await expectFault(stubFetch(json(200, {})).api.searchTickets('login'), 'not the shape');
+	});
+
+	it('takes too_long, answered 422, as a refusal', async () => {
+		const { api } = stubFetch(json(422, { code: 'too_long' }));
+		expect(await rejection(api.searchTickets('x'))).toEqual(new ApiError('too_long'));
+	});
+});

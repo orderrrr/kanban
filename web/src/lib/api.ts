@@ -9,6 +9,7 @@ import type {
 	CommentPage,
 	Level,
 	Schedule,
+	SearchPage,
 	Ticket,
 	TicketComment
 } from './types';
@@ -112,6 +113,13 @@ export interface Api {
 	// Opens a decided decision again, whoever decided it: its answer, who and
 	// note are cleared. An open decision stays as it is.
 	reopen(id: string): Promise<Decision>;
+
+	// Searches the names, IDs, descriptions and comments of every ticket, by
+	// the search rules: each ticket at most once, by its best match, the best
+	// first, `searchResultsMax` at most. A query under `searchQueryCharsMin`
+	// characters, or with no word that long, finds nothing; one over
+	// `searchQueryCharsMax` is `too_long`.
+	searchTickets(query: string): Promise<SearchPage>;
 
 	// Calls `onChange` whenever the board may have changed, by this page or
 	// any other client, so the page can read it again; the call carries no
