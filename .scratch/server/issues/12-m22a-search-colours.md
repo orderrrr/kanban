@@ -343,6 +343,11 @@ colour half of 17.
 - **Search as a dialog over the page** (the operator, 26/11/2026, artboard A).
 
 - **Light tints only** (the operator, 26/11/2026, with the plan's approval).
+- **Cmd+K is ignored in a text field outside the search, and on a Mac only
+  Cmd+K opens it** (the operator, 26/11/2026). Opening the modal search from
+  a field would move focus out of it, and the new-ticket line, the name
+  editor and the description save on leaving; on a Mac, Ctrl+K in a field is
+  the system's "delete to end of line". Elsewhere Ctrl+K opens it.
 
 ## Real decisions for the operator (answered)
 
