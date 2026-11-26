@@ -390,3 +390,14 @@ colour half of 17.
   early returns, a loop with its checks hoisted, a ticket number that cannot
   be missing fails fast, import order. WEB_STYLE: no reference to the plan
   in a comment (6.3); a test at the snippet's 160 and 161 (7.1).
+- **M22a.20** (`c3e8ced`). mr-review: the chosen result scrolls into view;
+  a press on a result keeps focus in the box; a status line, always
+  mounted, says the hint, the count or "Nothing found" to a screen reader;
+  a `<label>` for the box (Web 5.1); a browser close reaches the owner; a
+  text selection let go outside is not a press outside; a note on
+  `maxlength`. code-style: a fault is reported even when a newer search
+  hides it (with a test); `failureMessage` takes the text for other
+  failures, so one function does that job; the test stub gives focus as a
+  browser does, so the dialog keeps no box reference. WEB_STYLE: the
+  failure uses `Problem` (1.2); no unused `close` stub (1.4); marks found by
+  role (7.2); `isPageFault` decides what is reported.
