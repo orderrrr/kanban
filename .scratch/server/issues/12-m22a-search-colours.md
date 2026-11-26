@@ -130,8 +130,10 @@ word of 3 or more; the Unicode version of the lower-case table.
    more characters (such as "a b c") gives no results: the index finds text by
    three characters at a time. A shorter word beside a word of 3 or more is
    still checked.
-2. **Case.** Each code point is compared in lower case (its own lower case
-   when that is one code point; else as it is). "É" matches "é". The server
+2. **Case.** Each code point is compared in its simple lower case (Unicode's
+   one-code-point mapping; a code point with none stays as it is). "É"
+   matches "é", and "İ" matches "i". The fake takes the first code point of
+   JavaScript's `toLowerCase` of each code point, which gives the same. The server
    holds a table of Unicode 16.0's one-code-point lower cases, generated from
    its `UnicodeData.txt`.
 3. **A word matches a text** where the text holds the word as a part word.
@@ -156,8 +158,8 @@ word of 3 or more; the Unicode version of the lower-case table.
 8. **A snippet** (description and comment matches) is the whole text when it
    has 160 characters or fewer. Otherwise it is the 160 characters starting
    40 before the first mark (from the start if that is less than 40 in, and
-   ending at the text's end if that is less than 160 after), and the marks
-   that end inside it, cut to it. No "…" is added.
+   ending at the text's end if that is less than 160 after), with the marks
+   that start inside it, each cut at its end. No "…" is added.
 
 Routes and tools:
 
