@@ -14,6 +14,7 @@
 	import { failureMessage, isPageFault } from './edits';
 	import MarkedText from './MarkedText.svelte';
 	import Moment from './Moment.svelte';
+	import CloseButton from './CloseButton.svelte';
 	import Problem from './Problem.svelte';
 	import { searchDialogId } from './search-keys';
 
@@ -185,23 +186,28 @@
 	onclick={onPress}
 >
 	<div class="panel">
-		<label class="visually-hidden" for="search-box">Search the board</label>
-		<!-- `maxlength` counts UTF-16 units, so with emoji the box stops before
+		<div class="box-row">
+			<label class="visually-hidden" for="search-box">Search the board</label>
+			<!-- `maxlength` counts UTF-16 units, so with emoji the box stops before
 			the limit (in characters), never after it. -->
-		<input
-			id="search-box"
-			type="search"
-			role="combobox"
-			aria-expanded={results.length > 0}
-			aria-controls={results.length > 0 ? listId : null}
-			aria-activedescendant={results.length > 0 ? optionId(active) : null}
-			aria-autocomplete="list"
-			maxlength={searchQueryCharsMax}
-			placeholder="Search the board"
-			value={query}
-			oninput={onInput}
-			onkeydown={onKeyDown}
-		/>
+			<input
+				id="search-box"
+				type="search"
+				role="combobox"
+				aria-expanded={results.length > 0}
+				aria-controls={results.length > 0 ? listId : null}
+				aria-activedescendant={results.length > 0 ? optionId(active) : null}
+				aria-autocomplete="list"
+				maxlength={searchQueryCharsMax}
+				placeholder="Search the board"
+				value={query}
+				oninput={onInput}
+				onkeydown={onKeyDown}
+			/>
+			<!-- A phone has no Escape key, and the search fills its screen, so it
+			has a Close button there. -->
+			<span class="close-on-phone"><CloseButton label="Close the search" onclick={onClose} /></span>
+		</div>
 		<!-- Mounted always, so a screen reader hears each change of it; with
 			results shown, it is for a screen reader only. A press on a result
 			keeps focus in the box, so the keys still work after it. -->
@@ -286,12 +292,18 @@
 		max-height: calc(100vh - 144px);
 	}
 
+	.box-row {
+		display: flex;
+		align-items: center;
+		border-bottom: 1px solid var(--line);
+	}
+
 	input {
 		box-sizing: border-box;
-		width: 100%;
+		flex: 1;
+		min-width: 0;
 		padding: 14px 16px;
 		border: 0;
-		border-bottom: 1px solid var(--line);
 		font: inherit;
 		font-size: 16px;
 		color: inherit;
@@ -362,5 +374,37 @@
 		background: #f6f8fa;
 		font-size: 12px;
 		color: var(--text-muted);
+	}
+
+	.close-on-phone {
+		display: none;
+	}
+
+	/* On a phone the search fills the screen, with its Close button, and no
+	   line about keys a phone does not have. */
+	@media (max-width: 699px) {
+		.search {
+			/* The dialog is fixed, so 100% is the window without a scrollbar. */
+			width: 100%;
+			max-width: none;
+			height: 100dvh;
+			max-height: none;
+			margin: 0;
+			border-radius: 0;
+		}
+
+		.panel {
+			height: 100%;
+			max-height: none;
+		}
+
+		.close-on-phone {
+			display: flex;
+			padding-right: 8px;
+		}
+
+		.keys {
+			display: none;
+		}
 	}
 </style>

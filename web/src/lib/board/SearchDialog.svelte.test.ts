@@ -213,6 +213,12 @@ describe('the search dialog', () => {
 		expect(onClose).toHaveBeenCalledTimes(3);
 	});
 
+	it('closes with its Close button, which a phone shows', async () => {
+		const { onClose } = renderDialog(heldSearch().search);
+		await fireEvent.click(screen.getByRole('button', { name: 'Close the search' }));
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
 	it('shows a refusal in plain words', async () => {
 		const { search, calls } = heldSearch();
 		const { box, onFault } = renderDialog(search);

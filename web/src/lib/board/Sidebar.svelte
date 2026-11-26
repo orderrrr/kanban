@@ -10,6 +10,7 @@
 	import { tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
+	import CloseButton from './CloseButton.svelte';
 	import {
 		closeOnPressOutside,
 		escapeIsFree,
@@ -92,13 +93,7 @@
 				{title}
 				{#if count !== null}<span class="count">{count}</span>{/if}
 			</h2>
-			<button
-				type="button"
-				class="close"
-				aria-label={closeLabel}
-				title="Close"
-				onclick={() => void close()}>×</button
-			>
+			<CloseButton label={closeLabel} onclick={() => void close()} />
 		</div>
 		{@render below?.()}
 	</div>
@@ -174,22 +169,5 @@
 	.count {
 		font-weight: normal;
 		color: var(--text-muted);
-	}
-
-	.close {
-		width: 36px;
-		height: 36px;
-		padding: 0;
-		border: none;
-		border-radius: 6px;
-		background: none;
-		font: inherit;
-		font-size: 18px;
-		color: var(--text-muted);
-		cursor: pointer;
-	}
-
-	.close:hover {
-		background: #eceef1;
 	}
 </style>
