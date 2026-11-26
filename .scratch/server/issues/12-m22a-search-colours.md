@@ -296,18 +296,23 @@ colour half of 17.
   found"; a failed read: the page's plain-words message (WEB_STYLE 4.2).
   Reads go through one-under-way, one-queued, so the last keystroke's results
   always land last. Tests: each state; the queue; Up, Down, Enter and Escape.
-- [ ] 21. **Search button and Cmd+K.** A `SmallButton`-sized "Search ⌘K"
-  button in `PageHeader`'s actions on every view (top level and ticket), and
-  Cmd+K or Ctrl+K anywhere. Escape or a press outside closes the dialog, and
-  focus goes back to what opened it (`focusOpener`). Tests: open by button
-  and by key, close, focus back.
+- [ ] 21. **Search button and Cmd+K.** An icon-only Search button in the
+  header of every view (top level and ticket), the shared `HeaderButton`
+  that Decisions and Comments use (TL-207), its label and tip "Search (⌘K)"
+  on a Mac or "Search (Ctrl+K)" elsewhere. Cmd+K on a Mac, Ctrl+K
+  elsewhere, opens the search, but not in a text field outside it, nor with
+  Shift or Alt. Escape or a press outside closes the dialog, and focus goes
+  back to what had it, or to the Search button. Escape in the search does
+  not also close a sidebar under it. Tests: open by button and by key on
+  both platforms, keys ignored in a field, close, focus back, a sidebar left
+  open.
 - [ ] 22. **Open a result.** A ticket, ID, name or description match opens
   the ticket. A comment match opens the ticket with its comments sidebar and
   reads pages until that comment is in, then scrolls to it and marks it for
   2 seconds. A ticket removed since the search: "That ticket is gone", and the
   dialog stays. Tests: each kind; a comment on a later page; a gone ticket.
-- [ ] 23. **Phone.** The dialog fills the screen under 700px; the button is
-  "Search" without the key hint. Test: in the browser check (item 25).
+- [ ] 23. **Phone.** The dialog fills the screen under 700px (the button is
+  already an icon). Test: in the browser check (item 25).
 - [ ] 24. **Contract cases.** Colour and search cases in
   `api-contract.test.ts`, run against the fake and (once items 1 to 10 are on
   main) the real binary. One case has non-ASCII text before the match in a
@@ -343,6 +348,16 @@ colour half of 17.
 - **Search as a dialog over the page** (the operator, 26/11/2026, artboard A).
 
 - **Light tints only** (the operator, 26/11/2026, with the plan's approval).
+- **The Search button is an icon, as Decisions and Comments are** (the
+  operator's TL-207 rule, 26/11/2026: one header-button component, all one
+  size), with the keys in its tip, not the mockup's "Search ⌘K" words.
+- **Focus goes back to what had it before the search,** not always to the
+  Search button: Cmd+K from a card returns to the card.
+- **Escape in the search is marked used,** so a sidebar under the search
+  stays open; and a press in an open dialog is not a press outside a
+  sidebar.
+- **Shift or Alt with K does not open the search** (Ctrl+Shift+K is a
+  browser's console in Firefox).
 - **Cmd+K is ignored in a text field outside the search, and on a Mac only
   Cmd+K opens it** (the operator, 26/11/2026). Opening the modal search from
   a field would move focus out of it, and the new-ticket line, the name
@@ -370,7 +385,7 @@ colour half of 17.
 
 ## Web item reviews
 
-- **M22a.13** (`504d4c2`). mr-review: the plan's old match shape (updated on
+- **M22a.13** (`8f7e511`, was `504d4c2` before a rebase). mr-review: the plan's old match shape (updated on
   main, `dc21aeb`, `4055bb7`, `30290b9`: every match has a mark, offsets in
   code points); the `too_long` message no longer names searches (the box's
   `maxlength` stops at 100); tests for touching marks and a comment match
@@ -378,14 +393,14 @@ colour half of 17.
   guard for both column checks; `start`/`end` names in `isMarks`; limits
   from their constants in tests; test names. WEB_STYLE: neutral fixture text
   (6.3); test names and one comment (7.1, 6.2).
-- **M22a.14** (`c3ad829`). mr-review: the "Overdue" label
+- **M22a.14** (`ff211c2`, was `c3ad829`). mr-review: the "Overdue" label
   is text in the danger red, so the test checks it at 4.5:1, not 3:1 (it
   reaches 4.67). code-style and WEB_STYLE: the test copied five page colours
   as literals (Web 2.1); the shared colours moved from `+layout.svelte`'s
   `:root` to `colours.ts`, passed down as the same custom properties, so the
   test reads the page's values; helpers after their users; full-sentence
   comments; a test name.
-- **M22a.16, with the search half of 17** (`3d0a293`). mr-review: the tie
+- **M22a.16, with the search half of 17** (`055d9fd`, was `3d0a293`). mr-review: the tie
   between a wrong and a missing character at one start (rule 3 now says it,
   `7a2f365`, and work-decisions has it); tests for rule 6's fallback, a
   snippet with "é" and "🙂", the ID rank, quotes and operators read as text,
@@ -395,7 +410,7 @@ colour half of 17.
   early returns, a loop with its checks hoisted, a ticket number that cannot
   be missing fails fast, import order. WEB_STYLE: no reference to the plan
   in a comment (6.3); a test at the snippet's 160 and 161 (7.1).
-- **M22a.20** (`c3e8ced`). mr-review: the chosen result scrolls into view;
+- **M22a.20** (`27d4e0f`, was `c3e8ced`). mr-review: the chosen result scrolls into view;
   a press on a result keeps focus in the box; a status line, always
   mounted, says the hint, the count or "Nothing found" to a screen reader;
   a `<label>` for the box (Web 5.1); a browser close reaches the owner; a
