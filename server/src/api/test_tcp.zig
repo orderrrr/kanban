@@ -150,8 +150,7 @@ const TestServer = struct {
         errdefer stream.close(io);
 
         const receive_buffer_bytes: c_int = test_receive_buffer_bytes;
-        const receive_buffer = std.mem.asBytes(&receive_buffer_bytes);
-        try Client.option_set(stream.socket.handle, std.c.SO.RCVBUF, receive_buffer);
+        try Client.option_set(handle, std.c.SO.RCVBUF, std.mem.asBytes(&receive_buffer_bytes));
         const loopback: u32 = 0x7f00_0001;
         const address: std.c.sockaddr.in = .{
             .family = std.c.AF.INET,

@@ -213,9 +213,9 @@ pub fn listener_open(port_wanted: u16) ListenError!std.Io.net.Server {
     errdefer _ = std.c.close(handle);
 
     const on: c_int = 1;
-    const level = std.c.SOL.SOCKET;
-    const reuse = std.c.setsockopt(handle, level, std.c.SO.REUSEADDR, &on, @sizeOf(c_int));
-    if (reuse != 0) return error.ListenFailed;
+    Client.option_set(handle, std.c.SO.REUSEADDR, std.mem.asBytes(&on)) catch {
+        return error.ListenFailed;
+    };
     const loopback: u32 = std.mem.nativeToBig(u32, 0x7f00_0001); // 127.0.0.1
     var address: std.c.sockaddr.in = .{
         .port = std.mem.nativeToBig(u16, port_wanted),
