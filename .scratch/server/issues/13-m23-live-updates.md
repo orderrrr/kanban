@@ -163,3 +163,10 @@ Tests come first (the `tdd` skill).
    200 ms check, docs; 5 items, web only). The other option is the design's
    full section 5 (event kinds, `rank`, buffer, `reload`): about 15 to 20
    items over the server and the page, for no change the operator would see.
+
+## Item reviews
+
+- **M23.2 The MCP event case** (26/11/2026). `events.test.ts`: a ticket made through `/mcp` (`create_ticket`) calls `watch` back within a second; `startServer()` split out of `serverTarget` in `contract-targets.ts`, so a test has the server's address. Checked red: with the MCP call removed, the test fails (`expected 1 to be 2`). Reviews (mr-review, code-style, WEB_STYLE.md, each in its own subagent):
+  - Applied: the status is checked before the body is parsed, with the body in the failure message; all three tests start the server through `startServer()`; a comment on the first open, and on why the MCP request carries its method, tool and revision both in the headers and the body; the `serverTarget` comment says what it is.
+  - Not applied: "the `() => {}` callbacks drop watch failures" (WEB_STYLE 4.4). That argument is `onNewVersion`, which these tests do not look at; a missed change already fails `vi.waitFor`.
+  - `npm run check`: 0 errors, 0 warnings. `npm test`: 46 files, 1,076 tests pass. Prettier clean.

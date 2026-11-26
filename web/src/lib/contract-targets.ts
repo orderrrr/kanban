@@ -103,6 +103,11 @@ export interface StartedBoard {
 	reload(): Promise<Api>;
 }
 
+// A board on a real server, with the address its MCP clients reach it at.
+export interface StartedServer extends StartedBoard {
+	address: string;
+}
+
 export interface ContractTarget {
 	name: string;
 	start(): Promise<StartedBoard>;
@@ -141,54 +146,58 @@ export const fakeTarget: ContractTarget = {
 	}
 };
 
-// The server on a new file and a free port, stopped after the test. One
-// reader thread is enough for one test's requests, and keeps each process
-// small.
+// The server as a contract target: `startServer` starts it.
 export const serverTarget: ContractTarget = {
 	name: 'the server',
 	// An ID that is not text never reaches the server (see `http-api.ts`).
 	isMalformed: (error) =>
 		error instanceof Error && (error.message.endsWith(': 400') || error.message === idNotText),
-	async start() {
-		const directory = await mkdtemp(join(tmpdir(), 'kanban-contract-'));
-		let server: ChildProcess | null = null;
-		// Registered before anything starts, so a server that never gets ready
-		// is still stopped, and the folder still removed.
-		onTestFinished(async () => {
-			if (server !== null) await stopServer(server);
-			await rm(directory, { recursive: true, force: true });
-		});
-		const database = join(directory, 'board.db');
-		const port = await freePort();
-		const address = `http://127.0.0.1:${port}`;
-		async function launch(): Promise<void> {
-			const started = spawn(
-				serverBinary,
-				['--db', database, '--port', String(port), '--readers', '1'],
-				{
-					stdio: ['ignore', 'ignore', 'pipe']
-				}
-			);
-			server = started;
-			await listening(started, address);
-		}
-		await launch();
-		const open = () =>
-			createHttpApi(
-				(path, options) => fetch(`${address}${path}`, options),
-				(path) => new FetchEventStream(`${address}${path}`),
-				'contract'
-			);
-		return {
-			api: open(),
-			async reload() {
-				if (server !== null) await stopServer(server);
-				await launch();
-				return open();
-			}
-		};
-	}
+	start: startServer
 };
+
+// Starts the server on a new file and a free port, stopped after the test.
+// One reader thread is enough for one test's requests, and keeps each
+// process small.
+export async function startServer(): Promise<StartedServer> {
+	const directory = await mkdtemp(join(tmpdir(), 'kanban-contract-'));
+	let server: ChildProcess | null = null;
+	// Registered before anything starts, so a server that never gets ready
+	// is still stopped, and the folder still removed.
+	onTestFinished(async () => {
+		if (server !== null) await stopServer(server);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const database = join(directory, 'board.db');
+	const port = await freePort();
+	const address = `http://127.0.0.1:${port}`;
+	async function launch(): Promise<void> {
+		const started = spawn(
+			serverBinary,
+			['--db', database, '--port', String(port), '--readers', '1'],
+			{
+				stdio: ['ignore', 'ignore', 'pipe']
+			}
+		);
+		server = started;
+		await listening(started, address);
+	}
+	await launch();
+	const open = () =>
+		createHttpApi(
+			(path, options) => fetch(`${address}${path}`, options),
+			(path) => new FetchEventStream(`${address}${path}`),
+			'contract'
+		);
+	return {
+		api: open(),
+		address,
+		async reload() {
+			if (server !== null) await stopServer(server);
+			await launch();
+			return open();
+		}
+	};
+}
 
 // A port nothing listens on now. Another program could take it before the
 // server starts; the server then fails to listen and the test fails with its
