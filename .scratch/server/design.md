@@ -276,7 +276,7 @@ A new file starts as an empty board. The seed in `web/src/lib/seed.ts` stays onl
 
 ### Targets
 
-These targets assume one machine (the operator's laptop or a small server) and one SQLite file.
+These targets assume one machine (the operator's laptop or a small server) and one SQLite file. The bench's clients run on that same machine, so the load mix is measured at 10 clients on one 10-core machine: 50 client threads there measure contention for the cores, not the server (decided by the operator, 26/11/2026, decision D-2 on TL-73).
 
 Since M20, `types.ts` holds the targets' limits; the last column gives the limits before then.
 
@@ -296,7 +296,7 @@ Since M20, `types.ts` holds the targets' limits; the last column gives the limit
 | Read of one level (first page of each column), server time, 99th percentile | ≤ 10 ms | n/a |
 | Next page of one column, 99th percentile | ≤ 10 ms | n/a |
 | One change (a move to index 0, an index up to 1,000 or the end; any other edit), 99th percentile | ≤ 5 ms | n/a |
-| Load test mix: 50 clients, 2,000 reads/s and 200 changes/s | the 99th percentiles above still met; no errors | n/a |
+| Load test mix: 10 clients, 400 reads/s and 40 changes/s, on one 10-core machine (until 26/11/2026: 50 clients, 2,000 reads/s and 200 changes/s) | the 99th percentiles above still met; no errors | n/a |
 | A change reaches another open page (SSE) | ≤ 200 ms at the 99th percentile | n/a |
 | Start-up on a full-size file | ≤ 1 s | n/a |
 | Memory of the server process | ≤ 256 MiB at full size | n/a |
@@ -351,7 +351,7 @@ Why 50 and 100:
 - **Speed:** a `bench` executable (`zig build bench`):
   1. builds a full-size file: 31,240 tickets on each of the 32 levels (999,680 tickets) and 10 comments on each (9,996,800 comments). The 320 tickets and 3,200 comments under the limits leave room for the load mix's creates and comment adds (decided 25/11/2026);
   2. starts the server on that file;
-  3. runs the load test mix from 50 client threads for 60 seconds;
+  3. runs the load test mix for 60 seconds from `--clients` threads, 50 unless given; the targets are measured with `--clients 10` (see Targets);
   4. reports p50, p99 and the largest time for each operation, and fails if a 99th percentile is over its target.
 - **The one-level case:** the bench also builds a second file with one level holding the rest of the board: 999,999 sub-tickets under one ticket, as the board's limit of 1,000,000 tickets counts the parent. On it, the bench measures and records:
   - the level read and the next-page read;
@@ -361,6 +361,20 @@ Why 50 and 100:
 - **Other measurements:** start-up time, the SSE delay with two listening clients, and the file size.
 - **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on any full table scan except of `sqlite_sequence` and `totals` (a row or two each), and on any automatic index. Until M20 the two temporary whole-board reads (`all_tickets`, `all_comments`) were the only statements allowed a full scan; M20.17 removed them, so no statement may scan `ticket` or `comment`. A missing index fails at once, not only in the bench.
 - The bench runs at every milestone gate from M21 onwards, and its report goes on the ticket.
+
+### Measured (M21, 26/11/2026)
+
+On the operator's Mac (10 cores), at main 2535782, with the checkpoint off the commit path (M21.17c) and the store closed on stop (M21.17d). Reports in the bench folder: `report-run3-c10-20s.txt`, `report-run3-c25-20s.txt`, `report-run3-50clients-60s.txt`.
+
+| Clients, run | Reads p99 (target 10 ms) | Changes p99 (target 5 ms) | Sends held up |
+|---|---|---|---|
+| 10, 20 s | 1.4 to 3.1 ms: met | 0.8 to 4.8 ms for 10 of the 13 change kinds; missed for 3, each by its one slowest send: move_first 5.5 ms, schedule 6.4 ms, move_last 10.6 ms | 0 |
+| 25, 20 s | 12.2 to 13.1 ms: missed | 1.0 to 22.8 ms: missed for 12 of 13 | 92 |
+| 50, 60 s | 18.6 to 19.6 ms: missed | 14.1 to 21.4 ms: missed for all 13 | 1,199 |
+
+- At 10 clients each change kind had about 80 sends in 20 s, so its 99th percentile is its slowest send. The three misses are single sends, and they are misses: the 10-client run does not meet every change target.
+- The 50th percentiles stay at 0.4 to 1.1 ms at every client count; only the tail grows with the client threads. The store alone, with no load and the checkpoint off, gave change 99th percentiles of 0.5 to 0.7 ms (M21.17b).
+- Met at every count: no failures, SSE delivery (99th percentile 1.6 ms at 50 clients), start-up (0.57 s) and memory (88 MiB) on the full-size file, and the one-level case's targets. The one-level re-key took 4.15 s (recorded only): it rewrites 1,000,000 keys in one write transaction, which every other change waits for, and it runs only when a column runs out of key space.
 
 ## 5. Live updates
 

@@ -21,7 +21,9 @@ Done when (design section 10):
 - `zig build test` passes, with tests for each bench part at small size.
 - `zig build bench` on the full-size file (1,000,000 tickets over 32 levels,
   10,000,000 comments; 999,680 and 9,996,800, see Decisions) meets every target in section 4 under the load mix
-  (50 clients, 2,000 reads/s and 200 changes/s, 60 s, no errors):
+  (10 clients on one 10-core machine, 400 reads/s and 40 changes/s, no
+  errors; until 26/11/2026: 50 clients, 2,000 reads/s and 200 changes/s,
+  60 s; see "Decision 26/11/2026" below):
   - a level read, a next page and a comment page: p99 ≤ 10 ms;
   - each change: p99 ≤ 5 ms;
   - a change reaches an open stream (SSE): p99 ≤ 200 ms;
@@ -203,6 +205,38 @@ The questions as asked
 5. **The files are kept and reused** (M21.7), as the bench runs at every
    gate from M21 on. Recommended: yes, as the mix keeps the board's size. If
    the operator wants a fresh file for each run, that is minutes per run.
+
+## Decision 26/11/2026: how M21 measures 50 clients
+
+Recorded as D-2 on TL-73. Question: how should M21 measure 50 clients?
+Options:
+1. The bench's clients on a second machine on the LAN, the server on this
+   Mac (recommended by the agent). Cost: a second machine (none registered),
+   a `--host` argument and a server bind address for the test.
+2. One machine, 10 threads each pacing 5 clients (the same 2,200 requests a
+   second). Cost: a pacing change; the server still shares the cores.
+3. Accept the 10-client run as the measurement on this hardware. Cost: a
+   plan change, and the target stays unproven at 50 clients.
+
+The operator chose 3. The targets are measured at 10 clients on one
+10-core machine; 50 clients on one machine measures contention for the
+cores, not the server. The operator saw that at 10 clients three change
+kinds missed 5 ms, each by its one slowest send.
+
+Measured at main 2535782 (M21.17c and M21.17d in), reports in the bench
+folder:
+
+| Clients, run | Reads p99 (target 10 ms) | Changes p99 (target 5 ms) | Sends held up |
+|---|---|---|---|
+| 10, 20 s | 1.4 to 3.1 ms: met | 0.8 to 4.8 ms for 10 of 13 kinds; missed for 3, each by its one slowest send: move_first 5.5 ms, schedule 6.4 ms, move_last 10.6 ms | 0 |
+| 25, 20 s | 12.2 to 13.1 ms: missed | 1.0 to 22.8 ms: missed for 12 of 13 | 92 |
+| 50, 60 s | 18.6 to 19.6 ms: missed | 14.1 to 21.4 ms: missed for all 13 | 1,199 |
+
+At 10 clients each change kind had about 80 sends in 20 s, so its 99th
+percentile is its slowest send. The 50th percentiles stay at 0.4 to 1.1 ms
+at every count. No failures at any count; SSE delivery, start-up (0.57 s),
+memory (88 MiB) and the one-level targets met. The one-level re-key took
+4.15 s (recorded only). Board: TL-90 comments C-215 and C-217.
 
 ## On the live board
 
