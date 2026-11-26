@@ -1,0 +1,243 @@
+# M22a: search and ticket colours
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan written 26/11/2026; waiting for the operator's approval. No code before it.
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Board: TL-179 (under TL-2), with items M22a.1 to M22a.26 as TL-180 to TL-205 in To do.
+  TL-108 (search) and TL-111 (ticket colours) stay under TL-2, as the board
+  cannot move a ticket to another parent; each has a comment that points here.
+Blocked by: none. It runs beside M22 (the operator, 26/11/2026).
+
+## Goal
+
+Two features the operator asked for on the board:
+
+- **Search (TL-108).** A "Search" button in the header of every view, and
+  Cmd+K or Ctrl+K, open a search dialog. Typing finds text across the whole
+  board: ticket names, IDs, descriptions and comments. Part words match, and a
+  word with one letter wrong or missing still finds the text. Each result
+  shows the ticket's name, its ID, its stage and where the match is (name,
+  ID, description or comment, with the matched words marked). Up and Down
+  choose a result; Enter or a click opens the ticket. A comment match opens
+  the ticket with its comments sidebar on that comment.
+- **Ticket colours (TL-111).** The operator gives a ticket one of six colours,
+  or none, in the ticket's details panel. A coloured ticket's card has a 4px
+  edge of that colour on its left. Agents set it through MCP.
+
+The proposal is in `.scratch/web/mockups/Search-and-colours.html`: artboard A
+(search as a dialog, recommended), artboard B (search in the right sidebar,
+the alternative) and artboard C (colours).
+
+Done when:
+- `zig build test` passes, with tests for migrations 7 and 8, the search index
+  kept in the same transaction as each change, the search rules (part words,
+  one wrong letter, IDs, best first, the limits at the edge and one past it),
+  the colour change and its refusals, and the query-plan test (search uses the
+  index; no full scans).
+- `npm run check` and `npm test` pass, with the contract suite run against the
+  fake and the real binary.
+- A browser check against the real binary and a real build passes in Zen and
+  Chromium (`.scratch/web/checks/search.mjs`).
+- The bench measures search at full size and the write cost the index adds to
+  each change (the extra time is recorded on the ticket; see Risks).
+- The gate is passed: server items get `mr-review`, `STYLE.md` and
+  `TIGER_STYLE.md`; web items get `mr-review` and `WEB_STYLE.md`, each in a
+  separate subagent. M22a is resolved only after the operator signs it off.
+
+## The shapes
+
+```
+TicketColour = "red" | "orange" | "yellow" | "green" | "blue" | "purple"
+Ticket, added: colour: TicketColour | null
+TicketCard, added: colour: TicketColour | null
+
+SearchResult: {
+  ticketId: "TL-162", ticketName: "M21.17d: close store on stop", column: "in_progress",
+  match: { name: true }
+       | { id: true }
+       | { description: Snippet }
+       | { comment: Snippet & { commentId: "C-412", at: "…" } }
+}
+Snippet: { text: string, marks: [start, end][] }   (character offsets into text, in order)
+SearchPage: { results: SearchResult[] }            (at most 50, best first; one result per ticket)
+```
+
+Limits (`types.ts` and `board.limits`): a query is 3 to 100 characters after
+the trim. A query under 3 characters is answered with no results (not an
+error): the dialog says "Type 3 or more characters". Over 100 is `too_long`.
+A snippet is at most 160 characters.
+
+Routes and tools:
+
+| Method and path | `Api` method | Body or query | Answer | MCP tool |
+|---|---|---|---|---|
+| `PUT /api/tickets/{id}/colour` | `setColour` | `{ colour }` (a colour or null) | `Ticket` | `set_ticket_colour` |
+| `GET /api/search?q=` | `searchTickets` | | `SearchPage` | `search_tickets` |
+
+New refusal code: `bad_colour` (422), after `bad_answer`, by the existing
+order rule (a request's rules before the state of what is changed).
+
+## Seams with the server and M22
+
+- **Server half (work-server).** Items 1 to 12 below are server work. They
+  follow the design's "Room to grow" steps (section 9), whose example is this
+  search. The web items that need the real binary (24 and 25) wait for them;
+  the others run on the fake from the start.
+- **FTS5.** The vendored SQLite is built without FTS5 today
+  (`vendor/sqlite/build.zig` sets no `SQLITE_ENABLE_FTS5`). Item 1 adds the
+  flag. FTS5 is part of the SQLite amalgamation already vendored, so this is
+  not a new dependency.
+- **The fuzzy rule.** The FTS5 `trigram` tokenizer matches part words and is
+  case-insensitive, but it does not forgive a wrong letter. Item 7 adds that:
+  each word of the query matches as a part word, or by its trigrams when the
+  part-word match finds nothing. work-server picks the exact SQL; the tests
+  in item 7 fix the behaviour.
+- **M22 (live updates).** Neither feature needs a new event kind: both changes
+  send `changed`, as every change does. Search results are not live: they are
+  read again at the next keystroke. If M22 changes the events, the colour
+  change follows whatever the other ticket changes do.
+- **The details panel and the card** (web) are M19 and M21b code; the colour
+  row and the edge change them in place.
+
+## Plan
+
+Every item gets its reviews (server: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`;
+web: `mr-review`, `WEB_STYLE.md`), each in a separate subagent, its findings
+applied and its own commit (`M22a.1: FTS5 in SQLite`, and so on).
+
+Server (work-server):
+
+- [ ] 1. **FTS5 in SQLite.** `-DSQLITE_ENABLE_FTS5` in `vendor/sqlite/build.zig`.
+  Test: `sqlite_compileoption_used('ENABLE_FTS5')` is 1.
+- [ ] 2. **Colour and search limits.** `board.limits`: the query's 3 and 100,
+  the 50 results, the 160-character snippet; `board.Colour` as an enum of the
+  six; `BadColour` in `board.refusal.order`. Tests: the codes match
+  `types.ts`'s `ApiErrorCode`; each colour's name round-trips.
+- [ ] 3. **Migration 7: colour.** `ticket.colour` (nullable integer with a
+  CHECK of 0 to 5). Tests: a new file; a file at version 6 with tickets; the
+  schema snapshot.
+- [ ] 4. **`store.tickets.set_colour`.** Checks in the error order, sets or
+  clears the colour in one transaction; the level reads and `getTicket` give
+  it. Tests: set, change, clear, `NotFound`, `BadColour`.
+- [ ] 5. **Migration 8: the search index.** An FTS5 table `ticket_search`
+  (tokenizer `trigram`) over ticket names, IDs, descriptions and comments,
+  filled from the existing rows. Tests: a new file; a file at version 7 with
+  tickets and comments is indexed; the schema snapshot.
+- [ ] 6. **The index kept in each change.** Create, rename, describe, remove a
+  ticket, add and remove a comment each update `ticket_search` in the same
+  transaction (triggers, per the design). Tests: each change, then a search
+  that finds or no longer finds the text.
+- [ ] 7. **`store.search`.** The query cleaned (trim, limit, FTS5 syntax
+  quoted so no query is an FTS5 error), the best 50 tickets, best first, one
+  result per ticket (its best match), with the snippet and its marks. Tests:
+  a part word; one wrong letter and one missing letter in a word of 5 or more
+  letters; a ticket ID; name before description before comment on equal
+  scores; 2, 3, 100 and 101 characters; quotes and FTS5 operators in the
+  query; a removed ticket's text not found.
+- [ ] 8. **Query-plan test.** Search reads `ticket_search` through its index,
+  with no full scan of `ticket` or `comment`.
+- [ ] 9. **Routes.** `PUT /api/tickets/{id}/colour` and `GET /api/search?q=`,
+  one row each in the route table. Tests: each success and refusal.
+- [ ] 10. **MCP tools.** `set_ticket_colour` and `search_tickets`, with their
+  contract cases (a success and a refusal each).
+- [ ] 11. **Bench.** Search at full size (p99 recorded) and the write time
+  each change kind adds with the index (before and after, recorded on the
+  ticket).
+- [ ] 12. **Server docs.** `design.md` sections 4, 6 and 7 and `server/MILESTONES.md`.
+
+Web (work-web):
+
+- [ ] 13. **Types.** `TicketColour` and `ticketColours`; `colour` on `Ticket`
+  and `TicketCard`; `SearchResult`, `Snippet`, `SearchPage`; the limits;
+  `bad_colour` in `apiErrorCodes`. Tests: the type guards on valid, invalid
+  and boundary values.
+- [ ] 14. **Colour values.** `ticketColourValues: Record<TicketColour, string>`
+  beside `stageColours` in `stages.ts`, as the stage colours are kept: one
+  place holds the hex values, each 3:1 or more against white (WCAG 1.4.11),
+  with the ratios in its comment. Test: each value's contrast is 3:1 or more.
+- [ ] 15. **Fake: colour.** `setColour` in `api.ts` and `fake-api.ts`, and
+  the colour on the level reads. Tests: set, change, clear, the refusals in
+  order.
+- [ ] 16. **Fake: search.** `searchTickets` in `api.ts` and `fake-api.ts`,
+  with the same rules as item 7. Tests: as item 7's, on the fake.
+- [ ] 17. **HTTP: colour and search.** `http-api.ts`'s `setColour` and
+  `searchTickets`. Tests: the request each sends; the answers read and
+  checked.
+- [ ] 18. **The card's edge.** `TicketCard` draws the 4px edge from the
+  ticket's token; a card with no colour is as today. Tests: an edge for each
+  colour, none for null.
+- [ ] 19. **The colour row.** `ColourPicker.svelte` in the details panel: a
+  radio group of None and the six, named by colour for a screen reader, with
+  arrow keys as a radio group has. A pick calls `setColour`; the server's
+  answer wins; a refusal is shown as the other edits show it. Tests: pick,
+  clear, keyboard, a refusal, focus kept.
+- [ ] 20. **The search dialog.** `SearchDialog.svelte`: a modal dialog with
+  the query box and the results as a list box (`aria-activedescendant`), each
+  result's name, ID, stage (by `columnTitles` in `types.ts`) and match with its marks.
+  Under 3 characters: "Type 3 or more characters"; no results: "Nothing
+  found"; a failed read: the page's plain-words message (WEB_STYLE 4.2).
+  Reads go through one-under-way, one-queued, so the last keystroke's results
+  always land last. Tests: each state; the queue; Up, Down, Enter and Escape.
+- [ ] 21. **Search button and Cmd+K.** A `SmallButton`-sized "Search ⌘K"
+  button in `PageHeader`'s actions on every view (top level and ticket), and
+  Cmd+K or Ctrl+K anywhere. Escape or a press outside closes the dialog, and
+  focus goes back to what opened it (`focusOpener`). Tests: open by button
+  and by key, close, focus back.
+- [ ] 22. **Open a result.** A ticket, ID, name or description match opens
+  the ticket. A comment match opens the ticket with its comments sidebar and
+  reads pages until that comment is in, then scrolls to it and marks it for
+  2 seconds. A ticket removed since the search: "That ticket is gone", and the
+  dialog stays. Tests: each kind; a comment on a later page; a gone ticket.
+- [ ] 23. **Phone.** The dialog fills the screen under 700px; the button is
+  "Search" without the key hint. Test: in the browser check (item 25).
+- [ ] 24. **Contract cases.** Colour and search cases in
+  `api-contract.test.ts`, run against the fake and (once items 1 to 10 are on
+  main) the real binary.
+- [ ] 25. **Browser check.** `.scratch/web/checks/search.mjs` on the real
+  binary in Chromium and Zen: search by part word, typo, ID and comment; open
+  each; set and clear a colour; a second window sees the colour through
+  `changed`; 1440×900 and 390×844 screenshots beside the mockup.
+- [ ] 26. **Web docs and gate.** `web/MILESTONES.md`, the README where it
+  names features, and the web gate.
+
+## Decided (the operator may change any of them)
+
+- **A fixed palette of six, not any colour.** A free colour can be too light
+  to see on white or clash with the stage colours; six named colours keep
+  each edge visible (3:1) and let an agent set one by name.
+- **The edge only, not a tint.** A tint behind the text would need its own
+  contrast check per colour, and would fight the orange "Waiting on a
+  decision" line.
+- **No inheritance.** A sub-ticket has its own colour or none. Inheriting
+  would colour whole levels and lose the point (one ticket stands out).
+- **MCP gets both tools.** The design's rule: every change and read has a
+  tool (section 9, step 4).
+- **The 50 best results, not pages.** TL-108 says "results come in pages". A
+  search is for jumping to one ticket; best-first ranking puts it near the top,
+  and a cursor over a ranked result is costly in FTS5. If the operator wants
+  more, a "More" button can come later.
+- **Search results are not live.** They are read again at each keystroke; a
+  change while the dialog is open shows at the next keystroke.
+- **3 characters minimum.** The trigram index cannot answer fewer without a
+  full scan.
+
+## Real decisions for the operator
+
+1. **The search's shape.** A dialog over the page (artboard A, recommended)
+   or the right sidebar (artboard B). The dialog is what Cmd+K means in most
+   tools, it leaves the comments or decisions sidebar as it was, and a comment
+   match can open the comments sidebar beside it. The sidebar reuses
+   `Sidebar` as it is, but replaces the open sidebar while searching. Cost of
+   the dialog: one new component (`SearchDialog`), with its own focus trap.
+
+## Risks
+
+- **Index size and write time at full size.** The full-size board holds
+  1,000,000 tickets and 10,000,000 comments. A trigram index is about 3 times
+  the text it indexes, and each change now writes the index too. Item 11
+  measures both. TL-163 (write less per change) and TL-166 (stalls) are open
+  already; if the bench shows the index costs too much, the operator decides
+  between a smaller index (names and descriptions only) and the cost.

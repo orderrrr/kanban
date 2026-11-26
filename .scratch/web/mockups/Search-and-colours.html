@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Search and ticket colours · Kanban (M22a proposal)</title>
+<style>
+body{margin:0;padding:24px;background:#e6e8eb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#1f2328}
+h2{font-size:15px;margin:32px 0 8px}
+h2:first-child{margin-top:0}
+p.note{font-size:13px;color:#59636e;margin:0 0 10px;max-width:1000px}
+.board{width:1200px;height:640px;box-sizing:border-box;background:#f6f7f9;display:flex;flex-direction:column;overflow:hidden;position:relative;border:1px solid #d8dee4}
+header{height:52px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid #d8dee4;background:#fff}
+nav{flex:1;font-size:14px;display:flex;gap:8px}
+nav a{color:#0969da;text-decoration:none}
+.muted{color:#59636e}
+.btn{display:flex;align-items:center;gap:6px;font:inherit;font-size:14px;padding:6px 12px;min-height:36px;border:1px solid #d0d7de;border-radius:6px;background:#fff;color:#1f2328}
+kbd{font:12px ui-monospace,Menlo,monospace;border:1px solid #d0d7de;border-bottom-width:2px;border-radius:4px;padding:0 4px;color:#59636e;background:#f6f8fa}
+.cols{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px 20px;min-height:0}
+.col{background:#eceef1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.col h3{margin:0 0 4px;font-size:13px;font-weight:600}
+.card{background:#fff;border:1px solid #d8dee4;border-radius:6px;padding:10px 12px;font-size:14px;position:relative;overflow:hidden}
+.card .id{color:#59636e;font-size:12px;margin-left:4px}
+.card.edge{padding-left:16px}
+.card.edge::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+.scrim{position:absolute;inset:0;background:rgba(31,35,40,.32)}
+.dialog{position:absolute;left:50%;top:72px;transform:translateX(-50%);width:640px;background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(31,35,40,.3);overflow:hidden}
+.dialog input{box-sizing:border-box;width:100%;font:inherit;font-size:16px;padding:14px 16px;border:0;border-bottom:1px solid #d8dee4;outline:none}
+.res{padding:10px 16px;border-bottom:1px solid #eef0f2;font-size:14px}
+.res.sel{background:#ddf4ff}
+.res .where{font-size:12px;color:#59636e;margin-top:2px}
+.res mark{background:#fff8c5;color:inherit;border-radius:2px}
+.stage{font-size:11px;border:1px solid #d0d7de;border-radius:10px;padding:0 6px;color:#59636e;margin-left:6px}
+.foot{font-size:12px;color:#59636e;padding:8px 16px;background:#f6f8fa}
+.side{position:absolute;right:0;top:52px;bottom:0;width:440px;background:#fff;box-shadow:-8px 0 24px rgba(31,35,40,.15);display:flex;flex-direction:column}
+.side .top{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid #d8dee4;font-weight:600}
+.side input{margin:12px 16px;font:inherit;padding:8px 10px;border:1px solid #d0d7de;border-radius:6px}
+.details{width:340px;flex:none;background:#fff;border-right:1px solid #d8dee4;padding:16px 20px;font-size:14px;display:flex;flex-direction:column;gap:12px}
+.swatches{display:flex;gap:6px;flex-wrap:wrap}
+.sw{width:28px;height:28px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #d0d7de;background:var(--c)}
+.sw.on{box-shadow:0 0 0 2px #1f2328}
+.sw.none{background:#fff;position:relative}
+.sw.none::after{content:"";position:absolute;left:3px;right:3px;top:12px;height:2px;background:#8c959f;transform:rotate(-45deg)}
+.label{font-size:12px;color:#59636e;font-weight:600;text-transform:none}
+</style>
+</head>
+<body>
+
+<h2>A. Search as a dialog over the page (recommended)</h2>
+<p class="note">A "Search" button at the header's end, and Cmd+K or Ctrl+K, open a dialog over the page. Results come as the operator types (from 3 characters), the 50 best matches, best first. Up and Down move the choice; Enter or a click opens the ticket; a comment match opens the ticket with its comments sidebar on that comment. Escape or a press outside closes it, and focus goes back to the button.</p>
+<div class="board">
+  <header>
+    <nav><span style="font-weight:600">All tickets</span></nav>
+    <button class="btn">Search <kbd>⌘K</kbd></button>
+    <button class="btn">Decisions</button>
+  </header>
+  <div class="cols">
+    <div class="col"><h3>Backlog <span class="muted">3</span></h3><div class="card">Search: fuzzy find<span class="id">TL-108</span></div><div class="card">Ticket colours<span class="id">TL-111</span></div></div>
+    <div class="col"><h3>To do <span class="muted">1</span></h3><div class="card">Clickup sync<span class="id">TL-3</span></div></div>
+    <div class="col"><h3>In progress <span class="muted">1</span></h3><div class="card">Kanban<span class="id">TL-2</span></div></div>
+    <div class="col"><h3>Done <span class="muted">0</span></h3></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-label="Search">
+    <input value="restart scrpt" aria-label="Search the board">
+    <div class="res sel"><strong>M21.17d: close store on stop</strong> <span class="muted">TL-162</span><span class="stage">In progress</span>
+      <div class="where">Comment, 25/11/2026: "…changed <mark>restart4180.sh</mark> to wait for the old process…"</div></div>
+    <div class="res"><strong>M21b: decision pane</strong> <span class="muted">TL-112</span><span class="stage">Done</span>
+      <div class="where">Description: "…deploy with the <mark>restart script</mark> from a clean worktree…"</div></div>
+    <div class="res"><strong>4180 <mark>restart script</mark></strong> <span class="muted">TL-131</span><span class="stage">Done</span>
+      <div class="where">Name · Kanban › M21b</div></div>
+    <div class="foot">↑ ↓ to choose · Enter to open · Esc to close</div>
+  </div>
+</div>
+
+<h2>B. Search in the right sidebar (the alternative)</h2>
+<p class="note">The same results in the shared Sidebar (440px), beside the board. It reuses Sidebar as it is, but it replaces the comments or decisions sidebar while open, and a comment match must swap it for the comments sidebar. Cmd+K usually means a dialog.</p>
+<div class="board">
+  <header>
+    <nav><span style="font-weight:600">All tickets</span></nav>
+    <button class="btn" style="border-color:#0969da;background:#ddf4ff">Search <kbd>⌘K</kbd></button>
+    <button class="btn">Decisions</button>
+  </header>
+  <div class="cols">
+    <div class="col"><h3>Backlog</h3><div class="card">Search: fuzzy find<span class="id">TL-108</span></div></div>
+    <div class="col"><h3>To do</h3></div><div class="col"><h3>In progress</h3></div><div class="col"><h3>Done</h3></div>
+  </div>
+  <div class="side">
+    <div class="top">Search<span style="flex:1"></span><span class="muted">✕</span></div>
+    <input value="restart scrpt">
+    <div class="res"><strong>M21.17d: close store on stop</strong> <span class="muted">TL-162</span><span class="stage">In progress</span>
+      <div class="where">Comment: "…changed <mark>restart4180.sh</mark>…"</div></div>
+    <div class="res"><strong>4180 <mark>restart script</mark></strong> <span class="muted">TL-131</span><span class="stage">Done</span>
+      <div class="where">Name</div></div>
+  </div>
+</div>
+
+<h2>C. Ticket colours: a coloured edge on the card, chosen in the ticket's details</h2>
+<p class="note">Six colours and "None", from a fixed palette that keeps each edge visible on white. The colour is the ticket's own: sub-tickets do not inherit it. The details panel gets a "Colour" row; a click sets it at once (the server's answer wins). MCP gets set_ticket_colour.</p>
+<div class="board" style="flex-direction:column">
+  <header>
+    <nav><a href="#">All</a><span class="muted">›</span><span style="font-weight:600">Kanban <span class="muted" style="font-weight:400">TL-2</span></span></nav>
+    <button class="btn">Search <kbd>⌘K</kbd></button>
+    <button class="btn">Comments</button>
+  </header>
+  <div style="flex:1;display:flex;min-height:0">
+    <div class="details">
+      <div style="font-size:18px;font-weight:600">Kanban <span class="muted" style="font-weight:400;font-size:14px">TL-2</span></div>
+      <div><div class="label">Colour</div>
+        <div class="swatches" style="margin-top:6px">
+          <span class="sw none" title="None"></span>
+          <span class="sw" style="--c:#cf222e" title="Red"></span>
+          <span class="sw on" style="--c:#bc4c00" title="Orange"></span>
+          <span class="sw" style="--c:#9a6700" title="Yellow"></span>
+          <span class="sw" style="--c:#1a7f37" title="Green"></span>
+          <span class="sw" style="--c:#0969da" title="Blue"></span>
+          <span class="sw" style="--c:#8250df" title="Purple"></span>
+        </div></div>
+      <div class="muted">Dates, progress and description as today.</div>
+    </div>
+    <div class="cols" style="grid-template-columns:repeat(4,1fr)">
+      <div class="col"><h3>Backlog</h3><div class="card edge" style="--c:#cf222e">Search: fuzzy find<span class="id">TL-108</span></div><div class="card">Ticket colours<span class="id">TL-111</span></div></div>
+      <div class="col"><h3>To do</h3><div class="card edge" style="--c:#0969da">M22: live updates<span class="id">TL-170</span></div></div>
+      <div class="col"><h3>In progress</h3><div class="card edge" style="--c:#8250df">M21: proof of scale<span class="id">TL-73</span></div></div>
+      <div class="col"><h3>Done</h3><div class="card">M21b: decision pane<span class="id">TL-112</span></div></div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
