@@ -32,13 +32,13 @@ const targets = @import("targets.zig");
 
 /// The streams that listen during the load run (design section 4: "two
 /// listening clients").
-pub const stream_count = 2;
+pub const stream_count: u32 = 2;
 /// A stream's read waits this long, so a listener sees the stop soon after
 /// it is set.
-const read_wait_seconds = 1;
+const read_wait_seconds: u16 = 1;
 /// The bytes a listener holds of what it has read and not yet parsed: a join
 /// text, or a few events (each under 40 bytes).
-const buffer_bytes = 4096;
+const buffer_bytes: u32 = 4096;
 /// The request for the stream: the server answers only a Host that names its
 /// own port.
 const request_format = "GET /api/events HTTP/1.1\r\nHost: localhost:{d}\r\n\r\n";
@@ -58,8 +58,8 @@ comptime {
 /// The pauses while the run waits for the streams to have every change, and
 /// how many: 2 s in all, ten times the delivery target, so a change past it
 /// is a fault, not a slow delivery.
-const wait_pause_milliseconds = 10;
-const wait_pause_count_max = 200;
+const wait_pause_milliseconds: u32 = 10;
+const wait_pause_count_max: u32 = 200;
 
 comptime {
     const wait_milliseconds = wait_pause_milliseconds * wait_pause_count_max;

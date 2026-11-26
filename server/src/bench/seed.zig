@@ -38,11 +38,11 @@ const seed_settings = std.fmt.comptimePrint(
 /// A comment's text: a filler and its number, as long as a real one.
 const comment_filler = "A comment the bench seeds, about the work, number ";
 /// The bytes of each comment's text: about 60, as the shape decided.
-const comment_text_bytes = comment_filler.len + number_digits_max;
+const comment_text_bytes: u32 = comment_filler.len + number_digits_max;
 /// The digits of the largest `u32`, so `bufPrint` always fits.
-const number_digits_max = 10;
+const number_digits_max: u32 = 10;
 /// A ticket's name: "Ticket " and its number.
-const name_bytes_max = "Ticket ".len + number_digits_max;
+const name_bytes_max: u32 = "Ticket ".len + number_digits_max;
 
 comptime {
     std.debug.assert(comment_text_bytes == 60);
@@ -157,6 +157,7 @@ fn seed_open(path: [:0]const u8) !sqlite.Database {
     errdefer database.close();
     try database.exec(seed_settings);
     try expect_empty(&database);
+    std.debug.assert(!database.in_transaction());
     return database;
 }
 
@@ -216,6 +217,8 @@ fn tallies_fill(shape: *const Shape, tallies: []Tally) void {
 fn tally_sum(tally: *const Tally) u64 {
     var sum: u64 = 0;
     for (tally.values) |count| sum += count;
+    // A tally counts the tickets below one ticket, never that ticket itself.
+    std.debug.assert(sum < board.limits.ticket_count_max);
     return sum;
 }
 
@@ -234,11 +237,11 @@ fn tickets_write(batch: *Batch, shape: *const Shape, tallies: []const Tally) !vo
     var number: u32 = 1;
     while (number <= shape.ticket_count) : (number += 1) {
         const place = shape.place(number);
-        const column_tickets = shape.column_ticket_count(place.parent, place.stage);
-        std.debug.assert(place.column_index < column_tickets);
+        const column_ticket_count = shape.column_ticket_count(place.parent, place.stage);
+        std.debug.assert(place.column_index < column_ticket_count);
         const rank = board.rank.key_even(.{
             .index = place.column_index,
-            .ticket_count = column_tickets,
+            .ticket_count = column_ticket_count,
         }, &rank_buffer);
         const name = ticket_name(&name_buffer, number);
         const subtree_count = 1 + tally_sum(&tallies[number - 1]);
@@ -260,6 +263,7 @@ fn tickets_write(batch: *Batch, shape: *const Shape, tallies: []const Tally) !vo
 /// One count row for each column that holds tickets: the top level's (as
 /// parent 0) and each ticket's.
 fn stage_counts_write(batch: *Batch, shape: *const Shape) !void {
+    std.debug.assert(shape.ticket_count >= 1);
     var statement = try batch.database.prepare(
         "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3)",
     );
@@ -370,7 +374,9 @@ const Batch = struct {
     row_count: u32 = 0,
 
     fn begin(batch: *Batch) !void {
+        std.debug.assert(!batch.database.in_transaction());
         try batch.database.begin_immediate();
+        std.debug.assert(batch.database.in_transaction());
         batch.row_count = 0;
     }
 
@@ -396,6 +402,7 @@ const Batch = struct {
 
     /// Prepares `sql` and runs it once with `values`.
     fn run(batch: *Batch, sql: [:0]const u8, values: []const sqlite.Statement.Value) !void {
+        std.debug.assert(sql.len >= 1);
         var statement = try batch.database.prepare(sql);
         defer statement.finalize();
         try batch.step(&statement, values);

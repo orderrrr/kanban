@@ -68,17 +68,17 @@ pub fn place(shape: *const Shape, number: u32) Place {
     shape.assert_valid();
     std.debug.assert(number >= 1);
     std.debug.assert(number <= shape.ticket_count);
-    const level_tickets = shape.level_ticket_count();
-    const level_index = @divFloor(number - 1, level_tickets);
-    const level_position = (number - 1) % level_tickets;
+    const ticket_count_per_level = shape.level_ticket_count();
+    const level_index = @divFloor(number - 1, ticket_count_per_level);
+    const level_position = (number - 1) % ticket_count_per_level;
     var parent: ?u32 = null;
     var sibling_index = level_position;
     if (level_index >= 1) {
         const parent_position = @divFloor(level_position, shape.children_per_parent);
         // A block's parent is on the level above, as the position is under
         // the level's count.
-        std.debug.assert(parent_position < level_tickets);
-        parent = (level_index - 1) * level_tickets + 1 + parent_position;
+        std.debug.assert(parent_position < ticket_count_per_level);
+        parent = (level_index - 1) * ticket_count_per_level + 1 + parent_position;
         sibling_index = level_position % shape.children_per_parent;
     }
     const result: Place = .{
@@ -92,12 +92,15 @@ pub fn place(shape: *const Shape, number: u32) Place {
         std.debug.assert(result.depth >= 2);
         // On the level above: after its first ticket's number, at most its
         // last one's.
-        std.debug.assert(parent_number > (level_index - 1) * level_tickets);
-        std.debug.assert(parent_number <= level_index * level_tickets);
+        std.debug.assert(parent_number > (level_index - 1) * ticket_count_per_level);
+        std.debug.assert(parent_number <= level_index * ticket_count_per_level);
     } else {
         std.debug.assert(result.depth == 1);
     }
-    std.debug.assert(result.column_index < @divFloor(level_tickets + stage_count - 1, stage_count));
+    const column_count = std.math.divCeil(u32, ticket_count_per_level, stage_count) catch {
+        unreachable; // The divisor is not 0.
+    };
+    std.debug.assert(result.column_index < column_count);
     return result;
 }
 
@@ -105,14 +108,14 @@ pub fn place(shape: *const Shape, number: u32) Place {
 /// first ones, a block of `children_per_parent` each and one with the rest.
 pub fn level_parent_count(shape: *const Shape) u32 {
     shape.assert_valid();
-    const level_tickets = shape.level_ticket_count();
-    const count = std.math.divCeil(u32, level_tickets, shape.children_per_parent) catch {
+    const ticket_count_per_level = shape.level_ticket_count();
+    const count = std.math.divCeil(u32, ticket_count_per_level, shape.children_per_parent) catch {
         unreachable; // `assert_valid` holds `children_per_parent >= 1`.
     };
     std.debug.assert(count >= 1);
     // The fewest parents whose blocks hold the level.
-    std.debug.assert((count - 1) * shape.children_per_parent < level_tickets);
-    std.debug.assert(count * shape.children_per_parent >= level_tickets);
+    std.debug.assert((count - 1) * shape.children_per_parent < ticket_count_per_level);
+    std.debug.assert(count * shape.children_per_parent >= ticket_count_per_level);
     return count;
 }
 
@@ -121,17 +124,17 @@ pub fn level_parent_count(shape: *const Shape) u32 {
 /// `children_per_parent`, the next one the rest, and the others none; the
 /// deepest level's tickets have none.
 pub fn child_count(shape: *const Shape, parent: ?u32) u32 {
-    const level_tickets = shape.level_ticket_count();
-    const number = parent orelse return level_tickets;
+    const ticket_count_per_level = shape.level_ticket_count();
+    const number = parent orelse return ticket_count_per_level;
     const parent_place = shape.place(number);
     if (parent_place.depth == shape.level_count) return 0;
-    const position = (number - 1) % level_tickets;
-    std.debug.assert(position < level_tickets);
-    const block_count = @divFloor(level_tickets, shape.children_per_parent);
+    const position = (number - 1) % ticket_count_per_level;
+    std.debug.assert(position < ticket_count_per_level);
+    const block_count = @divFloor(ticket_count_per_level, shape.children_per_parent);
     if (position < block_count) return shape.children_per_parent;
     if (position > block_count) return 0;
     // The parent after the full blocks has the rest, which may be none.
-    const rest = level_tickets % shape.children_per_parent;
+    const rest = ticket_count_per_level % shape.children_per_parent;
     std.debug.assert(rest < shape.children_per_parent);
     return rest;
 }
@@ -195,7 +198,7 @@ fn assert_valid(shape: *const Shape) void {
     std.debug.assert(shape.comments_per_ticket >= 1);
     std.debug.assert(shape.comments_per_ticket <= board.limits.ticket_comment_count_max);
     std.debug.assert(
-        shape.ticket_count <= board.limits.comment_count_max / shape.comments_per_ticket,
+        shape.ticket_count <= @divFloor(board.limits.comment_count_max, shape.comments_per_ticket),
     );
 }
 

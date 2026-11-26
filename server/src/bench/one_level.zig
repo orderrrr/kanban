@@ -25,16 +25,16 @@ const bench_options = @import("bench_options");
 /// it, and the re-key is the last step. A run that ends there leaves a
 /// column of even keys for the next run; one that fails part-way leaves its
 /// gaps long in the kept file, and the next run may re-key sooner.
-pub const sample_count = 100;
+pub const sample_count: u32 = 100;
 /// The moves into one gap between two keys that re-key a column: about 300,
 /// as a gap's key grows one character for every five moves, up to 64
 /// (design section 3).
-const gap_move_count_rekey = 300;
+const gap_move_count_rekey: u32 = 300;
 /// The moves into one gap after which a column that has not re-keyed is a
 /// fault: several times what a re-key needs.
-const rekey_move_count_max = 2_000;
+const rekey_move_count_max: u32 = 2_000;
 /// TL-1, the parent of every other ticket.
-const parent_number = 1;
+const parent_number: u32 = 1;
 
 const level_target = std.fmt.comptimePrint("/api/levels/TL-{d}", .{parent_number});
 const page_format = std.fmt.comptimePrint("{s}/columns/backlog?after={{s}}", .{level_target});
@@ -119,14 +119,14 @@ const Case = struct {
             };
             cursor_first.set(next);
         }
-        std.debug.assert(cursor_first.len >= 1);
+        std.debug.assert(cursor_first.length >= 1);
         return cursor_first;
     }
 
     /// Times `sample_count` next pages, walking the column from its first
     /// cursor and starting again at the first when it reaches the end.
     fn pages_run(case: *Case, cursor_first: *const Cursor) !void {
-        std.debug.assert(cursor_first.len >= 1);
+        std.debug.assert(cursor_first.length >= 1);
         var cursor = cursor_first.*;
         var target_buffer: [api.limits.target_bytes_max]u8 = undefined;
         for (0..sample_count) |_| {
@@ -139,7 +139,7 @@ const Case = struct {
             });
             cursor.set(try scan.next(answer.body) orelse cursor_first.text());
         }
-        std.debug.assert(cursor.len >= 1);
+        std.debug.assert(cursor.length >= 1);
     }
 
     /// Times `sample_count` moves to each of the four indexes.
@@ -211,6 +211,8 @@ const Case = struct {
 
     /// The column's re-key count, from the cursor of a level read.
     fn rekey_count_read(case: *Case) !u32 {
+        // The column re-keys only with a gap between two sub-tickets to move into.
+        std.debug.assert(case.sub_ticket_count >= 2);
         const answer = try case.send_untimed(&.{ .method = .GET, .target = level_target });
         const next = try scan.column_next(answer.body, .backlog) orelse {
             return error.ColumnShort;

@@ -52,7 +52,17 @@ pub const Choice = union(enum) {
     pub fn kind(choice: Choice) Pacing.Kind {
         return switch (choice) {
             .level_read, .column_page, .comment_page => .read,
-            else => .change,
+            .move_first,
+            .move_near,
+            .move_last,
+            .rename,
+            .schedule,
+            .description,
+            .comment_add,
+            .comment_remove,
+            .ticket_create,
+            .ticket_remove,
+            => .change,
         };
     }
 
@@ -91,14 +101,14 @@ pub const Held = struct { ticket: ?u32 = null, comment: ?u32 = null };
 const Position = enum { first, near, last };
 
 /// The kinds of read, each as likely as the others.
-const read_kind_count = 3;
+const read_kind_count: u32 = 3;
 /// The kinds of change, each as likely as the others: three moves, three
 /// edits, a comment add or remove, and a ticket create or remove. A pair is
 /// two kinds, so each of its two operations is as likely as any other change.
-const change_kind_count = 10;
+const change_kind_count: u32 = 10;
 /// The furthest index a near move goes to (design section 4: "an index up to
 /// 1,000").
-pub const move_near_index_max = 1_000;
+pub const move_near_index_max: u32 = 1_000;
 
 comptime {
     // Every tag of `Choice` is one kind: a pair's two tags share two kinds.
@@ -141,17 +151,19 @@ pub fn choose(mix: *const Mix, random: std.Random, kind: Pacing.Kind, held: Held
 }
 
 fn choose_read(mix: *const Mix, random: std.Random) Choice {
-    return switch (random.uintLessThan(u32, read_kind_count)) {
+    const choice: Choice = switch (random.uintLessThan(u32, read_kind_count)) {
         0 => .{ .level_read = mix.choose_level_parent(random) },
         1 => .{ .column_page = random.enumValue(board.Stage) },
         2 => .{ .comment_page = mix.choose_ticket(random) },
         else => unreachable, // Under `read_kind_count`.
     };
+    std.debug.assert(choice.kind() == .read);
+    return choice;
 }
 
 fn choose_change(mix: *const Mix, random: std.Random, held: Held) Choice {
     const ticket = mix.choose_ticket(random);
-    return switch (random.uintLessThan(u32, change_kind_count)) {
+    const choice: Choice = switch (random.uintLessThan(u32, change_kind_count)) {
         0 => .{ .move_first = mix.choose_move(ticket, .first, random) },
         1 => .{ .move_near = mix.choose_move(mix.choose_top_ticket(random), .near, random) },
         2 => .{ .move_last = mix.choose_move(ticket, .last, random) },
@@ -166,6 +178,8 @@ fn choose_change(mix: *const Mix, random: std.Random, held: Held) Choice {
         },
         else => unreachable, // Under `change_kind_count`.
     };
+    std.debug.assert(choice.kind() == .change);
+    return choice;
 }
 
 /// A parent whose level the mix reads: null for the top level, or one of the
@@ -203,9 +217,13 @@ fn choose_top_ticket(mix: *const Mix, random: std.Random) u32 {
 /// sub-tickets in the shape, so the created ticket is within the depth limit
 /// and in a column no move of the mix acts on.
 fn choose_childless_parent(mix: *const Mix, random: std.Random) u32 {
-    const level_tickets = mix.shape.level_ticket_count();
-    const position = random.intRangeLessThan(u32, mix.shape.level_parent_count(), level_tickets);
-    const parent = (mix.shape.level_count - 2) * level_tickets + 1 + position;
+    const level_ticket_count = mix.shape.level_ticket_count();
+    const position = random.intRangeLessThan(
+        u32,
+        mix.shape.level_parent_count(),
+        level_ticket_count,
+    );
+    const parent = (mix.shape.level_count - 2) * level_ticket_count + 1 + position;
     std.debug.assert(mix.shape.place(parent).depth == mix.shape.level_count - 1);
     std.debug.assert(mix.shape.child_count(parent) == 0);
     return parent;

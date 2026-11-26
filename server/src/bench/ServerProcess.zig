@@ -28,18 +28,18 @@ pub const Options = struct {
     start_up_wait_microseconds: u64 = 60 * std.time.us_per_s,
 };
 /// The pause between two tries while the server starts.
-const try_pause_milliseconds = 1;
+const try_pause_milliseconds: u32 = 1;
 /// The longest one try waits for an answer, so a server that takes the
 /// connection and says nothing cannot stop the wait's limit.
-const try_read_seconds = 1;
+const try_read_seconds: u16 = 1;
 /// The digits of the largest port.
-const port_digits_max = 5;
+const port_digits_max: u32 = 5;
 /// What the bench asks for to see that the server answers: the top level. The
 /// server answers only a Host that names its own port.
 const request_format = "GET /api/levels/top HTTP/1.1\r\nHost: localhost:{d}\r\n" ++
     "Connection: close\r\n\r\n";
 /// The longest request: the format with the longest port in place of "{d}".
-const request_bytes_max = request_format.len - "{d}".len + port_digits_max;
+const request_bytes_max: u32 = request_format.len - "{d}".len + port_digits_max;
 /// The start of an answer that succeeded.
 const answer_ok = "HTTP/1.1 200 ";
 
@@ -64,17 +64,22 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
     std.debug.assert(options.server_path.len >= 1);
     std.debug.assert(options.database_path.len >= 1);
     std.debug.assert(options.start_up_wait_microseconds >= 1);
-    const port = try port_free();
+    const port = try port_free(io);
     var port_buffer: [port_digits_max]u8 = undefined;
     // The buffer holds the largest port (comptime above).
     const port_text = std.fmt.bufPrint(&port_buffer, "{d}", .{port}) catch unreachable;
     const started_at = std.Io.Clock.awake.now(io);
     var child = try std.process.spawn(io, .{
+        .exe = .detect,
         .argv = &.{ options.server_path, "--db", options.database_path, "--port", port_text },
+        .cwd = .inherit,
+        .environ_map = null,
+        .expand_arg0 = .no_expand,
         .stdin = .ignore,
         .stdout = .ignore,
         .stderr = .inherit,
         .request_resource_usage_statistics = true,
+        .pgid = null,
     });
     errdefer abort(&child, io);
     while (microseconds_since(io, started_at) < options.start_up_wait_microseconds) {
@@ -152,9 +157,10 @@ fn microseconds_since(io: std.Io, from: std.Io.Timestamp) u64 {
 /// A port no one listens on now: the system's pick for a listener that is
 /// then closed, opened as the server opens its own. Another process could
 /// take it before the server does; the start then times out.
-fn port_free() !u16 {
+fn port_free(io: std.Io) !u16 {
     var listener = try api.Server.listener_open(0);
-    defer _ = std.c.close(listener.socket.handle);
+    defer listener.deinit(io);
+
     const port = listener.socket.address.getPort();
     std.debug.assert(port >= 1);
     return port;

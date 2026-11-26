@@ -3,10 +3,10 @@
 //! beside `wal_autocheckpoint = 0`). It runs a PASSIVE checkpoint, which
 //! waits for no reader and no lock, on its own connection, when the WAL reaches
 //! `settings.wal_pages_trigger` pages, or when it has new commits and
-//! `settings.checkpoint_interval_milliseconds` has passed. A checkpoint counts
-//! only when it folded the whole WAL; otherwise it is tried again. The
-//! writer's hook (`Wal.on_commit`) gives it the WAL's size, and folds the WAL
-//! itself past `settings.wal_pages_bound`.
+//! `settings.checkpoint_interval_ms` has passed. A checkpoint counts only
+//! when it folded the whole WAL; otherwise it is tried again. The writer's
+//! hook (`Wal.on_commit`) gives it the WAL's size, and folds the WAL itself
+//! past `settings.wal_pages_bound`.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -32,21 +32,21 @@ thread: std.Thread,
 /// When it checkpoints; the settings' values unless a test needs others.
 pub const Options = struct {
     pages_trigger: u32 = settings.wal_pages_trigger,
-    interval_milliseconds: u32 = settings.checkpoint_interval_milliseconds,
+    interval_ms: u32 = settings.checkpoint_interval_ms,
 };
 
 /// The pause between two looks at the WAL: short against the interval, and
 /// a look is a few atomic loads, so 100 a second cost nothing measurable.
-const look_pause_milliseconds = 10;
+const look_pause_ms: u32 = 10;
 /// The thread's stack: a checkpoint's own use is SQLite's, a few KiB deep.
-const thread_stack_bytes = 256 * 1024;
+const thread_stack_bytes: u32 = 256 * 1024;
 /// Its memory beyond the binary, at most: its page cache and its stack.
 /// `api.limits` counts it in the memory beyond the page caches.
-pub const memory_kib_max = settings.cache_kib_checkpointer +
+pub const memory_kib_max: u32 = settings.cache_kib_checkpointer +
     @divExact(thread_stack_bytes, 1024);
 
 comptime {
-    std.debug.assert(look_pause_milliseconds < settings.checkpoint_interval_milliseconds);
+    std.debug.assert(look_pause_ms < settings.checkpoint_interval_ms);
 }
 
 const Checkpointer = @This();
@@ -62,10 +62,10 @@ pub fn start(
     options: Options,
 ) (settings.Error || std.Thread.SpawnError)!void {
     std.debug.assert(options.pages_trigger >= 1);
-    std.debug.assert(options.interval_milliseconds >= 1);
-    // Each look pauses for `look_pause_milliseconds`, so a shorter interval
-    // could not work as it says.
-    std.debug.assert(options.interval_milliseconds > look_pause_milliseconds);
+    std.debug.assert(options.interval_ms >= 1);
+    // Each look pauses for `look_pause_ms`, so a shorter interval could not
+    // work as it says.
+    std.debug.assert(options.interval_ms > look_pause_ms);
     std.debug.assert(options.pages_trigger < store.wal.pages_bound);
     // A store's file is on disk, never in memory, so it has a path.
     const path = store.writer.database.filename().?;
@@ -99,8 +99,8 @@ pub fn stop(checkpointer: *Checkpointer) void {
     checkpointer.* = undefined;
 }
 
-/// Looks at the WAL every `look_pause_milliseconds` until stopped. Not
-/// bounded by a count: `stop` ends it.
+/// Looks at the WAL every `look_pause_ms` until stopped. Not bounded by a
+/// count: `stop` ends it.
 fn run(checkpointer: *Checkpointer) void {
     std.debug.assert(checkpointer.options.pages_trigger >= 1);
     std.debug.assert(checkpointer.options.pages_trigger < checkpointer.wal.pages_bound);
@@ -108,7 +108,7 @@ fn run(checkpointer: *Checkpointer) void {
     // board was opened with: the migrations' WAL, or a large one a crashed
     // server left, before a commit takes it past the bound and folds it
     // inside that commit.
-    const interval: std.Io.Duration = .fromMilliseconds(checkpointer.options.interval_milliseconds);
+    const interval: std.Io.Duration = .fromMilliseconds(checkpointer.options.interval_ms);
     var tried_at = std.Io.Clock.awake.now(checkpointer.io).subDuration(interval);
     // Each source of failure is said once: the writer's checkpoints past the
     // bound, and this thread's own.
@@ -121,7 +121,7 @@ fn run(checkpointer: *Checkpointer) void {
     var opened_wal_folded = false;
     // The first look runs as soon as the thread starts; the pause comes after
     // each look, `continue` too. The thread is never cancelled; `stop` ends it.
-    const pause: std.Io.Duration = .fromMilliseconds(look_pause_milliseconds);
+    const pause: std.Io.Duration = .fromMilliseconds(look_pause_ms);
     while (!checkpointer.stop_requested.load(.acquire)) : ({
         checkpointer.io.sleep(pause, .awake) catch unreachable;
     }) {
@@ -166,10 +166,10 @@ fn run(checkpointer: *Checkpointer) void {
 /// and `waited` since the last try: the WAL has reached its trigger, or
 /// `waited` has passed the interval.
 fn run_due(checkpointer: *const Checkpointer, waited: std.Io.Duration) bool {
-    std.debug.assert(checkpointer.options.interval_milliseconds >= 1);
+    std.debug.assert(checkpointer.options.interval_ms >= 1);
     const pages = checkpointer.wal.pages.load(.acquire);
     if (pages >= checkpointer.options.pages_trigger) return true;
-    return waited.toMilliseconds() >= checkpointer.options.interval_milliseconds;
+    return waited.toMilliseconds() >= checkpointer.options.interval_ms;
 }
 
 const testing = @import("testing.zig");
@@ -211,7 +211,7 @@ test "the checkpointer folds the WAL once it reaches its size" {
     var checkpointer: Checkpointer = undefined;
     try checkpointer.start(std.testing.io, &store, .{
         .pages_trigger = 8,
-        .interval_milliseconds = 3_600_000,
+        .interval_ms = 3_600_000,
     });
     defer checkpointer.stop();
 
@@ -246,7 +246,7 @@ test "the checkpointer folds a small WAL once its interval passes" {
     var checkpointer: Checkpointer = undefined;
     try checkpointer.start(std.testing.io, &store, .{
         .pages_trigger = 1_000,
-        .interval_milliseconds = 50,
+        .interval_ms = 50,
     });
     defer checkpointer.stop();
 
@@ -270,7 +270,7 @@ test "the checkpointer folds what the migrations left" {
     var checkpointer: Checkpointer = undefined;
     try checkpointer.start(std.testing.io, &store, .{
         .pages_trigger = 1_000,
-        .interval_milliseconds = 3_600_000,
+        .interval_ms = 3_600_000,
     });
     defer checkpointer.stop();
 
@@ -288,7 +288,7 @@ test "a look is due at the trigger or after the interval, and not before" {
         .database = undefined,
         .wal = &wal,
         .io = undefined,
-        .options = .{ .pages_trigger = 8, .interval_milliseconds = 1_000 },
+        .options = .{ .pages_trigger = 8, .interval_ms = 1_000 },
         .commit_count_folded = .init(0),
         .thread = undefined,
     };

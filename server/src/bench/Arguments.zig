@@ -23,7 +23,7 @@ pub const client_count_default: u8 = 10;
 pub const duration_seconds_max: u16 = 3600;
 /// The most clients: the server's connection queue holds 64, so more would
 /// measure only its `503`.
-pub const client_count_max = api.limits.connection_queue_count;
+pub const client_count_max: u32 = api.limits.connection_queue_count;
 
 /// What to print when the arguments are wrong.
 pub const usage = std.fmt.comptimePrint(
@@ -32,9 +32,9 @@ pub const usage = std.fmt.comptimePrint(
 );
 
 /// The flags, each of which takes one value.
-const flag_count = 3;
+const flag_count: u32 = 3;
 /// The most arguments `parse` reads: every flag once, with its value.
-pub const argument_count_max = flag_count * 2;
+pub const argument_count_max: u32 = flag_count * 2;
 
 const Arguments = @This();
 

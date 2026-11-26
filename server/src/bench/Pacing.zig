@@ -17,13 +17,13 @@ client_count: u8,
 const reads_per_second: u32 = 40;
 const changes_per_second: u32 = 4;
 /// Every send, read or change, is due at a fixed slot.
-const sends_per_second = reads_per_second + changes_per_second;
+const sends_per_second: u32 = reads_per_second + changes_per_second;
 /// One send in this many is a change.
-const slots_per_change = @divExact(sends_per_second, changes_per_second);
+const slots_per_change: u32 = @divExact(sends_per_second, changes_per_second);
 /// The time between one client's sends, rounded down.
 const gap_nanoseconds: u64 = @divFloor(std.time.ns_per_s, sends_per_second);
 /// The sends one client makes in the longest run.
-const slot_count_max = slot_count(Arguments.duration_seconds_max);
+const slot_count_max: u32 = slot_count(Arguments.duration_seconds_max);
 
 comptime {
     std.debug.assert(changes_per_second >= 1);
@@ -233,7 +233,7 @@ test "fifty clients send 2,000 reads and 200 changes, spread over the second" {
 // with each client and stays under one gap, so the clients' sends interleave.
 test "every client count spreads its clients within one gap" {
     for (1..Arguments.client_count_max + 1) |client_count| {
-        var phase_before_nanoseconds: ?u64 = null;
+        var phase_nanoseconds_before: ?u64 = null;
         for (0..client_count) |client_index| {
             const pacing: Pacing = .{
                 .client_index = @intCast(client_index),
@@ -241,12 +241,12 @@ test "every client count spreads its clients within one gap" {
             };
             const phase_nanoseconds = pacing.offset_nanoseconds(0);
             try std.testing.expect(phase_nanoseconds < gap_nanoseconds);
-            if (phase_before_nanoseconds) |before| {
+            if (phase_nanoseconds_before) |before| {
                 try std.testing.expect(phase_nanoseconds > before);
             } else {
                 try std.testing.expectEqual(0, phase_nanoseconds);
             }
-            phase_before_nanoseconds = phase_nanoseconds;
+            phase_nanoseconds_before = phase_nanoseconds;
         }
     }
 }
@@ -282,15 +282,6 @@ fn test_at(milliseconds: u32) std.Io.Timestamp {
     return test_at_nanoseconds(@as(u64, milliseconds) * std.time.ns_per_ms);
 }
 
-fn test_timed_from(
-    due_at: std.Io.Timestamp,
-    free_at: std.Io.Timestamp,
-    sent_at: std.Io.Timestamp,
-) std.Io.Timestamp {
-    const moments: Moments = .{ .due_at = due_at, .free_at = free_at, .sent_at = sent_at };
-    return moments.timed_from();
-}
-
 // A send due at 100 ms. Held up by its own previous answer until 120 ms, it
 // is timed from 100 ms, whether sent at 120 ms or a little later, at 125 ms:
 // those 20 or 25 ms count. Free 1 ns after it was due, it is held up too.
@@ -299,11 +290,35 @@ fn test_timed_from(
 // tick early, at 99 ms, it is timed from when it was sent.
 test "a send is timed from its due moment only when its own answer held it up" {
     const due_at = test_at(100);
-    try std.testing.expectEqual(due_at, test_timed_from(due_at, test_at(120), test_at(120)));
-    try std.testing.expectEqual(due_at, test_timed_from(due_at, test_at(120), test_at(125)));
     const free_late = test_at_nanoseconds(100 * std.time.ns_per_ms + 1);
-    try std.testing.expectEqual(due_at, test_timed_from(due_at, free_late, test_at(101)));
-    try std.testing.expectEqual(test_at(106), test_timed_from(due_at, test_at(90), test_at(106)));
-    try std.testing.expectEqual(test_at(103), test_timed_from(due_at, due_at, test_at(103)));
-    try std.testing.expectEqual(test_at(99), test_timed_from(due_at, test_at(90), test_at(99)));
+    const Case = struct { moments: Moments, timed_from: std.Io.Timestamp };
+    const cases = [_]Case{
+        .{
+            .moments = .{ .due_at = due_at, .free_at = test_at(120), .sent_at = test_at(120) },
+            .timed_from = due_at,
+        },
+        .{
+            .moments = .{ .due_at = due_at, .free_at = test_at(120), .sent_at = test_at(125) },
+            .timed_from = due_at,
+        },
+        .{
+            .moments = .{ .due_at = due_at, .free_at = free_late, .sent_at = test_at(101) },
+            .timed_from = due_at,
+        },
+        .{
+            .moments = .{ .due_at = due_at, .free_at = test_at(90), .sent_at = test_at(106) },
+            .timed_from = test_at(106),
+        },
+        .{
+            .moments = .{ .due_at = due_at, .free_at = due_at, .sent_at = test_at(103) },
+            .timed_from = test_at(103),
+        },
+        .{
+            .moments = .{ .due_at = due_at, .free_at = test_at(90), .sent_at = test_at(99) },
+            .timed_from = test_at(99),
+        },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqual(case.timed_from, case.moments.timed_from());
+    }
 }

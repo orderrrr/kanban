@@ -52,6 +52,8 @@ pub const Records = struct {
     held_up_count: u32 = 0,
     mutex: std.Io.Mutex = .init,
 
+    /// Counts one send of `operation` that took `duration_microseconds`.
+    /// Senders on several threads share `records`, so it holds the mutex.
     pub fn record(
         records: *Records,
         io: std.Io,
@@ -108,10 +110,10 @@ pub const Records = struct {
 
 /// The time from the run's start to the clients' first sends: room to start
 /// every thread, so the first sends are not late.
-const start_delay_milliseconds = 100;
+const start_delay_milliseconds: u32 = 100;
 /// Each thread's stack: a sender's and a listener's buffers are small; a
 /// sender's answer buffer is on the heap.
-const thread_stack_bytes = 1024 * 1024;
+const thread_stack_bytes: u32 = 1024 * 1024;
 /// Every bench thread's settings: the senders' and the listeners'.
 const thread_config: std.Thread.SpawnConfig = .{
     .stack_size = thread_stack_bytes,
@@ -119,10 +121,10 @@ const thread_config: std.Thread.SpawnConfig = .{
 };
 /// What a client can hold at the end: a ticket and a comment, each removed
 /// by one more change.
-const held_count_max = 2;
+const held_count_max: u32 = 2;
 /// A sleep ends at or after its time, or a clock tick early; a second pass
 /// covers that tick. After it, the send goes at once.
-const wait_pass_count_max = 2;
+const wait_pass_count_max: u32 = 2;
 
 /// The requests' targets and bodies, written into each client's buffers.
 const target_level_format = "/api/levels/TL-{d}";
@@ -138,7 +140,7 @@ const body_schedule = "{\"schedule\":{\"start\":\"2026-11-25\",\"due\":\"2026-12
 const body_comment = "{\"text\":\"A comment from the bench.\"}";
 /// The longest change body: a create or a description with its largest
 /// number.
-pub const body_bytes_max = 64;
+pub const body_bytes_max: u32 = 64;
 
 comptime {
     const number_max = board.limits.generated_number_max;
@@ -297,6 +299,9 @@ fn cursors_first_read(client: *Client, io: std.Io, cursors: *Cursors) !void {
     for (std.enums.values(board.Stage)) |stage| {
         const next = try scan.column_next(answer.body, stage) orelse return error.ColumnShort;
         cursors.getPtr(stage).set(next);
+    }
+    for (std.enums.values(board.Stage)) |stage| {
+        std.debug.assert(cursors.getPtrConst(stage).length >= 1);
     }
 }
 
@@ -598,16 +603,14 @@ const test_shape: Shape = .{
     .comments_per_ticket = 2,
 };
 
-/// Seeds `test_shape` at `path`, serves it, and runs the load with
-/// `mix_shape` (the seeded one, or one the file does not hold) into
+/// A test run's load: the mix's shape (the seeded one, or one the file does
+/// not hold), its length and its clients, named, so the two counts cannot be
+/// swapped.
+const TestLoad = struct { mix_shape: *const Shape, duration_seconds: u16, client_count: u8 };
+
+/// Seeds `test_shape` at `path`, serves it, and runs `test_load` into
 /// `records`. The server is stopped before the caller checks anything.
-fn test_run(
-    path: [:0]const u8,
-    mix_shape: *const Shape,
-    duration_seconds: u16,
-    client_count: u8,
-    records: *Records,
-) !void {
+fn test_run(path: [:0]const u8, test_load: TestLoad, records: *Records) !void {
     const tallies = try std.testing.allocator.alloc(seed.Tally, test_shape.ticket_count);
     defer std.testing.allocator.free(tallies);
     try seed.write(path, &test_shape, tallies);
@@ -618,9 +621,9 @@ fn test_run(
     records.* = .{};
     const options: Options = .{
         .port = server.port,
-        .shape = mix_shape,
-        .duration_seconds = duration_seconds,
-        .client_count = client_count,
+        .shape = test_load.mix_shape,
+        .duration_seconds = test_load.duration_seconds,
+        .client_count = test_load.client_count,
     };
     try run(records, std.testing.allocator, io, &options);
     // `stop` ends the process on every path, and is the last step that fails.
@@ -650,7 +653,11 @@ test "the load run drives a real server, and the board keeps its size" {
     const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
     const records = try std.testing.allocator.create(Records);
     defer std.testing.allocator.destroy(records);
-    try test_run(path, &test_shape, 2, 8, records);
+    try test_run(path, .{
+        .mix_shape = &test_shape,
+        .duration_seconds = 2,
+        .client_count = 8,
+    }, records);
 
     for (std.enums.values(targets.Operation)) |operation| {
         try std.testing.expectEqual(0, records.failure_counts.get(operation));
@@ -683,13 +690,14 @@ test "the load run drives a real server, and the board keeps its size" {
     // ones and the removes of what the clients held at the end.
     const deliveries = records.histograms.getPtr(.sse_delivery);
     try std.testing.expectEqual(0, deliveries.total_count % delivery.stream_count);
-    const committed_count = deliveries.total_count / delivery.stream_count;
+    const committed_count = @divExact(deliveries.total_count, delivery.stream_count);
     try std.testing.expect(committed_count >= change_timed_count);
     try std.testing.expect(committed_count <= change_timed_count + 8 * held_count_max);
     // Every delivery came within a client's longest wait for an answer. A
     // tighter bound fails on a loaded machine; the late ones are counted as
     // failures, which the check above finds.
-    const delivery_wait_microseconds_max = Client.answer_wait_seconds_max * std.time.us_per_s;
+    const delivery_wait_microseconds_max: u32 =
+        @as(u32, Client.answer_wait_seconds_max) * std.time.us_per_s;
     try std.testing.expect(deliveries.duration_max().? < delivery_wait_microseconds_max);
     // The page's re-read ran after the events, and none failed.
     try std.testing.expect(records.histograms.getPtr(.re_read).total_count >= 1);
@@ -710,7 +718,11 @@ test "a send that is not 2xx is a failure, and changes nothing it did not make" 
     defer std.testing.allocator.destroy(records);
     var larger = test_shape;
     larger.ticket_count *= 2;
-    try test_run(path, &larger, 1, 2, records);
+    try test_run(path, .{
+        .mix_shape = &larger,
+        .duration_seconds = 1,
+        .client_count = 2,
+    }, records);
 
     var failure_count: u32 = 0;
     var timed_count: u32 = 0;

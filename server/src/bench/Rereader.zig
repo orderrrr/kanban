@@ -30,14 +30,14 @@ listener: *delivery.Listener,
 event_id_done: ?u32 = null,
 
 /// The next pages a page re-reads: the pages it had loaded past the first.
-const page_count = 3;
+const page_count: u32 = 3;
 /// The pause between two looks for a new event.
-const look_pause_milliseconds = 1;
+const look_pause_milliseconds: u32 = 1;
 /// The column the page had scrolled.
 const stage: board.Stage = .backlog;
 /// TL-1, whose comment page a page with the sidebar open re-reads: its page
 /// reads the comments of the whole board below it.
-const comment_ticket_number = 1;
+const comment_ticket_number: u32 = 1;
 
 comptime {
     std.debug.assert(page_count >= 1);
@@ -94,7 +94,7 @@ fn reread(rereader: *Rereader) !u32 {
     cursor.set(try scan.column_next(level.body, stage) orelse return error.ColumnShort);
     var target_buffer: [api.limits.target_bytes_max]u8 = undefined;
     for (0..page_count) |page_index| {
-        std.debug.assert(cursor.len >= 1);
+        std.debug.assert(cursor.length >= 1);
         const target_page = std.fmt.bufPrint(&target_buffer, load.target_page_format, .{
             stage.name(),
             cursor.text(),

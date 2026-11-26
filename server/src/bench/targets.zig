@@ -70,7 +70,7 @@ pub const Operation = enum {
         const duration_microseconds_p99 = histogram.percentile(99) orelse return .missed;
         std.debug.assert(histogram.total_count >= 1);
         std.debug.assert(duration_microseconds_p99 <= histogram.duration_max().?);
-        return verdict_measured(duration_microseconds_p99, target);
+        return verdict_measured(.{ .measured = duration_microseconds_p99, .target = target });
     }
 };
 
@@ -107,12 +107,18 @@ comptime {
     }
 }
 
-/// The verdict on one measured value against its target, in the same unit: a
-/// 99th percentile, the start-up time or the memory.
-pub fn verdict_measured(measured: u64, target: u64) Verdict {
-    std.debug.assert(target >= 1);
-    if (measured <= target) return .met;
-    std.debug.assert(measured > target);
+/// One measured value and its target, in the same unit: a 99th percentile, the
+/// start-up time or the memory. A struct, so that the two cannot be swapped.
+pub const Measurement = struct {
+    measured: u64,
+    target: u64,
+};
+
+/// The verdict on one measured value against its target.
+pub fn verdict_measured(measurement: Measurement) Verdict {
+    std.debug.assert(measurement.target >= 1);
+    if (measurement.measured <= measurement.target) return .met;
+    std.debug.assert(measurement.measured > measurement.target);
     return .missed;
 }
 
@@ -185,8 +191,18 @@ test "a target with no times is missed, and no target is recorded" {
 // unit over.
 test "start-up and memory are met at their targets and missed one over" {
     const start_up = start_up_microseconds_max;
-    try std.testing.expectEqual(.met, verdict_measured(start_up, start_up_microseconds_max));
-    try std.testing.expectEqual(.missed, verdict_measured(start_up + 1, start_up_microseconds_max));
-    try std.testing.expectEqual(.met, verdict_measured(memory_bytes_max, memory_bytes_max));
-    try std.testing.expectEqual(.missed, verdict_measured(memory_bytes_max + 1, memory_bytes_max));
+    const memory = memory_bytes_max;
+    try std.testing.expectEqual(
+        .met,
+        verdict_measured(.{ .measured = start_up, .target = start_up }),
+    );
+    try std.testing.expectEqual(
+        .missed,
+        verdict_measured(.{ .measured = start_up + 1, .target = start_up }),
+    );
+    try std.testing.expectEqual(.met, verdict_measured(.{ .measured = memory, .target = memory }));
+    try std.testing.expectEqual(
+        .missed,
+        verdict_measured(.{ .measured = memory + 1, .target = memory }),
+    );
 }

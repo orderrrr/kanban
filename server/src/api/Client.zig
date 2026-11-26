@@ -79,6 +79,7 @@ pub fn init(
 ) error{SocketOption}!void {
     std.debug.assert(handle >= 0);
     std.debug.assert(read_buffer.len >= 1);
+    std.debug.assert(settings.timeout_ms >= 1);
     // `options_set` (shared with the stream pool) sets both timeouts; the
     // read one is then shortened for the first byte, on purpose.
     try options_set(handle, settings.timeout_ms);
@@ -192,6 +193,8 @@ fn stream(
     std.debug.assert(read_bytes <= destination.len);
     // The client has begun, so the rest of its request gets the full time.
     if (client.read_timeout_pending_ms) |timeout_ms| {
+        // `init` sets it only when the first byte's timeout is shorter.
+        std.debug.assert(timeout_ms > limits.first_byte_timeout_ms);
         timeout_set(client.handle, std.c.SO.RCVTIMEO, timeout_ms) catch return error.ReadFailed;
         client.read_timeout_pending_ms = null;
     }

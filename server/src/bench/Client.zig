@@ -17,14 +17,14 @@ answer_buffer: *[answer_bytes_max]u8,
 
 /// The largest answer: a comment page is up to about 400 KB (design section
 /// 6), the largest the server gives.
-pub const answer_bytes_max = 512 * 1024;
+pub const answer_bytes_max: u32 = 512 * 1024;
 /// The comment page the buffer must hold.
-const comment_page_bytes = 400 * 1000;
+const comment_page_bytes: u32 = 400 * 1000;
 /// The longest a request waits for each read of its answer: the server's own
 /// socket timeout. Past this the server is stuck, and the run stops.
-pub const answer_wait_seconds_max = 10;
+pub const answer_wait_seconds_max: u16 = 10;
 /// The writer's buffer: a head fits; a body that does not is sent through it.
-const write_buffer_bytes = 2048;
+const write_buffer_bytes: u32 = 2048;
 
 comptime {
     std.debug.assert(answer_bytes_max >= comment_page_bytes);
@@ -231,8 +231,10 @@ fn answer_parse(text: []const u8) !Head {
 /// not a number is `AnswerMalformed`, not "no length": the server sent a
 /// broken head.
 fn answer_parse_length(head: []const u8) error{AnswerMalformed}!?u64 {
+    // An answer fits its buffer, so its head does, and an index fits a `u32`.
+    std.debug.assert(head.len <= answer_bytes_max);
     const name = "\r\ncontent-length:";
-    var index: usize = 0;
+    var index: u32 = 0;
     while (index + name.len <= head.len) : (index += 1) {
         if (!std.ascii.eqlIgnoreCase(head[index..][0..name.len], name)) continue;
         const rest = head[index + name.len ..];

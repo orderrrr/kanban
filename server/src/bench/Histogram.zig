@@ -32,17 +32,21 @@ pub const buckets_microseconds_max: u32 = bucket_width_microseconds * (bucket_co
 const Histogram = @This();
 
 comptime {
-    std.debug.assert(bucket_count <= std.math.maxInt(u32) / bucket_width_microseconds);
+    std.debug.assert(bucket_count <= @divFloor(std.math.maxInt(u32), bucket_width_microseconds));
 }
 
 /// Counts one time of `duration_microseconds`.
 pub fn record(histogram: *Histogram, duration_microseconds: u32) void {
     std.debug.assert(histogram.total_count < std.math.maxInt(u32));
     if (duration_microseconds <= buckets_microseconds_max) {
-        // Rounded up, so the bucket's top is at or just above the time; the
-        // sum cannot overflow, as the time is at most 1 s.
-        const index = (duration_microseconds + bucket_width_microseconds - 1) /
-            bucket_width_microseconds;
+        // Rounded up, so the bucket's top is at or just above the time.
+        const index = std.math.divCeil(
+            u32,
+            duration_microseconds,
+            bucket_width_microseconds,
+        ) catch {
+            unreachable; // The divisor is not 0.
+        };
         std.debug.assert(index < bucket_count);
         histogram.counts[index] += 1;
     } else {

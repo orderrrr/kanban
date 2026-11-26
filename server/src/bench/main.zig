@@ -19,7 +19,7 @@ const bench_options = @import("bench_options");
 
 /// The argument buffer holds one more than `parse` reads, so that too many
 /// arguments still reach it and are refused there with the usage text.
-const argument_buffer_count = Arguments.argument_count_max + 1;
+const argument_buffer_count: u32 = Arguments.argument_count_max + 1;
 /// The report's file in `--dir`, rewritten by each run.
 const report_file_name = "report.txt";
 
@@ -74,11 +74,11 @@ fn run(gpa: std.mem.Allocator, io: std.Io, given: *const Arguments) !bool {
     var one_level_name_buffer: [files.name_bytes_max]u8 = undefined;
     const board_name = board.name(&board_name_buffer);
     const one_level_name = one_level_board.name(&one_level_name_buffer);
-    const board_path = try path_join(&board_path_buffer, .{
+    const board_path = try files.path_join(&board_path_buffer, .{
         .directory = given.directory,
         .name = board_name,
     });
-    const one_level_path = try path_join(&one_level_path_buffer, .{
+    const one_level_path = try files.path_join(&one_level_path_buffer, .{
         .directory = given.directory,
         .name = one_level_name,
     });
@@ -109,18 +109,6 @@ fn run(gpa: std.mem.Allocator, io: std.Io, given: *const Arguments) !bool {
     };
     try report_write(io, given.directory, &report);
     return report.passed();
-}
-
-/// A file's name in a directory, named, so the two cannot be swapped.
-const PathParts = struct { directory: []const u8, name: []const u8 };
-
-/// The parts joined as a path, with its end zero for SQLite.
-fn path_join(buffer: *[std.Io.Dir.max_path_bytes]u8, parts: PathParts) ![:0]const u8 {
-    std.debug.assert(parts.directory.len >= 1);
-    std.debug.assert(parts.name.len >= 1);
-    const text = try std.fmt.bufPrint(buffer, "{s}/{s}\x00", .{ parts.directory, parts.name });
-    std.debug.assert(text[text.len - 1] == 0);
-    return text[0 .. text.len - 1 :0];
 }
 
 /// Makes sure the file at `path` holds `board`, and whether it does: a disk
@@ -206,6 +194,8 @@ fn one_level_serve(
     return served_stop(io, &server, path, file_bytes);
 }
 
+/// The size in bytes of the board's file at `path`: a built file is never
+/// empty.
 fn file_bytes_read(io: std.Io, path: [:0]const u8) !u64 {
     std.debug.assert(path.len >= 1);
     const stat = try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true });
@@ -246,7 +236,10 @@ fn report_write(io: std.Io, directory: []const u8, report: *const Report) !void 
     std.debug.assert(text.len <= Report.text_bytes_max);
     try std.Io.File.stdout().writeStreamingAll(io, text);
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = try path_join(&path_buffer, .{ .directory = directory, .name = report_file_name });
+    const path = try files.path_join(&path_buffer, .{
+        .directory = directory,
+        .name = report_file_name,
+    });
     // Rewritten by each run.
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = path,

@@ -23,24 +23,27 @@ const std = @import("std");
 const store = @import("store");
 const Histogram = @import("Histogram.zig");
 const Shape = @import("Shape.zig");
+const files = @import("files.zig");
 
 /// Each probe's rounds: a comment added, a ticket created, a top ticket
 /// moved to the top, then the comment and the ticket removed.
-const round_count = 1_000;
+const round_count: u32 = 1_000;
 /// SQLite's own auto-checkpoint at its default size, 1,000 pages: the pragma
 /// puts back SQLite's hook in place of the store's.
 const autocheckpoint_sqlite = "PRAGMA wal_autocheckpoint = 1000";
 /// No auto-checkpoint at all: the pragma also takes the store's hook away.
 const autocheckpoint_off = "PRAGMA wal_autocheckpoint = 0";
-const kind_count = std.enums.values(Kind).len;
-const change_count = round_count * kind_count;
+/// Which auto-checkpoint a probe runs with: SQLite's own or none.
+const Autocheckpoint = enum { sqlite, off };
+const kind_count: u32 = std.enums.values(Kind).len;
+const change_count: u32 = round_count * kind_count;
 /// A change slower than this is a spike: the change target.
-const spike_microseconds = 5_000;
+const spike_microseconds: u32 = 5_000;
 /// The moves timed after opening a file with a leftover log.
-const move_count_after_log = 5;
+const move_count_after_log: u32 = 5;
 /// The readers the store opens: one, the fewest it takes. Idle readers do
 /// not change how long a change takes.
-const reader_count = 1;
+const reader_count: u8 = 1;
 /// The fixed time each change is stamped with.
 const changed_at: store.time.Time = "2026-11-25T00:00:00.000Z".*;
 /// A ticket one level above the deepest with no sub-tickets, where the load
@@ -169,22 +172,18 @@ fn wal_bytes(io: std.Io, path: []const u8) !u64 {
     return stat.size;
 }
 
-fn path_join(buffer: []u8, directory: []const u8, name: []const u8) ![:0]const u8 {
-    std.debug.assert(directory.len >= 1);
-    std.debug.assert(name.len >= 1);
-    const text = try std.fmt.bufPrint(buffer, "{s}/{s}\x00", .{ directory, name });
-    return text[0 .. text.len - 1 :0];
-}
-
 /// A: the default auto-checkpoint.
-fn probe_a(
+fn probe_autocheckpoint_sqlite(
     io: std.Io,
     directory: []const u8,
     times: *Times,
     diagnostics: *store.Diagnostics,
 ) !void {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = try path_join(&path_buffer, directory, "probe-a.db");
+    const path = try files.path_join(&path_buffer, .{
+        .directory = directory,
+        .name = "probe-a.db",
+    });
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
@@ -203,30 +202,33 @@ fn probe_a(
 }
 
 /// B: no auto-checkpoint, then one checkpoint of everything, timed.
-fn probe_b(
+fn probe_autocheckpoint_off(
     io: std.Io,
     directory: []const u8,
     times: *Times,
     diagnostics: *store.Diagnostics,
 ) !void {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = try path_join(&path_buffer, directory, "probe-b.db");
+    const path = try files.path_join(&path_buffer, .{
+        .directory = directory,
+        .name = "probe-b.db",
+    });
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
     // No checkpoint at all.
     try board_store.writer.database.exec(autocheckpoint_off);
-    const wal_before = try wal_bytes(io, path);
+    const wal_bytes_before = try wal_bytes(io, path);
     times.* = .{};
     try rounds_run(&board_store, io, times);
     times.print("B, auto-checkpoint off");
-    const wal_after = try wal_bytes(io, path);
+    const wal_bytes_after = try wal_bytes(io, path);
     // With no checkpoint, the log only grows.
-    try std.testing.expect(wal_after >= wal_before);
+    try std.testing.expect(wal_bytes_after >= wal_bytes_before);
     std.debug.print("  log grew {d} -> {d} bytes ({d} bytes a change)\n", .{
-        wal_before,
-        wal_after,
-        @divFloor(wal_after - wal_before, change_count),
+        wal_bytes_before,
+        wal_bytes_after,
+        @divFloor(wal_bytes_after - wal_bytes_before, change_count),
     });
     const started_at = std.Io.Clock.awake.now(io);
     var checkpoint = try board_store.writer.database.prepare("PRAGMA wal_checkpoint(PASSIVE)");
@@ -246,23 +248,26 @@ fn probe_b(
 }
 
 /// C: the first moves after opening the clone `name`, which has a large log
-/// left over, with the auto-checkpoint on or off.
-fn probe_c(
+/// left over, with SQLite's auto-checkpoint or none.
+fn probe_leftover_wal(
     io: std.Io,
     directory: []const u8,
     name: []const u8,
-    checkpoint_on: bool,
+    autocheckpoint: Autocheckpoint,
     diagnostics: *store.Diagnostics,
 ) !void {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path = try path_join(&path_buffer, directory, name);
-    const wal_before = try wal_bytes(io, path);
+    const path = try files.path_join(&path_buffer, .{ .directory = directory, .name = name });
+    const wal_bytes_before = try wal_bytes(io, path);
     std.debug.print("C, {s}: a {d}-byte log left over, auto-checkpoint {s}\n", .{
         name,
-        wal_before,
-        if (checkpoint_on) "on" else "off",
+        wal_bytes_before,
+        switch (autocheckpoint) {
+            .sqlite => "on",
+            .off => "off",
+        },
     });
-    try std.testing.expect(wal_before >= 1);
+    try std.testing.expect(wal_bytes_before >= 1);
     var started_at = std.Io.Clock.awake.now(io);
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path, diagnostics);
@@ -270,10 +275,10 @@ fn probe_c(
     std.debug.print("  open: {d} us\n", .{microseconds_since(io, started_at)});
     // On: SQLite's own auto-checkpoint, as when the outlier was seen; off:
     // none at all. Either pragma takes the store's hook away.
-    const pragma: [:0]const u8 = if (checkpoint_on)
-        autocheckpoint_sqlite
-    else
-        autocheckpoint_off;
+    const pragma: [:0]const u8 = switch (autocheckpoint) {
+        .sqlite => autocheckpoint_sqlite,
+        .off => autocheckpoint_off,
+    };
     try board_store.writer.database.exec(pragma);
     // TL-1's first sub-tickets, in its Backlog, moved to its top.
     var move_index: u32 = 0;
@@ -313,8 +318,8 @@ fn probes_run(
     diagnostics: *store.Diagnostics,
 ) !void {
     std.debug.assert(directory.len >= 1);
-    try probe_a(io, directory, times, diagnostics);
-    try probe_b(io, directory, times, diagnostics);
-    try probe_c(io, directory, "probe-one.db", true, diagnostics);
-    try probe_c(io, directory, "probe-one-off.db", false, diagnostics);
+    try probe_autocheckpoint_sqlite(io, directory, times, diagnostics);
+    try probe_autocheckpoint_off(io, directory, times, diagnostics);
+    try probe_leftover_wal(io, directory, "probe-one.db", .sqlite, diagnostics);
+    try probe_leftover_wal(io, directory, "probe-one-off.db", .off, diagnostics);
 }

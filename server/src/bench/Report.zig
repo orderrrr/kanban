@@ -21,27 +21,27 @@ board_server: Served,
 one_level_server: ?Served,
 
 /// The longest report: a line for each operation and a few more.
-pub const text_bytes_max = 8 * 1024;
+pub const text_bytes_max: u32 = 8 * 1024;
 /// The longest decimal the report prints: a `u64` and its places.
-const decimal_bytes_max = 24;
+const decimal_bytes_max: u32 = 24;
 const table_head = "Operation                Count   p50 ms   p99 ms   Max ms Target ms Failures" ++
     "  Verdict\n";
 const table_line_format = "{s:<22}{d:>8}{s:>9}{s:>9}{s:>9}{s:>10}{d:>9}  {t}\n";
 const served_format = "{s} server: {s}, {s} MiB; start-up {s} s (target {s} s): {t};" ++
     " memory {s} MiB (target {s} MiB): {t}\n";
-const bytes_per_mebibyte = 1024 * 1024;
+const bytes_per_mebibyte: u64 = 1024 * 1024;
 
 /// The most decimal places the report prints.
-const places_max = 3;
+const places_max: u8 = 3;
 
 /// The longest operation name the table's first column holds.
-const operation_name_bytes_max = 21;
+const operation_name_bytes_max: u32 = 21;
 /// The longest line of the table, and of the rest of the report.
-const table_line_bytes_max = 128;
-const other_line_bytes_max = 512;
+const table_line_bytes_max: u32 = 128;
+const other_line_bytes_max: u32 = 512;
 /// The report's lines past the table: its head, a blank line, two servers,
 /// the held-up sends, the changes, the re-read's two and the result.
-const other_line_count = 9;
+const other_line_count: u32 = 9;
 
 comptime {
     const places_format = std.fmt.comptimePrint("{{d}}.{{d:0>{d}}}", .{places_max});
@@ -85,16 +85,19 @@ pub const Served = struct {
     fn start_up_verdict(served: *const Served) targets.Verdict {
         std.debug.assert(served.start_up_microseconds >= 1);
         std.debug.assert(targets.start_up_microseconds_max >= 1);
-        return targets.verdict_measured(
-            served.start_up_microseconds,
-            targets.start_up_microseconds_max,
-        );
+        return targets.verdict_measured(.{
+            .measured = served.start_up_microseconds,
+            .target = targets.start_up_microseconds_max,
+        });
     }
 
     fn memory_verdict(served: *const Served) targets.Verdict {
         std.debug.assert(served.memory_bytes_peak >= 1);
         std.debug.assert(targets.memory_bytes_max >= 1);
-        return targets.verdict_measured(served.memory_bytes_peak, targets.memory_bytes_max);
+        return targets.verdict_measured(.{
+            .measured = served.memory_bytes_peak,
+            .target = targets.memory_bytes_max,
+        });
     }
 
     /// Its line of the report, as the `name` server.
@@ -292,7 +295,7 @@ test "a report from known records" {
         },
         .one_level_server = .{
             .file_name = "one.db",
-            .file_bytes = 5 * bytes_per_mebibyte + bytes_per_mebibyte / 2,
+            .file_bytes = 5 * bytes_per_mebibyte + @divExact(bytes_per_mebibyte, 2),
             .start_up_microseconds = 1_500_000,
             .memory_bytes_peak = 300 * bytes_per_mebibyte,
         },

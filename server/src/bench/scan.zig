@@ -8,8 +8,8 @@ const api = @import("api");
 const board = @import("board");
 
 /// The longest stage name, and a level answer's column key: `"<stage>":{`.
-const stage_name_bytes_max = "in_progress".len;
-const column_key_bytes_max = stage_name_bytes_max + "\"\":{".len;
+const stage_name_bytes_max: u32 = "in_progress".len;
+const column_key_bytes_max: u32 = stage_name_bytes_max + "\"\":{".len;
 
 comptime {
     for (std.enums.values(board.Stage)) |stage| {

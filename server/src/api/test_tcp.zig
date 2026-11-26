@@ -183,8 +183,8 @@ const TestServer = struct {
     }
 
     /// Opens an event stream and reads its head and its `retry` field, which
-    /// it checks. A full
-    /// pool's `503` is `TestStreamRefused`; any other refusal fails at once.
+    /// it checks. A full pool's `503` is `TestStreamRefused`; any other
+    /// refusal fails at once.
     fn events_open(test_server: *const TestServer) !Stream {
         const stream = try test_server.connect();
         errdefer stream.close(io);

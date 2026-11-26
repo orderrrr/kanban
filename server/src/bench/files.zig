@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const limits = @import("board").limits;
+const Stage = @import("board").Stage;
 const sqlite = @import("sqlite");
 const store = @import("store");
 const Shape = @import("Shape.zig");
@@ -129,7 +130,19 @@ pub const Room = struct {
 };
 
 /// The longest file name `Board.name` writes.
-pub const name_bytes_max = 64;
+pub const name_bytes_max: u32 = 64;
+
+/// A file's name in a directory, named, so the two cannot be swapped.
+pub const PathParts = struct { directory: []const u8, name: []const u8 };
+
+/// The parts joined as a path, with its end zero for SQLite.
+pub fn path_join(buffer: *[std.Io.Dir.max_path_bytes]u8, parts: PathParts) ![:0]const u8 {
+    std.debug.assert(parts.directory.len >= 1);
+    std.debug.assert(parts.name.len >= 1);
+    const text = try std.fmt.bufPrint(buffer, "{s}/{s}\x00", .{ parts.directory, parts.name });
+    std.debug.assert(text[text.len - 1] == 0);
+    return text[0 .. text.len - 1 :0];
+}
 
 /// The schema version a file is built at: the store's newest migration. A
 /// new migration gives new names, so no run reuses a file built before it.
@@ -242,7 +255,7 @@ fn spot_check(path: [:0]const u8, board: *const Board, top_tally: seed.Tally) !v
         .one_level => 0,
     };
     var below: u64 = 0;
-    for (std.enums.values(@import("board").Stage)) |stage| {
+    for (std.enums.values(Stage)) |stage| {
         const count = top_tally.get(stage);
         below += count;
         try spot_check_count(&database, "SELECT coalesce((SELECT count FROM stage_total " ++
@@ -269,6 +282,7 @@ fn spot_check_count(
     values: []const sqlite.Statement.Value,
     expected: u64,
 ) !void {
+    std.debug.assert(sql.len >= 1);
     var statement = try database.prepare(sql);
     defer statement.finalize();
     try statement.bind_all(values);
@@ -368,7 +382,7 @@ test "a board is built, kept, rebuilt when not whole, and spot-checked" {
     const io = std.testing.io;
     try std.testing.expectEqual(.built, try ensure(allocator, io, path, &board));
     try std.testing.expectEqual(.kept, try ensure(allocator, io, path, &board));
-    const stat = try std.Io.Dir.cwd().statFile(io, path, .{});
+    const stat = try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true });
     const bytes_needed = board.bytes_needed();
     try std.testing.expect(stat.size <= bytes_needed);
     try std.testing.expect(stat.size * 2 > bytes_needed);

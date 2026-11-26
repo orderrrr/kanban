@@ -23,7 +23,7 @@ pub const cache_kib_writer = 64 * 1024;
 pub const cache_kib_reader = 12 * 1024;
 /// The checkpointer's page cache: 256 KiB. A checkpoint copies the WAL's
 /// frames into the file through a buffer of its own, not the cache.
-pub const cache_kib_checkpointer = 256;
+pub const cache_kib_checkpointer: u32 = 256;
 /// The design's memory target for the whole server: 256 MiB.
 pub const memory_kib_max = 256 * 1024;
 
@@ -59,21 +59,21 @@ const checkpointer_only = std.fmt.comptimePrint(
 
 /// The WAL's pages at which `Checkpointer` folds it into the file: 1,000, 4 MB
 /// at 4 KiB a page, the size SQLite's own auto-checkpoint uses.
-pub const wal_pages_trigger = 1_000;
+pub const wal_pages_trigger: u32 = 1_000;
 /// The WAL's pages past which the writer folds it itself, inside the commit,
 /// as SQLite's own auto-checkpoint would, should the checkpointer fall behind
 /// or not run. A fold stops at the oldest snapshot a reader holds, so this
 /// bounds the WAL while reads are short, as every read here is (one
 /// transaction a request): the same limit SQLite's own checkpoint has.
-pub const wal_pages_bound = 10 * wal_pages_trigger;
+pub const wal_pages_bound: u32 = 10 * wal_pages_trigger;
 /// The longest the checkpointer waits between two checkpoints of a WAL that
 /// has grown, however little.
-pub const checkpoint_interval_milliseconds = 1_000;
+pub const checkpoint_interval_ms: u32 = 1_000;
 
 comptime {
     std.debug.assert(wal_pages_trigger >= 1);
     std.debug.assert(wal_pages_bound > wal_pages_trigger);
-    std.debug.assert(checkpoint_interval_milliseconds >= 1);
+    std.debug.assert(checkpoint_interval_ms >= 1);
 }
 
 /// SQLite's failures, and `WalUnavailable`: the file cannot use WAL.
@@ -193,7 +193,7 @@ test "the checkpointer's settings read back" {
     defer checkpointer.close();
 
     try apply_checkpointer(&checkpointer);
-    try expect_setting(&checkpointer, "PRAGMA cache_size", -cache_kib_checkpointer);
+    try expect_setting(&checkpointer, "PRAGMA cache_size", -@as(i64, cache_kib_checkpointer));
     try expect_setting(&checkpointer, "PRAGMA busy_timeout", 5000);
 }
 
