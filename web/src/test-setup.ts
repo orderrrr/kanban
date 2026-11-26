@@ -83,3 +83,21 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
 		}
 	});
 }
+
+// jsdom's `<dialog>` has no `showModal`: this one opens it and gives focus
+// to its first control, as a browser does, without the browser's focus trap
+// and inert page, which the browser checks cover.
+if (typeof HTMLDialogElement !== 'undefined' && !('showModal' in HTMLDialogElement.prototype)) {
+	Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+		value(this: HTMLDialogElement) {
+			this.open = true;
+			const first = this.querySelector('input, button, textarea, select, [tabindex]');
+			if (first instanceof HTMLElement) first.focus();
+		}
+	});
+}
+
+// jsdom has no layout, so nothing scrolls: an element taken into view stays.
+if (typeof Element !== 'undefined' && !('scrollIntoView' in Element.prototype)) {
+	Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => {} });
+}

@@ -1,0 +1,329 @@
+<!-- The search: a dialog over the page with a box, which finds tickets by
+	their names, IDs, descriptions and comments as the operator types, and
+	opens the one chosen. It closes on Escape and on a press outside it; its
+	owner puts focus back where the search was opened from. -->
+<script lang="ts">
+	import type { SearchPage, SearchResult } from '../types';
+	import {
+		charCount,
+		columnTitles,
+		searchQueryCharsMax,
+		searchQueryCharsMin,
+		trimText
+	} from '../types';
+	import { failureMessage, isPageFault } from './edits';
+	import MarkedText from './MarkedText.svelte';
+	import Moment from './Moment.svelte';
+	import Problem from './Problem.svelte';
+
+	interface Props {
+		// It runs one search on the board.
+		search: (query: string) => Promise<SearchPage>;
+		onOpen: (result: SearchResult) => void;
+		onClose: () => void;
+		// It hears a failure that is not a refusal, for the page to log.
+		onFault: (error: unknown) => void;
+	}
+
+	let { search, onOpen, onClose, onFault }: Props = $props();
+
+	// What the dialog shows under its box: a hint before there is enough to
+	// search, the results of the last search, or why it failed.
+	type Shown =
+		| { kind: 'hint' }
+		| { kind: 'results'; results: SearchResult[] }
+		| { kind: 'failed'; message: string };
+
+	let query = $state('');
+	let shown = $state<Shown>({ kind: 'hint' });
+	// It is the place of the chosen result.
+	let active = $state(0);
+
+	const results = $derived(shown.kind === 'results' ? shown.results : []);
+	// What a screen reader hears of the search as it changes: the hint, how
+	// many were found, or nothing found. A failure is read out as an alert.
+	const status = $derived.by(() => {
+		if (shown.kind === 'hint') return `Type ${searchQueryCharsMin} or more characters`;
+		if (shown.kind === 'failed') return '';
+		if (results.length === 0) return 'Nothing found';
+		return results.length === 1 ? '1 result' : `${results.length} results`;
+	});
+	// It is where the press that ends in a click began: a click that began
+	// inside the panel and ended outside it (a text selection) is not a press
+	// outside.
+	let pressedOn: EventTarget | null = null;
+
+	// The chosen result stays in sight as Up and Down move it.
+	$effect(() => {
+		document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' });
+	});
+	const listId = 'search-results';
+
+	// At most one search is under way. Typing meanwhile asks for one more
+	// after it, for the text in the box then, so the results shown are always
+	// those of the last text typed.
+	let reading = false;
+	let again = false;
+
+	async function read(): Promise<void> {
+		if (reading) {
+			again = true;
+			return;
+		}
+		reading = true;
+		do {
+			again = false;
+			await readOnce(query);
+		} while (again);
+		reading = false;
+	}
+
+	// Runs the search for `text` and shows what it gives, unless the box has
+	// changed since, when the next search shows instead.
+	async function readOnce(text: string): Promise<void> {
+		if (charCount(trimText(text)) < searchQueryCharsMin) {
+			shown = { kind: 'hint' };
+			return;
+		}
+		try {
+			const page = await search(text);
+			if (again) return;
+			shown = { kind: 'results', results: page.results };
+			active = 0;
+		} catch (error) {
+			// A fault is reported even when a newer search hides its message.
+			if (isPageFault(error)) onFault(error);
+			if (again) return;
+			const message = failureMessage(error, 'Something went wrong, and the search did not run.');
+			shown = { kind: 'failed', message };
+		}
+	}
+
+	function onInput(event: Event): void {
+		if (!(event.currentTarget instanceof HTMLInputElement)) return;
+		query = event.currentTarget.value;
+		void read();
+	}
+
+	// Up and Down choose a result, and Enter opens the chosen one.
+	function onKeyDown(event: KeyboardEvent): void {
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			event.preventDefault();
+			const step = event.key === 'ArrowDown' ? 1 : -1;
+			active = Math.min(Math.max(active + step, 0), Math.max(results.length - 1, 0));
+			return;
+		}
+		if (event.key !== 'Enter') return;
+		event.preventDefault();
+		const chosen = results[active];
+		if (chosen !== undefined) onOpen(chosen);
+	}
+
+	// Escape cancels a modal dialog; the owner closes it.
+	function onCancel(event: Event): void {
+		event.preventDefault();
+		onClose();
+	}
+
+	// A press on the backdrop lands on the dialog itself, as its panel fills
+	// the rest.
+	function onPress(event: MouseEvent): void {
+		if (event.target === event.currentTarget && pressedOn === event.currentTarget) onClose();
+	}
+
+	// A modal dialog gives focus to its first control as it opens: the box.
+	function showModal(dialog: HTMLDialogElement): void {
+		dialog.showModal();
+	}
+
+	function optionId(index: number): string {
+		return `${listId}-${index}`;
+	}
+</script>
+
+<dialog
+	class="search"
+	aria-label="Search"
+	{@attach showModal}
+	oncancel={onCancel}
+	onclose={onClose}
+	onmousedown={(event) => (pressedOn = event.target)}
+	onclick={onPress}
+>
+	<div class="panel">
+		<label class="visually-hidden" for="search-box">Search the board</label>
+		<!-- `maxlength` counts UTF-16 units, so with emoji the box stops before
+			the limit (in characters), never after it. -->
+		<input
+			id="search-box"
+			type="search"
+			role="combobox"
+			aria-expanded={results.length > 0}
+			aria-controls={results.length > 0 ? listId : null}
+			aria-activedescendant={results.length > 0 ? optionId(active) : null}
+			aria-autocomplete="list"
+			maxlength={searchQueryCharsMax}
+			placeholder="Search the board"
+			value={query}
+			oninput={onInput}
+			onkeydown={onKeyDown}
+		/>
+		<!-- Mounted always, so a screen reader hears each change of it; with
+			results shown, it is for a screen reader only. A press on a result
+			keeps focus in the box, so the keys still work after it. -->
+		<p class="note" class:visually-hidden={results.length > 0} role="status">{status}</p>
+		{#if shown.kind === 'failed'}
+			<div class="note"><Problem>{shown.message}</Problem></div>
+		{:else if results.length > 0}
+			<ul id={listId} role="listbox" aria-label="Results">
+				{#each results as result, index (result.ticketId)}
+					{@const match = result.match}
+					<!-- The box above takes the keys for the list (Up, Down and
+						Enter), as a combobox does, so an option needs only the click. -->
+					<!-- svelte-ignore a11y_click_events_have_key_events -->
+					<li
+						id={optionId(index)}
+						role="option"
+						aria-selected={index === active}
+						tabindex="-1"
+						class:active={index === active}
+						onmousedown={(event) => event.preventDefault()}
+						onclick={() => onOpen(result)}
+					>
+						<div class="title">
+							<strong class="name">
+								{#if match.in === 'name'}
+									<MarkedText text={result.ticketName} marks={match.marks} />
+								{:else}
+									{result.ticketName}
+								{/if}
+							</strong>
+							<span class="id">
+								{#if match.in === 'id'}
+									<MarkedText text={result.ticketId} marks={match.marks} />
+								{:else}
+									{result.ticketId}
+								{/if}
+							</span>
+							<span class="stage">{columnTitles[result.column]}</span>
+						</div>
+						{#if match.in === 'description'}
+							<div class="where">
+								Description: <MarkedText text={match.text} marks={match.marks} />
+							</div>
+						{:else if match.in === 'comment'}
+							<div class="where">
+								Comment, <Moment at={match.at} />: <MarkedText
+									text={match.text}
+									marks={match.marks}
+								/>
+							</div>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<p class="keys" aria-hidden="true">↑ ↓ to choose · Enter to open · Esc to close</p>
+	</div>
+</dialog>
+
+<style>
+	/* The dialog sits near the top, over a dimmed page; its panel fills it,
+	   so a press on the dialog itself is a press on the backdrop. */
+	.search {
+		width: min(640px, calc(100vw - 32px));
+		margin: 72px auto auto;
+		padding: 0;
+		border: 0;
+		border-radius: 10px;
+		box-shadow: 0 12px 40px rgb(31 35 40 / 0.3);
+	}
+
+	.search::backdrop {
+		background: rgb(31 35 40 / 0.32);
+	}
+
+	.panel {
+		display: flex;
+		flex-direction: column;
+		max-height: calc(100vh - 144px);
+	}
+
+	input {
+		box-sizing: border-box;
+		width: 100%;
+		padding: 14px 16px;
+		border: 0;
+		border-bottom: 1px solid var(--line);
+		font: inherit;
+		font-size: 16px;
+		color: inherit;
+	}
+
+	input:focus-visible {
+		outline: 2px solid var(--link);
+		outline-offset: -2px;
+	}
+
+	ul {
+		margin: 0;
+		padding: 0;
+		overflow-y: auto;
+		list-style: none;
+	}
+
+	li {
+		padding: 10px 16px;
+		border-bottom: 1px solid #eef0f2;
+		font-size: 14px;
+		cursor: pointer;
+	}
+
+	li.active {
+		background: #ddf4ff;
+	}
+
+	.title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+	}
+
+	.id {
+		color: var(--text-muted);
+	}
+
+	.stage {
+		padding: 0 6px;
+		border: 1px solid #d0d7de;
+		border-radius: 10px;
+		font-size: 11px;
+		color: var(--text-muted);
+	}
+
+	/* A description or comment match shows on one line, cut at its end. */
+	.where {
+		margin-top: 2px;
+		overflow: hidden;
+		font-size: 12px;
+		color: var(--text-muted);
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.note {
+		margin: 0;
+		padding: 12px 16px;
+		font-size: 14px;
+		color: var(--text-muted);
+	}
+
+	.keys {
+		margin: 0;
+		padding: 8px 16px;
+		background: #f6f8fa;
+		font-size: 12px;
+		color: var(--text-muted);
+	}
+</style>

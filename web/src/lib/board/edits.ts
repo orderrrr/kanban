@@ -121,9 +121,13 @@ const messages: Record<ApiErrorCode, string> = {
 };
 
 // Says what to tell the user when an edit fails (Web 4.2).
-export function failureMessage(error: unknown): string {
+// `otherwise` is what to say for a failure that is not a refusal.
+export function failureMessage(
+	error: unknown,
+	otherwise = 'Something went wrong, and the change was not saved.'
+): string {
 	if (error instanceof ApiError) return messages[error.code];
-	return 'Something went wrong, and the change was not saved.';
+	return otherwise;
 }
 
 // Users never type an ID, so `invalid_id` and `bad_position` mean the page
