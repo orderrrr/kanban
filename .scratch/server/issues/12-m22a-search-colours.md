@@ -474,3 +474,17 @@ colour half of 17.
   `f4b0c21`): the branch commits are now, by item: 13 `9839a6c`, 14
   `0b7ac71`, 16 `2fec220`, 20 `fe1119e`, 21 `d18e516`, 22 `c446c48`, 23
   `7600c92`, 15 `5a4b656`, 18 `82157d9`.
+- **M22a.19** (`991e9df`). mr-review: tests that focus stays on the
+  choice and that the board's answer wins (a fake that answers Blue to
+  Red); forced colours (high contrast) get a thick border on the checked
+  swatch and a text-coloured line on None; the row moved under the name,
+  as artboard C has it. Decided: the arrow keys move the check one colour at
+  a time, so one change is under way and only the last one chosen is sent
+  after it (the server answers on several threads, so answers could land
+  out of order). The arrow keys themselves go into the browser check (item
+  25): jsdom does not move radios. code-style: the checked choice is one
+  writable `$derived`, not a DOM loop; None's line centred with `calc`;
+  one `{@const}` for the shades. WEB_STYLE: a test name.
+- **M22a.16 follow-up** (`4fa0535`): a query word with U+0000 does not
+  count as one the index can find (work-decisions, for item 7); reviewed at
+  the gate.
