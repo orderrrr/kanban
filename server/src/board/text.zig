@@ -249,7 +249,7 @@ test "a decision's note may be empty, and 2,000 characters is its limit" {
 }
 
 /// `piece` written `count` times, for tests of long text. Call it at comptime.
-fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
+pub fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
     @setEvalBranchQuota(count * 10 + 1_000);
     comptime var whole: [piece.len * count]u8 = undefined;
     comptime var index: u32 = 0;

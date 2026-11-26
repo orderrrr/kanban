@@ -1,5 +1,6 @@
-//! The search index, `ticket_search`: where each ticket and comment sits in
-//! it, and the SQL function that folds its text to lower case.
+//! The search: the index, `ticket_search`, where each ticket and comment sits
+//! in it, the SQL function that folds its text to lower case, and `search`,
+//! which reads it by the plan's search rules (`board.search`).
 
 const std = @import("std");
 const board = @import("board");
@@ -7,6 +8,9 @@ const sqlite = @import("sqlite");
 const Store = @import("Store.zig");
 const Ticket = @import("Ticket.zig");
 const Comment = @import("Comment.zig");
+const Connection = @import("Connection.zig");
+const levels = @import("levels.zig");
+const time = @import("time.zig");
 const tickets = @import("tickets.zig");
 const comments = @import("comments.zig");
 const testing = @import("testing.zig");
@@ -28,18 +32,38 @@ comptime {
 
 /// A comment's place in the index: its ticket's number and its own. A struct,
 /// so the two numbers cannot be swapped at a call.
-pub const CommentPlace = struct { ticket_number: u32, comment_number: u32 };
+pub const CommentPlace = struct {
+    ticket_number: u32,
+    comment_number: u32,
 
-/// The rowid of the comment at `place`.
-pub fn comment_rowid(place: CommentPlace) i64 {
-    std.debug.assert(place.ticket_number >= 1);
-    std.debug.assert(place.ticket_number <= board.limits.generated_number_max);
-    std.debug.assert(place.comment_number >= 1);
-    std.debug.assert(place.comment_number <= board.limits.generated_number_max);
-    const rowid = @as(i64, place.ticket_number) * comment_rowid_base + place.comment_number;
-    std.debug.assert(rowid > board.limits.generated_number_max);
-    return rowid;
-}
+    /// The comment's rowid in the index.
+    pub fn rowid(place: CommentPlace) i64 {
+        std.debug.assert(place.ticket_number >= 1);
+        std.debug.assert(place.ticket_number <= board.limits.generated_number_max);
+        std.debug.assert(place.comment_number >= 1);
+        std.debug.assert(place.comment_number <= board.limits.generated_number_max);
+        const row = @as(i64, place.ticket_number) * comment_rowid_base + place.comment_number;
+        std.debug.assert(row > board.limits.generated_number_max);
+        return row;
+    }
+
+    /// The comment at `row`, a comment's rowid in the index. A rowid out of
+    /// range means a damaged file.
+    pub fn from_rowid(row: i64) error{Corrupt}!CommentPlace {
+        const ticket_number = @divFloor(row, comment_rowid_base);
+        const comment_number = @mod(row, comment_rowid_base);
+        if (ticket_number < 1) return error.Corrupt;
+        if (ticket_number > board.limits.generated_number_max) return error.Corrupt;
+        if (comment_number < 1) return error.Corrupt;
+        if (comment_number > board.limits.generated_number_max) return error.Corrupt;
+        const place: CommentPlace = .{
+            .ticket_number = @intCast(ticket_number),
+            .comment_number = @intCast(comment_number),
+        };
+        std.debug.assert(place.rowid() == row);
+        return place;
+    }
+};
 
 /// The SQL function `search_fold(text)`: `board.fold.fold` of the text. The
 /// index holds folded text, so it finds what search rule 2 finds; FTS5's own
@@ -77,17 +101,330 @@ test "search_fold folds as the search does" {
     try std.testing.expect(rows.column_is_null(1));
 }
 
+const Mark = board.search.Mark;
+const result_count_max = board.limits.search_result_count_max;
+
+/// The fields of a ticket a search reads, in rule 5's order, named as the
+/// index's columns and the API's `in`.
+pub const Field = enum { name, id, description, comment };
+
+/// A description's or comment's snippet (rule 8): the first `bytes` bytes.
+pub const SnippetText = struct {
+    buffer: [board.limits.search_snippet_chars_max * 4]u8,
+    bytes: u16,
+
+    pub fn text(snippet: *const SnippetText) []const u8 {
+        std.debug.assert(snippet.bytes >= 1);
+        return snippet.buffer[0..snippet.bytes];
+    }
+};
+
+comptime {
+    // A snippet's bytes fit its count.
+    std.debug.assert(board.limits.search_snippet_chars_max * 4 <= std.math.maxInt(u16));
+}
+
+/// Where a result matched, and what that field gives: a name or ID match is
+/// marked in the ticket's name or ID; a description or comment match in its
+/// snippet.
+pub const Match = union(Field) {
+    name,
+    id,
+    description: SnippetText,
+    comment: struct { snippet: SnippetText, number: u32, at: time.Time },
+};
+
+/// One ticket a search found, and its best match (rule 6).
+pub const Result = struct {
+    ticket_number: u32,
+    stage: board.Stage,
+    /// The ticket's name is the first `name_bytes` bytes.
+    name_buffer: [board.limits.name_bytes_max]u8,
+    name_bytes: u8,
+    /// Every word matched whole, not with a character wrong or missing.
+    exact: bool,
+    /// In the name, the ID or the snippet, by `match`: the first `mark_count`.
+    marks: [board.search.word_count_max]Mark,
+    mark_count: u32,
+    match: Match,
+
+    pub fn name(result: *const Result) []const u8 {
+        std.debug.assert(result.name_bytes >= 1);
+        return result.name_buffer[0..result.name_bytes];
+    }
+
+    pub fn marks_slice(result: *const Result) []const Mark {
+        std.debug.assert(result.mark_count >= 1);
+        return result.marks[0..result.mark_count];
+    }
+
+    /// The snippet of `text`, of `chars` code points, around the result's
+    /// marks, which it moves to count from the snippet's start.
+    fn snippet_make(result: *Result, text: []const u8, chars: u32) SnippetText {
+        std.debug.assert(result.mark_count >= 1);
+        const cut = board.search.snippet(chars, result.marks[0..result.mark_count]);
+        result.mark_count = cut.mark_count;
+        const bytes = code_points_bytes(text, cut.range);
+        var snippet: SnippetText = .{ .buffer = undefined, .bytes = @intCast(bytes.len) };
+        @memcpy(snippet.buffer[0..bytes.len], bytes);
+        std.debug.assert(snippet.bytes >= 1);
+        return snippet;
+    }
+};
+
+/// A search's results, best first (rule 7), and its working room. Large, so a
+/// request keeps one in its fixed memory and passes it by pointer.
+pub const Page = struct {
+    results: [result_count_max]Result,
+    result_count: u32,
+    work: Work,
+
+    pub fn slice(page: *const Page) []const Result {
+        std.debug.assert(page.result_count <= result_count_max);
+        return page.results[0..page.result_count];
+    }
+
+    fn has(page: *const Page, ticket_number: u32) bool {
+        std.debug.assert(ticket_number >= 1);
+        for (page.slice()) |*result| {
+            if (result.ticket_number == ticket_number) return true;
+        }
+        return false;
+    }
+
+    /// Fills the page: every exact match by field and newest ticket first,
+    /// then every fuzzy one the same way, until it is full.
+    fn fill(page: *Page, reader: *Connection) Connection.Error!void {
+        std.debug.assert(reader.database.in_transaction());
+        std.debug.assert(page.result_count == 0);
+        for ([_]board.search.Kind{ .exact, .fuzzy }) |kind| {
+            for (std.enums.values(Field)) |field| {
+                if (page.result_count == result_count_max) return;
+                try page.fill_field(reader, kind, field);
+            }
+        }
+    }
+
+    /// Adds the tickets whose `field` matches by `kind`, newest first, that the
+    /// page does not hold yet, until it is full.
+    fn fill_field(
+        page: *Page,
+        reader: *Connection,
+        kind: board.search.Kind,
+        field: Field,
+    ) Connection.Error!void {
+        std.debug.assert(page.result_count < result_count_max);
+        const work = &page.work;
+        const index_query = work.query.index_query(@tagName(field), kind, &work.index_query);
+        const statement = reader.statements.get(.search_match);
+        defer statement.reset();
+        try statement.bind_all(&.{.{ .text = index_query }});
+        for (0..index_row_count_max) |_| {
+            if (try statement.step() == .done) return;
+            const row = try Row.of(statement.column_integer(0), field);
+            if (page.has(row.ticket_number())) continue;
+            if (try page.result_read(reader, kind, field, row)) {
+                page.result_count += 1;
+                if (page.result_count == result_count_max) return;
+            }
+        } else return error.Corrupt; // More rows than the board can hold.
+    }
+
+    /// Reads the field the index found and, when it matches by `kind`, fills
+    /// the next result. False when it does not: the index finds candidates,
+    /// and the rules decide. The exact pass keeps exact matches only: a word
+    /// the index does not look up (one holding U+0000) may match there with a
+    /// character wrong, which the fuzzy pass gives in its place. The ticket is
+    /// read only when it is needed: a comment or ID that does not match costs
+    /// no ticket read.
+    fn result_read(
+        page: *Page,
+        reader: *Connection,
+        kind: board.search.Kind,
+        field: Field,
+        row: Row,
+    ) Connection.Error!bool {
+        std.debug.assert(page.result_count < result_count_max);
+        std.debug.assert(row.is_of(field));
+        const ticket_number = row.ticket_number();
+        const work = &page.work;
+        const result = &page.results[page.result_count];
+        var id_buffer: [board.ticket_id.id_bytes_max]u8 = undefined;
+        const field_text: []const u8 = switch (field) {
+            .name => name: {
+                try ticket_read(reader, ticket_number, &work.ticket);
+                break :name work.ticket.name();
+            },
+            .description => description: {
+                try ticket_read(reader, ticket_number, &work.ticket);
+                break :description work.ticket.description();
+            },
+            .id => board.ticket_id.format(ticket_number, &id_buffer),
+            .comment => try comment_read(reader, row.comment, &work.comment),
+        };
+        // The index found the field by text it holds.
+        std.debug.assert(field_text.len >= 1);
+        const folded = board.search.code_points_fold(field_text, &work.code_points);
+        const matched = work.query.field_match(folded, &result.marks) orelse return false;
+        switch (kind) {
+            .exact => if (!matched.exact) return false,
+            // Every exact match is on the page from the exact pass.
+            .fuzzy => std.debug.assert(!matched.exact),
+        }
+        switch (field) {
+            .name, .description => {},
+            .id, .comment => try ticket_read(reader, ticket_number, &work.ticket),
+        }
+        result.ticket_number = ticket_number;
+        result.stage = work.ticket.stage;
+        @memcpy(result.name_buffer[0..work.ticket.name_bytes], work.ticket.name());
+        result.name_bytes = work.ticket.name_bytes;
+        result.exact = matched.exact;
+        result.mark_count = matched.mark_count;
+        const chars: u32 = @intCast(folded.len);
+        result.match = switch (field) {
+            .name => .name,
+            .id => .id,
+            .description => .{ .description = result.snippet_make(field_text, chars) },
+            .comment => .{ .comment = .{
+                .snippet = result.snippet_make(field_text, chars),
+                .number = work.comment.number,
+                .at = work.comment.at,
+            } },
+        };
+        std.debug.assert(result.mark_count >= 1);
+        return true;
+    }
+};
+
+/// The room a search works in: the query, the index query, one field's
+/// folded text, and the ticket and comment read last.
+const Work = struct {
+    query: board.search.Query,
+    index_query: [board.search.index_query_bytes_max]u8,
+    code_points: [board.search.field_chars_max]u21,
+    ticket: Ticket,
+    comment: Comment,
+};
+
+/// The most rows the index holds: one for each ticket and each comment.
+const index_row_count_max = board.limits.ticket_count_max + board.limits.comment_count_max;
+
+/// What `search` can refuse, and its failures.
+pub const SearchError = error{TooLong} || Connection.Error;
+
+/// Searches the board for `text` (valid UTF-8) on `reader`, and gives the
+/// best tickets in `page`, at most 50, one result for each ticket. A query
+/// over 100 characters is `TooLong`; one that rule 1 gives no results gives
+/// an empty page.
+pub fn search(reader: *Connection, text: []const u8, page: *Page) SearchError!void {
+    page.result_count = 0;
+    if (!try page.work.query.parse(text)) return;
+    try reader.read(search_snapshot, .{page});
+    std.debug.assert(page.result_count <= result_count_max);
+}
+
+/// The part of `search` inside its read transaction.
+fn search_snapshot(reader: *Connection, page: *Page) Connection.Error!void {
+    std.debug.assert(page.result_count == 0);
+    try page.fill(reader);
+}
+
+/// A row of the index: a ticket's own, by its number, or a comment's.
+const Row = union(enum) {
+    ticket: u32,
+    comment: CommentPlace,
+
+    /// The row at `rowid` among `field`'s rows: a comment's for the comment
+    /// field, else a ticket's. A rowid out of its range means a damaged file.
+    fn of(rowid: i64, field: Field) error{Corrupt}!Row {
+        const row: Row = switch (field) {
+            .comment => .{ .comment = try CommentPlace.from_rowid(rowid) },
+            .name, .id, .description => ticket: {
+                if (rowid < 1) return error.Corrupt;
+                if (rowid > board.limits.generated_number_max) return error.Corrupt;
+                break :ticket .{ .ticket = @intCast(rowid) };
+            },
+        };
+        std.debug.assert(row.is_of(field));
+        std.debug.assert(row.ticket_number() >= 1);
+        return row;
+    }
+
+    /// Whether the row is the kind `field`'s rows are: a comment's for the
+    /// comment field, a ticket's for the others.
+    fn is_of(row: Row, field: Field) bool {
+        return switch (field) {
+            .comment => row == .comment,
+            .name, .id, .description => row == .ticket,
+        };
+    }
+
+    /// The ticket the row is about.
+    fn ticket_number(row: Row) u32 {
+        const number = switch (row) {
+            .ticket => |number| number,
+            .comment => |place| place.ticket_number,
+        };
+        std.debug.assert(number >= 1);
+        return number;
+    }
+};
+
+/// Reads ticket `number`: the index holds a row only for a ticket on the board.
+fn ticket_read(reader: *Connection, number: u32, ticket: *Ticket) Connection.Error!void {
+    std.debug.assert(number >= 1);
+    levels.ticket_read(reader, number, ticket) catch |read_error| switch (read_error) {
+        error.NotFound => return error.Corrupt,
+        else => |failure| return failure,
+    };
+}
+
+/// Reads the comment at `place` into `comment`, and gives its text.
+fn comment_read(
+    reader: *Connection,
+    place: CommentPlace,
+    comment: *Comment,
+) Connection.Error![]const u8 {
+    std.debug.assert(reader.database.in_transaction());
+    std.debug.assert(place.comment_number >= 1);
+    const statement = reader.statements.get(.comment_get);
+    defer statement.reset();
+    try statement.bind_all(&.{.{ .integer = place.comment_number }});
+    // The index holds a row for every comment and only for them, on its ticket.
+    if (try statement.step() == .done) return error.Corrupt;
+    try comment.read(statement);
+    if (try statement.step() != .done) return error.Corrupt;
+    if (comment.ticket != place.ticket_number) return error.Corrupt;
+    return comment.text_buffer[0..comment.text_bytes];
+}
+
+/// The bytes of the code points in `range` of `text`, valid UTF-8.
+fn code_points_bytes(text: []const u8, range: Mark) []const u8 {
+    std.debug.assert(range.start < range.end);
+    var view = std.unicode.Utf8View.initUnchecked(text).iterator();
+    for (0..range.start) |_| _ = view.nextCodepoint() orelse unreachable; // Inside the text.
+    const start_byte: u32 = @intCast(view.i);
+    for (range.start..range.end) |_| _ = view.nextCodepoint() orelse unreachable;
+    const end_byte: u32 = @intCast(view.i);
+    std.debug.assert(start_byte < end_byte);
+    return text[start_byte..end_byte];
+}
+
 test "a comment's rowid sorts by its ticket, then by itself, above every ticket" {
     const number_max = board.limits.generated_number_max;
-    const first = comment_rowid(.{ .ticket_number = 1, .comment_number = 1 });
+    const first = CommentPlace.rowid(.{ .ticket_number = 1, .comment_number = 1 });
     try std.testing.expect(first > number_max);
-    const next_ticket = comment_rowid(.{ .ticket_number = 2, .comment_number = 1 });
-    const last_on_first = comment_rowid(.{ .ticket_number = 1, .comment_number = number_max });
+    const next_ticket = CommentPlace.rowid(.{ .ticket_number = 2, .comment_number = 1 });
+    const last_on_first = CommentPlace.rowid(.{
+        .ticket_number = 1,
+        .comment_number = number_max,
+    });
     try std.testing.expect(next_ticket > last_on_first);
-    const newer = comment_rowid(.{ .ticket_number = 1, .comment_number = 5 });
-    const older = comment_rowid(.{ .ticket_number = 1, .comment_number = 4 });
+    const newer = CommentPlace.rowid(.{ .ticket_number = 1, .comment_number = 5 });
+    const older = CommentPlace.rowid(.{ .ticket_number = 1, .comment_number = 4 });
     try std.testing.expect(newer > older);
-    const last = comment_rowid(.{ .ticket_number = number_max, .comment_number = number_max });
+    const last = CommentPlace.rowid(.{ .ticket_number = number_max, .comment_number = number_max });
     try std.testing.expectEqual(number_max * comment_rowid_base + number_max, last);
 }
 
@@ -154,8 +491,8 @@ test "each change keeps the search index to the board's text" {
     var comment: Comment = undefined;
     try comments.add(&store, 2, "The submit button is grey.", &testing.now, &comment);
     try comments.add(&store, 1, "Submit works now.", &testing.now, &comment);
-    const on_form = comment_rowid(.{ .ticket_number = 2, .comment_number = 1 });
-    const on_sign_in = comment_rowid(.{ .ticket_number = 1, .comment_number = 2 });
+    const on_form = CommentPlace.rowid(.{ .ticket_number = 2, .comment_number = 1 });
+    const on_sign_in = CommentPlace.rowid(.{ .ticket_number = 1, .comment_number = 2 });
     try test_expect_found(&store, "comment : \"submit\"", &.{ on_form, on_sign_in });
     try comments.remove(&store, 2);
     try test_expect_found(&store, "comment : \"submit\"", &.{on_form});
@@ -164,4 +501,315 @@ test "each change keeps the search index to the board's text" {
     try tickets.remove(&store, 2);
     try test_expect_found(&store, "\"form\" OR \"submit\" OR \"tl-2\"", &.{});
     try test_expect_found(&store, "name : \"sign in\"", &.{1});
+}
+
+/// Makes a top-level ticket named `name` with `description`, and gives its
+/// number.
+fn test_ticket(store: *Store, name: []const u8, description: []const u8) !u32 {
+    var ticket: Ticket = undefined;
+    const new: tickets.New = .{ .parent = null, .name = name, .dates = null };
+    try tickets.create(store, &new, &testing.now, &ticket);
+    if (description.len > 0) {
+        try tickets.set_description(store, ticket.number, description, &testing.now, &ticket);
+    }
+    return ticket.number;
+}
+
+/// Adds a comment with `text` to ticket `number`, and gives its number.
+fn test_comment(store: *Store, number: u32, text: []const u8) !u32 {
+    var comment: Comment = undefined;
+    try comments.add(store, number, text, &testing.now, &comment);
+    return comment.number;
+}
+
+/// What a test expects of one result: the ticket, the field, whether exact,
+/// and the marks.
+const TestExpected = struct { ticket: u32, field: Field, exact: bool, marks: []const Mark };
+
+/// Searches `store` for `text` and checks the results are `expected`, in order.
+fn test_expect_search(
+    store: *Store,
+    page: *Page,
+    text: []const u8,
+    expected: []const TestExpected,
+) !void {
+    try search(&store.readers[0], text, page);
+    errdefer std.debug.print("query: {s}\n", .{text});
+    try std.testing.expectEqual(expected.len, page.result_count);
+    for (expected, page.slice()) |want, *got| {
+        try std.testing.expectEqual(want.ticket, got.ticket_number);
+        try std.testing.expectEqual(want.field, std.meta.activeTag(got.match));
+        try std.testing.expectEqual(want.exact, got.exact);
+        try std.testing.expectEqualSlices(Mark, want.marks, got.marks_slice());
+    }
+}
+
+test "a part word finds a ticket by its name, in any case, and marks it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "The LOGIN page", "");
+    _ = try test_ticket(&store, "Search", "");
+    try test_expect_search(&store, &page, "login", &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 4, .end = 9 }} },
+    });
+    const result = &page.results[0];
+    try std.testing.expectEqualStrings("The LOGIN page", result.name());
+    try std.testing.expectEqual(board.Stage.backlog, result.stage);
+    try std.testing.expectEqual(Field.name, std.meta.activeTag(result.match));
+    try test_expect_search(&store, &page, "logout", &.{});
+}
+
+test "one wrong letter finds a word of 6, not one of 5, and one missing letter a word of 5" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "Submit form", "");
+    try test_expect_search(&store, &page, "submot", &.{
+        .{ .ticket = 1, .field = .name, .exact = false, .marks = &.{.{ .start = 0, .end = 6 }} },
+    });
+    try test_expect_search(&store, &page, "furm", &.{});
+    try test_expect_search(&store, &page, "sbmit", &.{
+        .{ .ticket = 1, .field = .name, .exact = false, .marks = &.{.{ .start = 0, .end = 6 }} },
+    });
+    // A 5-character word with a wrong letter: none of its trigrams are left.
+    _ = try test_ticket(&store, "Login", "");
+    try test_expect_search(&store, &page, "lagin", &.{});
+}
+
+test "a query is read from 3 to 100 characters, has a word of 3, and past 100 is too long" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "ab c abc", "");
+    try test_expect_search(&store, &page, "ab", &.{});
+    try test_expect_search(&store, &page, "ab c", &.{});
+    try test_expect_search(&store, &page, "abc", &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 5, .end = 8 }} },
+    });
+    const longest = comptime testing.repeated("abc ", 25);
+    try test_expect_search(&store, &page, longest, &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 5, .end = 8 }} },
+    });
+    try std.testing.expectError(error.TooLong, search(&store.readers[0], longest ++ "x", &page));
+}
+
+test "marks count code points, after é and 🙂, and an ID is found" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "é🙂 Login", "");
+    try test_expect_search(&store, &page, "login", &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 3, .end = 8 }} },
+    });
+    try test_expect_search(&store, &page, "TL-1", &.{
+        .{ .ticket = 1, .field = .id, .exact = true, .marks = &.{.{ .start = 0, .end = 4 }} },
+    });
+}
+
+// Ticket 1 matches by its name, 2 by its description and 3 by a comment, all
+// exactly; 4 by its name with a wrong letter. Ticket 5 matches by its name and
+// a comment, and gives one result, its name. Rule 7: exact first, then by
+// field, then newest first.
+test "results come exact first, then by field, then newest first, one for each ticket" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "Submit", "");
+    _ = try test_ticket(&store, "Form", "The submit button.");
+    const third = try test_ticket(&store, "Page", "");
+    const comment_number = try test_comment(&store, third, "Submit fails.");
+    _ = try test_ticket(&store, "Submot", "");
+    const fifth = try test_ticket(&store, "Submit again", "");
+    _ = try test_comment(&store, fifth, "Submit twice.");
+    try test_expect_search(&store, &page, "submit", &.{
+        .{ .ticket = 5, .field = .name, .exact = true, .marks = &.{.{ .start = 0, .end = 6 }} },
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 0, .end = 6 }} },
+        .{
+            .ticket = 2,
+            .field = .description,
+            .exact = true,
+            .marks = &.{.{ .start = 4, .end = 10 }},
+        },
+        .{ .ticket = 3, .field = .comment, .exact = true, .marks = &.{.{ .start = 0, .end = 6 }} },
+        .{ .ticket = 4, .field = .name, .exact = false, .marks = &.{.{ .start = 0, .end = 6 }} },
+    });
+    const description = &page.results[2].match.description;
+    try std.testing.expectEqualStrings("The submit button.", description.text());
+    const comment = &page.results[3].match.comment;
+    try std.testing.expectEqualStrings("Submit fails.", comment.snippet.text());
+    try std.testing.expectEqual(comment_number, comment.number);
+    try std.testing.expectEqualStrings(&testing.now, &comment.at);
+}
+
+test "quotes and FTS5 operators in a query are plain text" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "Say \"hi\" NOT now", "");
+    try test_expect_search(&store, &page, "\"hi\" NOT", &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{
+            .{ .start = 4, .end = 8 },
+            .{ .start = 9, .end = 12 },
+        } },
+    });
+    const queries = [_][]const u8{ "NEAR(a b)", "x OR y*", "^col:", "\"\"\"", "AND AND", "{name}" };
+    for (queries) |query| try search(&store.readers[0], query, &page);
+}
+
+test "a removed ticket's text and a removed comment's are not found" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    const first = try test_ticket(&store, "Login", "");
+    const second = try test_ticket(&store, "Logout", "");
+    const comment_number = try test_comment(&store, first, "Login fails.");
+    try tickets.remove(&store, second);
+    try comments.remove(&store, comment_number);
+    try test_expect_search(&store, &page, "logout", &.{});
+    try test_expect_search(&store, &page, "fails", &.{});
+}
+
+test "a long text's snippet is 160 characters from 40 before the match" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    const before = comptime testing.repeated("é", 100);
+    const after = comptime testing.repeated("x", 200);
+    _ = try test_ticket(&store, "Form", before ++ "submit" ++ after);
+    try test_expect_search(&store, &page, "submit", &.{
+        .{
+            .ticket = 1,
+            .field = .description,
+            .exact = true,
+            .marks = &.{.{ .start = 40, .end = 46 }},
+        },
+    });
+    const expected = comptime testing.repeated("é", 40) ++ "submit" ++ testing.repeated("x", 114);
+    try std.testing.expectEqualStrings(expected, page.results[0].match.description.text());
+}
+
+test "a search gives the 50 newest of more matching tickets" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    for (0..board.limits.search_result_count_max + 1) |_| _ = try test_ticket(&store, "Login", "");
+    try search(&store.readers[0], "login", &page);
+    try std.testing.expectEqual(board.limits.search_result_count_max, page.result_count);
+    const newest = board.limits.search_result_count_max + 1;
+    try std.testing.expectEqual(newest, page.results[0].ticket_number);
+    try std.testing.expectEqual(2, page.results[page.result_count - 1].ticket_number);
+}
+
+// Rule 5: a ticket's newest comment comes first among its comments.
+test "the newest of a ticket's matching comments is its match" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    const number = try test_ticket(&store, "Form", "");
+    _ = try test_comment(&store, number, "Submit is grey.");
+    const newer = try test_comment(&store, number, "Now submit works.");
+    try test_expect_search(&store, &page, "submit", &.{
+        .{
+            .ticket = 1,
+            .field = .comment,
+            .exact = true,
+            .marks = &.{.{ .start = 4, .end = 10 }},
+        },
+    });
+    try std.testing.expectEqual(newer, page.results[0].match.comment.number);
+}
+
+// Rule 6: an exact match in a later field beats a fuzzy one in an earlier
+// field, and the ticket is not given again by the fuzzy pass.
+test "a ticket's exact match in its description beats a fuzzy one in its name" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "Submot", "Submit the form.");
+    try test_expect_search(&store, &page, "submit", &.{
+        .{
+            .ticket = 1,
+            .field = .description,
+            .exact = true,
+            .marks = &.{.{ .start = 0, .end = 6 }},
+        },
+    });
+}
+
+// U+0000 ends an FTS5 query's text, so a word that holds it is not looked up;
+// it is still checked, beside a word that is.
+test "a query word that holds U+0000 is checked but not looked up" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "ab\x00cde form", "");
+    try test_expect_search(&store, &page, "ab\x00cde", &.{});
+    try test_expect_search(&store, &page, "ab\x00cde form", &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{
+            .{ .start = 0, .end = 6 },
+            .{ .start = 7, .end = 11 },
+        } },
+    });
+    // Found by "form" in the exact pass, the word with U+0000 matches with a
+    // character wrong: a fuzzy match, given by the fuzzy pass.
+    _ = try test_ticket(&store, "abxcde form", "");
+    try test_expect_search(&store, &page, "form ab\x00cde", &.{
+        .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{
+            .{ .start = 0, .end = 6 },
+            .{ .start = 7, .end = 11 },
+        } },
+        .{ .ticket = 2, .field = .name, .exact = false, .marks = &.{
+            .{ .start = 0, .end = 6 },
+            .{ .start = 7, .end = 11 },
+        } },
+    });
 }

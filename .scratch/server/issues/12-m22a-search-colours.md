@@ -129,7 +129,9 @@ word of 3 or more; the Unicode version of the lower-case table.
    space, tab, carriage return and line feed. A query with no word of 3 or
    more characters (such as "a b c") gives no results: the index finds text by
    three characters at a time. A shorter word beside a word of 3 or more is
-   still checked.
+   still checked. A word that holds U+0000 does not count as a word of 3 or
+   more (U+0000 ends an FTS5 query's text, so the index cannot look it up), but
+   it must still match (decided 26/11/2026 in item 7's review).
 2. **Case.** Each code point is compared in its simple lower case (Unicode's
    one-code-point mapping; a code point with none stays as it is). "É"
    matches "é", and "İ" matches "i". The fake takes the first code point of

@@ -25,6 +25,10 @@ list: std.enums.EnumArray(Name, sqlite.Statement),
 pub const Name = enum(u8) {
     /// Reads ticket ?1, as `Ticket` reads it.
     ticket_get,
+    /// Reads the search index's rowids that FTS5 query ?1 finds, highest first.
+    search_match,
+    /// Reads comment ?1, as `Comment` reads it.
+    comment_get,
     /// Reads the depth of ticket ?1: whether it exists, and how deep its
     /// sub-tickets go.
     ticket_depth,
@@ -199,6 +203,9 @@ pub const Name = enum(u8) {
 /// The SQL of each statement.
 pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
     .ticket_get = "SELECT " ++ Ticket.columns ++ " FROM ticket WHERE number = ?1",
+    .search_match = "SELECT rowid FROM ticket_search WHERE ticket_search MATCH ?1 " ++
+        "ORDER BY rowid DESC",
+    .comment_get = "SELECT " ++ Comment.columns ++ " FROM comment WHERE number = ?1",
     .ticket_depth = "SELECT depth FROM ticket WHERE number = ?1",
     .ticket_place = "SELECT parent, stage, rank FROM ticket WHERE number = ?1",
     .ticket_trail_step = "SELECT parent, name FROM ticket WHERE number = ?1",
@@ -403,6 +410,8 @@ test "no statement reads a whole table that grows" {
         "SELECT t.number FROM ticket AS t WHERE t.parent + 0 = ?1",
         "SELECT count(*) FROM stage_count WHERE count = ?1",
         "SELECT a.number FROM ticket AS a, comment AS b WHERE a.name = b.text",
+        // The search index read without a MATCH reads every row.
+        "SELECT rowid FROM ticket_search ORDER BY rowid DESC",
     };
     for (known_scans) |known| {
         try std.testing.expect(try testing.plan_scan_count(&database, known) >= 1);

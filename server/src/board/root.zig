@@ -14,6 +14,7 @@ pub const limits = @import("limits.zig");
 pub const rank = @import("rank.zig");
 pub const refusal = @import("refusal.zig");
 pub const Schedule = @import("schedule.zig").Schedule;
+pub const search = @import("search.zig");
 pub const Stage = @import("stage.zig").Stage;
 pub const text = @import("text.zig");
 /// A ticket's ID as the API writes it: "TL-" and its number.

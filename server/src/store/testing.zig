@@ -47,15 +47,9 @@ pub fn chain_make(store: *Store, depth: u32) !void {
     std.debug.assert(made.number == depth);
 }
 
-/// `piece` written `count` times. It fills a fixed array, so even a
-/// description's 4,001 characters build quickly.
-pub fn repeated(comptime piece: []const u8, comptime count: u32) *const [piece.len * count]u8 {
-    @setEvalBranchQuota(10 * piece.len * count);
-    var text: [piece.len * count]u8 = undefined;
-    for (0..count) |index| @memcpy(text[index * piece.len ..][0..piece.len], piece);
-    const result = text;
-    return &result;
-}
+/// `piece` written `count` times, for tests of long text: the board's own,
+/// so the two cannot drift apart. Call it at comptime.
+pub const repeated = board.text.repeated;
 
 /// Of the refusals a request breaks, the one the board gives: the first in
 /// `board.refusal.order`.
@@ -122,10 +116,11 @@ pub fn plan_scan_count(database: *sqlite.Database, statement_sql: []const u8) !u
     var scan_count: u32 = 0;
     while (try plan.next_detail()) |detail| {
         if (std.mem.indexOf(u8, detail, "AUTOMATIC") != null) scan_count += 1;
-        if (std.mem.startsWith(u8, detail, "SCAN ")) {
-            const table = std.mem.sliceTo(detail["SCAN ".len..], ' ');
-            if (!scan_allowed(table)) scan_count += 1;
-        }
+        if (!std.mem.startsWith(u8, detail, "SCAN ")) continue;
+        const table = std.mem.sliceTo(detail["SCAN ".len..], ' ');
+        if (scan_allowed(table)) continue;
+        if (full_text_match(detail)) continue;
+        scan_count += 1;
     }
     return scan_count;
 }
@@ -142,6 +137,21 @@ pub fn plan_names(database: *sqlite.Database, statement_sql: []const u8, text: [
         if (std.mem.indexOf(u8, detail, text) != null) return true;
     }
     return false;
+}
+
+/// Whether a plan's step reads an FTS5 table through its full-text index: a
+/// virtual table "scan" whose index string holds `M`, FTS5's mark for MATCH.
+/// Without a MATCH, FTS5 reads every row, and the step counts as a scan.
+fn full_text_match(detail: []const u8) bool {
+    std.debug.assert(detail.len >= 1);
+    const marker = "VIRTUAL TABLE INDEX ";
+    const at = std.mem.indexOf(u8, detail, marker) orelse return false;
+    const index = detail[at + marker.len ..];
+    const colon = std.mem.indexOfScalar(u8, index, ':') orelse return false;
+    const index_string = index[colon + 1 ..];
+    // SQLite writes one colon; a plan with another is not one this reads.
+    if (std.mem.indexOfScalar(u8, index_string, ':') != null) return false;
+    return std.mem.indexOfScalar(u8, index_string, 'M') != null;
 }
 
 /// Whether `table` is one a statement may read whole.

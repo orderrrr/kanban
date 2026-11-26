@@ -372,7 +372,7 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
 }
 
 /// Reads ticket `number` into `ticket`, or `NotFound`.
-fn ticket_read(reader: *Connection, number: u32, ticket: *Ticket) ReadError!void {
+pub fn ticket_read(reader: *Connection, number: u32, ticket: *Ticket) ReadError!void {
     std.debug.assert(reader.database.in_transaction());
     std.debug.assert(number >= 1);
     const statement = reader.statements.get(.ticket_get);

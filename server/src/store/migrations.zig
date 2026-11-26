@@ -1173,8 +1173,8 @@ test "migration 9 indexes each ticket and comment of a board made before it" {
     try migrate(&database, all[0..9], &diagnostics);
     try std.testing.expectEqual(9, try schema_version(&database));
 
-    const on_form = search.comment_rowid(.{ .ticket_number = 2, .comment_number = 3 });
-    const on_login = search.comment_rowid(.{ .ticket_number = 1, .comment_number = 4 });
+    const on_form = search.CommentPlace.rowid(.{ .ticket_number = 2, .comment_number = 3 });
+    const on_login = search.CommentPlace.rowid(.{ .ticket_number = 1, .comment_number = 4 });
     const Case = struct { query: [:0]const u8, rowids: []const i64 };
     const cases = [_]Case{
         // The index holds folded text, so a query is folded too.
