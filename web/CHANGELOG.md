@@ -97,6 +97,20 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   - The pane reads again with the level when the board changes elsewhere, one read at a time,
     and after a decide or a reopen it waits for that read rather than moving anything itself.
   - Open decisions do not stop a move to Done.
+- Search (M22a): a Search button in every view's header (an icon, with its keys in its tip), and
+  Cmd+K on a Mac or Ctrl+K elsewhere (not in a text field), open a search over the page.
+  - It finds ticket names, IDs, descriptions and comments as the operator types, from 3
+    characters: part words, and a word of 5 or more characters with one character missing (6 or
+    more with one wrong). The 50 best show, each ticket once: its name, ID, stage and where it
+    matched, the matched parts marked.
+  - Up and Down choose a result and Enter or a click opens its ticket; a comment match opens the
+    ticket's comments on that comment, read in page by page and marked for a moment. A ticket
+    gone since the search keeps the search open and says so.
+  - On a phone the search fills the screen, with a × to close it.
+- Ticket colours (M22a): a ticket's details have a Colour row of None and six colours (red,
+  orange, yellow, green, blue, purple). A coloured ticket's card is tinted, with a border a shade
+  darker; text, stage colours, the selection outline, the overdue border and the decision line
+  keep their contrast on every tint. Colours are light only; the board has no dark mode.
 
 ### Changed
 
