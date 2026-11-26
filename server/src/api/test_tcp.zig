@@ -9,7 +9,6 @@ const socket = @import("socket.zig");
 const board = @import("board");
 const store = @import("store");
 const limits = @import("limits.zig");
-const Client = @import("Client.zig");
 const Server = @import("Server.zig");
 const Worker = @import("Worker.zig");
 const test_http = @import("test_http.zig");

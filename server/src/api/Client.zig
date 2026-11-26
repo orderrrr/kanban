@@ -30,13 +30,6 @@ const Client = @This();
 /// `Server.Options.send_buffer_bytes`).
 pub const Settings = struct { timeout_ms: u32, send_buffer_bytes: ?u32 = null };
 
-/// A socket's read and write timeouts, named, so the two cannot be swapped.
-pub const Timeouts = struct { read_timeout_ms: u32, write_timeout_ms: u32 };
-
-/// Whether a write must ask not to be signalled when the client has gone:
-/// on Linux, which has no socket option for it.
-pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
-
 /// How long `finish` waits for each read of what the client still sends:
 /// short, as nothing is owed to that client any more.
 const finish_read_timeout_ms: u32 = 100;
@@ -87,7 +80,7 @@ pub fn init(
     // The read timeout is shortened for the first byte, on purpose; the
     // first read lengthens it again (`read_timeout_pending_ms`).
     const first_read_timeout_ms = @min(limits.first_byte_timeout_ms, settings.timeout_ms);
-    try options_set(handle, .{
+    try socket.options_set(handle, .{
         .read_timeout_ms = first_read_timeout_ms,
         .write_timeout_ms = settings.timeout_ms,
     });
@@ -108,22 +101,6 @@ pub fn init(
         else
             null,
     };
-}
-
-/// Sets the socket's read and write timeouts, and on systems that have it,
-/// no `SIGPIPE` when writing to a client that has gone (else it would end the
-/// server). The stream pool calls it again on each socket it takes, with its
-/// own write timeout for both.
-pub fn options_set(handle: std.posix.fd_t, timeouts: Timeouts) error{SocketOption}!void {
-    std.debug.assert(handle >= 0);
-    std.debug.assert(timeouts.read_timeout_ms >= 1);
-    std.debug.assert(timeouts.write_timeout_ms >= 1);
-    try socket.timeout_set(handle, .read, timeouts.read_timeout_ms);
-    try socket.timeout_set(handle, .write, timeouts.write_timeout_ms);
-    if (@hasDecl(std.c.SO, "NOSIGPIPE")) {
-        const on: c_int = 1;
-        try socket.option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
-    }
 }
 
 /// Ends the connection well after the answer: it sends what is left, says it
@@ -243,7 +220,7 @@ fn drain_send(client: *Client, bytes: []const u8) error{WriteFailed}!void {
     for (0..2 * bytes.len + 1) |_| {
         if (sent_bytes == bytes.len) return;
         const rest = bytes[sent_bytes..];
-        const result = std.c.send(client.handle, rest.ptr, rest.len, send_flags);
+        const result = std.c.send(client.handle, rest.ptr, rest.len, socket.send_flags);
         if (result < 0) {
             switch (std.posix.errno(result)) {
                 .INTR => continue,

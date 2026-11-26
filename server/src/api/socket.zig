@@ -4,9 +4,32 @@
 
 const std = @import("std");
 
+/// A socket's read and write timeouts, named, so the two cannot be swapped.
+pub const Timeouts = struct { read_timeout_ms: u32, write_timeout_ms: u32 };
+
+/// Whether a write must ask not to be signalled when the peer has gone:
+/// on Linux, which has no socket option for it.
+pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
+
 /// Which of a socket's two timeouts `timeout_set` sets. An enum, not the
 /// `SO` constant, as those are untyped and could take the timeout's place.
 pub const Direction = enum { read, write };
+
+/// Sets the socket's read and write timeouts, and on systems that have it,
+/// no `SIGPIPE` when writing to a peer that has gone (else it would end the
+/// server). The stream pool calls it again on each socket it takes, with its
+/// own write timeout for both.
+pub fn options_set(handle: std.posix.fd_t, timeouts: Timeouts) error{SocketOption}!void {
+    std.debug.assert(handle >= 0);
+    std.debug.assert(timeouts.read_timeout_ms >= 1);
+    std.debug.assert(timeouts.write_timeout_ms >= 1);
+    try timeout_set(handle, .read, timeouts.read_timeout_ms);
+    try timeout_set(handle, .write, timeouts.write_timeout_ms);
+    if (@hasDecl(std.c.SO, "NOSIGPIPE")) {
+        const on: c_int = 1;
+        try option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
+    }
+}
 
 /// Sets the socket's read or write timeout to `timeout_ms`. A timed-out
 /// read or write fails with `WouldBlock`.

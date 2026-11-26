@@ -367,11 +367,11 @@ fn slot_join(streams: *Streams, index: u32) error{StreamGone}!void {
     // Only the stream thread frees a slot, and it passes one it found open.
     const open = streams.slots[index] orelse unreachable;
     const timeout_ms = streams.timings.write_timeout_ms;
-    const timeouts: Client.Timeouts = .{
+    const timeouts: socket.Timeouts = .{
         .read_timeout_ms = timeout_ms,
         .write_timeout_ms = timeout_ms,
     };
-    Client.options_set(open.stream.socket.handle, timeouts) catch |cause| switch (cause) {
+    socket.options_set(open.stream.socket.handle, timeouts) catch |cause| switch (cause) {
         // The client has gone already.
         error.SocketOption => {
             streams.slot_free(index);
@@ -434,7 +434,7 @@ fn slot_write(streams: *Streams, index: u32, text: []const u8) error{StreamGone}
 fn send_once(handle: std.posix.fd_t, bytes: []const u8) error{WriteFailed}!void {
     std.debug.assert(handle >= 0);
     std.debug.assert(bytes.len >= 1);
-    const result = std.c.send(handle, bytes.ptr, bytes.len, Client.send_flags);
+    const result = std.c.send(handle, bytes.ptr, bytes.len, socket.send_flags);
     if (result < 0) {
         return switch (std.posix.errno(result)) {
             // The handle is the pool's own open socket, and the bytes its
@@ -599,7 +599,7 @@ const TestTcpPair = struct {
         const pool = try listener.accept(std.testing.io);
         errdefer pool.close(std.testing.io);
 
-        try Client.options_set(pool.socket.handle, .{
+        try socket.options_set(pool.socket.handle, .{
             .read_timeout_ms = test_write_timeout_ms,
             .write_timeout_ms = test_write_timeout_ms,
         });
@@ -677,11 +677,11 @@ const TestPair = struct {
         errdefer pair.pool.close(std.testing.io);
         errdefer pair.client_close();
 
-        try Client.options_set(handles[0], .{
+        try socket.options_set(handles[0], .{
             .read_timeout_ms = test_write_timeout_ms,
             .write_timeout_ms = test_write_timeout_ms,
         });
-        try Client.options_set(handles[1], .{
+        try socket.options_set(handles[1], .{
             .read_timeout_ms = 1_000,
             .write_timeout_ms = 1_000,
         });
@@ -720,7 +720,7 @@ const TestPair = struct {
     /// so the pool's next write waits its whole timeout.
     fn fill(pair: *const TestPair) !void {
         const text: [fill_text_bytes]u8 = @splat(':');
-        const flags = Client.send_flags | std.c.MSG.DONTWAIT;
+        const flags = socket.send_flags | std.c.MSG.DONTWAIT;
         for (0..fill_send_count_max) |_| {
             const result = std.c.send(pair.pool.socket.handle, &text, text.len, flags);
             if (result < 0) {
