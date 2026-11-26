@@ -6,7 +6,7 @@ Mode: HITL
 Status: plan written 26/11/2026, waiting for the operator's approval. No code before it.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
-Board: milestone ticket under TL-2 (number on the comments below), plan items as its sub-tickets in To do.
+Board: TL-210 (under TL-2), with items M23.1 to M23.5 as TL-211 to TL-215 in To do.
 Blocked by: none for the plan. The code items wait for the M22 and M22a items named under "Seams".
 
 Called M22 in `server/MILESTONES.md` and design section 10 until M22.9
