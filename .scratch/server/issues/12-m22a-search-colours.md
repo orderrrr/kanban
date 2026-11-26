@@ -380,3 +380,13 @@ colour half of 17.
   `:root` to `colours.ts`, passed down as the same custom properties, so the
   test reads the page's values; helpers after their users; full-sentence
   comments; a test name.
+- **M22a.16, with the search half of 17** (`3d0a293`). mr-review: the tie
+  between a wrong and a missing character at one start (rule 3 now says it,
+  `7a2f365`, and work-decisions has it); tests for rule 6's fallback, a
+  snippet with "é" and "🙂", the ID rank, quotes and operators read as text,
+  and a 100-character query that finds; the three shared numbers moved to
+  `types.ts`; a lone surrogate sent as U+FFFD; `searchTickets` after
+  `reopen` in all three files. code-style: names with the qualifier last,
+  early returns, a loop with its checks hoisted, a ticket number that cannot
+  be missing fails fast, import order. WEB_STYLE: no reference to the plan
+  in a comment (6.3); a test at the snippet's 160 and 161 (7.1).
