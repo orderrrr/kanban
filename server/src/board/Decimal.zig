@@ -1,8 +1,8 @@
 //! A whole number printed in a larger unit with a fixed count of decimal
 //! places, rounded down: 1,234 µs in milliseconds to 3 places is "1.234".
-//! The bench's report and slow sends print through it, so their numbers read
-//! alike; it sits in `board`, the std-only module every other module imports,
-//! so the server can print through it too.
+//! The bench's report and slow sends and the server's log of slow checkpoints
+//! print through it, so their numbers read alike and line up; it sits in
+//! `board`, the std-only module every other module imports.
 
 const std = @import("std");
 
@@ -24,6 +24,25 @@ comptime {
     const longest = std.fmt.count("{d}.{d:0>6}", .{ std.math.maxInt(u64), 999_999 });
     std.debug.assert(longest == bytes_max);
     std.debug.assert(std.math.pow(u64, 10, places_max) - 1 == 999_999);
+}
+
+/// `microseconds` since 1970 in Unix seconds to the microsecond: how the
+/// bench's slow sends and the server's slow checkpoints print their starts,
+/// so the two line up.
+pub fn unix_seconds(microseconds: u64) Decimal {
+    const decimal: Decimal = .{ .value = microseconds, .unit = std.time.us_per_s, .places = 6 };
+    // To the microsecond: one place for each power of ten in the unit.
+    std.debug.assert(std.math.pow(u64, 10, decimal.places) == decimal.unit);
+    return decimal;
+}
+
+/// `microseconds` in milliseconds to the microsecond: how the bench's slow
+/// sends and the server's slow checkpoints print how long they took.
+pub fn milliseconds(microseconds: u64) Decimal {
+    const decimal: Decimal = .{ .value = microseconds, .unit = std.time.us_per_ms, .places = 3 };
+    // To the microsecond: one place for each power of ten in the unit.
+    std.debug.assert(std.math.pow(u64, 10, decimal.places) == decimal.unit);
+    return decimal;
 }
 
 /// Prints `decimal` with `{f}`.
@@ -77,4 +96,12 @@ test "a value prints in its unit with its places, rounded down" {
         .unit = 1,
         .places = 6,
     });
+}
+
+// Worked by hand: the shared formats of the bench's slow sends and the
+// server's slow checkpoints.
+test "a start prints in Unix seconds, and a time in milliseconds" {
+    try test_expect("1700000000.123456", &Decimal.unix_seconds(1_700_000_000_123_456));
+    try test_expect("5.001", &Decimal.milliseconds(5_001));
+    try test_expect("0.000", &Decimal.milliseconds(0));
 }

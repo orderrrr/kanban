@@ -6,9 +6,13 @@
 //! `settings.checkpoint_interval_ms` has passed. A checkpoint counts only
 //! when it folded the whole WAL; otherwise it is tried again. The writer's
 //! hook (`Wal.on_commit`) gives it the WAL's size, and folds the WAL itself
-//! past `settings.wal_pages_bound`.
+//! past `settings.wal_pages_bound`. The checkpointer logs each of its
+//! checkpoints that takes
+//! over `settings.checkpoint_slow_ms`, with its wall-clock start, so a stall a
+//! client saw can be lined up with it.
 
 const std = @import("std");
+const board = @import("board");
 const sqlite = @import("sqlite");
 const log = @import("log");
 const settings = @import("settings.zig");
@@ -23,6 +27,10 @@ options: Options,
 stop_requested: std.atomic.Value(bool) = .init(false),
 /// The checkpoints that folded the whole WAL.
 checkpoint_count: std.atomic.Value(u32) = .init(0),
+/// The checkpoints, complete or not, that took over `options.slow_ms`: each
+/// is also logged (`run_slow_log`). It wraps, as the store's other u32
+/// counters do (see `Wal`).
+checkpoint_count_slow: std.atomic.Value(u32) = .init(0),
 /// The writer's commit count at the newest complete checkpoint: the commits
 /// it folded. It starts at the count when the checkpointer starts; `run`
 /// folds what the board was opened with whatever the counts.
@@ -33,6 +41,15 @@ thread: std.Thread,
 pub const Options = struct {
     pages_trigger: u32 = settings.wal_pages_trigger,
     interval_ms: u32 = settings.checkpoint_interval_ms,
+    /// A checkpoint over this is slow; at 0, every one that takes any time.
+    slow_ms: u32 = settings.checkpoint_slow_ms,
+};
+
+/// A checkpoint, with when it started on the wall clock and how long it took.
+const Timed = struct {
+    checkpoint: sqlite.Database.Checkpoint,
+    started_wall: std.Io.Timestamp,
+    duration: std.Io.Duration,
 };
 
 /// The pause between two looks at the WAL: short against the interval, and
@@ -141,7 +158,7 @@ fn run(checkpointer: *Checkpointer) void {
         std.debug.assert(tried_at.nanoseconds <= now.nanoseconds);
         if (!checkpointer.run_due(tried_at.durationTo(now))) continue;
         tried_at = now;
-        const checkpoint = checkpointer.database.checkpoint_passive() catch |failure| {
+        const timed = checkpointer.run_checkpoint() catch |failure| {
             // Busy: another checkpoint (the writer's, past the bound) has the
             // lock. Busy or not, it is tried again when due; a failure other
             // than Busy is said once.
@@ -153,13 +170,65 @@ fn run(checkpointer: *Checkpointer) void {
             thread_failure_logged = true;
             continue;
         };
+        if (checkpointer.run_slow(timed.duration)) {
+            _ = checkpointer.checkpoint_count_slow.fetchAdd(1, .monotonic);
+            checkpointer.run_slow_log(&timed);
+        }
         // A reader's snapshot stopped it part-way: tried again when due.
-        if (!checkpoint.complete()) continue;
+        if (!timed.checkpoint.complete()) continue;
         // Counted before it is published: a reader that sees the fold with
         // `.acquire` sees the count too.
         _ = checkpointer.checkpoint_count.fetchAdd(1, .monotonic);
         checkpointer.commit_count_folded.store(commit_count, .release);
     }
+}
+
+/// Runs one PASSIVE checkpoint, timed on the awake clock and dated on the
+/// wall clock.
+fn run_checkpoint(checkpointer: *Checkpointer) sqlite.Error!Timed {
+    const started_wall = std.Io.Clock.real.now(checkpointer.io);
+    const started_awake = std.Io.Clock.awake.now(checkpointer.io);
+    const checkpoint = try checkpointer.database.checkpoint_passive();
+    const duration = started_awake.durationTo(std.Io.Clock.awake.now(checkpointer.io));
+    // The awake clock never goes back.
+    std.debug.assert(duration.nanoseconds >= 0);
+    std.debug.assert(checkpoint.frames_folded <= checkpoint.frames_wal);
+    return .{ .checkpoint = checkpoint, .started_wall = started_wall, .duration = duration };
+}
+
+/// Whether a checkpoint that took `duration` is slow: over `options.slow_ms`,
+/// as the bench's slow sends are over their threshold.
+fn run_slow(checkpointer: *const Checkpointer, duration: std.Io.Duration) bool {
+    std.debug.assert(duration.nanoseconds >= 0);
+    const threshold_nanoseconds = @as(i96, checkpointer.options.slow_ms) * std.time.ns_per_ms;
+    return duration.nanoseconds > threshold_nanoseconds;
+}
+
+/// Logs a slow checkpoint with its wall-clock start, as the bench's
+/// slow-sends.txt prints its sends, so a stall a client saw can be lined up
+/// with it. A wall clock before 1970 has no start to print, and says so.
+fn run_slow_log(checkpointer: *const Checkpointer, timed: *const Timed) void {
+    std.debug.assert(checkpointer.run_slow(timed.duration));
+    std.debug.assert(timed.checkpoint.frames_folded <= timed.checkpoint.frames_wal);
+    const took = board.Decimal.milliseconds(@intCast(timed.duration.toMicroseconds()));
+    const started_microseconds = timed.started_wall.toMicroseconds();
+    if (started_microseconds < 0) {
+        const text = "slow checkpoint: started before 1970 (wrong wall clock), took {f} ms," ++
+            " folded {d} of {d} pages";
+        log.Logger.info(text, .{
+            took,
+            timed.checkpoint.frames_folded,
+            timed.checkpoint.frames_wal,
+        }, @src());
+        return;
+    }
+    const text = "slow checkpoint: started {f} (Unix s), took {f} ms, folded {d} of {d} pages";
+    log.Logger.info(text, .{
+        board.Decimal.unix_seconds(@intCast(started_microseconds)),
+        took,
+        timed.checkpoint.frames_folded,
+        timed.checkpoint.frames_wal,
+    }, @src());
 }
 
 /// Whether a checkpoint is due, with new commits since the last complete one
@@ -278,6 +347,71 @@ test "the checkpointer folds what the migrations left" {
     try std.testing.expect(store.wal.commit_count.load(.monotonic) >= 1);
     try test_fold_wait(&checkpointer, &store, 1);
     try std.testing.expectEqual(1, checkpointer.checkpoint_count.load(.monotonic));
+}
+
+// At a threshold of 0 every checkpoint that takes any time is slow, so each
+// one that returns is counted (and logged), complete or not.
+test "every checkpoint is slow at a threshold of 0" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{
+        .pages_trigger = 1_000,
+        .interval_ms = 50,
+        .slow_ms = 0,
+    });
+    defer checkpointer.stop();
+
+    try test_fold_wait(&checkpointer, &store, 1);
+    try testing.tickets_make(&store, 1);
+    try test_fold_wait(&checkpointer, &store, 2);
+    // `test_fold_wait` saw the second fold with `.acquire`, which the thread
+    // published with `.release` after counting both folds as slow.
+    try std.testing.expect(checkpointer.checkpoint_count_slow.load(.monotonic) >= 2);
+}
+
+// At a threshold no small board's checkpoint reaches, none is counted.
+test "a fast checkpoint is not counted as slow" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{
+        .pages_trigger = 1_000,
+        .interval_ms = 50,
+        .slow_ms = 60_000,
+    });
+    defer checkpointer.stop();
+
+    try test_fold_wait(&checkpointer, &store, 1);
+    try std.testing.expectEqual(0, checkpointer.checkpoint_count_slow.load(.monotonic));
+}
+
+// Slow is over the threshold, not at it, as for the bench's slow sends.
+test "a checkpoint is slow only over its threshold" {
+    var wal: Wal = .{};
+    var checkpointer: Checkpointer = .{
+        .database = undefined,
+        .wal = &wal,
+        .io = undefined,
+        .options = .{ .slow_ms = 5 },
+        .commit_count_folded = .init(0),
+        .thread = undefined,
+    };
+    try std.testing.expect(!checkpointer.run_slow(.fromMilliseconds(5)));
+    try std.testing.expect(checkpointer.run_slow(.fromNanoseconds(5 * std.time.ns_per_ms + 1)));
+    checkpointer.options.slow_ms = 0;
+    try std.testing.expect(!checkpointer.run_slow(.fromNanoseconds(0)));
+    try std.testing.expect(checkpointer.run_slow(.fromNanoseconds(1)));
 }
 
 // Whether a look is due, without a thread or a clock: below the trigger only

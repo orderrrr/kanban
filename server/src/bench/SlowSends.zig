@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const board = @import("board");
+const store = @import("store");
 const targets = @import("targets.zig");
 
 /// The sends kept, in the order they finished, not the order they started.
@@ -71,6 +72,10 @@ pub const Clocks = struct {
 const SlowSends = @This();
 
 comptime {
+    // The server logs a checkpoint over the same threshold, so the two lists
+    // line up.
+    const checkpoint_slow_microseconds = store.settings.checkpoint_slow_ms * std.time.us_per_ms;
+    std.debug.assert(checkpoint_slow_microseconds == threshold_microseconds);
     // 15 bytes of fields, in order of size, and 1 byte of padding.
     std.debug.assert(@sizeOf(Entry) == 16);
     std.debug.assert(count_max * @sizeOf(Entry) == 64 * 1024);
@@ -112,21 +117,11 @@ pub fn write(slow_sends: *const SlowSends, writer: *std.Io.Writer) std.Io.Writer
     });
     for (slow_sends.entries[0..slow_sends.count]) |*entry| {
         std.debug.assert(slow(entry.duration_microseconds));
-        const started: board.Decimal = .{
-            .value = entry.started_wall_microseconds,
-            .unit = std.time.us_per_s,
-            .places = 6,
-        };
-        const duration: board.Decimal = .{
-            .value = entry.duration_microseconds,
-            .unit = std.time.us_per_ms,
-            .places = 3,
-        };
         try writer.print("{f} {t} {d} {f} {s}\n", .{
-            started,
+            board.Decimal.unix_seconds(entry.started_wall_microseconds),
             entry.operation,
             entry.client_index,
-            duration,
+            board.Decimal.milliseconds(entry.duration_microseconds),
             if (entry.held_up) "held" else "-",
         });
     }

@@ -69,6 +69,11 @@ pub const wal_pages_bound: u32 = 10 * wal_pages_trigger;
 /// The longest the checkpointer waits between two checkpoints of a WAL that
 /// has grown, however little.
 pub const checkpoint_interval_ms: u32 = 1_000;
+/// A checkpoint that takes longer is logged with its start, so a stall a
+/// client saw can be lined up with it: 5 ms, the change target (design
+/// section 4), as a checkpoint that long could make a change miss. The
+/// bench's slow sends use the same threshold (asserted in `SlowSends`).
+pub const checkpoint_slow_ms: u32 = 5;
 
 comptime {
     std.debug.assert(wal_pages_trigger >= 1);
