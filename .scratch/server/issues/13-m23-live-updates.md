@@ -157,6 +157,9 @@ Tests come first (the `tdd` skill).
   so 20 pages is easy to reach, and a copy is 120 MiB, not the full-size
   file's 5.5 GiB.
 
+- **The deep case's margin is recorded, with no change in scope** (comms, 26/11/2026). M23.3's worst time on a column scrolled 20 pages was 169 ms. The done-when is met; a single request for a column's loaded pages would be new scope.
+- **M23.4 waits for M22a.26** (comms, 26/11/2026), so the docs go in as one commit after M22.9, M22a.12 and M22a.26.
+
 ## Real decisions for the operator (answered)
 
 1. **Scope.** Answered 26/11/2026: the lean scope. Recommended: the lean scope above (polling, the MCP test, the
