@@ -43,11 +43,11 @@ pub fn main(init: std.process.Init) u8 {
     return run(init.io, init.arena.allocator(), buffer[0..count]);
 }
 
-/// Opens the board's file, migrating it to the newest schema, then serves it
-/// (or, for `--check`, closes it). Gives the exit code: 0 when a check finds
-/// the file ready or a stop signal ends serving, 1 on any failure, which is
-/// logged once here. The store closes on every path, which folds its log
-/// into the file. `allocator` makes the request threads' workers, once.
+/// Reads the arguments, then opens the board's file and serves it (see
+/// `run_open`). Gives the exit code: 0 when a check finds the file ready or a
+/// stop signal ends serving, 1 on any failure, which is logged once. After a
+/// stop, it logs that the server stopped cleanly: the store is closed then.
+/// `allocator` makes the request threads' workers, once.
 fn run(io: std.Io, allocator: std.mem.Allocator, arguments: []const [:0]const u8) u8 {
     std.debug.assert(arguments.len <= argument_buffer_count);
     const given = Arguments.parse(arguments) catch {
@@ -56,6 +56,25 @@ fn run(io: std.Io, allocator: std.mem.Allocator, arguments: []const [:0]const u8
     };
     std.debug.assert(given.path.len > 0);
 
+    const code = run_open(io, allocator, &given);
+    std.debug.assert(code <= 1);
+    switch (given.mode) {
+        .check => {},
+        .serve => if (code == 0) {
+            // Serving ends with 0 only on a stop signal.
+            log.Logger.info("stopped cleanly", .{}, @src());
+        } else {
+            // 1: `run_open` logged the failure.
+        },
+    }
+    return code;
+}
+
+/// Opens the board's file, migrating it to the newest schema, then serves it
+/// (or, for `--check`, closes it). Gives the exit code, as `run` does. The
+/// store closes on every path, which folds its log into the file.
+fn run_open(io: std.Io, allocator: std.mem.Allocator, given: *const Arguments) u8 {
+    std.debug.assert(given.path.len > 0);
     var board: store.Store = undefined;
     var diagnostics: store.Diagnostics = .{};
     board.open(given.path, given.reader_count, &diagnostics) catch |open_error| {
@@ -378,10 +397,13 @@ test "the server fails to serve without its web build or its port" {
     try std.testing.expectEqual(1, run(io, allocator, &.{ "--db", path, "--port", port }));
 }
 
-// Each stop signal ends serving with 0, and the store's close leaves no log.
-// The signal goes to this thread alone, once the server answers a connect.
-// A `run` that fails before it listens fails the test, not the test binary.
-test "a stop signal stops the server, which closes the store" {
+// Each stop signal ends serving with 0, the store's close leaves no log, and
+// the server's log says it stopped cleanly after the close. The signal goes
+// to this thread alone, once the server answers a connect. A `run` that fails
+// before it listens fails the test, not the test binary, and the test prints
+// the log it caught. A panic in `run` or in the stopper goes to that log too:
+// the abort skips the cleanup, so the log stays in the temporary directory.
+test "a stop signal stops the server, which closes the store and says so" {
     const mask = stop_signals_block();
     defer test_mask_set(&mask);
 
@@ -412,11 +434,65 @@ test "a stop signal stops the server, which closes the store" {
         // Before the join, so a stopper still waiting for a listener returns.
         defer run_returned.store(true, .release);
 
+        const log_file = try directory.dir.createFile(io, "server.log", .{});
+        defer log_file.close(io);
+
         const serve = &.{ "--db", path, "--port", port };
-        try std.testing.expectEqual(0, run(io, std.testing.allocator, serve));
+        // `run` returns no error, so nothing skips the restore.
+        const stderr_before = try test_stderr_send(log_file);
+        const code = run(io, std.testing.allocator, serve);
+        try test_stderr_restore(stderr_before);
+
+        const text = try directory.dir.readFileAlloc(
+            io,
+            "server.log",
+            std.testing.allocator,
+            .limited(64 * 1024),
+        );
+        defer std.testing.allocator.free(text);
+
+        if (code != 0) std.debug.print("{s}", .{text});
+        try std.testing.expectEqual(0, code);
         const closed = directory.dir.statFile(io, "board.db-wal", .{ .follow_symlinks = true });
         try std.testing.expectError(error.FileNotFound, closed);
+
+        const stopping = std.mem.indexOf(u8, text, "stopping on ") orelse {
+            return error.TestUnexpectedResult;
+        };
+        try std.testing.expect(std.mem.indexOfPos(u8, text, stopping, "stopped cleanly") != null);
     }
+}
+
+/// Sends standard error (descriptor 2), which the log writes, to `file`, and
+/// gives a copy of the descriptor it had, for `test_stderr_restore`. Fails
+/// when the process has no free descriptor.
+fn test_stderr_send(file: std.Io.File) !std.posix.fd_t {
+    std.debug.assert(file.handle >= 0);
+    const stderr = std.Io.File.stderr().handle;
+    const before = std.c.dup(stderr);
+    if (before < 0) return error.Unexpected;
+    // This path already fails, and `before` is a copy `dup` just gave, so a
+    // failed close changes nothing the test needs.
+    errdefer _ = std.c.close(before);
+
+    const result = std.c.dup2(file.handle, stderr);
+    if (result < 0) return error.Unexpected;
+    std.debug.assert(result == stderr);
+    std.debug.assert(before != stderr);
+    return before;
+}
+
+/// Gives standard error back the descriptor `test_stderr_send` copied, and
+/// closes the copy.
+fn test_stderr_restore(before: std.posix.fd_t) !void {
+    std.debug.assert(before >= 0);
+    const stderr = std.Io.File.stderr().handle;
+    const result = std.c.dup2(before, stderr);
+    // The copy closes whether or not the restore worked, so it never leaks.
+    const closed = std.c.close(before);
+    if (result < 0) return error.Unexpected;
+    std.debug.assert(result == stderr);
+    if (closed != 0) return error.Unexpected;
 }
 
 /// Gives the calling thread `mask` back, so a test leaves the stop signals

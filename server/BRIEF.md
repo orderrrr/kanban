@@ -79,7 +79,7 @@ zig build
 ./zig-out/bin/server --db board.db --check
 ```
 
-It logs `listening on http://127.0.0.1:4180` and `MCP at http://127.0.0.1:4180/mcp`, and serves until `SIGTERM` or `SIGINT`, then stops serving, closes the board's file (folding SQLite's log into it) and exits 0; without `--web`, the log says there is no web build, and every page path is `404`. `--check` exits 0 when the file is ready. Wrong arguments (with the usage text), or a file, web build or port that is not usable (another server on the port included), exit 1 with a logged reason.
+It logs `listening on http://127.0.0.1:4180` and `MCP at http://127.0.0.1:4180/mcp`, and serves until `SIGTERM` or `SIGINT`, then stops serving, closes the board's file (folding SQLite's log into it), logs `stopped cleanly` once the close is done, and exits 0; without `--web`, the log says there is no web build, and every page path is `404`. `--check` exits 0 when the file is ready. Wrong arguments (with the usage text), or a file, web build or port that is not usable (another server on the port included), exit 1 with a logged reason.
 
 To connect Claude Code to a running server:
 
