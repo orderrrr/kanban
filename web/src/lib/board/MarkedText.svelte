@@ -31,7 +31,7 @@
 
 <style>
 	mark {
-		background: #fff8c5;
+		background: var(--mark);
 		color: inherit;
 		border-radius: 2px;
 	}

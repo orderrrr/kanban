@@ -31,7 +31,7 @@
 	import { failureMessage, isPageFault, readsComments, send } from '../lib/board/edits';
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
-	import type { Column, ColumnPage, Level } from '../lib/types';
+	import type { Column, ColumnPage, Level, SearchResult } from '../lib/types';
 	import { columns } from '../lib/types';
 	import { ApiError, commentNumber, isTicketId } from '../lib/types';
 
@@ -758,16 +758,22 @@
 	// search closes.
 	let focusBeforeSearch: Element | null = null;
 
+	// It counts each opening and closing of the search, so a result that
+	// opens after the search has closed is not opened.
+	let searchSession = 0;
+
 	function openSearch(): void {
 		if (searchOpen) return;
 		focusBeforeSearch = document.activeElement;
 		searchOpen = true;
+		searchSession += 1;
 	}
 
 	// Closes the search, and gives focus back to where it was, or to the
 	// Search button when that is gone (as it is when the view changed).
 	async function closeSearch(): Promise<void> {
 		searchOpen = false;
+		searchSession += 1;
 		await tick();
 		const before = focusBeforeSearch;
 		focusBeforeSearch = null;
@@ -777,6 +783,69 @@
 			focusOpener(searchDialogId);
 		}
 	}
+
+	// A comment a search result opened, on its ticket.
+	interface SoughtComment {
+		ticketId: string;
+		commentId: string;
+	}
+
+	// It is the comment a search result opened, for the comments sidebar to
+	// show, or null. It shows only while its ticket's comments are open; the
+	// next result, the Comments button and closing the comments put it back to
+	// null, and so does the sidebar once it has shown it.
+	let soughtComment = $state<SoughtComment | null>(null);
+
+	// It is the sought comment once the open sidebar holds it, for it to show.
+	const markedComment = $derived.by(() => {
+		const sought = soughtComment;
+		if (sought === null || sidebarPages?.ticketId !== sought.ticketId) return null;
+		const held = sidebarPages.comments.some((comment) => comment.id === sought.commentId);
+		return held ? sought.commentId : null;
+	});
+
+	// Opens the comments sidebar, in place of the decisions pane; with a
+	// comment a search opened, on that comment.
+	function openComments(sought: SoughtComment | null): void {
+		commentsOpen = true;
+		soughtComment = sought;
+		closeDecisions();
+		clearReadFailure('comments read');
+	}
+
+	// Opens a search result's ticket, once it is still there (a gone ticket
+	// rejects, and the search says so). A comment match opens the ticket's
+	// comments on that comment.
+	async function openResult(result: SearchResult): Promise<void> {
+		const session = searchSession;
+		await api.getLevel(result.ticketId);
+		// The search closed (or closed and opened again) while the ticket was
+		// checked: what the operator does now wins.
+		if (session !== searchSession) return;
+		searchOpen = false;
+		searchSession += 1;
+		focusBeforeSearch = null;
+		soughtComment = null;
+		open(result.ticketId);
+		const match = result.match;
+		if (match.in === 'comment') {
+			openComments({ ticketId: result.ticketId, commentId: match.commentId });
+		}
+		// The ticket open already does not open again, so its heading does not
+		// take focus: the Search button does.
+		await tick();
+		if (document.activeElement === document.body) focusOpener(searchDialogId);
+	}
+
+	// The sidebar reads older pages, one at a time, until it holds the sought
+	// comment or has none left (a comment removed meanwhile is then not shown).
+	$effect(() => {
+		const sought = soughtComment;
+		const pages = sidebarPages;
+		if (sought === null || pages?.ticketId !== sought.ticketId || pages.next === null) return;
+		if (pages.comments.some((comment) => comment.id === sought.commentId)) return;
+		untrack(() => void loadOlderComments());
+	});
 
 	// Cmd+K on a Mac, or Ctrl+K elsewhere, opens the search, in place of what
 	// the browser would do with the keys (see `opensSearch` for where not).
@@ -862,8 +931,12 @@
 						onOpen={open}
 						{commentsOpen}
 						onComments={(next) => {
-							commentsOpen = next;
-							if (next) closeDecisions();
+							if (next) {
+								openComments(null);
+								return;
+							}
+							commentsOpen = false;
+							soughtComment = null;
 							clearReadFailure('comments read');
 						}}
 						decisionsOpen={levelDecisionsOpen}
@@ -872,6 +945,8 @@
 						decisions={decisionsSidebar}
 						onMore={loadMore}
 						onMoreComments={loadOlderComments}
+						{markedComment}
+						onMarkDone={() => (soughtComment = null)}
 						search={searchButton}
 					/>
 				</div>
@@ -883,7 +958,7 @@
 {#if searchOpen}
 	<SearchDialog
 		search={(query) => api.searchTickets(query)}
-		onOpen={() => {}}
+		onOpen={openResult}
 		onClose={() => void closeSearch()}
 		onFault={(error) => console.error(error)}
 	/>

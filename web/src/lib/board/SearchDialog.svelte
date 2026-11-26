@@ -20,7 +20,8 @@
 	interface Props {
 		// It runs one search on the board.
 		search: (query: string) => Promise<SearchPage>;
-		onOpen: (result: SearchResult) => void;
+		// It opens a result, and fails when it could not (the ticket is gone).
+		onOpen: (result: SearchResult) => Promise<void>;
 		onClose: () => void;
 		// It hears a failure that is not a refusal, for the page to log.
 		onFault: (error: unknown) => void;
@@ -100,9 +101,30 @@
 		}
 	}
 
+	// It says why the last result chosen did not open, or is null.
+	let openFailure = $state<string | null>(null);
+	// It is true while a chosen result opens, so a second choice waits.
+	let opening = false;
+
+	// Opens a result; when it cannot, the dialog stays and says why.
+	async function open(result: SearchResult): Promise<void> {
+		if (opening) return;
+		opening = true;
+		openFailure = null;
+		try {
+			await onOpen(result);
+		} catch (error) {
+			if (isPageFault(error)) onFault(error);
+			openFailure = failureMessage(error, 'Something went wrong, and the ticket did not open.');
+		} finally {
+			opening = false;
+		}
+	}
+
 	function onInput(event: Event): void {
 		if (!(event.currentTarget instanceof HTMLInputElement)) return;
 		query = event.currentTarget.value;
+		openFailure = null;
 		void read();
 	}
 
@@ -117,7 +139,7 @@
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
 		const chosen = results[active];
-		if (chosen !== undefined) onOpen(chosen);
+		if (chosen !== undefined) void open(chosen);
 	}
 
 	// A close request other than Escape (which `onEscape` takes) cancels the
@@ -184,6 +206,9 @@
 			results shown, it is for a screen reader only. A press on a result
 			keeps focus in the box, so the keys still work after it. -->
 		<p class="note" class:visually-hidden={results.length > 0} role="status">{status}</p>
+		{#if openFailure !== null}
+			<div class="note"><Problem>{openFailure}</Problem></div>
+		{/if}
 		{#if shown.kind === 'failed'}
 			<div class="note"><Problem>{shown.message}</Problem></div>
 		{:else if results.length > 0}
@@ -200,7 +225,7 @@
 						tabindex="-1"
 						class:active={index === active}
 						onmousedown={(event) => event.preventDefault()}
-						onclick={() => onOpen(result)}
+						onclick={() => void open(result)}
 					>
 						<div class="title">
 							<strong class="name">

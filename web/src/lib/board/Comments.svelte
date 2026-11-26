@@ -22,6 +22,10 @@
 		count: number;
 		// Asks for the next older page, when there is one.
 		onMore: () => void;
+		// It is a comment to bring into sight and mark for a moment (one a
+		// search opened), or null. The sidebar reports once it has shown it.
+		marked: string | null;
+		onMarkDone: () => void;
 		// What is typed in the box. The view keeps it, so it is still there
 		// when the sidebar opens again, and hears every change.
 		text: string;
@@ -30,7 +34,23 @@
 		onClose: () => void;
 	}
 
-	let { ticket, pages, count, onMore, text, onText, onEdit, onClose }: Props = $props();
+	let { ticket, pages, count, onMore, marked, onMarkDone, text, onText, onEdit, onClose }: Props =
+		$props();
+
+	// How long a comment a search opened stays marked.
+	const markMilliseconds = 2000;
+
+	// The marked comment (its owner marks one only once it is loaded) comes
+	// into sight once, and stays marked for a moment. It scrolls after the
+	// update, so the list keeping its place as an older page goes in does not
+	// scroll it away again.
+	$effect(() => {
+		if (marked === null || list === null) return;
+		const element = list.querySelector(`[data-comment="${marked}"]`);
+		void tick().then(() => element?.scrollIntoView({ block: 'center' }));
+		const done = setTimeout(onMarkDone, markMilliseconds);
+		return () => clearTimeout(done);
+	});
 
 	// The loaded comments, oldest first, with the newest next to the box.
 	const shown = $derived(pages === null ? [] : oldestFirst(pages));
@@ -121,7 +141,7 @@
 				}}
 			>
 				{#each shown as comment (comment.id)}
-					<li class="comment" data-comment={comment.id}>
+					<li class="comment" class:marked={comment.id === marked} data-comment={comment.id}>
 						<p class="meta">
 							<Moment at={comment.at} />
 							{#if comment.ticketId !== ticket.id}
@@ -223,6 +243,17 @@
 	.comment:hover .remove,
 	.remove:focus-visible {
 		opacity: 1;
+	}
+
+	/* A comment a search opened is marked for a moment, as a search marks
+	   what it found. */
+	.comment {
+		border-radius: 6px;
+		transition: background-color var(--duration-long) var(--easing);
+	}
+
+	.comment.marked {
+		background: var(--mark);
 	}
 
 	@media (hover: none) {

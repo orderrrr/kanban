@@ -40,6 +40,7 @@
 	style:--line={pageColours.line}
 	style:--danger={pageColours.danger}
 	style:--link={pageColours.link}
+	style:--mark={pageColours.mark}
 >
 	{@render children()}
 </div>

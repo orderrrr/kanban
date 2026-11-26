@@ -99,5 +99,9 @@ if (typeof HTMLDialogElement !== 'undefined' && !('showModal' in HTMLDialogEleme
 
 // jsdom has no layout, so nothing scrolls: an element taken into view stays.
 if (typeof Element !== 'undefined' && !('scrollIntoView' in Element.prototype)) {
-	Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => {} });
+	Object.defineProperty(Element.prototype, 'scrollIntoView', {
+		configurable: true,
+		writable: true,
+		value: () => {}
+	});
 }

@@ -52,6 +52,10 @@
 		onMoreComments: () => void;
 		// It is the page's Search button, which every view's header shows.
 		search: Snippet;
+		// It is the comment a search opened, for the sidebar to show, or null;
+		// the sidebar reports once it has shown it.
+		markedComment: string | null;
+		onMarkDone: () => void;
 	}
 
 	let {
@@ -68,7 +72,9 @@
 		decisions,
 		onMore,
 		onMoreComments,
-		search
+		search,
+		markedComment,
+		onMarkDone
 	}: Props = $props();
 
 	// The open ticket, which the level is under.
@@ -212,6 +218,8 @@
 				pages={comments}
 				count={commentCount}
 				onMore={onMoreComments}
+				marked={markedComment}
+				{onMarkDone}
 				text={commentDraft}
 				onText={(typed) => (commentDraft = typed)}
 				{onEdit}

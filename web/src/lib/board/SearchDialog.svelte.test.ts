@@ -166,6 +166,25 @@ describe('the search dialog', () => {
 		expect(onOpen).toHaveBeenCalledWith(byComment);
 	});
 
+	it('stays open and says why when a result cannot open', async () => {
+		const { search, calls } = heldSearch();
+		const onOpen = vi.fn(() => Promise.reject(new ApiError('not_found')));
+		const onFault = vi.fn();
+		render(SearchDialog, { search, onOpen, onClose: vi.fn(), onFault });
+		const box = screen.getByRole('combobox', { name: 'Search the board' });
+		await type(box, 'backup');
+		calls[0]?.answer({ results: [byName] });
+		await settle();
+		await fireEvent.keyDown(box, { key: 'Enter' });
+		await settle();
+		expect(screen.getByRole('alert').textContent).toContain('no longer on the board');
+		expect(screen.getAllByRole('option')).toHaveLength(1);
+		expect(onFault).not.toHaveBeenCalled();
+		// Typing again takes the message away.
+		await type(box, 'backups');
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
 	it('opens nothing on Enter with no results', async () => {
 		const { search } = heldSearch();
 		const { box, onOpen } = renderDialog(search);
