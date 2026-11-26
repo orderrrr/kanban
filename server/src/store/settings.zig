@@ -32,7 +32,7 @@ pub const memory_kib_max = 256 * 1024;
 ///   committed change) and much faster than `FULL`;
 /// - `wal_autocheckpoint = 0`: no change folds the WAL into the file inside
 ///   its commit; `Checkpointer` does it on its own thread, and the writer only
-///   past `wal_pages_bound`. On the full board each change writes about 122 KB
+///   past `wal_pages_bound`. On the full board each change writes about 119 KiB
 ///   of WAL, so SQLite's own 4 MB checkpoint ran in about one change in 33 and
 ///   took several milliseconds of it;
 /// - `foreign_keys`: comments and sub-tickets cannot point at a missing ticket;

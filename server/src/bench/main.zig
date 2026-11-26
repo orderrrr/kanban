@@ -90,13 +90,18 @@ fn run(gpa: std.mem.Allocator, io: std.Io, given: *const Arguments) !bool {
     defer gpa.destroy(records);
     records.init();
     const board_server = try load_serve(gpa, io, given, records, board_path, &board.shape);
-    const one_level_server = try one_level_serve(
+    // A failed one-level case still leaves the load run to report: it is
+    // logged here, and the report says the case did not run and missed.
+    const one_level_server: ?Report.Served = one_level_serve(
         gpa,
         io,
         records,
         one_level_path,
         one_level_board.one_level,
-    );
+    ) catch |one_level_error| one_level_server: {
+        log.Logger.err("one-level case stopped: {t}", .{one_level_error}, @src());
+        break :one_level_server null;
+    };
     const report: Report = .{
         .records = records,
         .board_server = board_server,
@@ -159,7 +164,7 @@ fn load_serve(
     });
     // Only until `stop`, which ends the process itself.
     const file_bytes = file_bytes: {
-        errdefer server.child.kill(io);
+        errdefer ServerProcess.abort(&server.child, io);
         const options: load.Options = .{
             .port = server.port,
             .shape = shape,
@@ -193,7 +198,7 @@ fn one_level_serve(
     });
     // Only until `stop`, which ends the process itself.
     const file_bytes = file_bytes: {
-        errdefer server.child.kill(io);
+        errdefer ServerProcess.abort(&server.child, io);
         var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
         try one_level.run(records, io, &client, sub_ticket_count);
         break :file_bytes try file_bytes_read(io, path);

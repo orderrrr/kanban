@@ -15,8 +15,10 @@ const targets = @import("targets.zig");
 records: *const load.Records,
 /// The load run's server, on the full board.
 board_server: Served,
-/// The one-level case's server, on the one-level board.
-one_level_server: Served,
+/// The one-level case's server, on the one-level board; null when the case
+/// stopped on an error, so the load run is still reported. The run then
+/// missed.
+one_level_server: ?Served,
 
 /// The longest report: a line for each operation and a few more.
 pub const text_bytes_max = 8 * 1024;
@@ -153,15 +155,16 @@ pub fn operation_verdict(report: *const Report, operation: targets.Operation) ta
     return verdict;
 }
 
-/// Whether the run met every target: no operation missed, and each server
-/// started and stayed within its memory target.
+/// Whether the run met every target: the one-level case ran, no operation
+/// missed, and each server started and stayed within its memory target.
 pub fn passed(report: *const Report) bool {
     std.debug.assert(report.board_server.start_up_microseconds >= 1);
-    std.debug.assert(report.one_level_server.start_up_microseconds >= 1);
+    const one_level_server = report.one_level_server orelse return false;
+    std.debug.assert(one_level_server.start_up_microseconds >= 1);
     for (std.enums.values(targets.Operation)) |operation| {
         if (report.operation_verdict(operation) == .missed) return false;
     }
-    for ([_]*const Served{ &report.board_server, &report.one_level_server }) |served| {
+    for ([_]*const Served{ &report.board_server, &one_level_server }) |served| {
         if (served.start_up_verdict() == .missed) return false;
         if (served.memory_verdict() == .missed) return false;
     }
@@ -170,24 +173,33 @@ pub fn passed(report: *const Report) bool {
 
 /// Writes the whole report to `writer`.
 pub fn write(report: *const Report, writer: *std.Io.Writer) !void {
-    std.debug.assert(!std.mem.eql(
-        u8,
-        report.board_server.file_name,
-        report.one_level_server.file_name,
-    ));
+    if (report.one_level_server) |one_level_server| {
+        std.debug.assert(!std.mem.eql(
+            u8,
+            report.board_server.file_name,
+            one_level_server.file_name,
+        ));
+    }
     try writer.writeAll(table_head);
     for (std.enums.values(targets.Operation)) |operation| {
         try report.write_operation(writer, operation);
     }
     try writer.writeAll("\n");
     try report.board_server.write(writer, "board");
-    try report.one_level_server.write(writer, "one-level");
+    if (report.one_level_server) |*one_level_server| {
+        try one_level_server.write(writer, "one-level");
+    } else {
+        try writer.writeAll("one-level server: not run\n");
+    }
     const changed_count = report.records.changed_count;
     try writer.print("Sends held up by their own previous answer: {d}.\n", .{
         report.records.held_up_count,
     });
     try writer.print("Sends that may have changed the board's size: {d}", .{changed_count});
-    if (changed_count >= 1) try writer.writeAll(", so the next run builds a new file");
+    if (changed_count >= 1) {
+        try writer.writeAll(", so the next run may build a new file (it does when the" ++
+            " totals changed)");
+    }
     try writer.writeAll(".\n");
     try writer.writeAll("The re-read (re_read) runs during the load run, so the load's times" ++
         " include its requests.\nIt joins the costliest level and sidebar re-reads, so it is an" ++
@@ -312,7 +324,8 @@ test "a report from known records" {
         "one-level server: one.db, 5.5 MiB; start-up 1.500 s (target 1 s): missed; memory 300.0" ++
             " MiB (target 256 MiB): missed",
         "Sends held up by their own previous answer: 3.",
-        "Sends that may have changed the board's size: 2, so the next run builds a new file.",
+        "Sends that may have changed the board's size: 2, so the next run may build a new file" ++
+            " (it does when the totals changed).",
         "The re-read (re_read) runs during the load run, so the load's times include its requests.",
         "It joins the costliest level and sidebar re-reads, so it is an upper bound on a page's" ++
             " re-read.",
@@ -350,4 +363,48 @@ test "a report where everything met passes" {
         .one_level_server = served,
     };
     try std.testing.expect(report.passed());
+}
+
+// The one-level case stopped on an error after the load run, which met
+// every target: the load run is still reported, the one-level server's line
+// says it did not run, its operations have no times, and the run missed.
+test "a report without the one-level case missed" {
+    const records = try std.testing.allocator.create(load.Records);
+    defer std.testing.allocator.destroy(records);
+    records.init();
+    for (std.enums.values(targets.Operation)) |operation| {
+        if (std.mem.startsWith(u8, @tagName(operation), "one_level_")) continue;
+        records.histograms.getPtr(operation).record(10);
+    }
+    const report: Report = .{
+        .records = records,
+        .board_server = .{
+            .file_name = "board.db",
+            .file_bytes = 1,
+            .start_up_microseconds = targets.start_up_microseconds_max,
+            .memory_bytes_peak = targets.memory_bytes_max,
+        },
+        .one_level_server = null,
+    };
+    try std.testing.expectEqual(.met, report.operation_verdict(.level_read));
+    try std.testing.expectEqual(.missed, report.operation_verdict(.one_level_read));
+    try std.testing.expect(!report.passed());
+
+    var buffer: [text_bytes_max]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&buffer);
+    try report.write(&writer);
+    const text = writer.buffered();
+    const lines = [_][]const u8{
+        "one_level_read               0        -        -        -     10.00        0  missed\n",
+        "board server: board.db, 0.0 MiB; start-up 1.000 s (target 1 s): met; memory 256.0" ++
+            " MiB (target 256 MiB): met\n",
+        "one-level server: not run\n",
+        "Result: missed\n",
+    };
+    for (lines) |line| {
+        if (std.mem.indexOf(u8, text, line) == null) {
+            std.debug.print("missing line:\n{s}\nin:\n{s}\n", .{ line, text });
+            return error.TestExpectedEqual;
+        }
+    }
 }

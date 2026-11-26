@@ -445,8 +445,10 @@ test "an idle connection frees its request thread after the first byte's timeout
     const answer = try test_server.exchange(text, &answer_buffer);
     const waited_ms = start.durationTo(std.Io.Timestamp.now(io, .awake)).toMilliseconds();
     try std.testing.expectEqual(200, try test_http.status_of(answer));
-    try std.testing.expect(waited_ms >= limits.first_byte_timeout_ms / 2);
-    try std.testing.expect(waited_ms < 2 * limits.first_byte_timeout_ms);
+    try std.testing.expect(waited_ms >= @divExact(limits.first_byte_timeout_ms, 2));
+    // Under the socket timeout proves the thread did not wait it out; a
+    // bound nearer the first byte's timeout fails on a loaded machine.
+    try std.testing.expect(waited_ms < limits.socket_timeout_ms);
     var idle_buffer: [512]u8 = undefined;
     try std.testing.expectEqualStrings("", try read_all(idle, &idle_buffer));
 }

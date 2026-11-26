@@ -276,6 +276,25 @@ for M22. The "Done when" above changed from "meets" to "measures,
 with any miss recorded" (decided by the agent from D-2, which accepted the
 10-client run with its misses stated plainly).
 
+
+The measurement in full, as in design section 4, "Measured (M21,
+26/11/2026)":
+
+| What (10 clients, 60 s) | Measured | Target |
+|---|---|---|
+| Reads p99: level, next page, comment page | 1.95 ms, 2.58 ms, 2.79 ms | 10 ms: met |
+| Changes p99, 9 of the 10 kinds | 0.85 to 3.34 ms | 5 ms: met |
+| Change p99, `schedule` (267 sends) | 9.11 ms (largest 17.95 ms) | 5 ms: missed |
+| Failures | 0 | none: met |
+| SSE delivery p99 | 0.06 ms | 200 ms: met |
+| One-level read, next page; moves to 0, 1,000 and the end, p99 | 0.73 ms, 0.61 ms; 0.17 ms, 0.17 ms, 0.28 ms | 10 ms and 5 ms: met |
+| One-level move to the middle (index 499,999), p99 | 20.91 ms | recorded only |
+| One-level re-key of 999,999 sub-tickets | 4.05 s | recorded only |
+| Re-read of a page after a change, p99 (for M22) | 5.81 ms | recorded only |
+| Start-up: full board, one level | 0.009 s, 0.019 s | 1 s: met |
+| Memory: full board, one level | 38.3 MiB, 218.7 MiB | 256 MiB: met |
+| File size: full board, one level | 5,496.4 MiB, 119.7 MiB (5,763,428,352 and 125,587,456 bytes; the report rounds down) | recorded only |
+
 ## On the live board
 
 - TL-73 "M21: proof of scale", under TL-2 Kanban, in To do.
@@ -450,6 +469,12 @@ with any miss recorded" (decided by the agent from D-2, which accepted the
   - Round 11 (should-fix, mr-review and TIGER_STYLE.md; STYLE.md found nothing): design section 3 said the bench re-keys 1,000,000 tickets; now 999,999, with its 4.05 s. The comparison table names its server code (2535782). Nit: "bench code of 4918bfa". For the gate (code, outside this item): four bench doc comments still say "load test mix" (`Arguments.zig`, `Mix.zig`, `bench/root.zig`).
   - Round 12 (should-fix, TIGER_STYLE.md; mr-review passed, STYLE.md found nothing): the comparison table's sentence names its four runs; the D-2 follow-up says which values are p99s and which server each start-up and memory value is for. Nits: design section 11 keeps the operator's 23/11/2026 wording with a note on the built value; a wrap.
   - Round 13 (nits only; mr-review passed, STYLE.md found nothing): "p99" on the change values in the D-2 follow-up; a paragraph break. Kept: the headline result in several files, each now the same.
+
+## Gate
+
+Scope: the M21 commits fa1084e (M21.1) to d775530 (M21.18) and the two fixes made during M21, 4a46ac9 (an idle connection frees its request thread after 1 s) and 9edf893 (a stream's reconnect wait). Each round runs mr-review, STYLE.md and TIGER_STYLE.md, each in its own subagent, over all of that code.
+
+- **Round 1** (26/11/2026). mr-review: no must-fix in the server's runtime paths; should-fix in the bench's error paths: a failed check after `ServerProcess.stop` killed an undefined child; `Child.kill` waits forever for a server that blocks SIGTERM in start-up; a failed one-level case lost the load run's report; the stop-signal test could abort the test binary; "load test mix" and "122 KB" in code comments. Nits: two timing bounds in tests that load can break; the report's "builds a new file" is only possible; `--check` starts the checkpointer (kept, with a comment). STYLE.md (6 should-fix, 7 nits): free functions that belong to `Pacing.Moments` and `Client.Answer`; the event listener ended silently on an error; a malformed `content-length` read as none; the probe both printed and returned an open failure; two trivial `init`s; a one-function file; guard clauses in `apply_writer` and `apply_checkpointer` (STYLE.md wins over the earlier TIGER_STYLE.md if/else shape, as its preface says); a sentinel maximum in `Histogram`; asserts on files from outside; the checkpointer's `commit_count -% 1` sentinel. TIGER_STYLE.md (1 must-fix, 8 should-fix, 9 nits): `verdict_measured` takes two `u64`s; constants without a type; plain divisions; unpaired asserts; library defaults; a discarded `close`; swappable path parts; functions without asserts; names without units; a non-exhaustive switch; probe names; store names in `_milliseconds` beside the server's `_ms`. The spec-review also asked for the measured numbers on this ticket (below) and named duplications as judgement calls.
 
 ## Fixes outside the plan
 

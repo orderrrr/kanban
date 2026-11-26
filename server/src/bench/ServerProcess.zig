@@ -2,6 +2,7 @@
 //! port: its start-up time, and its peak memory when it stops.
 
 const std = @import("std");
+const log = @import("log");
 const api = @import("api");
 const sqlite = @import("sqlite");
 const seed = @import("seed.zig");
@@ -20,12 +21,12 @@ pub const Options = struct {
     server_path: []const u8,
     /// The board file, the server's `--db`.
     database_path: []const u8,
+    /// The longest the bench waits for the started server to answer: far
+    /// past the start-up target, so a slow start is measured, not cut short.
+    /// A server that exits at once also ends in this wait; its log gives the
+    /// cause. Only a test sets it shorter, to see a start that times out.
+    start_up_wait_microseconds: u64 = 60 * std.time.us_per_s,
 };
-
-/// The longest the bench waits for a started server to answer: far past the
-/// start-up target, so a slow start is measured, not cut short. A server
-/// that exits at once also ends in this wait; its log gives the cause.
-const start_up_wait_microseconds: u64 = 60 * std.time.us_per_s;
 /// The pause between two tries while the server starts.
 const try_pause_milliseconds = 1;
 /// The longest one try waits for an answer, so a server that takes the
@@ -43,7 +44,10 @@ const request_bytes_max = request_format.len - "{d}".len + port_digits_max;
 const answer_ok = "HTTP/1.1 200 ";
 
 comptime {
-    std.debug.assert(start_up_wait_microseconds > targets.start_up_microseconds_max);
+    const options_default: Options = .{ .server_path = "", .database_path = "" };
+    std.debug.assert(
+        options_default.start_up_wait_microseconds > targets.start_up_microseconds_max,
+    );
     const port_max = std.math.maxInt(u16);
     std.debug.assert(std.fmt.comptimePrint("{d}", .{port_max}).len == port_digits_max);
     std.debug.assert(
@@ -59,6 +63,7 @@ const ServerProcess = @This();
 pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
     std.debug.assert(options.server_path.len >= 1);
     std.debug.assert(options.database_path.len >= 1);
+    std.debug.assert(options.start_up_wait_microseconds >= 1);
     const port = try port_free();
     var port_buffer: [port_digits_max]u8 = undefined;
     // The buffer holds the largest port (comptime above).
@@ -71,8 +76,8 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
         .stderr = .inherit,
         .request_resource_usage_statistics = true,
     });
-    errdefer child.kill(io);
-    while (microseconds_since(io, started_at) < start_up_wait_microseconds) {
+    errdefer abort(&child, io);
+    while (microseconds_since(io, started_at) < options.start_up_wait_microseconds) {
         if (try top_answers(io, port)) {
             const start_up_microseconds = microseconds_since(io, started_at);
             std.debug.assert(start_up_microseconds >= 1);
@@ -100,7 +105,7 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
         // Gone already (it exited on its own): the wait still collects it.
         .SUCCESS, .SRCH => {},
         else => {
-            server.child.kill(io);
+            abort(&server.child, io);
             return error.StopFailed;
         },
     }
@@ -112,6 +117,29 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
     std.debug.assert(memory_bytes >= 1);
     server.* = undefined;
     return memory_bytes;
+}
+
+/// Ends `child` on an error path and collects it. `SIGKILL`, not the
+/// `SIGTERM` of `Child.kill`: the server blocks `SIGTERM` until it serves, so
+/// a server stuck in start-up would make that wait never end. Does nothing
+/// after the child was collected. A failure is logged, as the error path
+/// already returns the error that brought it here.
+pub fn abort(child: *std.process.Child, io: std.Io) void {
+    const pid = child.id orelse return;
+    std.debug.assert(pid > 0);
+    switch (std.posix.errno(std.posix.system.kill(pid, .KILL))) {
+        // Gone already (it exited on its own): the wait still collects it.
+        .SUCCESS, .SRCH => {},
+        else => |kill_errno| {
+            log.Logger.err("server {d}: SIGKILL failed: {t}", .{ pid, kill_errno }, @src());
+            return;
+        },
+    }
+    _ = child.wait(io) catch |wait_error| {
+        log.Logger.err("server {d}: wait failed: {t}", .{ pid, wait_error }, @src());
+        return;
+    };
+    std.debug.assert(child.id == null);
 }
 
 /// The microseconds from `from` until now.
@@ -206,4 +234,33 @@ test "a server binary that is not there does not start" {
         .server_path = "no/such/server",
         .database_path = "board.db",
     }));
+}
+
+// A binary that ignores `SIGTERM` and never answers, as a server stuck in
+// start-up does: the start times out after its short wait, and returns at
+// all only because the abort's `SIGKILL` ends the process and its wait
+// collects it. A `SIGTERM` would leave that wait blocked for ten minutes.
+test "a server that never answers times out and is ended" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    const io = std.testing.io;
+    // `exec` keeps the ignored `SIGTERM` and the shell's process.
+    try directory.dir.writeFile(io, .{
+        .sub_path = "server.sh",
+        .data = "#!/bin/sh\ntrap '' TERM\nexec /bin/sleep 600\n",
+        .flags = .{ .permissions = .executable_file },
+    });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "server.sh");
+
+    const wait_microseconds = 200 * std.time.us_per_ms;
+    const started_at = std.Io.Clock.awake.now(io);
+    var server: ServerProcess = undefined;
+    try std.testing.expectError(error.StartTimeout, server.start(io, .{
+        .server_path = path,
+        .database_path = "board.db",
+        .start_up_wait_microseconds = wait_microseconds,
+    }));
+    // The wait, its last try, and the abort, with room for a loaded machine.
+    try std.testing.expect(microseconds_since(io, started_at) < 10 * std.time.us_per_s);
 }

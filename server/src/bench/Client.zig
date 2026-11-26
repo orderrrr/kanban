@@ -23,7 +23,7 @@ pub const answer_bytes_max = 512 * 1024;
 const comment_page_bytes = 400 * 1000;
 /// The longest a request waits for each read of its answer: the server's own
 /// socket timeout. Past this the server is stuck, and the run stops.
-const answer_wait_seconds_max = 10;
+pub const answer_wait_seconds_max = 10;
 /// The writer's buffer: a head fits; a body that does not is sent through it.
 const write_buffer_bytes = 2048;
 
@@ -256,35 +256,37 @@ test "the client sends requests to a real server and times them from their plan"
     const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
     try seed.write_one_level(path, 3);
     const io = std.testing.io;
-    var server: ServerProcess = undefined;
-    try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
-    // A failed check stops it too (a kill after `stop` does nothing).
-    errdefer server.child.kill(io);
-
     const answer_buffer = try std.testing.allocator.create([answer_bytes_max]u8);
     defer std.testing.allocator.destroy(answer_buffer);
+    var server: ServerProcess = undefined;
+    try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
 
-    var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
-    const top_request: Request = .{ .method = .GET, .target = "/api/levels/top" };
-    const top = try client.send(io, &top_request, std.Io.Clock.awake.now(io));
-    try std.testing.expectEqual(200, top.status);
-    try std.testing.expect(std.mem.indexOf(u8, top.body, "\"TL-1\"") != null);
+    // A failed check stops the server too, but only until `stop`, which ends
+    // the process itself and leaves `server` undefined.
+    {
+        errdefer ServerProcess.abort(&server.child, io);
+        var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
+        const top_request: Request = .{ .method = .GET, .target = "/api/levels/top" };
+        const top = try client.send(io, &top_request, std.Io.Clock.awake.now(io));
+        try std.testing.expectEqual(200, top.status);
+        try std.testing.expect(std.mem.indexOf(u8, top.body, "\"TL-1\"") != null);
 
-    const create = try client.send(io, &.{
-        .method = .POST,
-        .target = "/api/tickets",
-        .body = "{\"name\":\"New\",\"schedule\":null,\"parent\":null}",
-    }, std.Io.Clock.awake.now(io));
-    try std.testing.expectEqual(201, create.status);
-    try std.testing.expect(std.mem.indexOf(u8, create.body, "\"TL-5\"") != null);
+        const create = try client.send(io, &.{
+            .method = .POST,
+            .target = "/api/tickets",
+            .body = "{\"name\":\"New\",\"schedule\":null,\"parent\":null}",
+        }, std.Io.Clock.awake.now(io));
+        try std.testing.expectEqual(201, create.status);
+        try std.testing.expect(std.mem.indexOf(u8, create.body, "\"TL-5\"") != null);
 
-    const missing_request: Request = .{ .method = .GET, .target = "/api/tickets/TL-99" };
-    const missing = try client.send(io, &missing_request, std.Io.Clock.awake.now(io));
-    try std.testing.expectEqual(404, missing.status);
+        const missing_request: Request = .{ .method = .GET, .target = "/api/tickets/TL-99" };
+        const missing = try client.send(io, &missing_request, std.Io.Clock.awake.now(io));
+        try std.testing.expectEqual(404, missing.status);
 
-    const planned = std.Io.Clock.awake.now(io).subDuration(.fromMilliseconds(20));
-    const late = try client.send(io, &top_request, planned);
-    try std.testing.expectEqual(200, late.status);
-    try std.testing.expect(late.duration_microseconds >= 20_000);
+        const planned = std.Io.Clock.awake.now(io).subDuration(.fromMilliseconds(20));
+        const late = try client.send(io, &top_request, planned);
+        try std.testing.expectEqual(200, late.status);
+        try std.testing.expect(late.duration_microseconds >= 20_000);
+    }
     _ = try server.stop(io);
 }

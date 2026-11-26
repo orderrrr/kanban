@@ -67,6 +67,8 @@ fn run(io: std.Io, allocator: std.mem.Allocator, arguments: []const [:0]const u8
     // Folds the WAL off the commit path; it stops before the store closes.
     var checkpointer: store.Checkpointer = undefined;
     // The options' defaults are the settings' values; only tests change them.
+    // `--check` starts it too: opening its connection proves the server can
+    // start on the file.
     checkpointer.start(io, &board, .{}) catch |cause| {
         log.Logger.err("cannot start the checkpoint thread on {s}: {t}", .{
             given.path,
@@ -378,6 +380,7 @@ test "the server fails to serve without its web build or its port" {
 
 // Each stop signal ends serving with 0, and the store's close leaves no log.
 // The signal goes to this thread alone, once the server answers a connect.
+// A `run` that fails before it listens fails the test, not the test binary.
 test "a stop signal stops the server, which closes the store" {
     const mask = stop_signals_block();
     defer test_mask_set(&mask);
@@ -397,13 +400,17 @@ test "a stop signal stops the server, which closes the store" {
             .stack_size = 256 * 1024,
             .allocator = null,
         };
+        var run_returned: std.atomic.Value(bool) = .init(false);
         const stopper = try std.Thread.spawn(config, test_stop_send, .{
             io,
             port_number,
             std.c.pthread_self(),
             signal,
+            &run_returned,
         });
         defer stopper.join();
+        // Before the join, so a stopper still waiting for a listener returns.
+        defer run_returned.store(true, .release);
 
         const serve = &.{ "--db", path, "--port", port };
         try std.testing.expectEqual(0, run(io, std.testing.allocator, serve));
@@ -417,6 +424,22 @@ test "a stop signal stops the server, which closes the store" {
 fn test_mask_set(mask: *const std.posix.sigset_t) void {
     // The test blocked them with `stop_signals_block`, which gave `mask`.
     std.debug.assert(stop_signals_blocked());
+    // A stop signal sent after `run` returned is still pending; unblocked, it
+    // would end the test binary. Each is taken first.
+    var pending = std.posix.sigemptyset();
+    // `sigpending` fails only on a bad address.
+    const pending_result = sigpending(&pending);
+    std.debug.assert(pending_result == 0);
+    for (stop_signals) |signal| {
+        if (!std.posix.sigismember(&pending, signal)) continue;
+        var set = std.posix.sigemptyset();
+        std.posix.sigaddset(&set, signal);
+        var number: c_int = 0;
+        // It is pending, so `sigwait` takes it at once.
+        const wait_result = std.c.sigwait(&set, &number);
+        std.debug.assert(wait_result == 0);
+        std.debug.assert(number == @backingInt(signal));
+    }
     var mask_now = std.posix.sigemptyset();
     const result = std.c.pthread_sigmask(std.posix.SIG.SETMASK, mask, &mask_now);
     std.debug.assert(result == 0);
@@ -434,13 +457,25 @@ fn test_port_free(io: std.Io) !u16 {
     return port;
 }
 
+/// `std.c` does not declare it.
+extern "c" fn sigpending(set: *std.posix.sigset_t) c_int;
+
 /// Sends `signal` to `thread` once the server on `port` takes a connect; the
-/// connect closes at once, so no request thread waits on it.
-fn test_stop_send(io: std.Io, port: u16, thread: std.c.pthread_t, signal: std.posix.SIG) void {
+/// connect closes at once, so no request thread waits on it. Returns without
+/// a signal once `run_returned` is set: `run` failed before it listened, and
+/// the test fails on its exit code.
+fn test_stop_send(
+    io: std.Io,
+    port: u16,
+    thread: std.c.pthread_t,
+    signal: std.posix.SIG,
+    run_returned: *const std.atomic.Value(bool),
+) void {
     std.debug.assert(port >= 1);
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     // At most 10 s for the server to open and listen.
     for (0..1000) |_| {
+        if (run_returned.load(.acquire)) return;
         const options: std.Io.net.IpAddress.ConnectOptions = .{
             .mode = .stream,
             .protocol = .tcp,
@@ -453,7 +488,11 @@ fn test_stop_send(io: std.Io, port: u16, thread: std.c.pthread_t, signal: std.po
             // Nothing cancels this thread, so the sleep cannot fail.
             io.sleep(.fromMilliseconds(10), .awake) catch unreachable;
         }
-    } else @panic("the server did not listen within 10 s");
+    } else {
+        if (run_returned.load(.acquire)) return;
+        // `run` neither listens nor returns: the test would hang.
+        @panic("the server did not listen within 10 s");
+    }
     const result = std.c.pthread_kill(thread, signal);
     std.debug.assert(result == 0);
 }

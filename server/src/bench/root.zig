@@ -1,5 +1,5 @@
 //! The bench: it builds full-size boards, serves them with the real server,
-//! drives the load test mix and reports each operation against its target
+//! drives the load mix and reports each operation against its target
 //! (design section 4).
 
 pub const Arguments = @import("Arguments.zig");

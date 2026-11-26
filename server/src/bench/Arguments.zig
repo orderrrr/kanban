@@ -7,12 +7,12 @@ const api = @import("api");
 /// from the slice given to `parse`, which must outlive this value; the
 /// process's arguments do.
 directory: [:0]const u8,
-/// How long the load test mix runs, from `--seconds`.
+/// How long the load mix runs, from `--seconds`.
 duration_seconds: u16,
 /// How many client threads send it, from `--clients`.
 client_count: u8,
 
-/// The load test mix's length and clients when they are not given, as in the
+/// The load mix's length and clients when they are not given, as in the
 /// design (section 4). The targets are measured at 10 clients on one 10-core
 /// machine. The clients run beside the server, so 50 clients there measure
 /// contention for the cores, not the server (the operator's decision of

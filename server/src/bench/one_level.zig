@@ -256,16 +256,20 @@ test "the one-level case drives a real server on a small column" {
     try seed.write_one_level(path, sub_ticket_count);
 
     const io = std.testing.io;
-    var server: ServerProcess = undefined;
-    try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
-    errdefer server.child.kill(io);
     const answer_buffer = try std.testing.allocator.create([Client.answer_bytes_max]u8);
     defer std.testing.allocator.destroy(answer_buffer);
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
     records.init();
-    var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
-    try run(records, io, &client, sub_ticket_count);
+    var server: ServerProcess = undefined;
+    try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
+    // Only until `stop`, which ends the process itself and leaves `server`
+    // undefined; the checks come after it.
+    {
+        errdefer ServerProcess.abort(&server.child, io);
+        var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
+        try run(records, io, &client, sub_ticket_count);
+    }
     _ = try server.stop(io);
 
     for (sampled) |operation| {

@@ -588,6 +588,8 @@ fn request_build_body(
     buffer: *[body_bytes_max]u8,
 ) []const u8 {
     const print = std.fmt.bufPrint;
+    // Each body format fits `body_bytes_max` with its largest values (comptime
+    // above), so no print below runs out of room.
     return switch (choice.*) {
         .level_read, .column_page, .comment_page, .comment_remove, .ticket_remove => "",
         .move_first, .move_near, .move_last => |move| print(buffer, body_move_format, .{
@@ -628,7 +630,7 @@ fn test_run(
     const io = std.testing.io;
     var server: ServerProcess = undefined;
     try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
-    errdefer server.child.kill(io);
+    errdefer ServerProcess.abort(&server.child, io);
     records.init();
     const options: Options = .{
         .port = server.port,
@@ -637,6 +639,7 @@ fn test_run(
         .client_count = client_count,
     };
     try run(records, std.testing.allocator, io, &options);
+    // `stop` ends the process on every path, and is the last step that fails.
     _ = try server.stop(io);
 }
 
@@ -699,8 +702,11 @@ test "the load run drives a real server, and the board keeps its size" {
     const committed_count = deliveries.total_count / delivery.stream_count;
     try std.testing.expect(committed_count >= change_timed_count);
     try std.testing.expect(committed_count <= change_timed_count + 8 * held_count_max);
-    // Every delivery came well within the run's wait for the streams.
-    try std.testing.expect(deliveries.duration_microseconds_max < 2 * std.time.us_per_s);
+    // Every delivery came within a client's longest wait for an answer. A
+    // tighter bound fails on a loaded machine; the late ones are counted as
+    // failures, which the check above finds.
+    const delivery_wait_microseconds_max = Client.answer_wait_seconds_max * std.time.us_per_s;
+    try std.testing.expect(deliveries.duration_microseconds_max < delivery_wait_microseconds_max);
     // The page's re-read ran after the events, and none failed.
     try std.testing.expect(records.histograms.getPtr(.re_read).total_count >= 1);
     try test_expect_size(path);

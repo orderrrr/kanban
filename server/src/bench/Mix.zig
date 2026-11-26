@@ -1,4 +1,4 @@
-//! The load test mix (design section 4): what each send is, and what it acts
+//! The load mix (design section 4): what each send is, and what it acts
 //! on. Reads are level reads on random levels, next pages of the top level's
 //! columns and comment pages of random tickets. Changes are moves, edits,
 //! comment adds and removes, and ticket creates and removes. A client removes
