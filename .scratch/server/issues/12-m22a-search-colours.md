@@ -448,7 +448,7 @@ colour half of 17.
   mark colour once, as `--mark`; no test reaches into the structure; tests
   for a gone comment, the mark's two seconds, an ID and a description
   match.
-- **M22a.23** (see the branch log). mr-review: two close buttons for one job
+- **M22a.23** (`17a9e73`). mr-review: two close buttons for one job
   (the sidebar's × and a "Close" text button); now one `CloseButton`,
   shared (the operator's rule); `width: 100%` in place of `100vw`, so a
   scrollbar does not cover the button. code-style: the check script's one
