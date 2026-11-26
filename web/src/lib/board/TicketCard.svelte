@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { IsoDate } from '../types';
 	import { isOverdue } from '../types';
-	import { stageTotal } from './stages';
+	import { stageTotal, ticketTints } from './stages';
 	import type { ShownCard } from './level';
 	import DateRange from './DateRange.svelte';
 	import type { OnEdit } from './edits';
@@ -29,6 +29,7 @@
 	const subTicketCount = $derived(stageTotal(ticket.progress));
 
 	const overdue = $derived(isOverdue(ticket, today));
+	const shades = $derived(ticket.colour === null ? null : ticketTints[ticket.colour]);
 	const commentWord = $derived(ticket.commentCount === 1 ? 'comment' : 'comments');
 
 	let editing = $state(false);
@@ -39,6 +40,8 @@
 	class:overdue
 	class:selected
 	aria-label="{ticket.id} {ticket.name}{selected ? ', selected' : ''}"
+	style:--card-tint={shades?.tint}
+	style:--card-border={shades?.border}
 >
 	<!-- A press anywhere on the controls, gaps included, never lifts the card. -->
 	<div class="actions" data-no-lift>
@@ -158,10 +161,13 @@
 		background: #ffe2cc;
 	}
 
+	/* A coloured ticket's card takes its tint, and a border one shade darker
+	   so it stands apart from the grey column; an overdue card's red border
+	   goes over that. Any other card is white, with a border only when
+	   overdue. */
 	.ticket {
-		background: #fff;
-		/* Only an overdue card shows its border. */
-		border: 1px solid transparent;
+		background: var(--card-tint, #fff);
+		border: 1px solid var(--card-border, transparent);
 		border-radius: 6px;
 		padding: 10px 12px;
 		transition: border-color var(--duration-long) var(--easing);
@@ -258,9 +264,10 @@
 	/* The pencil and the trash icon show at the top right only while the card
 	   is hovered or one of them has focus. They sit where the ID is, so the ID
 	   steps aside while they show (unless the ID itself has keyboard focus),
-	   and their white covers what is under them; the card still drags from
-	   anywhere. They sit above the ID: a faded ID is a layer of its own, which
-	   would otherwise lie on top of them and take their clicks. They keep clear
+	   and their strip, in the card's own background, covers what is under
+	   them; the card still drags from anywhere. They sit above the ID: a
+	   faded ID is a layer of its own, which would otherwise lie on top of
+	   them and take their clicks. They keep clear
 	   of the card's right edge, where a scrolling column's scrollbar lies over
 	   the card and takes the pointer. */
 	.actions {
@@ -272,7 +279,7 @@
 		gap: 2px;
 		padding-left: 4px;
 		border-radius: 6px;
-		background: #fff;
+		background: var(--card-tint, #fff);
 		opacity: 0;
 		transition: opacity var(--duration-short) var(--easing);
 	}
@@ -325,8 +332,10 @@
 		color: var(--danger);
 	}
 
+	/* The square behind the trash icon is the red tint's border shade, so it
+	   shows on a red card as on any other. */
 	.remove:is(:hover, :focus-visible)::before {
-		background: #ffebe9;
+		background: #ffcecb;
 	}
 
 	/* A touch screen has no hover, so the controls always show there, as 44px
