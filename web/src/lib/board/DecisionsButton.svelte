@@ -1,9 +1,9 @@
 <!-- The header's Decisions button: it opens and closes the decisions pane, and
 	shows in orange how many decisions are open on the open level. With none
-	open it is plain. -->
+	open it is plain, its icon only. -->
 <script lang="ts">
 	import { decisionsPaneId } from './decisions';
-	import SidebarToggle from './SidebarToggle.svelte';
+	import HeaderButton from './HeaderButton.svelte';
 	interface Props {
 		// This is how many decisions are open on the open level's ticket and every
 		// ticket below it, or on the whole board at the top.
@@ -16,8 +16,8 @@
 	let { openCount, expanded, onToggle }: Props = $props();
 </script>
 
-<SidebarToggle
-	sidebarId={decisionsPaneId}
+<HeaderButton
+	controlsId={decisionsPaneId}
 	{expanded}
 	label={openCount > 0 ? `Decisions, ${openCount} open` : 'Decisions'}
 	waiting={openCount > 0}
@@ -33,9 +33,8 @@
 			stroke-linejoin="round"
 		/>
 	</svg>
-	Decisions
 	{#if openCount > 0}<span class="count">{openCount}</span>{/if}
-</SidebarToggle>
+</HeaderButton>
 
 <style>
 	/* The count is orange, as it waits on the operator. */

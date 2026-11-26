@@ -232,8 +232,7 @@
 	}
 
 	/* On a phone the dates row wraps, each date taking the room it needs, so
-	   neither is cut off: a card is narrow, and the open ticket's row shares
-	   its width with the Comments button. */
+	   neither is cut off on a narrow card or the open ticket. */
 	@media (max-width: 699px) {
 		.dates {
 			flex-wrap: wrap;

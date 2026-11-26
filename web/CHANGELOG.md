@@ -74,12 +74,15 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - Below the name, a line with the dates, Overdue and how many sub-tickets; the header shows the
   open ticket's progress bar with "d/t done".
 - Below 700px wide: the board shows one stage at a time, chosen by tabs, and a card dropped on
-  a tab goes to the bottom of that stage; the trail is short;
-  the Comments button sits beside the name; a long description folds to 3 lines.
+  a tab goes to the bottom of that stage; the trail is short; a long description folds to 3
+  lines.
 - An empty column says "No tickets".
+- The header's buttons (Decisions, and Comments on a ticket) are one size, each an icon with
+  its count where there is one, named in full for a screen reader and in a tip; Comments sits
+  in the header beside Decisions at every width.
 - Decisions (M21b): agents ask the operator questions on a ticket (MCP `ask_decision`), and the
   operator answers them on the board.
-  - The header's "Decisions" button shows in orange how many are open on the open level and
+  - The header's Decisions button shows in orange how many are open on the open level and
     every ticket below it (the whole board at the top), and opens the decisions pane over the
     board, with an Open and a Decided tab, 20 decisions to a page.
   - An open decision shows its ticket, who asked and when, the question and its options, the

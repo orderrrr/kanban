@@ -604,7 +604,8 @@ describe('a ticket view', () => {
 
 	it('opens the comments in a sidebar from the header, and closes it with its × or Escape', async () => {
 		await openTicket('Login page');
-		expect(screen.getByRole('button', { name: 'Comments 4' })).toBeTruthy();
+		const banner = within(screen.getByRole('banner'));
+		expect(banner.getByRole('button', { name: 'Comments, 4' })).toBeTruthy();
 		expect(screen.queryByRole('complementary', { name: /^Comments/ })).toBeNull();
 		const panel = await openComments();
 		await fireEvent.click(panel.getByRole('button', { name: 'Close the comments' }));
@@ -705,13 +706,14 @@ describe('a ticket view', () => {
 			window.innerWidth = 1024;
 		});
 
-		it('puts the Comments button beside the name, as an icon with the count', async () => {
+		it('keeps the Comments button in the header, as an icon with the count', async () => {
 			window.innerWidth = 699;
 			await openTicket('Login page');
-			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
-			const toggle = details.getByRole('button', { name: 'Comments, 4' });
 			const header = within(screen.getByRole('banner'));
-			expect(header.queryByRole('button', { name: /^Comments/ })).toBeNull();
+			const toggle = header.getByRole('button', { name: 'Comments, 4' });
+			expect(toggle.textContent?.trim()).toBe('4');
+			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+			expect(details.queryByRole('button', { name: /^Comments/ })).toBeNull();
 			await fireEvent.click(toggle);
 			expect(await screen.findByRole('complementary', { name: /^Comments/ })).toBeTruthy();
 		});
@@ -735,12 +737,13 @@ describe('a ticket view', () => {
 			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Comments, 4' }));
 		});
 
-		it('keeps it in the header from 700px', async () => {
+		it('keeps it the same from 700px', async () => {
 			window.innerWidth = 700;
 			await openTicket('Login page');
-			expect(
-				within(screen.getByRole('banner')).getByRole('button', { name: 'Comments 4' })
-			).toBeTruthy();
+			const toggle = within(screen.getByRole('banner')).getByRole('button', {
+				name: 'Comments, 4'
+			});
+			expect(toggle.textContent?.trim()).toBe('4');
 		});
 	});
 

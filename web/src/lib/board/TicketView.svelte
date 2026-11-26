@@ -12,7 +12,7 @@
 	import Comments from './Comments.svelte';
 	import DateRange from './DateRange.svelte';
 	import DecisionsButton from './DecisionsButton.svelte';
-	import SidebarToggle from './SidebarToggle.svelte';
+	import CommentsButton from './CommentsButton.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery } from './layout';
@@ -114,33 +114,6 @@
 <svelte:window bind:innerWidth={windowWidth} />
 
 <section class="ticket-view" aria-label={ticket.id}>
-	<!-- The Comments button sits in the header with its word. On a phone it sits
-	     beside the name as an icon and the count, and its label names it in
-	     full for a screen reader. -->
-	{#snippet commentsToggle()}
-		<SidebarToggle
-			sidebarId={commentsSidebarId}
-			expanded={commentsOpen}
-			label={narrow ? `Comments, ${commentCount}` : null}
-			compact={narrow}
-			onToggle={() =>
-				commentsOpen
-					? void closeKeepingFocus(commentsSidebarId, () => onComments(false))
-					: onComments(true)}
-		>
-			<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-				<path
-					d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.5"
-					stroke-linejoin="round"
-				/>
-			</svg>
-			{#if !narrow}Comments{/if}
-			<span class="count">{commentCount}</span>
-		</SidebarToggle>
-	{/snippet}
 	<PageHeader steps={above} current={ticket}>
 		{#snippet actions()}
 			{#if !narrow && hasProgress}
@@ -156,54 +129,50 @@
 					onToggle={onDecisions}
 				/>
 			</span>
-			{#if !narrow}{@render commentsToggle()}{/if}
+			<CommentsButton
+				count={commentCount}
+				expanded={commentsOpen}
+				onToggle={() =>
+					commentsOpen
+						? void closeKeepingFocus(commentsSidebarId, () => onComments(false))
+						: onComments(true)}
+			/>
 		{/snippet}
 	</PageHeader>
 	<div class="panes">
 		<section class="details" aria-label="Ticket details" style:--panel-width="{panelWidth}px">
-			<!-- On a phone the name, or its editor, shares a row with the Comments
-			     button. The progress sits in the same block as the name, so the
-			     button centres against both. The button is one element in both
-			     states, so focus on it stays when the editor closes. -->
-			<div class="name-row" class:editing>
-				<div class="name-block">
-					{#if editing}
-						<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
-						<h1 class="visually-hidden">{ticket.name}</h1>
-						<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
-					{:else}
-						<div class="name-line">
-							<h1
-								tabindex="-1"
-								aria-describedby={hasMeta ? `meta-${ticket.id}` : undefined}
-								{@attach focusHeadingIfLost}
-							>
-								{ticket.name}
-							</h1>
-							<button
-								type="button"
-								class="edit"
-								aria-label="Edit {ticket.id}"
-								title="Edit name and dates"
-								onclick={() => (editing = true)}
-							>
-								<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-									<path
-										d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L5.9 13.1 2 14l.9-3.9 8.4-8.4z"
-										fill="currentColor"
-									/>
-								</svg>
-							</button>
-						</div>
-						{#if narrow && hasProgress}
-							<div class="details-progress"><ProgressBar {progress} /></div>
-						{/if}
-					{/if}
+			{#if editing}
+				<!-- The name stays a heading while it is edited, so the page's outline doesn't change under the reader. -->
+				<h1 class="visually-hidden">{ticket.name}</h1>
+				<TicketEditor {ticket} {onEdit} size="view" onClose={() => (editing = false)} />
+			{:else}
+				<div class="name-line">
+					<h1
+						tabindex="-1"
+						aria-describedby={hasMeta ? `meta-${ticket.id}` : undefined}
+						{@attach focusHeadingIfLost}
+					>
+						{ticket.name}
+					</h1>
+					<button
+						type="button"
+						class="edit"
+						aria-label="Edit {ticket.id}"
+						title="Edit name and dates"
+						onclick={() => (editing = true)}
+					>
+						<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+							<path
+								d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L5.9 13.1 2 14l.9-3.9 8.4-8.4z"
+								fill="currentColor"
+							/>
+						</svg>
+					</button>
 				</div>
-				<!-- On a phone the Comments button follows the name, the pencil and the
-				     progress, in reading order. -->
-				{#if narrow}{@render commentsToggle()}{/if}
-			</div>
+				{#if narrow && hasProgress}
+					<div class="details-progress"><ProgressBar {progress} /></div>
+				{/if}
+			{/if}
 			{#if !editing}
 				{#if hasMeta}
 					<!-- The heading points here with aria-describedby, so a screen reader reads this line with the name. -->
@@ -314,7 +283,7 @@
 		display: contents;
 	}
 
-	/* The ticket's progress sits between the trail and the Comments button. */
+	/* The ticket's progress sits between the trail and the header buttons. */
 	/* It gives way first when the header is short of room, so the trail keeps
 	   to one line. */
 	.header-progress {
@@ -323,26 +292,17 @@
 		display: flex;
 	}
 
-	/* The name or its editor, with the progress under it, takes the row; the
-	   Comments button keeps its size beside it. */
-	.name-block {
-		flex: 1;
-		min-width: 0;
-	}
-
 	.name-line {
 		display: flex;
 		align-items: center;
 		gap: 6px;
 	}
 
+	/* The progress under the name keeps a space below it. */
 	.details-progress {
 		display: flex;
+		margin-bottom: 8px;
 		padding: 0 8px;
-	}
-
-	.count {
-		color: var(--text-muted);
 	}
 
 	/* The name and the meta line sit inside the padding their fields have
@@ -387,24 +347,6 @@
 		transition:
 			opacity var(--duration-short) var(--easing),
 			background-color var(--duration-short) var(--easing);
-	}
-
-	/* The name block and, on a phone, the Comments button share the row. */
-	.name-row {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	/* The space under the progress sits outside the block, so the button
-	   centres on the name and the progress alone. */
-	.name-row:has(.details-progress) {
-		margin-bottom: 8px;
-	}
-
-	/* The open editor is tall, so the Comments button stays at its top. */
-	.name-row.editing {
-		align-items: flex-start;
 	}
 
 	.details:hover .edit,

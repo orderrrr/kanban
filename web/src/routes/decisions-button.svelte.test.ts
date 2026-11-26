@@ -10,6 +10,7 @@ import { testToday } from './test-today';
 afterEach(() => {
 	localStorage.clear();
 	location.hash = '';
+	window.innerWidth = 1024;
 });
 
 const options: DecisionOption[] = [
@@ -45,8 +46,27 @@ describe('the Decisions button', () => {
 	it('is plain, with no count, when no decision is open', async () => {
 		await renderWith(0, 1);
 		const button = await header().findByRole('button', { name: 'Decisions' });
-		// No count shows beside the word.
-		expect(button.textContent?.trim()).toBe('Decisions');
+		// It shows only its icon: no count, and no word.
+		expect(button.textContent?.trim()).toBe('');
+	});
+
+	it('shows its icon and count only, as the Comments button does', async () => {
+		await renderWith(2);
+		const button = await header().findByRole('button', { name: 'Decisions, 2 open' });
+		expect(button.textContent?.trim()).toBe('2');
+	});
+
+	it('sits beside the Comments button in the header on a ticket, on a phone too', async () => {
+		window.innerWidth = 390;
+		location.hash = '#TL-1';
+		await renderWith(1);
+		await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		const buttons = header()
+			.getAllByRole('button')
+			.map((button) => button.getAttribute('aria-label'));
+		expect(buttons).toEqual(['Decisions, 1 open', 'Comments, 4']);
+		const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+		expect(details.queryByRole('button', { name: /^Comments/ })).toBeNull();
 	});
 
 	it('counts the open decisions on the open ticket and every ticket below it', async () => {
