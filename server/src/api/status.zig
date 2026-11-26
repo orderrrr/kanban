@@ -108,6 +108,7 @@ test "each refusal has its status and its code" {
         .{ .cause = error.BadPosition, .status = .unprocessable_entity, .code = "bad_position" },
         .{ .cause = error.BadOptions, .status = .unprocessable_entity, .code = "bad_options" },
         .{ .cause = error.BadAnswer, .status = .unprocessable_entity, .code = "bad_answer" },
+        .{ .cause = error.BadColour, .status = .unprocessable_entity, .code = "bad_colour" },
         .{ .cause = error.HasSubTickets, .status = .conflict, .code = "has_sub_tickets" },
         .{ .cause = error.AlreadyDecided, .status = .conflict, .code = "already_decided" },
         .{ .cause = error.TicketLimit, .status = .unprocessable_entity, .code = "ticket_limit" },

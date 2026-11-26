@@ -1,6 +1,8 @@
 //! The board's rules, apart from any storage: ticket, comment and decision
-//! IDs, text, dates, stages, limits and the position keys that order tickets.
+//! IDs, text, dates, stages, colours, limits and the position keys that order
+//! tickets.
 
+pub const Colour = @import("colour.zig").Colour;
 /// A comment's ID as the API writes it: "C-" and its number.
 pub const comment_id = @import("Id.zig").Id("C-");
 pub const decision = @import("decision.zig");

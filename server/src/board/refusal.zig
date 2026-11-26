@@ -12,6 +12,7 @@ pub const Refusal = error{
     BadPosition,
     BadOptions,
     BadAnswer,
+    BadColour,
     HasSubTickets,
     AlreadyDecided,
     TicketLimit,
@@ -23,9 +24,10 @@ pub const Refusal = error{
 /// When a request breaks several rules, the first in this order is the one
 /// refused, here and in the page's fake API alike. Checks run in this order: the
 /// IDs (well formed, then present), then the text, the dates, the position, a
-/// decision's options and its answer, then the state of what is changed (a
-/// ticket with sub-tickets, a decision decided with another answer), then the
-/// limits. The store's error-order tests take their cases from this list.
+/// decision's options and its answer, a ticket's colour, then the state of what
+/// is changed (a ticket with sub-tickets, a decision decided with another
+/// answer), then the limits. The store's error-order tests take their cases
+/// from this list.
 pub const order = [_]Refusal{
     error.InvalidId,
     error.NotFound,
@@ -35,6 +37,7 @@ pub const order = [_]Refusal{
     error.BadPosition,
     error.BadOptions,
     error.BadAnswer,
+    error.BadColour,
     error.HasSubTickets,
     error.AlreadyDecided,
     error.TicketLimit,
@@ -76,6 +79,7 @@ pub fn code(refused: Refusal) []const u8 {
         error.BadPosition => "bad_position",
         error.BadOptions => "bad_options",
         error.BadAnswer => "bad_answer",
+        error.BadColour => "bad_colour",
         error.HasSubTickets => "has_sub_tickets",
         error.AlreadyDecided => "already_decided",
         error.TicketLimit => "ticket_limit",
@@ -98,6 +102,7 @@ test "each refusal has the page's code, in the API's order" {
         "bad_position",
         "bad_options",
         "bad_answer",
+        "bad_colour",
         "has_sub_tickets",
         "already_decided",
         "ticket_limit",

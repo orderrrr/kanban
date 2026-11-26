@@ -60,6 +60,17 @@ pub const decision_count_max: u32 = 1_000_000;
 /// "Other" answer and note in fixed buffers, is about 25 KB, and a page lives
 /// in a request thread's fixed memory beside its buffers.
 pub const decision_page_decision_count: u32 = 20;
+/// The shortest search query, in characters after trimming. The search index
+/// matches by three characters at a time, so a shorter query could only be
+/// answered by reading every ticket.
+pub const search_query_chars_min: u32 = 3;
+/// The longest search query, in characters after trimming.
+pub const search_query_chars_max: u32 = 100;
+/// The most results one search gives, the best first.
+pub const search_result_count_max: u32 = 50;
+/// The longest snippet of a description or comment in a search result, in
+/// characters.
+pub const search_snippet_chars_max: u32 = 160;
 
 /// UTF-8 takes at most 4 bytes for one code point, so each of these holds
 /// any text within its limit in characters.
@@ -95,4 +106,12 @@ comptime {
     std.debug.assert(decision_page_decision_count <= decision_count_max);
     std.debug.assert(decision_option_count_min >= 2);
     std.debug.assert(decision_option_count_min <= decision_option_count_max);
+    // The shortest query is one trigram, the width of the search index's
+    // tokens; the range of query lengths is not empty; and a search gives at
+    // least one result.
+    std.debug.assert(search_query_chars_min == 3);
+    std.debug.assert(search_query_chars_min <= search_query_chars_max);
+    std.debug.assert(search_result_count_max >= 1);
+    // A snippet holds the longest query, so its match always shows whole.
+    std.debug.assert(search_snippet_chars_max >= search_query_chars_max);
 }

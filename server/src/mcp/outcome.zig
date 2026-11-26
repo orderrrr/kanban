@@ -180,6 +180,9 @@ pub const Outcome = union(enum) {
                 error.BadAnswer => try writer.writeAll(
                     "The answer names an option the decision does not have.",
                 ),
+                error.BadColour => try writer.writeAll(
+                    "The colour is not one of " ++ colour_names ++ ".",
+                ),
                 error.HasSubTickets => try writer.print(
                     "{f} has sub-tickets, so it can't be removed.",
                     .{named},
@@ -298,6 +301,16 @@ pub const Outcome = union(enum) {
 
 /// The longest sentence written, with the longest ID.
 const sentence_bytes_max: u32 = 128;
+/// The colours' API names, as "red, orange, ..., purple", built from
+/// `board.Colour` so the `BadColour` sentence names every one.
+const colour_names = names: {
+    var text: []const u8 = "";
+    for (std.enums.values(board.Colour), 0..) |colour, index| {
+        if (index > 0) text = text ++ ", ";
+        text = text ++ colour.name();
+    }
+    break :names text;
+};
 /// The escaper's own buffer: what it holds before it escapes it on.
 const escape_buffer_bytes: u32 = 256;
 
