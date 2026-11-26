@@ -436,6 +436,28 @@ test "the cascade from a removed ticket's comments reads no whole table" {
     try std.testing.expect(try testing.plan_names(&database, nested, rollup_index_name));
 }
 
+// A search reads the index through FTS5's MATCH, never every row, and FTS5
+// gives the rows in rowid order, highest first, itself: index number 192 is
+// FTS5's rowid order (64) and descending (128), so no sort runs. Each row's
+// ticket and comment are then read by their key.
+test "a search reads the index by MATCH, newest first without a sort, each row by its key" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+    try migrations.test_schema_make(&database);
+
+    const match = sql.get(.search_match);
+    try std.testing.expectEqual(0, try testing.plan_scan_count(&database, match));
+    try std.testing.expect(try testing.plan_names(&database, match, "VIRTUAL TABLE INDEX 192:M"));
+    try std.testing.expect(!try testing.plan_names(&database, match, "TEMP B-TREE"));
+    for ([_]Name{ .ticket_get, .comment_get }) |name| {
+        const by_key = "USING INTEGER PRIMARY KEY";
+        if (!try testing.plan_names(&database, sql.get(name), by_key)) {
+            std.debug.print("{t} is not read by its key\n", .{name});
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 // The same for decisions: a ticket's delete cascades to its decisions, and
 // each decision to its options and roll-up rows. The second step, through
 // the delete it stands for, reads no whole table and finds the roll-up rows
