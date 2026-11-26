@@ -64,7 +64,8 @@ const login: Ticket = {
 	column: 'backlog',
 	schedule: null,
 	parent: null,
-	description: ''
+	description: '',
+	colour: null
 };
 
 async function rejection(request: Promise<unknown>): Promise<unknown> {
@@ -276,7 +277,8 @@ describe('the level request', () => {
 			column: 'todo',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		};
 		const level = {
 			...top,
@@ -301,7 +303,8 @@ describe('the level request', () => {
 			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
 			commentCount: 0,
 			openDecisions: 0,
-			rank: 'V'
+			rank: 'V',
+			colour: null
 		};
 		const full = Array.from({ length: levelPageCards }, () => card);
 		const atLimit = {
@@ -358,7 +361,8 @@ describe('the column request', () => {
 			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
 			commentCount: 0,
 			openDecisions: 0,
-			rank: 'V'
+			rank: 'V',
+			colour: null
 		};
 		const { api } = stubFetch(json(200, { cards: [card], next: null }));
 		expect((await api.listColumn('TL-7', 'done', '50')).cards).toEqual([card]);

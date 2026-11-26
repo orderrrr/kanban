@@ -82,7 +82,8 @@ function savedDecisionsApi(decisions: unknown, decisionNumberNext: unknown): Api
 		column: 'todo',
 		schedule: null,
 		parent: null,
-		description: ''
+		description: '',
+		colour: null
 	};
 	const board = {
 		tickets: [ticket],

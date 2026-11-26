@@ -33,6 +33,16 @@ export interface Ticket {
 	parent: string | null;
 	// Plain text, line breaks kept; empty when there is none.
 	description: string;
+	// The ticket's own colour, which tints its card, or null for none.
+	colour: TicketColour | null;
+}
+
+// A ticket's own colour, which tints its card, so it stands out on the board.
+export const ticketColours = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const;
+export type TicketColour = (typeof ticketColours)[number];
+
+export function isTicketColour(value: unknown): value is TicketColour {
+	return ticketColours.some((colour) => colour === value);
 }
 
 // A comment on a ticket: plain text, line breaks kept, and when it was
@@ -216,6 +226,8 @@ export function isTicket(value: unknown): value is Ticket {
 	if (value.parent !== null && (typeof value.parent !== 'string' || !isTicketId(value.parent))) {
 		return false;
 	}
+	if (!('colour' in value) || (value.colour !== null && !isTicketColour(value.colour)))
+		return false;
 	if (!('description' in value) || typeof value.description !== 'string') return false;
 	const description = value.description;
 	return trimText(description) === description && charCount(description) <= descriptionCharsMax;

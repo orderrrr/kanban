@@ -32,7 +32,8 @@ describe('the board page', () => {
 					column: 'done',
 					schedule: null,
 					parent: null,
-					description: ''
+					description: '',
+					colour: null
 				}
 			],
 			generatedNumberNext: 8,
@@ -53,7 +54,8 @@ describe('the board page', () => {
 			column: 'done',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		};
 		// A board this browser kept before the page moved to the server.
 		const kept = JSON.stringify({
@@ -224,7 +226,8 @@ describe('loading a column on scroll', () => {
 			column: 'backlog',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		}));
 		const board = { tickets, generatedNumberNext: count + 1, comments: [], commentNumberNext: 1 };
 		localStorage.setItem(storageKey, JSON.stringify(board));
@@ -385,7 +388,7 @@ describe('the comments sidebar, a page at a time', () => {
 	// A saved board: TL-1 and its sub-ticket TL-2, with 120 comments taking
 	// turns on them, C-1 the oldest.
 	function saveCommentedBoard(): void {
-		const ticket = { column: 'todo', schedule: null, description: '' };
+		const ticket = { column: 'todo', schedule: null, description: '', colour: null };
 		const tickets = [
 			{ ...ticket, id: 'TL-1', name: 'Talked about', parent: null },
 			{ ...ticket, id: 'TL-2', name: 'Part of it', parent: 'TL-1' }

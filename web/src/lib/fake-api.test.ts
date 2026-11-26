@@ -68,7 +68,15 @@ function savedApi(tickets: Ticket[], generatedNumberNext: number): Api {
 }
 
 function ticket(id: string, parent: string | null, column: Column = 'todo'): Ticket {
-	return { id, name: `Name of ${id}`, column, schedule: null, parent, description: '' };
+	return {
+		id,
+		name: `Name of ${id}`,
+		column,
+		schedule: null,
+		parent,
+		description: '',
+		colour: null
+	};
 }
 
 // A chain `length` deep from TL-1 down to TL-(length).
@@ -163,7 +171,9 @@ describe('loading', () => {
 		['a ticket missing its fields', saved([{}])],
 		[
 			'a ticket with no parent field',
-			saved([{ id: 'TL-900', name: 'x', column: 'todo', schedule: null, description: '' }])
+			saved([
+				{ id: 'TL-900', name: 'x', column: 'todo', schedule: null, description: '', colour: null }
+			])
 		],
 		['a malformed ticket ID', saved([{ ...good, id: 'TL-0' }])],
 		['a ticket ID in a list', saved([{ ...good, id: ['TL-900'] }])],
@@ -254,6 +264,41 @@ describe('createTicket', () => {
 	});
 });
 
+describe("loading a saved board's colours", () => {
+	const saved = {
+		id: 'TL-7',
+		name: 'Saved',
+		column: 'done',
+		schedule: null,
+		parent: null,
+		description: ''
+	};
+
+	function load(ticket: object): Api {
+		const storage = new MemoryStorage();
+		const board = { tickets: [ticket], generatedNumberNext: 8, comments: [], commentNumberNext: 1 };
+		storage.items.set(storageKey, JSON.stringify(board));
+		return createFakeApi(storage, today, clock);
+	}
+
+	it('gives a ticket saved before colours none', async () => {
+		const level = await load(saved).getLevel(null);
+		expect(level.columns.done.cards.map((card) => card.colour)).toEqual([null]);
+	});
+
+	it('keeps a saved colour', async () => {
+		const level = await load({ ...saved, colour: 'blue' }).getLevel(null);
+		expect(level.columns.done.cards.map((card) => card.colour)).toEqual(['blue']);
+	});
+
+	it.each([
+		['not a colour', 'pink'],
+		['not text', 3]
+	])('refuses a saved colour %s', (_why, colour) => {
+		expect(() => load({ ...saved, colour })).toThrow(UnreadableBoard);
+	});
+});
+
 describe("loading a saved board's descriptions", () => {
 	it.each([
 		['not text', 7],
@@ -313,7 +358,8 @@ describe('comments', () => {
 			column: 'done',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		};
 		const comment = {
 			id: 'C-1',
@@ -344,7 +390,8 @@ describe('comments', () => {
 			column: 'done',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		};
 		// A sub-ticket of TL-7, with no comments of its own.
 		const part = { ...owner, id: 'TL-8', name: 'Part', parent: 'TL-7' };
@@ -393,7 +440,8 @@ describe('comments', () => {
 			column: 'done',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		};
 		const comment = {
 			id: 'C-1',
@@ -430,7 +478,8 @@ describe('comments', () => {
 			column: 'done',
 			schedule: null,
 			parent: null,
-			description: ''
+			description: '',
+			colour: null
 		};
 		const comment = { id: 'C-3', ticketId: 'TL-7', text: 'Fine', at: '2026-11-03T09:00:00.000Z' };
 		storage.items.set(

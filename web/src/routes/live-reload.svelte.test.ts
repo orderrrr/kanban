@@ -192,7 +192,7 @@ describe('the page, reading again what it has loaded', () => {
 	// Saves a board where TL-1 has `wide` sub-tickets, TL-2 on, in To do, and
 	// one comment.
 	function saveWideBoard(): void {
-		const ticket = { column: 'todo', schedule: null, description: '' };
+		const ticket = { column: 'todo', schedule: null, description: '', colour: null };
 		const subTickets = Array.from({ length: wide }, (_unused, index) => ({
 			...ticket,
 			id: `TL-${index + 2}`,
@@ -533,7 +533,8 @@ describe('the open sidebar, reading again what it has loaded', () => {
 				column: 'todo',
 				schedule: null,
 				parent: null,
-				description: ''
+				description: '',
+				colour: null
 			}
 		];
 		const comments = Array.from({ length: 120 }, (_unused, index) => ({

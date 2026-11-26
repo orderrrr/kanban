@@ -432,7 +432,8 @@ function wideLevel(): LevelState {
 		column: 'in_progress',
 		schedule: null,
 		parent: null,
-		description: ''
+		description: '',
+		colour: null
 	};
 	const wide = Array.from({ length: 120 }, (_unused, index): Ticket => ({
 		...inProgress,

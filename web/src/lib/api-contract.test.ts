@@ -156,7 +156,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				column: 'backlog',
 				schedule: null,
 				parent: null,
-				description: ''
+				description: '',
+				colour: null
 			});
 			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-1', 'TL-2']);
 			expect(await countsOf(api, 'TL-2')).toEqual([0, 0, 0, 0]);
@@ -174,7 +175,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				column: 'backlog',
 				schedule,
 				parent: 'TL-1',
-				description: ''
+				description: '',
+				colour: null
 			});
 			expect(await columnIds(api, 'TL-1', 'backlog')).toEqual(['TL-2', 'TL-3']);
 			expect(await columnIds(api, null, 'backlog')).toEqual(['TL-1']);
@@ -618,7 +620,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				column: 'backlog',
 				schedule: null,
 				parent: 'TL-2',
-				description: ''
+				description: '',
+				colour: null
 			});
 			expect(level.parentCommentCount).toBe(0);
 		});
@@ -1106,7 +1109,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				column: 'backlog',
 				schedule: null,
 				parent: null,
-				description: ''
+				description: '',
+				colour: null
 			});
 		});
 

@@ -17,11 +17,20 @@ const parent: Ticket = {
 	column: 'in_progress',
 	schedule: null,
 	parent: null,
-	description: ''
+	description: '',
+	colour: null
 };
 
 function ticket(id: string, column: Column = 'todo'): Ticket {
-	return { id, name: `Name of ${id}`, column, schedule: null, parent: 'TL-1', description: '' };
+	return {
+		id,
+		name: `Name of ${id}`,
+		column,
+		schedule: null,
+		parent: 'TL-1',
+		description: '',
+		colour: null
+	};
 }
 
 function card(id: string, column: Column = 'todo'): TicketCard {

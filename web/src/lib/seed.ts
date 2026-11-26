@@ -19,7 +19,7 @@ export function seedTickets(today: IsoDate): Ticket[] {
 		description = ''
 	): string {
 		const ticketId = `TL-${++generated}`;
-		tickets.push({ id: ticketId, name, column, schedule, parent, description });
+		tickets.push({ id: ticketId, name, column, schedule, parent, description, colour: null });
 		return ticketId;
 	}
 

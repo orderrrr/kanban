@@ -164,6 +164,7 @@ function cardOf(
 		column: ticket.column,
 		schedule: copySchedule(ticket.schedule),
 		parent: ticket.parent,
+		colour: ticket.colour,
 		progress,
 		commentCount: comments.filter((comment) => comment.ticketId === ticket.id).length,
 		openDecisions: decisionCounts(decisions, family).open,

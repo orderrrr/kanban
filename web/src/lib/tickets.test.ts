@@ -4,7 +4,15 @@ import type { Column, Ticket } from './types';
 import { depthMax } from './types';
 
 function ticket(id: string, column: Column, parent: string | null): Ticket {
-	return { id, name: `Name of ${id}`, column, schedule: null, parent, description: '' };
+	return {
+		id,
+		name: `Name of ${id}`,
+		column,
+		schedule: null,
+		parent,
+		description: '',
+		colour: null
+	};
 }
 
 function ids(tickets: Ticket[]): string[] {

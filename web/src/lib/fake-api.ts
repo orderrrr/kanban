@@ -200,7 +200,8 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 				column: 'backlog',
 				schedule: copy,
 				parent,
-				description: ''
+				description: '',
+				colour: null
 			};
 			keep({
 				...board,
@@ -437,10 +438,26 @@ function load(storage: BoardStorage, today: IsoDate): Board {
 	} catch {
 		throw new UnreadableBoard('not JSON');
 	}
+	parsed = withColours(parsed);
 	if (!isBoard(parsed)) throw new UnreadableBoard('not a board this code writes');
 	const decisions = savedDecisions(parsed);
 	if (decisions === null) throw new UnreadableBoard('not a board this code writes');
 	return { ...parsed, ...decisions };
+}
+
+// Gives each saved ticket that has no colour field a null colour, so a board
+// this browser kept before colours still loads. `isBoard` judges anything
+// else.
+function withColours(value: unknown): unknown {
+	if (typeof value !== 'object' || value === null) return value;
+	if (!('tickets' in value) || !Array.isArray(value.tickets)) return value;
+	const tickets: unknown[] = value.tickets;
+	const filled = tickets.map((ticket) =>
+		typeof ticket === 'object' && ticket !== null && !('colour' in ticket)
+			? { ...ticket, colour: null }
+			: ticket
+	);
+	return { ...value, tickets: filled };
 }
 
 // Gives the saved decisions and the next decision number, or none for a board

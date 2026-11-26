@@ -7,7 +7,9 @@ import {
 	generatedNumberMax,
 	isOverdue,
 	isSchedule,
-	isTicketId
+	isTicket,
+	isTicketId,
+	ticketColours
 } from './types';
 
 describe('isTicketId', () => {
@@ -83,7 +85,8 @@ describe('isOverdue', () => {
 		column,
 		schedule,
 		parent: null,
-		description: ''
+		description: '',
+		colour: null
 	});
 
 	it.each<Column>(['backlog', 'todo', 'in_progress'])(
@@ -122,5 +125,32 @@ describe('ApiError', () => {
 		expect(error.code).toBe('not_found');
 		expect(error.name).toBe('ApiError');
 		expect(error).toBeInstanceOf(Error);
+	});
+});
+
+describe('isTicket and the colour', () => {
+	const ticket = {
+		id: 'TL-1',
+		name: 'Coloured',
+		column: 'todo',
+		schedule: null,
+		parent: null,
+		description: '',
+		colour: null
+	};
+
+	it('takes no colour and each of the colours', () => {
+		expect(isTicket(ticket)).toBe(true);
+		for (const colour of ticketColours) expect(isTicket({ ...ticket, colour })).toBe(true);
+	});
+
+	it('refuses an unknown colour', () => {
+		expect(isTicket({ ...ticket, colour: 'pink' })).toBe(false);
+		expect(isTicket({ ...ticket, colour: 'Red' })).toBe(false);
+	});
+
+	it('refuses a ticket without the colour field', () => {
+		const { colour: _colour, ...withoutColour } = ticket;
+		expect(isTicket(withoutColour)).toBe(false);
 	});
 });

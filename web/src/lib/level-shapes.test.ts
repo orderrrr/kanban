@@ -9,6 +9,7 @@ const card = {
 	column: 'in_progress',
 	schedule: null,
 	parent: 'TL-3',
+	colour: null,
 	progress: { backlog: 2, todo: 2, in_progress: 1, done: 3 },
 	commentCount: 2,
 	openDecisions: 1,
@@ -20,7 +21,8 @@ const parent = {
 	column: 'in_progress',
 	schedule: null,
 	parent: 'TL-2',
-	description: ''
+	description: '',
+	colour: null
 };
 const emptyColumn = { count: 0, cards: [], next: null };
 const level = {
@@ -89,6 +91,8 @@ describe('isTicketCard', () => {
 		['a blank name', 'name', ' '],
 		['an unknown column', 'column', 'later'],
 		['a bad schedule', 'schedule', { start: '2026-11-05', due: '2026-11-04' }],
+		['no colour', 'colour', undefined],
+		['an unknown colour', 'colour', 'pink'],
 		['a description, which a card leaves out', 'description', 'Text']
 	])('refuses a card with %s', (_why, key, to) => {
 		expect(isTicketCard(changed(card, key, to))).toBe(false);
