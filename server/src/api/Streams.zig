@@ -366,7 +366,11 @@ fn slot_join(streams: *Streams, index: u32) error{StreamGone}!void {
     // Only the stream thread frees a slot, and it passes one it found open.
     const open = streams.slots[index] orelse unreachable;
     const timeout_ms = streams.timings.write_timeout_ms;
-    Client.options_set(open.stream.socket.handle, timeout_ms) catch |cause| switch (cause) {
+    const timeouts: Client.Timeouts = .{
+        .read_timeout_ms = timeout_ms,
+        .write_timeout_ms = timeout_ms,
+    };
+    Client.options_set(open.stream.socket.handle, timeouts) catch |cause| switch (cause) {
         // The client has gone already.
         error.SocketOption => {
             streams.slot_free(index);
@@ -594,7 +598,10 @@ const TestTcpPair = struct {
         const pool = try listener.accept(std.testing.io);
         errdefer pool.close(std.testing.io);
 
-        try Client.options_set(pool.socket.handle, test_write_timeout_ms);
+        try Client.options_set(pool.socket.handle, .{
+            .read_timeout_ms = test_write_timeout_ms,
+            .write_timeout_ms = test_write_timeout_ms,
+        });
         return .{ .pool = pool, .client = client };
     }
 };
@@ -669,8 +676,14 @@ const TestPair = struct {
         errdefer pair.pool.close(std.testing.io);
         errdefer pair.client_close();
 
-        try Client.options_set(handles[0], test_write_timeout_ms);
-        try Client.options_set(handles[1], 1_000);
+        try Client.options_set(handles[0], .{
+            .read_timeout_ms = test_write_timeout_ms,
+            .write_timeout_ms = test_write_timeout_ms,
+        });
+        try Client.options_set(handles[1], .{
+            .read_timeout_ms = 1_000,
+            .write_timeout_ms = 1_000,
+        });
         return pair;
     }
 

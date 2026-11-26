@@ -39,9 +39,8 @@ const read_wait_seconds: u16 = 1;
 /// The bytes a listener holds of what it has read and not yet parsed: a join
 /// text, or a few events (each under 40 bytes).
 const buffer_bytes: u32 = 4096;
-/// The request for the stream: the server answers only a Host that names its
-/// own port.
-const request_format = "GET /api/events HTTP/1.1\r\nHost: localhost:{d}\r\n\r\n";
+/// The request that opens a stream.
+const request: Client.Request = .{ .method = .GET, .target = "/api/events" };
 /// What a joining stream gets after its head: its reconnect time.
 const retry_text = std.fmt.comptimePrint("retry: {d}\n\n", .{api.limits.stream_retry_ms});
 /// The end of an event, a heartbeat or the reconnect field.
@@ -52,7 +51,6 @@ comptime {
     // queue at once, handed to the stream pool, which holds them: so up to
     // `Arguments.client_count_max` clients, the whole queue, still fit it.
     std.debug.assert(stream_count <= api.limits.stream_count_max);
-    std.debug.assert(std.fmt.count(request_format, .{std.math.maxInt(u16)}) <= buffer_bytes);
 }
 
 /// The pauses while the run waits for the streams to have every change, and
@@ -182,22 +180,8 @@ pub const Listener = struct {
         stop: *const std.atomic.Value(bool),
     ) !void {
         std.debug.assert(port >= 1);
-        const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-        const stream = try address.connect(io, .{
-            .mode = .stream,
-            .protocol = .tcp,
-            .timeout = .none,
-        });
+        const stream = try Client.request_open(io, port, &request, read_wait_seconds);
         errdefer stream.close(io);
-        try Client.read_timeout_set(stream, read_wait_seconds);
-        var request_buffer: [buffer_bytes]u8 = undefined;
-        const request = std.fmt.bufPrint(&request_buffer, request_format, .{port}) catch {
-            unreachable; // The longest port fits (asserted at comptime).
-        };
-        var write_buffer: [buffer_bytes]u8 = undefined;
-        var writer = stream.writer(io, &write_buffer);
-        try writer.interface.writeAll(request);
-        try writer.interface.flush();
         listener.* = .{
             .records = records,
             .answers = answers,

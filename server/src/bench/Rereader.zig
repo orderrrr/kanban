@@ -15,6 +15,7 @@ const api = @import("api");
 const board = @import("board");
 const Client = @import("Client.zig");
 const Cursor = @import("Cursor.zig");
+const Histogram = @import("Histogram.zig");
 const delivery = @import("delivery.zig");
 const load = @import("load.zig");
 const scan = @import("scan.zig");
@@ -109,8 +110,5 @@ fn reread(rereader: *Rereader) !u32 {
         "comments",
     }) catch unreachable; // It fits (asserted at comptime).
     _ = try rereader.client.send_now(io, &.{ .method = .GET, .target = target_comments });
-    const duration_microseconds_signed = started_at.durationTo(std.Io.Clock.awake.now(io))
-        .toMicroseconds();
-    std.debug.assert(duration_microseconds_signed >= 0);
-    return @intCast(@min(duration_microseconds_signed, std.math.maxInt(u32)));
+    return Histogram.microseconds_since(io, started_at);
 }

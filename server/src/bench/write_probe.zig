@@ -47,14 +47,8 @@ const reader_count: u8 = 1;
 /// The fixed time each change is stamped with.
 const changed_at: store.time.Time = "2026-11-25T00:00:00.000Z".*;
 /// A ticket one level above the deepest with no sub-tickets, where the load
-/// mix's creates go (`Mix`): the first after the level's parents.
-const create_parent: u32 = (Shape.full.level_count - 2) * Shape.full.level_ticket_count() + 1 +
-    Shape.full.level_parent_count();
-
-comptime {
-    std.debug.assert(Shape.full.place(create_parent).depth == Shape.full.level_count - 1);
-    std.debug.assert(Shape.full.child_count(create_parent) == 0);
-}
+/// mix's creates go (`Mix`): the first of them.
+const create_parent: u32 = Shape.full.childless_parent(0);
 
 const Kind = enum { comment_add, ticket_create, move_first, comment_remove, ticket_remove };
 
@@ -94,13 +88,6 @@ const Times = struct {
     }
 };
 
-fn microseconds_since(io: std.Io, started_at: std.Io.Timestamp) u32 {
-    const now = std.Io.Clock.awake.now(io);
-    const duration_microseconds_signed = started_at.durationTo(now).toMicroseconds();
-    std.debug.assert(duration_microseconds_signed >= 0);
-    return @intCast(@min(duration_microseconds_signed, std.math.maxInt(u32)));
-}
-
 /// Runs `round_count` rounds of changes on the full board in `board_store`,
 /// timing each, into empty `times`.
 fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
@@ -115,14 +102,14 @@ fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
         const commented = random.intRangeAtMost(u32, 1, shape.ticket_count);
         var started_at = std.Io.Clock.awake.now(io);
         try store.comments.add(board_store, commented, "A probe comment.", &changed_at, &comment);
-        times.record(.comment_add, microseconds_since(io, started_at));
+        times.record(.comment_add, Histogram.microseconds_since(io, started_at));
         started_at = std.Io.Clock.awake.now(io);
         try store.tickets.create(board_store, &.{
             .parent = create_parent,
             .name = "Probe",
             .dates = null,
         }, &changed_at, &ticket);
-        times.record(.ticket_create, microseconds_since(io, started_at));
+        times.record(.ticket_create, Histogram.microseconds_since(io, started_at));
         std.debug.assert(ticket.parent.? == create_parent);
         const top = random.intRangeAtMost(u32, 1, shape.level_ticket_count());
         const position: store.tickets.Position = .{
@@ -131,14 +118,14 @@ fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
         };
         started_at = std.Io.Clock.awake.now(io);
         try store.tickets.move(board_store, top, position, &changed_at, &moved);
-        times.record(.move_first, microseconds_since(io, started_at));
+        times.record(.move_first, Histogram.microseconds_since(io, started_at));
         std.debug.assert(moved.number == top);
         started_at = std.Io.Clock.awake.now(io);
         try store.comments.remove(board_store, comment.number);
-        times.record(.comment_remove, microseconds_since(io, started_at));
+        times.record(.comment_remove, Histogram.microseconds_since(io, started_at));
         started_at = std.Io.Clock.awake.now(io);
         try store.tickets.remove(board_store, ticket.number);
-        times.record(.ticket_remove, microseconds_since(io, started_at));
+        times.record(.ticket_remove, Histogram.microseconds_since(io, started_at));
     }
 }
 
@@ -234,7 +221,7 @@ fn probe_autocheckpoint_off(
     var checkpoint = try board_store.writer.database.prepare("PRAGMA wal_checkpoint(PASSIVE)");
     defer checkpoint.finalize();
     try std.testing.expectEqual(.row, try checkpoint.step());
-    const duration_microseconds = microseconds_since(io, started_at);
+    const duration_microseconds = Histogram.microseconds_since(io, started_at);
     const log_frames = checkpoint.column_integer(1);
     const checkpointed_frames = checkpoint.column_integer(2);
     std.debug.print("  one checkpoint of it: {d} us; busy {d}, {d} of {d} frames\n", .{
@@ -272,7 +259,7 @@ fn probe_leftover_wal(
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
-    std.debug.print("  open: {d} us\n", .{microseconds_since(io, started_at)});
+    std.debug.print("  open: {d} us\n", .{Histogram.microseconds_since(io, started_at)});
     // On: SQLite's own auto-checkpoint, as when the outlier was seen; off:
     // none at all. Either pragma takes the store's hook away.
     const pragma: [:0]const u8 = switch (autocheckpoint) {
@@ -290,7 +277,7 @@ fn probe_leftover_wal(
         try store.tickets.move(&board_store, number, position, &changed_at, &moved);
         std.debug.print("  move {d} to the top: {d} us\n", .{
             move_index + 1,
-            microseconds_since(io, started_at),
+            Histogram.microseconds_since(io, started_at),
         });
     }
 }

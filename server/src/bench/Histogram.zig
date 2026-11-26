@@ -61,6 +61,19 @@ pub fn record(histogram: *Histogram, duration_microseconds: u32) void {
     std.debug.assert(histogram.over_count <= histogram.total_count);
 }
 
+/// The microseconds from `started_at` until now, on the awake clock: the
+/// unit and type a histogram counts, so every time the bench takes is taken
+/// the same way. It saturates at the largest `u32` (over an hour), far past
+/// any target or wait of the bench.
+pub fn microseconds_since(io: std.Io, started_at: std.Io.Timestamp) u32 {
+    const now = std.Io.Clock.awake.now(io);
+    // A start on another clock, or in the future, would give a wrong time.
+    std.debug.assert(started_at.nanoseconds <= now.nanoseconds);
+    const duration_microseconds = started_at.durationTo(now).toMicroseconds();
+    std.debug.assert(duration_microseconds >= 0);
+    return @intCast(@min(duration_microseconds, std.math.maxInt(u32)));
+}
+
 /// The longest time counted, or null when no time was counted, as
 /// `percentile` gives.
 pub fn duration_max(histogram: *const Histogram) ?u32 {

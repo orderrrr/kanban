@@ -240,6 +240,22 @@ pub fn listener_open(port_wanted: u16) ListenError!std.Io.net.Server {
     };
 }
 
+/// A number the operator writes on the command line, the server's or the
+/// bench's: written only in the digits 0 to 9, that fits `Number`. Leading
+/// zeros are allowed ("08"). `std.fmt.parseInt` alone also takes a sign and
+/// underscores, which an operator never means here. It lives here, beside
+/// `listener_open`, as both executables import `api` and the server's own
+/// module is not the bench's to import.
+pub fn argument_number_parse(comptime Number: type, value: []const u8) error{Usage}!Number {
+    comptime std.debug.assert(@typeInfo(Number).int.signedness == .unsigned);
+    if (value.len == 0) return error.Usage;
+    for (value) |byte| {
+        if (!std.ascii.isDigit(byte)) return error.Usage;
+    }
+    std.debug.assert(std.ascii.isDigit(value[0]));
+    return std.fmt.parseInt(Number, value, 10) catch return error.Usage;
+}
+
 /// The port the server listens on.
 pub fn port(server: *const Server) u16 {
     std.debug.assert(server.site.port >= 1);

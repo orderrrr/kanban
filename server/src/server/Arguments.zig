@@ -82,10 +82,10 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
             path = value;
         } else if (std.mem.eql(u8, flag, "--readers")) {
             if (reader_count != null) return error.Usage;
-            reader_count = try parse_number(u8, value);
+            reader_count = try api.Server.argument_number_parse(u8, value);
         } else if (std.mem.eql(u8, flag, "--port")) {
             if (port != null) return error.Usage;
-            port = try parse_number(u16, value);
+            port = try api.Server.argument_number_parse(u16, value);
         } else if (std.mem.eql(u8, flag, "--web")) {
             if (web != null) return error.Usage;
             if (value.len == 0) return error.Usage;
@@ -116,19 +116,6 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
     }
     std.debug.assert(given.path.len > 0);
     return given;
-}
-
-/// A number written only in the digits 0 to 9, that fits `Number`.
-/// `std.fmt.parseInt` alone also takes a sign and underscores, which an
-/// operator never means here.
-fn parse_number(comptime Number: type, value: []const u8) error{Usage}!Number {
-    if (value.len == 0) return error.Usage;
-    for (value) |byte| {
-        if (!std.ascii.isDigit(byte)) return error.Usage;
-    }
-    // Leading zeros are allowed ("08"), so the length says nothing more here.
-    std.debug.assert(std.ascii.isDigit(value[0]));
-    return std.fmt.parseInt(Number, value, 10) catch return error.Usage;
 }
 
 test "the file and the reader count are read in either order" {

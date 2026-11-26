@@ -44,6 +44,15 @@ const number_digits_max: u32 = 10;
 /// A ticket's name: "Ticket " and its number.
 const name_bytes_max: u32 = "Ticket ".len + number_digits_max;
 
+/// The SQL both boards' seeds run, one text for each table, so the two
+/// cannot drift apart. A ticket is made and last changed at the same time.
+const ticket_insert = "INSERT INTO ticket (number, parent, depth, stage, rank, name, " ++
+    "comment_count, comment_total, created_at, updated_at) " ++
+    "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)";
+const stage_count_insert = "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3)";
+const stage_total_insert = "INSERT INTO stage_total (ticket, stage, count) VALUES (?1, ?2, ?3)";
+const totals_update = "UPDATE totals SET tickets = ?1, comments = ?2";
+
 comptime {
     std.debug.assert(comment_text_bytes == 60);
     std.debug.assert(std.math.maxInt(u32) < std.math.pow(u64, 10, number_digits_max));
@@ -70,7 +79,7 @@ pub fn write(path: [:0]const u8, shape: *const Shape, tallies: []Tally) !void {
     try comments_write(&batch, shape);
     try rollups_write(&batch, shape);
     try batch.run(
-        "UPDATE totals SET tickets = ?1, comments = ?2",
+        totals_update,
         &.{ .{ .integer = shape.ticket_count }, .{ .integer = shape.comment_count() } },
     );
     try database.commit();
@@ -89,24 +98,22 @@ pub fn write_one_level(path: [:0]const u8, sub_ticket_count: u32) !void {
 
     var batch: Batch = .{ .database = &database };
     try batch.begin();
-    // No comments, so both comment counts are 0.
-    var statement = try database.prepare(
-        "INSERT INTO ticket (number, parent, depth, stage, rank, name, comment_count, " ++
-            "comment_total, created_at, updated_at) " ++
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?7)",
-    );
+    var statement = try database.prepare(ticket_insert);
     defer statement.finalize();
     const top_number: u32 = 1;
     const top_depth: u8 = 1;
     const backlog_number = board.Stage.backlog.number();
+    // No comments, so both comment counts are 0.
+    const comment_count: u32 = 0;
     var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     var name_buffer: [name_bytes_max]u8 = undefined;
     {
         const rank = board.rank.key_even(.{ .index = 0, .ticket_count = 1 }, &rank_buffer);
         try batch.step(&statement, &.{
-            .{ .integer = top_number }, .null,
-            .{ .integer = top_depth },  .{ .integer = backlog_number },
-            .{ .text = rank },          .{ .text = ticket_name(&name_buffer, top_number) },
+            .{ .integer = top_number },    .null,
+            .{ .integer = top_depth },     .{ .integer = backlog_number },
+            .{ .text = rank },             .{ .text = ticket_name(&name_buffer, top_number) },
+            .{ .integer = comment_count }, .{ .integer = comment_count },
             .{ .text = &seed_time },
         });
     }
@@ -122,11 +129,11 @@ pub fn write_one_level(path: [:0]const u8, sub_ticket_count: u32) !void {
             .{ .integer = number },        .{ .integer = top_number },
             .{ .integer = top_depth + 1 }, .{ .integer = backlog_number },
             .{ .text = rank },             .{ .text = ticket_name(&name_buffer, number) },
+            .{ .integer = comment_count }, .{ .integer = comment_count },
             .{ .text = &seed_time },
         });
     }
     std.debug.assert(index == sub_ticket_count);
-    const stage_count_insert = "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3)";
     try batch.run(stage_count_insert, &.{
         .{ .integer = store.Statements.parent_top },
         .{ .integer = backlog_number },
@@ -137,15 +144,15 @@ pub fn write_one_level(path: [:0]const u8, sub_ticket_count: u32) !void {
         .{ .integer = backlog_number },
         .{ .integer = sub_ticket_count },
     });
-    try batch.run("INSERT INTO stage_total (ticket, stage, count) VALUES (?1, ?2, ?3)", &.{
+    try batch.run(stage_total_insert, &.{
         .{ .integer = top_number },
         .{ .integer = backlog_number },
         .{ .integer = sub_ticket_count },
     });
-    try batch.run(
-        "UPDATE totals SET tickets = ?1, comments = 0",
-        &.{.{ .integer = sub_ticket_count + 1 }},
-    );
+    try batch.run(totals_update, &.{
+        .{ .integer = sub_ticket_count + 1 },
+        .{ .integer = comment_count },
+    });
     try database.commit();
 }
 
@@ -226,11 +233,7 @@ fn tally_sum(tally: *const Tally) u64 {
 /// counts: its own, and those on it and on every ticket below it.
 fn tickets_write(batch: *Batch, shape: *const Shape, tallies: []const Tally) !void {
     std.debug.assert(tallies.len == shape.ticket_count);
-    var statement = try batch.database.prepare(
-        "INSERT INTO ticket (number, parent, depth, stage, rank, name, comment_count, " ++
-            "comment_total, created_at, updated_at) " ++
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-    );
+    var statement = try batch.database.prepare(ticket_insert);
     defer statement.finalize();
     var name_buffer: [name_bytes_max]u8 = undefined;
     var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
@@ -264,9 +267,7 @@ fn tickets_write(batch: *Batch, shape: *const Shape, tallies: []const Tally) !vo
 /// parent 0) and each ticket's.
 fn stage_counts_write(batch: *Batch, shape: *const Shape) !void {
     std.debug.assert(shape.ticket_count >= 1);
-    var statement = try batch.database.prepare(
-        "INSERT INTO stage_count (parent, stage, count) VALUES (?1, ?2, ?3)",
-    );
+    var statement = try batch.database.prepare(stage_count_insert);
     defer statement.finalize();
     try stage_counts_write_under(batch, &statement, shape, null);
     var number: u32 = 1;
@@ -301,9 +302,7 @@ fn stage_counts_write_under(
 /// One stage total row for each ticket and stage with tickets below it.
 fn stage_totals_write(batch: *Batch, tallies: []const Tally) !void {
     std.debug.assert(tallies.len <= board.limits.ticket_count_max);
-    var statement = try batch.database.prepare(
-        "INSERT INTO stage_total (ticket, stage, count) VALUES (?1, ?2, ?3)",
-    );
+    var statement = try batch.database.prepare(stage_total_insert);
     defer statement.finalize();
     for (tallies, 1..) |*tally, number| {
         for (std.enums.values(board.Stage)) |stage| {

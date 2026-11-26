@@ -1,15 +1,8 @@
 const std = @import("std");
 
-/// The server's modules, made by `build_modules`.
-const Modules = struct {
-    board: *std.Build.Module,
-    sqlite: *std.Build.Module,
-    store: *std.Build.Module,
-    api: *std.Build.Module,
-    mcp: *std.Build.Module,
-    server: *std.Build.Module,
-    bench: *std.Build.Module,
-};
+/// The server's modules, made by `build_modules`: the libraries, and the
+/// executables' modules built on them.
+const Modules = struct { libraries: Libraries, executables: Executables };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .whitelist = null, .default_target = .{} });
@@ -23,21 +16,23 @@ pub fn build(b: *std.Build) void {
         .exported = true,
         .snapshot_update = snapshot_update,
     });
-    const executable = b.addExecutable(.{ .name = "server", .root_module = modules.server });
+    const libraries = &modules.libraries;
+    const executables = &modules.executables;
+    const executable = b.addExecutable(.{ .name = "server", .root_module = executables.server });
     b.installArtifact(executable);
     // The bench's tests start this build's server binary.
-    modules.bench.addImport("bench_options", build_bench_options(b, executable));
+    executables.bench.addImport("bench_options", build_bench_options(b, executable));
 
     // One test step per module, so one module's tests can run alone while it is worked on;
     // `zig build test` runs them all.
     const test_all = b.step("test", "Run every module's tests");
-    _ = build_module_tests(b, test_all, "board", modules.board);
-    _ = build_module_tests(b, test_all, "sqlite", modules.sqlite);
-    _ = build_module_tests(b, test_all, "store", modules.store);
-    _ = build_module_tests(b, test_all, "api", modules.api);
-    _ = build_module_tests(b, test_all, "mcp", modules.mcp);
-    const test_server = build_module_tests(b, test_all, "server", modules.server);
-    _ = build_module_tests(b, test_all, "bench", modules.bench);
+    _ = build_module_tests(b, test_all, "board", libraries.board);
+    _ = build_module_tests(b, test_all, "sqlite", libraries.sqlite);
+    _ = build_module_tests(b, test_all, "store", libraries.store);
+    _ = build_module_tests(b, test_all, "api", libraries.api);
+    _ = build_module_tests(b, test_all, "mcp", libraries.mcp);
+    const test_server = build_module_tests(b, test_all, "server", executables.server);
+    _ = build_module_tests(b, test_all, "bench", executables.bench);
 
     // The built binary itself, checking a new file in the build cache: it must
     // migrate the file and exit 0. Part of `test-server` and `test`.
@@ -73,9 +68,12 @@ fn build_bench(b: *std.Build, target: std.Build.ResolvedTarget) void {
         .exported = false,
         .snapshot_update = false,
     });
-    const server = b.addExecutable(.{ .name = "server", .root_module = safe.server });
-    fast.bench.addImport("bench_options", build_bench_options(b, server));
-    const executable = b.addExecutable(.{ .name = "bench", .root_module = fast.bench });
+    const server = b.addExecutable(.{ .name = "server", .root_module = safe.executables.server });
+    fast.executables.bench.addImport("bench_options", build_bench_options(b, server));
+    const executable = b.addExecutable(.{
+        .name = "bench",
+        .root_module = fast.executables.bench,
+    });
     const run = b.addRunArtifact(executable);
     run.addPassthruArgs();
     // A relative `--dir` is then the same folder wherever `zig build` starts,
@@ -126,26 +124,22 @@ fn build_modules(b: *std.Build, settings: *const Settings) Modules {
         .{ .name = "snapshot", .module = packages.snapshot },
         .{ .name = "build_options", .module = build_modules_options(b) },
     });
-    const executables = build_modules_executables(b, settings, &.{
+    const libraries: Libraries = .{
         .board = board,
         .sqlite = sqlite,
         .store = store,
         .api = api,
         .mcp = mcp,
         .log = log,
-    });
+    };
     return .{
-        .board = board,
-        .sqlite = sqlite,
-        .store = store,
-        .api = api,
-        .mcp = mcp,
-        .server = executables.server,
-        .bench = executables.bench,
+        .libraries = libraries,
+        .executables = build_modules_executables(b, settings, &libraries),
     };
 }
 
-/// The library modules the executables import.
+/// The library modules: the server's own, and the vendored `log` they and
+/// the executables import.
 const Libraries = struct {
     board: *std.Build.Module,
     sqlite: *std.Build.Module,

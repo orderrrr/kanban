@@ -217,16 +217,10 @@ fn choose_top_ticket(mix: *const Mix, random: std.Random) u32 {
 /// sub-tickets in the shape, so the created ticket is within the depth limit
 /// and in a column no move of the mix acts on.
 fn choose_childless_parent(mix: *const Mix, random: std.Random) u32 {
-    const level_ticket_count = mix.shape.level_ticket_count();
-    const position = random.intRangeLessThan(
-        u32,
-        mix.shape.level_parent_count(),
-        level_ticket_count,
-    );
-    const parent = (mix.shape.level_count - 2) * level_ticket_count + 1 + position;
-    std.debug.assert(mix.shape.place(parent).depth == mix.shape.level_count - 1);
-    std.debug.assert(mix.shape.child_count(parent) == 0);
-    return parent;
+    const childless_parent_count = mix.shape.childless_parent_count();
+    const index = random.uintLessThan(u32, childless_parent_count);
+    std.debug.assert(index < childless_parent_count);
+    return mix.shape.childless_parent(index);
 }
 
 /// The move of `ticket` within its column to `position`: index 0, a random

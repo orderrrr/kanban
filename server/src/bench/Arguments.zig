@@ -68,10 +68,10 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
             directory = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
             if (duration_seconds != null) return error.Usage;
-            duration_seconds = try parse_number(u16, value);
+            duration_seconds = try api.Server.argument_number_parse(u16, value);
         } else if (std.mem.eql(u8, flag, "--clients")) {
             if (client_count != null) return error.Usage;
-            client_count = try parse_number(u8, value);
+            client_count = try api.Server.argument_number_parse(u8, value);
         } else {
             return error.Usage;
         }
@@ -88,18 +88,6 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
     if (given.client_count > client_count_max) return error.Usage;
     std.debug.assert(given.directory.len > 0);
     return given;
-}
-
-/// A number written only in the digits 0 to 9, that fits `Number`.
-/// `std.fmt.parseInt` alone also takes a sign and underscores, which an
-/// operator never means here; it refuses an empty value. A copy of the
-/// server's own (`server/Arguments.zig`), as the bench does not import the
-/// server's executable module: a change to the rule goes in both.
-fn parse_number(comptime Number: type, value: []const u8) error{Usage}!Number {
-    for (value) |byte| {
-        if (!std.ascii.isDigit(byte)) return error.Usage;
-    }
-    return std.fmt.parseInt(Number, value, 10) catch return error.Usage;
 }
 
 test "the directory, the length and the clients are read in any order" {

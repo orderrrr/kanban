@@ -116,6 +116,27 @@ pub const Board = union(enum) {
         std.debug.assert(count <= limits.comment_count_max);
         return count;
     }
+
+    /// The comments on each ticket: the same on every ticket of a board.
+    fn comments_per_ticket(board: *const Board) u32 {
+        const count: u32 = switch (board.*) {
+            .shape => |*shape| shape.comments_per_ticket,
+            .one_level => 0,
+        };
+        std.debug.assert(count <= limits.ticket_comment_count_max);
+        return count;
+    }
+
+    /// The tickets in the top level's `stage` column. The one-level board's
+    /// one top ticket, TL-1, is in its Backlog.
+    fn top_column_count(board: *const Board, stage: Stage) u32 {
+        const count: u32 = switch (board.*) {
+            .shape => |*shape| shape.column_ticket_count(null, stage),
+            .one_level => if (stage == .backlog) 1 else 0,
+        };
+        std.debug.assert(count <= board.ticket_count());
+        return count;
+    }
 };
 
 /// The disk's free space against what a build needs.
@@ -250,20 +271,14 @@ fn spot_check(path: [:0]const u8, board: *const Board, top_tally: seed.Tally) !v
     std.debug.assert(path.len >= 1);
     var database = try sqlite.Database.open(path, .read_only);
     defer database.close();
-    const comments_per_ticket: u32 = switch (board.*) {
-        .shape => |*shape| shape.comments_per_ticket,
-        .one_level => 0,
-    };
+    const comments_per_ticket = board.comments_per_ticket();
     var below: u64 = 0;
     for (std.enums.values(Stage)) |stage| {
         const count = top_tally.get(stage);
         below += count;
         try spot_check_count(&database, "SELECT coalesce((SELECT count FROM stage_total " ++
             "WHERE ticket = 1 AND stage = ?1), 0)", &.{.{ .integer = stage.number() }}, count);
-        const top_count: u32 = switch (board.*) {
-            .shape => |*shape| shape.column_ticket_count(null, stage),
-            .one_level => if (stage == .backlog) 1 else 0,
-        };
+        const top_count = board.top_column_count(stage);
         try spot_check_count(&database, "SELECT coalesce((SELECT count FROM stage_count " ++
             "WHERE parent = 0 AND stage = ?1), 0)", &.{.{ .integer = stage.number() }}, top_count);
     }

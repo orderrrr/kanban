@@ -6,6 +6,7 @@ const std = @import("std");
 const api = @import("api");
 const sqlite = @import("sqlite");
 const seed = @import("seed.zig");
+const Histogram = @import("Histogram.zig");
 const ServerProcess = @import("ServerProcess.zig");
 const bench_options = @import("bench_options");
 
@@ -89,47 +90,56 @@ pub fn send(
     // A plan on another clock, or in the future, would give a wrong time.
     std.debug.assert(planned_at.nanoseconds <= std.Io.Clock.awake.now(io).nanoseconds);
 
-    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(client.port) };
+    const stream = try request_open(io, client.port, request, answer_wait_seconds_max);
+    defer stream.close(io);
+
+    const answer_bytes = try client.send_answer_read(stream);
+    const head = try answer_parse(client.answer_buffer[0..answer_bytes]);
+    return .{
+        .status = head.status,
+        .body = head.body,
+        .duration_microseconds = Histogram.microseconds_since(io, planned_at),
+    };
+}
+
+/// Opens a new connection to the server on `port`, sends `request` on it,
+/// and gives the stream for the caller to read the answer from and close.
+/// Each read on it fails with `WouldBlock` after `read_wait_seconds`, so a
+/// server that stops sending cannot stop the bench. Every connection the
+/// bench makes is opened here: a client's request, an event stream and the
+/// server's start-up probe. A server that does not listen yet is
+/// `ConnectionRefused`.
+pub fn request_open(
+    io: std.Io,
+    port: u16,
+    request: *const Request,
+    read_wait_seconds: u16,
+) !std.Io.net.Stream {
+    std.debug.assert(port >= 1);
+    std.debug.assert(read_wait_seconds >= 1);
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     // A connect on loopback is taken or refused at once while the server's
     // queue has room, which it has: the clients are at most as many as it
-    // holds (`Arguments.client_count_max`), and the load run's one more
-    // connection, the re-reader's, fits as the request threads take
-    // connections from it.
+    // holds (`Arguments.client_count_max`), and the load run's other
+    // connections, the event streams and the re-reader's, fit as the request
+    // threads take connections from it.
     const stream = try address.connect(io, .{
         .mode = .stream,
         .protocol = .tcp,
         .timeout = .none,
     });
-    defer stream.close(io);
+    errdefer stream.close(io);
 
-    try read_timeout_set(stream, answer_wait_seconds_max);
+    // The api's own socket option: one implementation of a read timeout.
+    try api.Client.timeout_set(
+        stream.socket.handle,
+        std.c.SO.RCVTIMEO,
+        @as(u32, read_wait_seconds) * std.time.ms_per_s,
+    );
     // The write needs no limit: a request is at most a head and a 64 KiB
     // body, which the loopback socket's buffer takes whole.
-    try client.send_request_write(io, stream, request);
-    const answer_bytes = try client.send_answer_read(stream);
-    const head = try answer_parse(client.answer_buffer[0..answer_bytes]);
-    const duration = planned_at.durationTo(std.Io.Clock.awake.now(io)).toMicroseconds();
-    std.debug.assert(duration >= 0);
-    return .{
-        .status = head.status,
-        .body = head.body,
-        .duration_microseconds = @intCast(@min(duration, std.math.maxInt(u32))),
-    };
-}
-
-/// Makes each read on `stream` fail with `WouldBlock` after `seconds`, so a
-/// server that stops sending cannot stop the bench. The bench's other
-/// connections (the event streams, the server's start-up probe) use it too.
-pub fn read_timeout_set(stream: std.Io.net.Stream, seconds: u16) !void {
-    std.debug.assert(seconds >= 1);
-    const handle = stream.socket.handle;
-    std.debug.assert(handle >= 0);
-    const timeout: std.c.timeval = .{ .sec = seconds, .usec = 0 };
-    const bytes = std.mem.asBytes(&timeout);
-    const length: std.c.socklen_t = @intCast(bytes.len);
-    if (std.c.setsockopt(handle, std.c.SOL.SOCKET, std.c.SO.RCVTIMEO, bytes.ptr, length) != 0) {
-        return error.SocketOption;
-    }
+    try request_write(io, stream, port, request);
+    return stream;
 }
 
 /// Sends `request` now, timed from now; an answer that is not 2xx is
@@ -143,13 +153,15 @@ pub fn send_now(client: *Client, io: std.Io, request: *const Request) !Answer {
 }
 
 /// Writes the request's head, with the Host the server answers (its own
-/// port), and its body.
-fn send_request_write(
-    client: *const Client,
+/// `port`), and its body. The server ends every connection after its answer
+/// (an event stream's when the stream ends), so each request says so.
+fn request_write(
     io: std.Io,
     stream: std.Io.net.Stream,
+    port: u16,
     request: *const Request,
 ) !void {
+    std.debug.assert(port >= 1);
     std.debug.assert(request.target.len >= 1);
     if (request.method == .GET) std.debug.assert(request.body.len == 0);
     var write_buffer: [write_buffer_bytes]u8 = undefined;
@@ -158,7 +170,7 @@ fn send_request_write(
     try out.print("{t} {s} HTTP/1.1\r\nHost: localhost:{d}\r\nConnection: close\r\n", .{
         request.method,
         request.target,
-        client.port,
+        port,
     });
     // A body goes with its type and length; a read has none.
     if (request.body.len >= 1) {

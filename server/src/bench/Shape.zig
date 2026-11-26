@@ -119,6 +119,28 @@ pub fn level_parent_count(shape: *const Shape) u32 {
     return count;
 }
 
+/// The tickets one level above the deepest that have no sub-tickets: the
+/// level's tickets after its parents. A ticket created under one is within
+/// the depth limit, and in a column no shape ticket is in.
+pub fn childless_parent_count(shape: *const Shape) u32 {
+    std.debug.assert(shape.level_count >= 2);
+    const count = shape.level_ticket_count() - shape.level_parent_count();
+    std.debug.assert(count >= 1);
+    return count;
+}
+
+/// The childless ticket one level above the deepest at `index` among them,
+/// 0 first: the first comes right after the level's parents.
+pub fn childless_parent(shape: *const Shape, index: u32) u32 {
+    std.debug.assert(index < shape.childless_parent_count());
+    const ticket_count_per_level = shape.level_ticket_count();
+    const position = shape.level_parent_count() + index;
+    const parent = (shape.level_count - 2) * ticket_count_per_level + 1 + position;
+    std.debug.assert(shape.place(parent).depth == shape.level_count - 1);
+    std.debug.assert(shape.child_count(parent) == 0);
+    return parent;
+}
+
 /// The sub-tickets of ticket `parent`, or the top level's tickets when it is
 /// null. Below the top, the first parents of a level each have a block of
 /// `children_per_parent`, the next one the rest, and the others none; the
@@ -335,7 +357,8 @@ test "the full board's numbers, worked by hand" {
 // The small board above: TL-1 and TL-2 each have 2 sub-tickets, TL-3 and
 // TL-4 none (level 2 has 4 tickets, two blocks of 2), and the deepest level
 // none. Each of the top level's columns holds 1 ticket; TL-1's Backlog and
-// Todo hold 1 each, and its other two none.
+// Todo hold 1 each, and its other two none. TL-7 and TL-8, the childless
+// tickets of level 2, are where creates go.
 test "a small board's sub-ticket counts and column sizes, worked by hand" {
     const shape: Shape = .{
         .ticket_count = 12,
@@ -355,6 +378,9 @@ test "a small board's sub-ticket counts and column sizes, worked by hand" {
     try std.testing.expectEqual(1, shape.column_ticket_count(1, .todo));
     try std.testing.expectEqual(0, shape.column_ticket_count(1, .in_progress));
     try std.testing.expectEqual(0, shape.column_ticket_count(1, .done));
+    try std.testing.expectEqual(2, shape.childless_parent_count());
+    try std.testing.expectEqual(7, shape.childless_parent(0));
+    try std.testing.expectEqual(8, shape.childless_parent(1));
 }
 
 // 7 children for each parent on levels of 20: TL-1 and TL-2 have 7, TL-3 the

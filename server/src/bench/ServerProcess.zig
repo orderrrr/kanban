@@ -8,6 +8,7 @@ const sqlite = @import("sqlite");
 const seed = @import("seed.zig");
 const targets = @import("targets.zig");
 const Client = @import("Client.zig");
+const Histogram = @import("Histogram.zig");
 const bench_options = @import("bench_options");
 
 child: std.process.Child,
@@ -34,12 +35,8 @@ const try_pause_milliseconds: u32 = 1;
 const try_read_seconds: u16 = 1;
 /// The digits of the largest port.
 const port_digits_max: u32 = 5;
-/// What the bench asks for to see that the server answers: the top level. The
-/// server answers only a Host that names its own port.
-const request_format = "GET /api/levels/top HTTP/1.1\r\nHost: localhost:{d}\r\n" ++
-    "Connection: close\r\n\r\n";
-/// The longest request: the format with the longest port in place of "{d}".
-const request_bytes_max: u32 = request_format.len - "{d}".len + port_digits_max;
+/// What the bench asks for to see that the server answers: the top level.
+const request: Client.Request = .{ .method = .GET, .target = "/api/levels/top" };
 /// The start of an answer that succeeded.
 const answer_ok = "HTTP/1.1 200 ";
 
@@ -50,8 +47,10 @@ comptime {
     );
     const port_max = std.math.maxInt(u16);
     std.debug.assert(std.fmt.comptimePrint("{d}", .{port_max}).len == port_digits_max);
+    // The wait is timed in a `u32` of microseconds, which never saturates
+    // within it, so the wait always ends.
     std.debug.assert(
-        std.fmt.comptimePrint(request_format, .{port_max}).len == request_bytes_max,
+        options_default.start_up_wait_microseconds < std.math.maxInt(u32),
     );
 }
 
@@ -64,6 +63,7 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
     std.debug.assert(options.server_path.len >= 1);
     std.debug.assert(options.database_path.len >= 1);
     std.debug.assert(options.start_up_wait_microseconds >= 1);
+    std.debug.assert(options.start_up_wait_microseconds < std.math.maxInt(u32));
     const port = try port_free(io);
     var port_buffer: [port_digits_max]u8 = undefined;
     // The buffer holds the largest port (comptime above).
@@ -82,9 +82,9 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
         .pgid = null,
     });
     errdefer abort(&child, io);
-    while (microseconds_since(io, started_at) < options.start_up_wait_microseconds) {
+    while (Histogram.microseconds_since(io, started_at) < options.start_up_wait_microseconds) {
         if (try top_answers(io, port)) {
-            const start_up_microseconds = microseconds_since(io, started_at);
+            const start_up_microseconds = Histogram.microseconds_since(io, started_at);
             std.debug.assert(start_up_microseconds >= 1);
             server.* = .{
                 .child = child,
@@ -147,13 +147,6 @@ pub fn abort(child: *std.process.Child, io: std.Io) void {
     std.debug.assert(child.id == null);
 }
 
-/// The microseconds from `from` until now.
-fn microseconds_since(io: std.Io, from: std.Io.Timestamp) u64 {
-    const microseconds = from.durationTo(std.Io.Clock.awake.now(io)).toMicroseconds();
-    std.debug.assert(microseconds >= 0);
-    return @intCast(microseconds);
-}
-
 /// A port no one listens on now: the system's pick for a listener that is
 /// then closed, opened as the server opens its own. Another process could
 /// take it before the server does; the start then times out.
@@ -171,27 +164,14 @@ fn port_free(io: std.Io) !u16 {
 /// `StartRefused` for any other answer.
 fn top_answers(io: std.Io, port: u16) !bool {
     std.debug.assert(port >= 1);
-    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-    // A connect on loopback is taken or refused at once, never left waiting.
-    const stream = address.connect(io, .{
-        .mode = .stream,
-        .protocol = .tcp,
-        .timeout = .none,
-    }) catch |connect_error| switch (connect_error) {
-        error.ConnectionRefused => return false,
-        else => return connect_error,
+    const stream = Client.request_open(io, port, &request, try_read_seconds) catch |open_error| {
+        switch (open_error) {
+            error.ConnectionRefused => return false, // Not listening yet.
+            else => return open_error,
+        }
     };
     defer stream.close(io);
-    try Client.read_timeout_set(stream, try_read_seconds);
     const handle = stream.socket.handle;
-
-    var request_buffer: [request_bytes_max]u8 = undefined;
-    // The buffer holds the request with the largest port (comptime above).
-    const request = std.fmt.bufPrint(&request_buffer, request_format, .{port}) catch unreachable;
-    var write_buffer: [request_bytes_max]u8 = undefined;
-    var writer = stream.writer(io, &write_buffer);
-    try writer.interface.writeAll(request);
-    try writer.interface.flush();
 
     var head: [answer_ok.len]u8 = undefined;
     var head_bytes: u32 = 0;
@@ -268,5 +248,5 @@ test "a server that never answers times out and is ended" {
         .start_up_wait_microseconds = wait_microseconds,
     }));
     // The wait, its last try, and the abort, with room for a loaded machine.
-    try std.testing.expect(microseconds_since(io, started_at) < 10 * std.time.us_per_s);
+    try std.testing.expect(Histogram.microseconds_since(io, started_at) < 10 * std.time.us_per_s);
 }

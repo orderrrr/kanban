@@ -29,6 +29,9 @@ const Client = @This();
 /// `Server.Options.send_buffer_bytes`).
 pub const Settings = struct { timeout_ms: u32, send_buffer_bytes: ?u32 = null };
 
+/// A socket's read and write timeouts, named, so the two cannot be swapped.
+pub const Timeouts = struct { read_timeout_ms: u32, write_timeout_ms: u32 };
+
 /// Whether a write must ask not to be signalled when the client has gone:
 /// on Linux, which has no socket option for it.
 pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
@@ -80,11 +83,13 @@ pub fn init(
     std.debug.assert(handle >= 0);
     std.debug.assert(read_buffer.len >= 1);
     std.debug.assert(settings.timeout_ms >= 1);
-    // `options_set` (shared with the stream pool) sets both timeouts; the
-    // read one is then shortened for the first byte, on purpose.
-    try options_set(handle, settings.timeout_ms);
+    // The read timeout is shortened for the first byte, on purpose; the
+    // first read lengthens it again (`read_timeout_pending_ms`).
     const first_read_timeout_ms = @min(limits.first_byte_timeout_ms, settings.timeout_ms);
-    try timeout_set(handle, std.c.SO.RCVTIMEO, first_read_timeout_ms);
+    try options_set(handle, .{
+        .read_timeout_ms = first_read_timeout_ms,
+        .write_timeout_ms = settings.timeout_ms,
+    });
     if (settings.send_buffer_bytes) |bytes| {
         std.debug.assert(bytes >= 1);
         std.debug.assert(bytes <= std.math.maxInt(c_int));
@@ -104,15 +109,16 @@ pub fn init(
     };
 }
 
-/// Sets the socket's read and write timeouts to `timeout_ms`, and on systems
-/// that have it, no `SIGPIPE` when writing to a client that has gone (else it
-/// would end the server). The stream pool calls it again on each socket it
-/// takes, with its own write timeout.
-pub fn options_set(handle: std.posix.fd_t, timeout_ms: u32) error{SocketOption}!void {
+/// Sets the socket's read and write timeouts, and on systems that have it,
+/// no `SIGPIPE` when writing to a client that has gone (else it would end the
+/// server). The stream pool calls it again on each socket it takes, with its
+/// own write timeout for both.
+pub fn options_set(handle: std.posix.fd_t, timeouts: Timeouts) error{SocketOption}!void {
     std.debug.assert(handle >= 0);
-    std.debug.assert(timeout_ms >= 1);
-    try timeout_set(handle, std.c.SO.RCVTIMEO, timeout_ms);
-    try timeout_set(handle, std.c.SO.SNDTIMEO, timeout_ms);
+    std.debug.assert(timeouts.read_timeout_ms >= 1);
+    std.debug.assert(timeouts.write_timeout_ms >= 1);
+    try timeout_set(handle, std.c.SO.RCVTIMEO, timeouts.read_timeout_ms);
+    try timeout_set(handle, std.c.SO.SNDTIMEO, timeouts.write_timeout_ms);
     if (@hasDecl(std.c.SO, "NOSIGPIPE")) {
         const on: c_int = 1;
         try option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
@@ -157,7 +163,7 @@ pub fn finish_refused(client: *Client) void {
 }
 
 /// Sets the socket's read or write timeout, `option`, to `timeout_ms`.
-fn timeout_set(handle: std.posix.fd_t, option: u32, timeout_ms: u32) error{SocketOption}!void {
+pub fn timeout_set(handle: std.posix.fd_t, option: u32, timeout_ms: u32) error{SocketOption}!void {
     std.debug.assert(timeout_ms >= 1);
     const timeout: std.c.timeval = .{
         .sec = @intCast(timeout_ms / std.time.ms_per_s),
