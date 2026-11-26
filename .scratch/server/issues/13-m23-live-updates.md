@@ -182,5 +182,5 @@ Tests come first (the `tdd` skill).
     | Top level, API / MCP | 3 to 4 / 12 to 24 ms | 5 to 6 / 12 to 23 ms |
 
   - The deep case is far slower than the plan's inferred 12 ms. A plain client reading TL-1's level and 19 next pages one after another took 59 to 92 ms with no load (about 3 to 4 ms a page from this deep in the column, against the bench's 0.61 ms p99 for a next page). So most of the time is the 20 sequential reads; the rest is the page's render. The margin to 200 ms is 31 ms at worst. A column scrolled further, or a change under the bench's load, could miss the target.
-  - Found, not changed: `level-reads.mjs` fails at its sidebar step (`.comments-toggle` no longer exists) on main as well; it is older than M23. Its steps before that all pass with the shared `scrollColumnTo`.
+  - `level-reads.mjs` failed at its sidebar step (`.comments-toggle` no longer exists) on main as well, before M23. Main fixed it in 0e5a0a5, which came in with the rebase. The steps before it all pass with the shared `scrollColumnTo`.
   - The first Chromium run was stopped by a 5-minute timeout after its first two renames, and left their names on the board copy (now put back). Later runs found no hang; the cause was not found.
