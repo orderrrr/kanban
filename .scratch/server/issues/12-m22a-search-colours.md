@@ -50,6 +50,7 @@ decision line, a selected, a hovered, an overdue and a carried card).
 On every tint (WCAG 2.2, 1.4.3 and 1.4.11):
 - card text (`#1f2328`; dark `#e6edf3`): light 13.8 to 15.8, dark 12.1 to 14.6, so 4.5:1 or more;
 - the ID and "done" text (`--text-muted`; dark `#9198a1`): light 5.3 to 6.1, dark 4.9 to 5.9, so 4.5:1 or more;
+- the red "Overdue" label (`--danger`, text): 4.67 or more, so 4.5:1 or more;
 - the four stage colours in the progress bar, the selection outline, the
   overdue border and the decision line's border: 3:1 or more each.
 
@@ -319,3 +320,10 @@ colour half of 17.
   guard for both column checks; `start`/`end` names in `isMarks`; limits
   from their constants in tests; test names. WEB_STYLE: neutral fixture text
   (6.3); test names and one comment (7.1, 6.2).
+- **M22a.14** (branch commit after `504d4c2`). mr-review: the "Overdue" label
+  is text in the danger red, so the test checks it at 4.5:1, not 3:1 (it
+  reaches 4.67). code-style and WEB_STYLE: the test copied five page colours
+  as literals (Web 2.1); the shared colours moved from `+layout.svelte`'s
+  `:root` to `colours.ts`, passed down as the same custom properties, so the
+  test reads the page's values; helpers after their users; full-sentence
+  comments; a test name.
