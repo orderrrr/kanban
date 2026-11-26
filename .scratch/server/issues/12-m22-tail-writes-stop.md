@@ -93,8 +93,11 @@ operator decides the next step.
    same rate, the clients at a lower priority, a second run on a warm cache.
    Record the runs and the cause on TL-166 and on this ticket. work-web and
    work-decisions are told before each run.
-4. **M22.4 The stall fix.** Written after M22.3, as one or more items.
-   *Needs operator sign-off: the fix depends on the cause.*
+4. **M22.4 The stall fix.** Decided by the operator on 26/11/2026, after
+   M22.3 (option 1 of three): the bench opens each client's next connection
+   ahead of its send and times from the moment it sends the request. The
+   server does not change. Test with known moments: a send's time starts at
+   its send, not at its connect.
 5. **M22.5 Log bytes by b-tree in the write probe.** One function: after
    each change kind, the probe reads the page numbers of the new log frames
    and maps them to their table or index through SQLite's `dbstat` table.
@@ -151,6 +154,12 @@ operator decides the next step.
   - Decided: the listener stays blocking. TIGER_STYLE.md's review named a race as a must-fix: a client that resets between `poll` and `accept` could leave `accept` blocked. The mr-review checked it on this Mac: the reset connection stays in the accept queue and `accept` returns at once. A non-blocking listener is not possible here anyway: Zig 0.17.1's `accept` takes `EAGAIN` for a bug (`std/Io/Threaded.zig`, `errnoBug`), and on macOS an accepted socket inherits the listener's mode. A new test, "a connection reset before accept does not block accept", holds the behaviour on the system it runs on, and `accept_wait`'s doc gives the reason.
   - Round 2: the `revents` assert covers only `POLL.NVAL` (STYLE.md 4.5 over a TIGER_STYLE.md suggestion: the socket's other flags are its own state, which `accept` reports); one `server_stop_within` for both stop tests; a named 1 s limit; comments.
   - Round 3 (mr-review passed): the 1 s limit tied at comptime to ten accept waits; an `errdefer` and an allowed-error check in the reset test; comments. `zig build test`: 265 of 266 pass in the run that rebuilt (the write probe skipped).
+- **M22.5 Log bytes by table or index** (26/11/2026; TL-163). Probe D in `bench/write_probe.zig`, run by hand with `KANBAN_PROBE_PAGES_DIR` and an APFS clone (`/bin/cp -c`) `probe-pages.db` of the full board: it takes the log over (checkpoints off, emptied with `wal_checkpoint(TRUNCATE)`), maps every page to its table or index through `dbstat` (`SQLITE_ENABLE_DBSTAT_VTAB` in the vendored build), and after each change reads the new log frames and counts them by their page's table or index. The probe's rounds now tell a recorder of each change (`Times` times them, `Pages` counts frames).
+  - Measured on the M21 schema (worktree at 9a0401d with this diff, before M22a's search index, as approved), 1,000 rounds of five kinds: 122.5 KB a change on average (M21's 122 KB). Each touched page costs a whole 4 KiB frame, and each ancestor's row sits on its own page: `comment_add` 36.7 frames, 151.2 KB (15.9 `comment_rollup` and 15.8 `ticket` pages, one of each per ancestor, plus 5); `comment_remove` 146.8 KB, the same; `ticket_create` 37.0 frames, 152.5 KB (31 `stage_total` pages, one per ancestor at depth 31, plus 6); `ticket_remove` 148.4 KB, the same; `move_first` 3.3 frames, 13.6 KB (`ticket_place`). Pages the file grew by: 0.04 a move, none elsewhere. The write-size design (M22.6) went to the operator: 1 KiB pages (about 30 KB a change), a comment-total schema change (about 97 KB), both, or rolled-up totals rethought.
+  - Decided: the small-board test adds a comment and checks the `comment` table, not the plan's rename, as the probe's change kinds have no rename; it also checks the frames counted against SQLite's own count of the log's frames. `dbstat` stays in the one shared SQLite library, the server's too: the server and the tests build from one module graph, a bench-only option would need separate build settings for the installed server, and the table is read-only with no client SQL reaching SQLite (the reason is in the build comment). The probe prints decimal KB, the target's unit.
+  - Round 1: the grown pages were counted in one slot and printed from another, and pages `dbstat` does not list kept undefined names (both found by all three reviews; the first run's report lacked the grown line); a failed `init` leaked the log; a full checkpoint at open could have broken "the log only grows" (now the log is emptied first); `Names` split out; one `init` literal; `deinit` without parameters; the small-board test added; types, asserts, comments.
+  - Round 2: `?u8` page names, no sentinel; one `wal_path_print` for probes B and D; decimal KB, not KiB under a KB label; the size check before the narrowing cast; frame counting a method of `Counts` with an options struct; the 16 MB log buffer a fixed field; a page size other than 4,096 refused.
+  - Round 3 (mr-review passed): `per_change` a method of `Share`; the page size a constant, not a field; `io` passed, not kept; blank lines around resource groups; names; the test builds its log path through `wal_path_print`. `zig build test`: 65 of 67 bench tests pass, the two by-hand probes skipped.
 
 ## Out of M22
 

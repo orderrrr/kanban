@@ -1,6 +1,6 @@
-//! A diagnostic of the write path, run by hand, not by the test step: it
-//! skips unless `KANBAN_PROBE_DIR` names a directory holding fresh clones of
-//! the kept files: `probe-a.db` and `probe-b.db` of the full board, and
+//! A diagnostic of the write path, run by hand: its probes skip unless
+//! `KANBAN_PROBE_DIR` names a directory holding fresh clones of the kept
+//! files: `probe-a.db` and `probe-b.db` of the full board, and
 //! `probe-one.db` and `probe-one-off.db` of the one-level board, each with
 //! its `-wal`. It drives the store directly, with no server, no HTTP and no
 //! other load, so a slow change here is the write path's own. It prints what
@@ -12,15 +12,21 @@
 //! - C: the first moves after opening a file with a large log left over,
 //!   with the auto-checkpoint on, and as a control off: when only the first
 //!   is slow, the checkpoint of the leftover log is the cost.
+//! - D, run on its own with `KANBAN_PROBE_PAGES_DIR` in place of
+//!   `KANBAN_PROBE_DIR` and a fresh clone `probe-pages.db` of the full board:
+//!   the log frames each kind of change writes, by the table or index of
+//!   their page, which is what makes up the bytes a change writes to the log.
 //!
 //! Each run changes its clones and, as the store closes, folds their logs
-//! in: make fresh clones before every run (`cp -c`). The build caches a test
-//! run whatever the environment, so force one with a fresh `--cache-dir`,
-//! and leave `KANBAN_PROBE_DIR` unset otherwise, or `zig build test` runs
-//! the probe beside the other tests.
+//! in: make fresh clones before every run (macOS's `/bin/cp -c`). The build
+//! caches a test run whatever the environment, so force one with a fresh
+//! `--cache-dir`, and leave `KANBAN_PROBE_DIR` and `KANBAN_PROBE_PAGES_DIR`
+//! unset otherwise, or `zig build test` runs the probes beside the other
+//! tests. The tests of D's counting run in the test step.
 
 const std = @import("std");
 const store = @import("store");
+const sqlite = @import("sqlite");
 const Histogram = @import("Histogram.zig");
 const Shape = @import("Shape.zig");
 const files = @import("files.zig");
@@ -59,6 +65,18 @@ const Times = struct {
     histograms: std.EnumArray(Kind, Histogram) = .initFill(.{}),
     spike_count: u32 = 0,
 
+    /// Counts the change of `kind` that started at `started_at`, now done.
+    fn change_done(
+        times: *Times,
+        io: std.Io,
+        kind: Kind,
+        started_at: std.Io.Timestamp,
+    ) error{}!void {
+        const count_before = times.histograms.getPtrConst(kind).total_count;
+        times.record(kind, Histogram.microseconds_since(io, started_at));
+        std.debug.assert(times.histograms.getPtrConst(kind).total_count == count_before + 1);
+    }
+
     fn record(times: *Times, kind: Kind, duration_microseconds: u32) void {
         const histogram = times.histograms.getPtr(kind);
         histogram.record(duration_microseconds);
@@ -89,9 +107,9 @@ const Times = struct {
 };
 
 /// Runs `round_count` rounds of changes on the full board in `board_store`,
-/// timing each, into empty `times`.
-fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
-    std.debug.assert(times.spike_count == 0);
+/// and tells `recorder` of each change as it ends (`change_done`): `Times`
+/// times them, `Pages` sorts the log frames they wrote.
+fn rounds_run(board_store: *store.Store, io: std.Io, recorder: anytype) !void {
     var prng: std.Random.DefaultPrng = .init(17);
     const random = prng.random();
     const shape = Shape.full;
@@ -102,14 +120,14 @@ fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
         const commented = random.intRangeAtMost(u32, 1, shape.ticket_count);
         var started_at = std.Io.Clock.awake.now(io);
         try store.comments.add(board_store, commented, "A probe comment.", &changed_at, &comment);
-        times.record(.comment_add, Histogram.microseconds_since(io, started_at));
+        try recorder.change_done(io, .comment_add, started_at);
         started_at = std.Io.Clock.awake.now(io);
         try store.tickets.create(board_store, &.{
             .parent = create_parent,
             .name = "Probe",
             .dates = null,
         }, &changed_at, &ticket);
-        times.record(.ticket_create, Histogram.microseconds_since(io, started_at));
+        try recorder.change_done(io, .ticket_create, started_at);
         std.debug.assert(ticket.parent.? == create_parent);
         const top = random.intRangeAtMost(u32, 1, shape.level_ticket_count());
         const position: store.tickets.Position = .{
@@ -118,14 +136,14 @@ fn rounds_run(board_store: *store.Store, io: std.Io, times: *Times) !void {
         };
         started_at = std.Io.Clock.awake.now(io);
         try store.tickets.move(board_store, top, position, &changed_at, &moved);
-        times.record(.move_first, Histogram.microseconds_since(io, started_at));
+        try recorder.change_done(io, .move_first, started_at);
         std.debug.assert(moved.number == top);
         started_at = std.Io.Clock.awake.now(io);
         try store.comments.remove(board_store, comment.number);
-        times.record(.comment_remove, Histogram.microseconds_since(io, started_at));
+        try recorder.change_done(io, .comment_remove, started_at);
         started_at = std.Io.Clock.awake.now(io);
         try store.tickets.remove(board_store, ticket.number);
-        times.record(.ticket_remove, Histogram.microseconds_since(io, started_at));
+        try recorder.change_done(io, .ticket_remove, started_at);
     }
 }
 
@@ -144,11 +162,19 @@ fn store_open(
     try board_store.open(path, reader_count, diagnostics);
 }
 
+/// The path of the log beside the file at `path`, in `buffer`.
+fn wal_path_print(buffer: *[std.Io.Dir.max_path_bytes]u8, path: []const u8) ![]const u8 {
+    std.debug.assert(path.len >= 1);
+    const wal_path = try std.fmt.bufPrint(buffer, "{s}-wal", .{path});
+    std.debug.assert(wal_path.len == path.len + "-wal".len);
+    return wal_path;
+}
+
 /// The size of the log beside the file at `path`, 0 when there is none.
 fn wal_bytes(io: std.Io, path: []const u8) !u64 {
     std.debug.assert(path.len >= 1);
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const wal_path = try std.fmt.bufPrint(&buffer, "{s}-wal", .{path});
+    const wal_path = try wal_path_print(&buffer, path);
     const options: std.Io.Dir.StatFileOptions = .{ .follow_symlinks = true };
     const stat = std.Io.Dir.cwd().statFile(io, wal_path, options) catch |stat_error| {
         switch (stat_error) {
@@ -184,6 +210,7 @@ fn probe_autocheckpoint_sqlite(
         try wal_bytes(io, path),
     });
     times.* = .{};
+    std.debug.assert(times.spike_count == 0);
     try rounds_run(&board_store, io, times);
     times.print("A, default auto-checkpoint");
 }
@@ -207,6 +234,7 @@ fn probe_autocheckpoint_off(
     try board_store.writer.database.exec(autocheckpoint_off);
     const wal_bytes_before = try wal_bytes(io, path);
     times.* = .{};
+    std.debug.assert(times.spike_count == 0);
     try rounds_run(&board_store, io, times);
     times.print("B, auto-checkpoint off");
     const wal_bytes_after = try wal_bytes(io, path);
@@ -220,6 +248,7 @@ fn probe_autocheckpoint_off(
     const started_at = std.Io.Clock.awake.now(io);
     var checkpoint = try board_store.writer.database.prepare("PRAGMA wal_checkpoint(PASSIVE)");
     defer checkpoint.finalize();
+
     try std.testing.expectEqual(.row, try checkpoint.step());
     const duration_microseconds = Histogram.microseconds_since(io, started_at);
     const log_frames = checkpoint.column_integer(1);
@@ -307,4 +336,434 @@ fn probes_run(
     try probe_autocheckpoint_off(io, directory, times, diagnostics);
     try probe_leftover_wal(io, directory, "probe-one.db", .sqlite, diagnostics);
     try probe_leftover_wal(io, directory, "probe-one-off.db", .off, diagnostics);
+}
+
+/// A log (WAL) frame's header: the page's number (big-endian, from byte 0)
+/// and five more 4-byte fields.
+const wal_frame_head_bytes: u32 = 24;
+/// The log's own header, before its first frame.
+const wal_head_bytes: u32 = 32;
+/// The most tables and indexes the probe tells apart: the schema has about
+/// 20 (`dbstat` names each).
+const name_count_max: u8 = 64;
+/// A table's or index's longest name the probe keeps.
+const name_bytes_max: u8 = 64;
+/// The page size the log buffer is sized for: SQLite's default, the board's.
+const page_bytes_expected: u32 = 4096;
+/// The most log bytes one change may write: 4,000 frames, far past the
+/// about 37 the largest change writes.
+const change_log_bytes_max: u32 = 4_000 * (wal_frame_head_bytes + page_bytes_expected);
+
+comptime {
+    // A whole number of frames.
+    std.debug.assert(change_log_bytes_max % (wal_frame_head_bytes + page_bytes_expected) == 0);
+}
+/// Decimal kilobytes, the unit of the write-size target (61 KB a change).
+const bytes_per_kb_float: f64 = 1000;
+
+/// The log frames of one kind of change: by the table or index of their
+/// page, on a page free when the probe began, or on a page the file grew by.
+const Counts = struct {
+    by_name: [name_count_max]u32 = @splat(0),
+    free: u32 = 0,
+    grown: u32 = 0,
+
+    /// What `frames_add` counts: whole frames of a log, and the name index
+    /// of each page of the file, the first page first, or null for a page
+    /// free when the probe began.
+    const Frames = struct {
+        log: []const u8,
+        page_bytes: u32,
+        page_names: []const ?u8,
+    };
+
+    fn total(counts: *const Counts) u64 {
+        var sum: u64 = @as(u64, counts.free) + counts.grown;
+        for (counts.by_name) |count| sum += count;
+        return sum;
+    }
+
+    /// Adds the frames in `frames.log`, each by the name of its page, as
+    /// free, or as grown for a page past `frames.page_names`. Gives the
+    /// frames added.
+    fn frames_add(counts: *Counts, frames: Frames) u32 {
+        std.debug.assert(frames.page_bytes >= 1);
+        const frame_bytes = wal_frame_head_bytes + frames.page_bytes;
+        // Only whole frames: the caller reads from frame to frame.
+        std.debug.assert(frames.log.len % frame_bytes == 0);
+        const frame_count: u32 = @intCast(@divExact(frames.log.len, frame_bytes));
+        const total_before = counts.total();
+        for (0..frame_count) |frame_index| {
+            const head = frames.log[frame_index * frame_bytes ..][0..4];
+            const page_number = std.mem.readInt(u32, head, .big);
+            // Page numbers start at 1.
+            std.debug.assert(page_number >= 1);
+            const page_index = page_number - 1;
+            if (page_index < frames.page_names.len) {
+                if (frames.page_names[page_index]) |name| {
+                    std.debug.assert(name < name_count_max);
+                    counts.by_name[name] += 1;
+                } else {
+                    counts.free += 1;
+                }
+            } else {
+                counts.grown += 1;
+            }
+        }
+        std.debug.assert(counts.total() == total_before + frame_count);
+        return frame_count;
+    }
+};
+
+/// The tables' and indexes' names, as `dbstat` gives them, each kept once.
+const Names = struct {
+    texts: [name_count_max][name_bytes_max]u8 = undefined,
+    lengths: [name_count_max]u8 = undefined,
+    count: u8 = 0,
+
+    /// The index of `name`, which is added when it is new.
+    fn intern(names: *Names, name: []const u8) !u8 {
+        std.debug.assert(name.len >= 1);
+        std.debug.assert(names.count <= name_count_max);
+        for (0..names.count) |kept_index| {
+            const kept_name = names.text(@intCast(kept_index));
+            if (std.mem.eql(u8, kept_name, name)) return @intCast(kept_index);
+        }
+        if (names.count == name_count_max) return error.NamesTooMany;
+        if (name.len > name_bytes_max) return error.NameTooLong;
+        const added = names.count;
+        @memcpy(names.texts[added][0..name.len], name);
+        names.lengths[added] = @intCast(name.len);
+        names.count += 1;
+        std.debug.assert(added < names.count);
+        return added;
+    }
+
+    fn text(names: *const Names, name_index: u8) []const u8 {
+        std.debug.assert(name_index < names.count);
+        std.debug.assert(names.lengths[name_index] >= 1);
+        return names.texts[name_index][0..names.lengths[name_index]];
+    }
+};
+
+/// The log frames each kind of change writes, by the table or index of their
+/// page: what makes up the bytes a change writes to the log. It maps every
+/// page of the file to its table or index once, through `dbstat`; a page the
+/// run frees and uses again keeps its first name, a small error over 1,000
+/// rounds. Page 1 is named `sqlite_schema`, but a change also writes it for
+/// the file's header (its free-page list and change counter). Made in place,
+/// on the heap (its log buffer is 16 MB), with `init`.
+const Pages = struct {
+    allocator: std.mem.Allocator,
+    names: Names = .{},
+    /// Each page's name index, the first page first, or null for a page free
+    /// when the probe began.
+    page_names: []?u8,
+    kind_counts: std.EnumArray(Kind, Counts) = .initFill(.{}),
+    /// The log beside the file, read from `log_offset` on after each change.
+    log: std.Io.File,
+    log_offset: u64 = wal_head_bytes,
+    log_buffer: [change_log_bytes_max]u8 = undefined,
+
+    /// Takes over the log of the file `board_store` has open, at `log_path`:
+    /// turns its checkpoints off, so every frame stays to be read, and folds
+    /// in and empties what it holds. Then maps every page to its table or
+    /// index through `dbstat`, which reads the whole file.
+    fn init(
+        pages: *Pages,
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        board_store: *store.Store,
+        log_path: []const u8,
+    ) !void {
+        std.debug.assert(log_path.len >= 1);
+        const database = &board_store.writer.database;
+        // Also takes the store's hook away, so nothing folds the log.
+        try database.exec(autocheckpoint_off);
+
+        try log_empty(database);
+        // The log buffer is sized for this page size.
+        const page_bytes = try pragma_integer(database, "PRAGMA page_size");
+        if (page_bytes != page_bytes_expected) return error.PageSizeUnexpected;
+        const page_count: u32 = @intCast(try pragma_integer(database, "PRAGMA page_count"));
+        std.debug.assert(page_count >= 1);
+
+        const page_names = try allocator.alloc(?u8, page_count);
+        errdefer allocator.free(page_names);
+        @memset(page_names, null);
+
+        const log = try std.Io.Dir.cwd().openFile(io, log_path, .{
+            .mode = .read_only,
+            .allow_directory = false,
+            .path_only = false,
+        });
+        errdefer log.close(io);
+
+        if (try log.length(io) != 0) return error.LogNotEmpty;
+        pages.* = .{
+            .allocator = allocator,
+            .page_names = page_names,
+            .log = log,
+        };
+        try pages.names_read(database);
+    }
+
+    fn deinit(pages: *Pages, io: std.Io) void {
+        std.debug.assert(pages.page_names.len >= 1);
+        std.debug.assert(pages.log_offset >= wal_head_bytes);
+        pages.log.close(io);
+        pages.allocator.free(pages.page_names);
+        pages.* = undefined;
+    }
+
+    /// Reads every page's table or index from `dbstat`.
+    fn names_read(pages: *Pages, database: *sqlite.Database) !void {
+        var statement = try database.prepare("SELECT name, pageno FROM dbstat");
+        defer statement.finalize();
+
+        var named_count: u32 = 0;
+        while (try statement.step() == .row) {
+            const page_number: u32 = @intCast(statement.column_integer(1));
+            std.debug.assert(page_number >= 1);
+            std.debug.assert(page_number <= pages.page_names.len);
+            // Each page is in one table or index.
+            std.debug.assert(pages.page_names[page_number - 1] == null);
+            pages.page_names[page_number - 1] = try pages.names.intern(statement.column_text(0));
+            named_count += 1;
+        }
+        std.debug.assert(named_count <= pages.page_names.len);
+        std.debug.print("pages: {d} of {d} in {d} tables and indexes, the rest free\n", .{
+            named_count,
+            pages.page_names.len,
+            pages.names.count,
+        });
+    }
+
+    /// Counts the frames the change of `kind` wrote to the log. The recorder
+    /// interface's `started_at` is for `Times`: the frames need no time.
+    fn change_done(pages: *Pages, io: std.Io, kind: Kind, started_at: std.Io.Timestamp) !void {
+        _ = started_at;
+        const log_bytes = try pages.log.length(io);
+        // No checkpoint runs, so the log only grows.
+        std.debug.assert(log_bytes >= pages.log_offset);
+        const growth = log_bytes - pages.log_offset;
+        if (growth > pages.log_buffer.len) return error.ChangeLogTooLarge;
+        const log = pages.log_buffer[0..@intCast(growth)];
+        const read = try pages.log.readPositionalAll(io, log, pages.log_offset);
+        std.debug.assert(read == log.len);
+        const counted = pages.kind_counts.getPtr(kind).frames_add(.{
+            .log = log,
+            .page_bytes = page_bytes_expected,
+            .page_names = pages.page_names,
+        });
+        // Every change writes at least its own page.
+        std.debug.assert(counted >= 1);
+        pages.log_offset = log_bytes;
+    }
+
+    /// Prints each kind's log frames and kilobytes a change, on average, and
+    /// the tables and indexes they went to, the most first.
+    fn print(pages: *const Pages) void {
+        std.debug.assert(pages.names.count >= 1);
+        const frame_bytes = wal_frame_head_bytes + page_bytes_expected;
+        var all_frames: u64 = 0;
+        for (std.enums.values(Kind)) |kind| {
+            const counts = pages.kind_counts.getPtrConst(kind);
+            const kind_frames = counts.total();
+            // Each change wrote at least one frame (`change_done`).
+            std.debug.assert(kind_frames >= round_count);
+            all_frames += kind_frames;
+            const frames: Share = .{ .total = kind_frames, .count = round_count };
+            const bytes: Share = .{ .total = kind_frames * frame_bytes, .count = round_count };
+            std.debug.print("{s}: {d:.1} frames, {d:.1} KB a change\n", .{
+                @tagName(kind),
+                frames.per_change(),
+                bytes.per_change() / bytes_per_kb_float,
+            });
+            pages.print_names(counts);
+        }
+        std.debug.assert(all_frames >= change_count);
+        const all_bytes: Share = .{ .total = all_frames * frame_bytes, .count = change_count };
+        std.debug.print("all {d} changes: {d:.1} KB a change\n", .{
+            change_count,
+            all_bytes.per_change() / bytes_per_kb_float,
+        });
+    }
+
+    /// Prints the names with frames in `counts`, the most first, then the
+    /// pages free at the start and the pages the file grew by.
+    fn print_names(pages: *const Pages, counts: *const Counts) void {
+        std.debug.assert(pages.names.count >= 1);
+        std.debug.assert(pages.names.count <= name_count_max);
+        var printed: [name_count_max]bool = @splat(false);
+        for (0..pages.names.count) |_| {
+            var most: ?u8 = null;
+            for (0..pages.names.count) |index| {
+                if (printed[index]) continue;
+                if (counts.by_name[index] == 0) continue;
+                if (most) |kept| {
+                    if (counts.by_name[index] <= counts.by_name[kept]) continue;
+                }
+                most = @intCast(index);
+            }
+            const index = most orelse break;
+            printed[index] = true;
+            print_names_line(pages.names.text(index), counts.by_name[index]);
+        }
+        if (counts.free >= 1) print_names_line("(pages free at the start)", counts.free);
+        if (counts.grown >= 1) print_names_line("(pages the file grew by)", counts.grown);
+    }
+};
+
+/// One line of the probe's report: a name and its frames a change.
+fn print_names_line(name: []const u8, frame_count: u32) void {
+    std.debug.assert(name.len >= 1);
+    const frames: Share = .{ .total = frame_count, .count = round_count };
+    const average = frames.per_change();
+    std.debug.print("  {s:<28} {d:.2}\n", .{ name, average });
+}
+
+/// A total and the changes it is over.
+const Share = struct {
+    total: u64,
+    count: u64,
+
+    /// `share.total` over `share.count`, as a decimal for the probe's lines.
+    fn per_change(share: Share) f64 {
+        std.debug.assert(share.count >= 1);
+        return @as(f64, @floatFromInt(share.total)) / @as(f64, @floatFromInt(share.count));
+    }
+};
+
+/// Folds in what the log holds and empties it, so it starts again at its
+/// header: a clone may come with a log, or one its migrations left.
+fn log_empty(database: *sqlite.Database) !void {
+    var truncate = try database.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
+    defer truncate.finalize();
+
+    if (try truncate.step() != .row) return error.CheckpointNoRow;
+    if (truncate.column_integer(0) != 0) return error.CheckpointBusy;
+}
+
+/// The one integer a pragma gives.
+fn pragma_integer(database: *sqlite.Database, pragma: [:0]const u8) !i64 {
+    std.debug.assert(std.mem.startsWith(u8, pragma, "PRAGMA "));
+    var statement = try database.prepare(pragma);
+    defer statement.finalize();
+
+    if (try statement.step() != .row) return error.PragmaNoRow;
+    return statement.column_integer(0);
+}
+
+/// D: the log frames of each kind of change, by table or index.
+fn probe_pages(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    directory: []const u8,
+    diagnostics: *store.Diagnostics,
+) !void {
+    std.debug.assert(directory.len >= 1);
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = try files.path_join(&path_buffer, .{
+        .directory = directory,
+        .name = "probe-pages.db",
+    });
+    var board_store: store.Store = undefined;
+    try store_open(&board_store, io, path, diagnostics);
+    defer board_store.close();
+
+    var log_path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const log_path = try wal_path_print(&log_path_buffer, path);
+    std.debug.print("D, log frames by table or index ({d}-byte pages):\n", .{
+        page_bytes_expected,
+    });
+    const pages = try allocator.create(Pages);
+    defer allocator.destroy(pages);
+
+    try pages.init(allocator, io, &board_store, log_path);
+    defer pages.deinit(io);
+
+    try rounds_run(&board_store, io, pages);
+    pages.print();
+}
+
+test "write probe by table or index (by hand: KANBAN_PROBE_PAGES_DIR)" {
+    const variable = "KANBAN_PROBE_PAGES_DIR";
+    const directory_pointer = std.c.getenv(variable) orelse return error.SkipZigTest;
+    const directory = std.mem.span(directory_pointer);
+    try std.testing.expect(directory.len >= 1);
+    var diagnostics: store.Diagnostics = .{};
+    const allocator = std.testing.allocator;
+    probe_pages(allocator, std.testing.io, directory, &diagnostics) catch |probe_error| {
+        std.debug.print("write probe failed: {s}\n", .{diagnostics.text() orelse "-"});
+        return probe_error;
+    };
+}
+
+// Worked by hand, with 16-byte pages (40-byte frames): pages 1 and 2 are in
+// name 0, page 3 in name 1, page 4 is free. Frames for pages 2, 3, 2, 4, 5
+// and 9 count 2 for name 0, 1 for name 1, 1 free, and 2 grown (5, the first
+// past the 4 pages, and 9).
+test "log frames are counted by the table or index of their page" {
+    const page_bytes: u32 = 16;
+    const frame_bytes = wal_frame_head_bytes + page_bytes;
+    var log: [6 * frame_bytes]u8 = @splat(0xaa);
+    for ([_]u32{ 2, 3, 2, 4, 5, 9 }, 0..) |page_number, index| {
+        std.mem.writeInt(u32, log[index * frame_bytes ..][0..4], page_number, .big);
+    }
+    const page_names = [_]?u8{ 0, 0, 1, null };
+    var counts: Counts = .{};
+    const frames: Counts.Frames = .{
+        .log = &log,
+        .page_bytes = page_bytes,
+        .page_names = &page_names,
+    };
+    try std.testing.expectEqual(6, counts.frames_add(frames));
+    try std.testing.expectEqualSlices(u32, &.{ 2, 1 }, counts.by_name[0..2]);
+    try std.testing.expectEqual(1, counts.free);
+    try std.testing.expectEqual(2, counts.grown);
+    var none = frames;
+    none.log = log[0..0];
+    try std.testing.expectEqual(0, counts.frames_add(none));
+}
+
+// On a small board (with `dbstat` in the build), a comment added writes
+// frames to the `comment` table, and the frames counted are the frames
+// SQLite says its log holds.
+test "a change's log frames are counted by table on a small board" {
+    var directory = store.testing.temporary_directory();
+    defer directory.cleanup();
+    var board_store: store.Store = undefined;
+    try store.testing.store_open(&board_store, &directory);
+    defer board_store.close();
+
+    try store.testing.tickets_make(&board_store, 1);
+    // The store's file is on disk, so it has a path.
+    const path = board_store.writer.database.filename().?;
+    var log_path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const log_path = try wal_path_print(&log_path_buffer, path);
+    const io = std.testing.io;
+    const pages = try std.testing.allocator.create(Pages);
+    defer std.testing.allocator.destroy(pages);
+
+    try pages.init(std.testing.allocator, io, &board_store, log_path);
+    defer pages.deinit(io);
+
+    var comment: store.Comment = undefined;
+    const started_at = std.Io.Clock.awake.now(io);
+    try store.comments.add(&board_store, 1, "A probe comment.", &changed_at, &comment);
+    try pages.change_done(io, .comment_add, started_at);
+    const counts = pages.kind_counts.getPtrConst(.comment_add);
+    var comment_name: ?u8 = null;
+    for (0..pages.names.count) |index| {
+        const name = pages.names.text(@intCast(index));
+        if (std.mem.eql(u8, name, "comment")) comment_name = @intCast(index);
+    }
+    try std.testing.expect(comment_name != null);
+    try std.testing.expect(counts.by_name[comment_name.?] >= 1);
+    // SQLite's own count of the log's frames, the second column.
+    var checkpoint = try board_store.writer.database.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+    defer checkpoint.finalize();
+    try std.testing.expectEqual(.row, try checkpoint.step());
+    try std.testing.expectEqual(@as(i64, @intCast(counts.total())), checkpoint.column_integer(1));
 }

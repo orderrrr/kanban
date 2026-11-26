@@ -29,6 +29,12 @@ pub fn build(b: *std.Build) void {
             // The search index is an FTS5 table, and the amalgamation leaves FTS5 out
             // unless asked.
             "-DSQLITE_ENABLE_FTS5",
+            // The write probe maps each page of the file to its table or index
+            // through the `dbstat` table, which the amalgamation leaves out
+            // unless asked. The server and the tests share this one library,
+            // so the server has it too: a read-only table, and the server runs
+            // no SQL a client sends.
+            "-DSQLITE_ENABLE_DBSTAT_VTAB",
         },
     });
     const library = b.addLibrary(.{
