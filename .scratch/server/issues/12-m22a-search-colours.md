@@ -118,6 +118,35 @@ the trim. A query under 3 characters is answered with no results (not an
 error): the dialog says "Type 3 or more characters". Over 100 is `too_long`.
 A snippet is at most 160 characters.
 
+### The search rules (the fake and the server both follow them)
+
+1. **The query.** Trimmed as a name is. Over 100 characters: `too_long`.
+   Under 3: no results. Otherwise it is split into words at runs of ASCII
+   space, tab, carriage return and line feed.
+2. **Case.** Each code point is compared in lower case (its own lower case
+   when that is one code point; else as it is). "É" matches "é".
+3. **A word matches a text** where the text holds the word as a part word.
+   A word of 5 or more characters also matches where the text holds it with
+   one character different (same length) or one character more (the word is
+   missing that character). The match is the run of the text that matched.
+4. **A field matches** when every word of the query matches in it. Its marks
+   are each word's first match, in order, with overlapping marks joined
+   (touching marks stay apart).
+5. **The fields of a ticket,** in this order: its name, its ID, its
+   description, then its own comments, newest first (not its sub-tickets'
+   comments: each ticket is a result of its own).
+6. **A ticket's best match** is its first field that matches with every word
+   matching exactly (rule 3, first sentence); if none, its first field that
+   matches at all. A ticket with no matching field is not a result.
+7. **The order of results:** exact matches before fuzzy ones; then by field
+   (name, ID, description, comment); then by ticket number, highest (newest)
+   first. At most 50.
+8. **A snippet** (description and comment matches) is the whole text when it
+   has 160 characters or fewer. Otherwise it is the 160 characters starting
+   40 before the first mark (from the start if that is less than 40 in, and
+   ending at the text's end if that is less than 160 after), and the marks
+   that end inside it, cut to it. No "…" is added.
+
 Routes and tools:
 
 | Method and path | `Api` method | Body or query | Answer | MCP tool |
