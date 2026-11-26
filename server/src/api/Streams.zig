@@ -1113,10 +1113,7 @@ test "a TCP client that reset its stream is gone" {
         try std.testing.expect(!streams.slot_gone(0));
         const linger: std.c.linger = .{ .onoff = 1, .linger = 0 };
         const handle = pair.client.socket.handle;
-        const length: std.c.socklen_t = @sizeOf(std.c.linger);
-        const level = std.c.SOL.SOCKET;
-        const result = std.c.setsockopt(handle, level, std.c.SO.LINGER, &linger, length);
-        try std.testing.expectEqual(0, result);
+        try Client.option_set(handle, std.c.SO.LINGER, std.mem.asBytes(&linger));
     }
     pair.client.close(std.testing.io);
     try test_wait_gone(&streams, 0);

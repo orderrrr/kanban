@@ -146,7 +146,7 @@ fn file_ensure(
 /// length and one client.
 const Case = union(enum) {
     load: struct { shape: *const Shape, duration_seconds: u16, client_count: u8 },
-    /// TL-1's sub-tickets on the board.
+    /// How many sub-tickets TL-1 has, as `seed.write_one_level` makes it.
     one_level: u32,
 };
 

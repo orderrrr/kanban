@@ -150,7 +150,8 @@ const TestServer = struct {
         errdefer stream.close(io);
 
         const receive_buffer_bytes: c_int = test_receive_buffer_bytes;
-        try socket_option_set(stream, std.c.SO.RCVBUF, std.mem.asBytes(&receive_buffer_bytes));
+        const receive_buffer = std.mem.asBytes(&receive_buffer_bytes);
+        try Client.option_set(stream.socket.handle, std.c.SO.RCVBUF, receive_buffer);
         const loopback: u32 = 0x7f00_0001;
         const address: std.c.sockaddr.in = .{
             .family = std.c.AF.INET,
@@ -224,15 +225,6 @@ const TestServer = struct {
     }
 };
 
-/// Sets the test socket's option `option` to `value`, checking the result
-/// itself, as `std.posix.setsockopt` takes some failures for bugs.
-fn socket_option_set(stream: Stream, option: u32, value: []const u8) !void {
-    const length: std.c.socklen_t = @intCast(value.len);
-    const handle = stream.socket.handle;
-    const result = std.c.setsockopt(handle, std.c.SOL.SOCKET, option, value.ptr, length);
-    if (result != 0) return error.SocketOption;
-}
-
 fn send(stream: Stream, text: []const u8) !void {
     var write_buffer: [1024]u8 = undefined;
     var stream_writer = stream.writer(io, &write_buffer);
@@ -290,7 +282,7 @@ fn reset(stream: Stream) !void {
     defer stream.close(io);
 
     const linger: std.c.linger = .{ .onoff = 1, .linger = 0 };
-    try socket_option_set(stream, std.c.SO.LINGER, std.mem.asBytes(&linger));
+    try Client.option_set(stream.socket.handle, std.c.SO.LINGER, std.mem.asBytes(&linger));
 }
 
 /// Reads until the server closes the connection. A read that times out is

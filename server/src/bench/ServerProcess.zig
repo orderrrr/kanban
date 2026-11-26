@@ -112,7 +112,10 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
         },
     }
     const term = server.child.wait(io) catch |wait_error| {
-        child_abort(&server.child, io);
+        // A failed wait has already cleared `child.id` (the standard
+        // library's cleanup runs on every return), so `child_abort` could
+        // not reach it: end and collect it by the pid held here.
+        pid_abort(pid);
         return wait_error;
     };
     if (!term.success()) return error.StopUnclean;
@@ -125,7 +128,9 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
 }
 
 /// Ends the started server on an error path and collects it, as
-/// `child_abort` does. Does nothing after `stop` collected it.
+/// `child_abort` does. Does nothing after a failed `stop`, which ends and
+/// collects it; a `stop` that succeeds leaves `server` undefined, so no
+/// errdefer may reach it then.
 pub fn abort(server: *ServerProcess, io: std.Io) void {
     // Set by `start`, so a `server` that never started cannot get here.
     std.debug.assert(server.port >= 1);
@@ -141,20 +146,47 @@ pub fn abort(server: *ServerProcess, io: std.Io) void {
 /// the server: `start` ends the child before `server` is set.
 fn child_abort(child: *std.process.Child, io: std.Io) void {
     const pid = child.id orelse return;
-    std.debug.assert(pid > 0);
-    switch (std.posix.errno(std.posix.system.kill(pid, .KILL))) {
-        // Gone already (it exited on its own): the wait still collects it.
-        .SUCCESS, .SRCH => {},
-        else => |kill_errno| {
-            log.Logger.err("server {d}: SIGKILL failed: {t}", .{ pid, kill_errno }, @src());
-            return;
-        },
-    }
+    if (!pid_kill(pid)) return;
     _ = child.wait(io) catch |wait_error| {
         log.Logger.err("server {d}: wait failed: {t}", .{ pid, wait_error }, @src());
         return;
     };
     std.debug.assert(child.id == null);
+}
+
+/// Sends `SIGKILL` to `pid`, and whether a wait can then collect it: also
+/// when it is gone already (it exited on its own). A failure is logged.
+fn pid_kill(pid: std.posix.pid_t) bool {
+    std.debug.assert(pid > 0);
+    switch (std.posix.errno(std.posix.system.kill(pid, .KILL))) {
+        .SUCCESS, .SRCH => return true,
+        else => |kill_errno| {
+            log.Logger.err("server {d}: SIGKILL failed: {t}", .{ pid, kill_errno }, @src());
+            return false;
+        },
+    }
+}
+
+/// Ends and collects the process `pid` when its `Child` can no longer do it
+/// (a failed wait cleared `child.id`). A failure is logged, as the error path
+/// already returns the error that brought it here.
+fn pid_abort(pid: std.posix.pid_t) void {
+    if (!pid_kill(pid)) return;
+    var status: c_int = 0;
+    // Not bounded by a count: each pass that does not return was broken by
+    // a signal, and the process is already killed, so the wait ends.
+    while (true) {
+        const result = std.posix.system.waitpid(pid, &status, 0);
+        switch (std.posix.errno(result)) {
+            .SUCCESS => return,
+            // A signal broke the wait: wait again.
+            .INTR => continue,
+            else => |wait_errno| {
+                log.Logger.err("server {d}: wait failed: {t}", .{ pid, wait_errno }, @src());
+                return;
+            },
+        }
+    }
 }
 
 /// Whether the server on `port` answers the top level with `200`: false
