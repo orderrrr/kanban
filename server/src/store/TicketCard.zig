@@ -25,12 +25,15 @@ comment_count: u32,
 progress: Progress,
 /// The open decisions on it and on every ticket below it.
 decision_open_count: u32,
+/// Null for none.
+colour: ?board.Colour,
 
 /// Ticket counts, by stage.
 pub const Progress = std.enums.EnumArray(board.Stage, u32);
 
 /// The columns `read` takes, in its order, for a `SELECT` on `ticket`.
-pub const columns = "number, parent, stage, name, start_date, due_date, rank, comment_count";
+pub const columns = "number, parent, stage, name, start_date, due_date, rank, comment_count, " ++
+    "colour";
 
 const TicketCard = @This();
 
@@ -52,6 +55,7 @@ pub fn read(
     card.schedule = try row.schedule(statement, 4);
     card.rank_bytes = try row.rank(statement, 6, &card.rank_buffer);
     card.comment_count = try row.count(statement, 7);
+    card.colour = try row.colour(statement, 8);
     card.progress = progress;
     card.decision_open_count = decision_open_count;
     std.debug.assert(card.name_bytes >= 1);
@@ -79,10 +83,13 @@ test "a ticket row reads back into a TicketCard" {
     defer database.close();
 
     try database.exec(migrations.all[0].sql);
+    // Migration 7 (index 6) adds the colour column.
+    try database.exec(migrations.all[6].sql);
     try database.exec(test_insert ++
         \\(7, NULL, 1, 1, 'V001', 'Search index', '2026-11-29', '2026-12-06',
         \\  'Not on a card.', 3, 't', 't'),
         \\(8, NULL, 1, 1, printf('%.64c', 'V'), 'Longest key', NULL, NULL, '', 0, 't', 't');
+        \\UPDATE ticket SET colour = 4 WHERE number = 7;
     );
     var rows = try database.prepare("SELECT " ++ columns ++ " FROM ticket ORDER BY number");
     defer rows.finalize();
@@ -98,10 +105,12 @@ test "a ticket row reads back into a TicketCard" {
     try std.testing.expectEqualStrings("V001", card.rank());
     try std.testing.expectEqual(3, card.comment_count);
     try std.testing.expectEqual(3, card.progress.get(.done));
+    try std.testing.expectEqual(board.Colour.blue, card.colour.?);
 
     try std.testing.expectEqual(.row, try rows.step());
     try card.read(&rows, progress, 0);
     try std.testing.expectEqual(board.limits.rank_bytes_max, card.rank().len);
+    try std.testing.expectEqual(null, card.colour);
 }
 
 // Each row breaks one thing only cards read: the key and the comment count.
@@ -111,6 +120,8 @@ test "a card row the store could not have written is Corrupt" {
     defer database.close();
 
     try database.exec(migrations.all[0].sql);
+    // Migration 7 (index 6) adds the colour column.
+    try database.exec(migrations.all[6].sql);
     const damaged = [_][:0]const u8{
         "(1, NULL, 1, 0, 'V0', 'Name', NULL, NULL, '', 0, 't', 't')",
         "(1, NULL, 1, 0, printf('%.65c', 'V'), 'Name', NULL, NULL, '', 0, 't', 't')",

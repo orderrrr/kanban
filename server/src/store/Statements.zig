@@ -46,6 +46,8 @@ pub const Name = enum(u8) {
     ticket_set_schedule,
     /// Sets the description of ticket ?1 to ?2 at time ?3, and gives it back.
     ticket_set_description,
+    /// Sets the colour of ticket ?1 to ?2 (or null) at time ?3, and gives it back.
+    ticket_set_colour,
     /// Moves ticket ?1 to stage ?2 at key ?3 at time ?4, and gives it back.
     ticket_move,
     /// Sets the key of ticket ?1 to ?2 alone, for a re-key.
@@ -210,6 +212,8 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
         "updated_at = ?4 WHERE number = ?1 RETURNING " ++ Ticket.columns,
     .ticket_set_description = "UPDATE ticket SET description = ?2, updated_at = ?3 " ++
         "WHERE number = ?1 RETURNING " ++ Ticket.columns,
+    .ticket_set_colour = "UPDATE ticket SET colour = ?2, updated_at = ?3 WHERE number = ?1 " ++
+        "RETURNING " ++ Ticket.columns,
     .ticket_move = "UPDATE ticket SET stage = ?2, rank = ?3, updated_at = ?4 " ++
         "WHERE number = ?1 RETURNING " ++ Ticket.columns,
     .ticket_set_rank = "UPDATE ticket SET rank = ?2 WHERE number = ?1",

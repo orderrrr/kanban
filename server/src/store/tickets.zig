@@ -7,6 +7,7 @@ const sqlite = @import("sqlite");
 const board = @import("board");
 const Store = @import("Store.zig");
 const Ticket = @import("Ticket.zig");
+const Trail = @import("Trail.zig");
 const levels = @import("levels.zig");
 const Connection = @import("Connection.zig");
 const Statements = @import("Statements.zig");
@@ -246,6 +247,53 @@ fn set_description_locked(
     }, ticket);
     std.debug.assert(ticket.number == number);
     std.debug.assert(std.mem.eql(u8, ticket.description(), description_clean));
+}
+
+/// What `set_colour` can refuse, and its failures.
+pub const SetColourError = error{ NotFound, BadColour } || Connection.Error;
+
+/// Sets the colour of ticket `number` to the one the API names `colour_name`,
+/// or clears it when `colour_name` is null, at time `now`, and gives it back in
+/// `ticket`. Refused, in order: a ticket not on the board (`NotFound`), then a
+/// name that is no colour (`BadColour`).
+pub fn set_colour(
+    store: *Store,
+    number: u32,
+    colour_name: ?[]const u8,
+    now: *const time.Time,
+    ticket: *Ticket,
+) SetColourError!void {
+    std.debug.assert(number >= 1);
+    assert_time(now);
+    try store.writer.change(set_colour_locked, .{ number, colour_name, now, ticket });
+}
+
+/// The part of `set_colour` inside its transaction.
+fn set_colour_locked(
+    writer: *Connection,
+    number: u32,
+    colour_name: ?[]const u8,
+    now: *const time.Time,
+    ticket: *Ticket,
+) SetColourError!void {
+    std.debug.assert(writer.database.in_transaction());
+    // Only for `NotFound`, the first refusal in order.
+    _ = try depth_of(writer, number);
+    const colour: ?board.Colour = if (colour_name) |text|
+        board.Colour.from_name(text) orelse return error.BadColour
+    else
+        null;
+    const colour_value: sqlite.Statement.Value = if (colour) |chosen|
+        .{ .integer = chosen.number() }
+    else
+        .null;
+    try update(writer, .ticket_set_colour, &.{
+        .{ .integer = number },
+        colour_value,
+        .{ .text = now },
+    }, ticket);
+    std.debug.assert(ticket.number == number);
+    std.debug.assert(ticket.colour == colour);
 }
 
 /// What `move` can refuse, and its failures.
@@ -1273,6 +1321,82 @@ test "a description is refused for a missing ticket, then past 4,000 characters"
         try std.testing.expectError(refusal, described);
     }
     try testing.expect_counts(&store);
+}
+
+test "a colour is set, changed and cleared, and the reads give it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    try std.testing.expectEqual(null, ticket.colour);
+
+    try set_colour(&store, 1, "red", &testing.now, &ticket);
+    try std.testing.expectEqual(board.Colour.red, ticket.colour.?);
+    try set_colour(&store, 1, "purple", &testing.now, &ticket);
+    try std.testing.expectEqual(board.Colour.purple, ticket.colour.?);
+
+    var read: Ticket = undefined;
+    var trail: Trail = undefined;
+    try levels.get_ticket(&store.readers[0], 1, &read, &trail);
+    try std.testing.expectEqual(board.Colour.purple, read.colour.?);
+    try std.testing.expectEqual(board.Colour.purple, try test_card_colour(&store, 1));
+
+    try set_colour(&store, 1, null, &testing.now, &ticket);
+    try std.testing.expectEqual(null, ticket.colour);
+    try std.testing.expectEqual(null, try test_card_colour(&store, 1));
+    try std.testing.expectEqualStrings("Login", ticket.name());
+    try testing.expect_counts(&store);
+}
+
+// One case for each refusal and for the pair of neighbours in the error
+// order; the refusal expected is the first in `board.refusal.order` of those
+// broken. Each name is one change away from a colour, or is none in words.
+test "a colour is refused for a missing ticket, then for a name that is no colour" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    try create(&store, &.{ .parent = null, .name = "Login", .dates = null }, &testing.now, &ticket);
+    try set_colour(&store, 1, "blue", &testing.now, &ticket);
+    const Case = struct { number: u32, colour: ?[]const u8, broken: []const board.refusal.Refusal };
+    const cases = [_]Case{
+        .{ .number = 2, .colour = "red", .broken = &.{error.NotFound} },
+        .{ .number = 2, .colour = null, .broken = &.{error.NotFound} },
+        .{ .number = 1, .colour = "Red", .broken = &.{error.BadColour} },
+        .{ .number = 1, .colour = "grey", .broken = &.{error.BadColour} },
+        .{ .number = 1, .colour = "none", .broken = &.{error.BadColour} },
+        .{ .number = 1, .colour = "", .broken = &.{error.BadColour} },
+        .{ .number = 2, .colour = "grey", .broken = &.{ error.BadColour, error.NotFound } },
+    };
+    for (&cases) |*case| {
+        const refusal = testing.first_in_order(case.broken);
+        const coloured = set_colour(&store, case.number, case.colour, &testing.now, &ticket);
+        try std.testing.expectError(refusal, coloured);
+    }
+    // A refused change leaves the colour as it was.
+    var read: Ticket = undefined;
+    var trail: Trail = undefined;
+    try levels.get_ticket(&store.readers[0], 1, &read, &trail);
+    try std.testing.expectEqual(board.Colour.blue, read.colour.?);
+    try testing.expect_counts(&store);
+}
+
+/// The colour of top-level ticket `number`'s card in Backlog, as its level
+/// gives it.
+fn test_card_colour(store: *Store, number: u32) !?board.Colour {
+    var level: levels.Level = undefined;
+    try levels.get_level(&store.readers[0], null, &level);
+    for (level.columns.getPtr(.backlog).page.slice()) |*card| {
+        if (card.number == number) return card.colour;
+    }
+    return error.TestUnexpectedResult;
 }
 
 /// The numbers of the tickets in `stage` under `parent` (null at the top), in

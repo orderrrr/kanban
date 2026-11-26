@@ -30,7 +30,7 @@ pub const options: Json.Options = .{
     .emit_nonportable_numbers_as_strings = false,
 };
 
-/// `{ id, name, column, schedule, parent, description }`.
+/// `{ id, name, column, schedule, parent, description, colour }`.
 pub fn ticket(json: *Json, given: *const Ticket) Json.Error!void {
     try json.beginObject();
     try ticket_fields(json, given);
@@ -329,10 +329,12 @@ fn ticket_fields(json: *Json, given: *const Ticket) Json.Error!void {
     try parent_id(json, given.parent);
     try json.objectField("description");
     try text(json, given.description());
+    try json.objectField("colour");
+    try colour(json, given.colour);
 }
 
 /// `{ id, name, column, schedule, parent, progress, commentCount, openDecisions,
-/// rank }`.
+/// rank, colour }`.
 fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     std.debug.assert(given.number >= 1);
     std.debug.assert(board.rank.is_key(given.rank()));
@@ -356,7 +358,14 @@ fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     try json.write(given.decision_open_count);
     try json.objectField("rank");
     try text(json, given.rank());
+    try json.objectField("colour");
+    try colour(json, given.colour);
     try json.endObject();
+}
+
+/// A colour's API name, or null for none.
+fn colour(json: *Json, given: ?board.Colour) Json.Error!void {
+    if (given) |chosen| try json.write(chosen.name()) else try json.write(null);
 }
 
 /// The `cards` and `next` fields of a page of cards, inside its object.
@@ -467,6 +476,7 @@ const testing = struct {
             .name_bytes = @intCast(name.len),
             .description_buffer = undefined,
             .description_bytes = @intCast(description.len),
+            .colour = null,
         };
         @memcpy(made.name_buffer[0..name.len], name);
         @memcpy(made.description_buffer[0..description.len], description);
@@ -486,6 +496,7 @@ const testing = struct {
             .comment_count = 2,
             .progress = .init(.{ .backlog = 1, .todo = 0, .in_progress = 3, .done = 0 }),
             .decision_open_count = 1,
+            .colour = .red,
         };
         @memcpy(made.name_buffer[0..name.len], name);
         @memcpy(made.rank_buffer[0..rank.len], rank);
@@ -568,15 +579,16 @@ test "a ticket is written as types.ts's Ticket, its text escaped" {
     testing.ticket_make(&top, 4, null, testing.text_raw, "Line\nnext");
     const top_json = "{\"id\":\"TL-4\",\"name\":" ++ testing.text_json ++
         ",\"column\":\"todo\",\"schedule\":null,\"parent\":null," ++
-        "\"description\":\"Line\\nnext\"}";
+        "\"description\":\"Line\\nnext\",\"colour\":null}";
     try testing.expect_json(top_json, &top, ticket);
     var sub: Ticket = undefined;
     testing.ticket_make(&sub, 12, 4, "Form", "");
     sub.stage = .in_progress;
     sub.schedule = .{ .dates = .{ .start = "2026-11-23".*, .due = "2026-12-01".* } };
+    sub.colour = .green;
     const sub_json = "{\"id\":\"TL-12\",\"name\":\"Form\",\"column\":\"in_progress\"," ++
         "\"schedule\":{\"start\":\"2026-11-23\",\"due\":\"2026-12-01\"}," ++
-        "\"parent\":\"TL-4\",\"description\":\"\"}";
+        "\"parent\":\"TL-4\",\"description\":\"\",\"colour\":\"green\"}";
     try testing.expect_json(sub_json, &sub, ticket);
 }
 
@@ -592,7 +604,8 @@ test "a ticket with its trail lists the tickets above it, top first" {
         }
     }.write;
     const expected = "{\"id\":\"TL-12\",\"name\":\"Form\",\"column\":\"todo\"," ++
-        "\"schedule\":null,\"parent\":\"TL-4\",\"description\":\"\",\"trail\":[" ++
+        "\"schedule\":null,\"parent\":\"TL-4\",\"description\":\"\",\"colour\":null," ++
+        "\"trail\":[" ++
         "{\"id\":\"TL-1\",\"name\":\"Login\"},{\"id\":\"TL-4\",\"name\":\"Page\"}]}";
     try testing.expect_json(expected, Context{ .ticket = &sub, .trail = &trail }, write);
 }
@@ -611,7 +624,7 @@ test "a column page gives its cards and the cursor past them" {
     const card_json = "{\"id\":\"TL-7\",\"name\":\"Card\",\"column\":\"backlog\"," ++
         "\"schedule\":{\"start\":\"2026-11-23\",\"due\":\"2026-12-01\"},\"parent\":\"TL-4\"," ++
         "\"progress\":{\"backlog\":1,\"todo\":0,\"in_progress\":3,\"done\":0}," ++
-        "\"commentCount\":2,\"openDecisions\":1,\"rank\":\"V0V\"}";
+        "\"commentCount\":2,\"openDecisions\":1,\"rank\":\"V0V\",\"colour\":\"red\"}";
     try testing.expect_json("{\"cards\":[" ++ card_json ++ "],\"next\":null}", &page, column_page);
     page.next = .{
         .number = 7,
@@ -685,7 +698,7 @@ test "a level gives its trail, its parent and each column in stage order" {
     given.columns.getPtr(.done).count = 120;
     given.decisions = .{ .open = 2, .decided = 5 };
     const parent_json = "{\"id\":\"TL-4\",\"name\":\"Page\",\"column\":\"todo\"," ++
-        "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
+        "\"schedule\":null,\"parent\":null,\"description\":\"\",\"colour\":null}";
     const sub_json = "{\"trail\":[{\"id\":\"TL-4\",\"name\":\"Page\"}],\"parent\":" ++
         parent_json ++ ",\"parentCommentCount\":7,\"parentProgress\":{\"backlog\":1," ++
         "\"todo\":0,\"in_progress\":2,\"done\":3},\"decisions\":{\"open\":2,\"decided\":5}," ++

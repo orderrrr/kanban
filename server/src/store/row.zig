@@ -54,6 +54,15 @@ pub fn stage(statement: *const sqlite.Statement, column: u16) error{Corrupt}!boa
     return board.Stage.from_number(@intCast(value)) orelse error.Corrupt;
 }
 
+/// A colour in `column`, or null for none.
+pub fn colour(statement: *const sqlite.Statement, column: u16) error{Corrupt}!?board.Colour {
+    if (statement.column_is_null(column)) return null;
+    const value = try integer(statement, column);
+    if (value < 0) return error.Corrupt;
+    if (value > std.math.maxInt(u8)) return error.Corrupt;
+    return board.Colour.from_number(@intCast(value)) orelse error.Corrupt;
+}
+
 /// A schedule from the dates in `start_column` and the column after it: both
 /// null, or both real dates in order. One date alone is refused: the store
 /// never writes it, though only the schema's CHECK stops another program.

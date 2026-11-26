@@ -541,7 +541,7 @@ test "a ticket is read with the tickets above it" {
     try std.testing.expect(!got.has_header_named("content-length"));
     try std.testing.expect(!got.has_header_named("transfer-encoding"));
     const expected = "{\"id\":\"TL-2\",\"name\":\"Form\",\"column\":\"backlog\"," ++
-        "\"schedule\":null,\"parent\":\"TL-1\",\"description\":\"\"," ++
+        "\"schedule\":null,\"parent\":\"TL-1\",\"description\":\"\",\"colour\":null," ++
         "\"trail\":[{\"id\":\"TL-1\",\"name\":\"Login\"}]}";
     try std.testing.expectEqualStrings(expected, got.body);
 }
@@ -681,7 +681,7 @@ test "each ticket change answers with the ticket" {
     const board_test = try test_routes.Board.create();
     defer board_test.destroy();
 
-    const top = "\"schedule\":null,\"parent\":null,\"description\":\"\"}";
+    const top = "\"schedule\":null,\"parent\":null,\"description\":\"\",\"colour\":null}";
     const created = try board_test.send(.POST, "/api/tickets",
         \\{"name":" Login ","schedule":null,"parent":null}
     );
@@ -696,7 +696,7 @@ test "each ticket change answers with the ticket" {
     try std.testing.expectEqual(201, sub.status);
     const sub_json = "{\"id\":\"TL-2\",\"name\":\"Form\",\"column\":\"backlog\"," ++
         "\"schedule\":{\"start\":\"2026-11-23\",\"due\":\"2026-12-01\"}," ++
-        "\"parent\":\"TL-1\",\"description\":\"\"}";
+        "\"parent\":\"TL-1\",\"description\":\"\",\"colour\":null}";
     try std.testing.expectEqualStrings(sub_json, sub.body);
 
     const renamed = try board_test.send(.PUT, "/api/tickets/TL-1/name",
