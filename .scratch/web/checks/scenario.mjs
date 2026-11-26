@@ -196,7 +196,7 @@ const helpers = `(() => {
 		t.key(field, 'Escape');
 	};
 	t.openComments = async () => {
-		const toggle = await t.wait(() => document.querySelector('button.comments-toggle'), 'comments toggle');
+		const toggle = await t.wait(() => document.querySelector('button[aria-controls="comments-panel"]'), 'comments toggle');
 		if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
 		await t.wait(() => document.querySelector('textarea[placeholder="Write a comment"]'), 'comments open');
 	};

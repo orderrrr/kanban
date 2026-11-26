@@ -25,11 +25,11 @@ const open = () => page.evaluate(`document.querySelector('aside.sidebar') !== nu
 try {
 	await openBrowser(browserName, scratch);
 	await page.navigate(`${origin}/#${parent}`);
-	const toggle = await centre('button.comments-toggle');
+	const toggle = await centre('button[aria-controls="comments-panel"]');
 	await page.clickAt(...toggle);
 	check('the Comments button opens the sidebar', await open());
 	const toggleBox = await page.evaluate(
-		`(() => { const r = document.querySelector('button.comments-toggle').getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e?.closest('button')?.classList.contains('comments-toggle') ?? false; })()`
+		`(() => { const r = document.querySelector('button[aria-controls=\"comments-panel\"]').getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e?.closest('button')?.getAttribute('aria-controls') === 'comments-panel'; })()`
 	);
 	check('the sidebar leaves the Comments button free', toggleBox);
 	// The first card's name, left of the sidebar.

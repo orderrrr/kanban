@@ -74,7 +74,7 @@ try {
 
 	// Text in the comment box: the tab keeps it and says a new version is ready.
 	await page.evaluate(`(async () => {
-		document.querySelector('.comments-toggle').click();
+		document.querySelector('button[aria-controls="comments-panel"]').click();
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		const box = document.querySelector('aside textarea');
 		Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Half written');

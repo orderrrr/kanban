@@ -187,7 +187,7 @@ try {
 	await page.navigate('about:blank');
 	await page.navigate(`${origin}/#${talked}`);
 	await pause(800);
-	await page.evaluate(`document.querySelector('.comments-toggle').click()`);
+	await page.evaluate(`document.querySelector('button[aria-controls="comments-panel"]').click()`);
 	await pause(600);
 	let comments = 0;
 	let still = 0;
