@@ -68,10 +68,10 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
             directory = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
             if (duration_seconds != null) return error.Usage;
-            duration_seconds = try api.Server.argument_number_parse(u16, value);
+            duration_seconds = try api.arguments.number_parse(u16, value);
         } else if (std.mem.eql(u8, flag, "--clients")) {
             if (client_count != null) return error.Usage;
-            client_count = try api.Server.argument_number_parse(u8, value);
+            client_count = try api.arguments.number_parse(u8, value);
         } else {
             return error.Usage;
         }

@@ -82,10 +82,10 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
             path = value;
         } else if (std.mem.eql(u8, flag, "--readers")) {
             if (reader_count != null) return error.Usage;
-            reader_count = try api.Server.argument_number_parse(u8, value);
+            reader_count = try api.arguments.number_parse(u8, value);
         } else if (std.mem.eql(u8, flag, "--port")) {
             if (port != null) return error.Usage;
-            port = try api.Server.argument_number_parse(u16, value);
+            port = try api.arguments.number_parse(u16, value);
         } else if (std.mem.eql(u8, flag, "--web")) {
             if (web != null) return error.Usage;
             if (value.len == 0) return error.Usage;

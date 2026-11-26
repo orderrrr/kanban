@@ -246,13 +246,11 @@ fn probe_leftover_wal(
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = try files.path_join(&path_buffer, .{ .directory = directory, .name = name });
     const wal_bytes_before = try wal_bytes(io, path);
-    std.debug.print("C, {s}: a {d}-byte log left over, auto-checkpoint {s}\n", .{
+    // The enum's own name, so the line says what the code calls it.
+    std.debug.print("C, {s}: a {d}-byte log left over, auto-checkpoint {t}\n", .{
         name,
         wal_bytes_before,
-        switch (autocheckpoint) {
-            .sqlite => "on",
-            .off => "off",
-        },
+        autocheckpoint,
     });
     try std.testing.expect(wal_bytes_before >= 1);
     var started_at = std.Io.Clock.awake.now(io);

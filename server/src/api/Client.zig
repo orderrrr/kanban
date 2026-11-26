@@ -32,6 +32,10 @@ pub const Settings = struct { timeout_ms: u32, send_buffer_bytes: ?u32 = null };
 /// A socket's read and write timeouts, named, so the two cannot be swapped.
 pub const Timeouts = struct { read_timeout_ms: u32, write_timeout_ms: u32 };
 
+/// Which of a socket's two timeouts `timeout_set` sets. An enum, not the
+/// `SO` constant, as those are untyped and could take the timeout's place.
+pub const Direction = enum { read, write };
+
 /// Whether a write must ask not to be signalled when the client has gone:
 /// on Linux, which has no socket option for it.
 pub const send_flags: u32 = if (@hasDecl(std.c.SO, "NOSIGPIPE")) 0 else std.c.MSG.NOSIGNAL;
@@ -117,8 +121,8 @@ pub fn options_set(handle: std.posix.fd_t, timeouts: Timeouts) error{SocketOptio
     std.debug.assert(handle >= 0);
     std.debug.assert(timeouts.read_timeout_ms >= 1);
     std.debug.assert(timeouts.write_timeout_ms >= 1);
-    try timeout_set(handle, std.c.SO.RCVTIMEO, timeouts.read_timeout_ms);
-    try timeout_set(handle, std.c.SO.SNDTIMEO, timeouts.write_timeout_ms);
+    try timeout_set(handle, .read, timeouts.read_timeout_ms);
+    try timeout_set(handle, .write, timeouts.write_timeout_ms);
     if (@hasDecl(std.c.SO, "NOSIGPIPE")) {
         const on: c_int = 1;
         try option_set(handle, std.c.SO.NOSIGPIPE, std.mem.asBytes(&on));
@@ -137,7 +141,7 @@ pub fn finish(client: *Client) void {
     std.debug.assert(client.writer.end == 0);
     // The short wait is set first: some systems refuse an option on a socket
     // that has shut down its sending side.
-    timeout_set(client.handle, std.c.SO.RCVTIMEO, finish_read_timeout_ms) catch return;
+    timeout_set(client.handle, .read, finish_read_timeout_ms) catch return;
     // A shutdown that fails means the client has gone: nothing to drop.
     if (std.c.shutdown(client.handle, std.c.SHUT.WR) != 0) return;
     var dropped: [finish_read_bytes]u8 = undefined;
@@ -162,9 +166,19 @@ pub fn finish_refused(client: *Client) void {
     std.debug.assert(result <= @as(isize, dropped.len));
 }
 
-/// Sets the socket's read or write timeout, `option`, to `timeout_ms`.
-pub fn timeout_set(handle: std.posix.fd_t, option: u32, timeout_ms: u32) error{SocketOption}!void {
+/// Sets the socket's read or write timeout to `timeout_ms`. A timed-out
+/// read or write fails with `WouldBlock`.
+pub fn timeout_set(
+    handle: std.posix.fd_t,
+    direction: Direction,
+    timeout_ms: u32,
+) error{SocketOption}!void {
+    std.debug.assert(handle >= 0);
     std.debug.assert(timeout_ms >= 1);
+    const option: u32 = switch (direction) {
+        .read => std.c.SO.RCVTIMEO,
+        .write => std.c.SO.SNDTIMEO,
+    };
     const timeout: std.c.timeval = .{
         .sec = @intCast(timeout_ms / std.time.ms_per_s),
         .usec = @intCast((timeout_ms % std.time.ms_per_s) * std.time.us_per_ms),
@@ -201,7 +215,7 @@ fn stream(
     if (client.read_timeout_pending_ms) |timeout_ms| {
         // `init` sets it only when the first byte's timeout is shorter.
         std.debug.assert(timeout_ms > limits.first_byte_timeout_ms);
-        timeout_set(client.handle, std.c.SO.RCVTIMEO, timeout_ms) catch return error.ReadFailed;
+        timeout_set(client.handle, .read, timeout_ms) catch return error.ReadFailed;
         client.read_timeout_pending_ms = null;
     }
     writer.advance(read_bytes);

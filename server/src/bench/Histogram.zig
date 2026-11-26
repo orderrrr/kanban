@@ -63,8 +63,9 @@ pub fn record(histogram: *Histogram, duration_microseconds: u32) void {
 
 /// The microseconds from `started_at` until now, on the awake clock: the
 /// unit and type a histogram counts, so every time the bench takes is taken
-/// the same way. It saturates at the largest `u32` (over an hour), far past
-/// any target or wait of the bench.
+/// the same way. It takes no histogram, but lives here as the histogram
+/// defines the bench's unit of time, `u32` microseconds. It saturates at the
+/// largest `u32` (over an hour), far past any target or wait of the bench.
 pub fn microseconds_since(io: std.Io, started_at: std.Io.Timestamp) u32 {
     const now = std.Io.Clock.awake.now(io);
     // A start on another clock, or in the future, would give a wrong time.

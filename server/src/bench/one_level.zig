@@ -268,7 +268,7 @@ test "the one-level case drives a real server on a small column" {
     // Only until `stop`, which ends the process itself and leaves `server`
     // undefined; the checks come after it.
     {
-        errdefer ServerProcess.abort(&server.child, io);
+        errdefer server.abort(io);
         var client: Client = .{ .port = server.port, .answer_buffer = answer_buffer };
         try run(records, io, &client, sub_ticket_count);
     }

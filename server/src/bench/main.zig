@@ -89,16 +89,22 @@ fn run(gpa: std.mem.Allocator, io: std.Io, given: *const Arguments) !bool {
     const records = try gpa.create(load.Records);
     defer gpa.destroy(records);
     records.* = .{};
-    const board_server = try serve(gpa, io, given, records, board_path, &board);
+    const load_case: Case = .{ .load = .{
+        .shape = &board.shape,
+        .duration_seconds = given.duration_seconds,
+        .client_count = given.client_count,
+    } };
+    const board_server = try serve(gpa, io, records, board_path, &load_case);
     // A failed one-level case still leaves the load run to report: it is
-    // logged here, and the report says the case did not run and missed.
+    // logged here, and the report says the case stopped on an error and
+    // missed. It may have stopped part-way, after some of its rows.
+    const one_level_case: Case = .{ .one_level = one_level_board.one_level };
     const one_level_server: ?Report.Served = serve(
         gpa,
         io,
-        given,
         records,
         one_level_path,
-        &one_level_board,
+        &one_level_case,
     ) catch |one_level_error| one_level_server: {
         log.Logger.err("one-level case stopped: {t}", .{one_level_error}, @src());
         break :one_level_server null;
@@ -135,17 +141,26 @@ fn file_ensure(
     return true;
 }
 
-/// Serves `board` from the file at `path` and runs its case into `records`:
-/// the load on a shape's board, the one-level case on the one-level board.
+/// One served board's case, with only its own inputs: the load on a shape's
+/// board, or the one-level case on the one-level board, which has a fixed
+/// length and one client.
+const Case = union(enum) {
+    load: struct { shape: *const Shape, duration_seconds: u16, client_count: u8 },
+    /// TL-1's sub-tickets on the board.
+    one_level: u32,
+};
+
+/// Serves the board file at `path` and runs `case` on it into `records`.
 fn serve(
     gpa: std.mem.Allocator,
     io: std.Io,
-    given: *const Arguments,
     records: *load.Records,
     path: [:0]const u8,
-    board: *const files.Board,
+    case: *const Case,
 ) !Report.Served {
     std.debug.assert(path.len >= 1);
+    // A board file, as `files` names it, never the directory or the report.
+    std.debug.assert(std.mem.endsWith(u8, path, ".db"));
     var server: ServerProcess = undefined;
     try server.start(io, .{
         .server_path = bench_options.server_path,
@@ -153,32 +168,30 @@ fn serve(
     });
     // Only until `stop`, which ends the process itself.
     const file_bytes = file_bytes: {
-        errdefer ServerProcess.abort(&server.child, io);
-        try serve_case_run(gpa, io, given, records, server.port, board);
+        errdefer server.abort(io);
+        try serve_case_run(gpa, io, records, server.port, case);
         break :file_bytes try file_bytes_read(io, path);
     };
     return served_stop(io, &server, path, file_bytes);
 }
 
-/// Runs `board`'s case on the server at `port` into `records`. Only the load
-/// reads `given`: the one-level case has a fixed length and one client.
+/// Runs `case` on the server at `port` into `records`.
 fn serve_case_run(
     gpa: std.mem.Allocator,
     io: std.Io,
-    given: *const Arguments,
     records: *load.Records,
     port: u16,
-    board: *const files.Board,
+    case: *const Case,
 ) !void {
     std.debug.assert(port >= 1);
-    switch (board.*) {
-        .shape => |*shape| {
-            std.debug.assert(shape.ticket_count >= 1);
+    switch (case.*) {
+        .load => |load_case| {
+            std.debug.assert(load_case.shape.ticket_count >= 1);
             const options: load.Options = .{
                 .port = port,
-                .shape = shape,
-                .duration_seconds = given.duration_seconds,
-                .client_count = given.client_count,
+                .shape = load_case.shape,
+                .duration_seconds = load_case.duration_seconds,
+                .client_count = load_case.client_count,
             };
             try load.run(records, gpa, io, &options);
         },
@@ -256,19 +269,13 @@ test "a served board gives its start-up time, memory and size" {
     defer directory.cleanup();
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
-    const one_level_board: files.Board = .{ .one_level = 4_000 };
-    try seed.write_one_level(path, one_level_board.one_level);
+    const one_level_case: Case = .{ .one_level = 4_000 };
+    try seed.write_one_level(path, one_level_case.one_level);
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
     records.* = .{};
-    // The one-level case reads no arguments; these are only the type's.
-    const given: Arguments = .{
-        .directory = "unused",
-        .duration_seconds = Arguments.duration_seconds_default,
-        .client_count = Arguments.client_count_default,
-    };
     const io = std.testing.io;
-    const served = try serve(std.testing.allocator, io, &given, records, path, &one_level_board);
+    const served = try serve(std.testing.allocator, io, records, path, &one_level_case);
     try std.testing.expect(served.start_up_microseconds >= 1);
     try std.testing.expect(served.start_up_microseconds < 60 * std.time.us_per_s);
     try std.testing.expect(served.memory_bytes_peak >= 1);

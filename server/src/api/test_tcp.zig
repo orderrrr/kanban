@@ -8,6 +8,7 @@ const std = @import("std");
 const board = @import("board");
 const store = @import("store");
 const limits = @import("limits.zig");
+const Client = @import("Client.zig");
 const Server = @import("Server.zig");
 const Worker = @import("Worker.zig");
 const test_http = @import("test_http.zig");
@@ -16,7 +17,7 @@ const io = std.testing.io;
 const Stream = std.Io.net.Stream;
 
 /// How long a test waits on one read before it fails.
-const test_read_timeout_s = 10;
+const test_read_timeout_ms: u32 = 10_000;
 /// The event streams' write timeout in these tests: short, so the heartbeat
 /// in the tests of streams can be short too.
 const test_stream_write_timeout_ms: u32 = 50;
@@ -115,7 +116,7 @@ const TestServer = struct {
         }
     }
 
-    /// A new connection, whose reads fail after `test_read_timeout_s`.
+    /// A new connection, whose reads fail after `test_read_timeout_ms`.
     fn connect(test_server: *const TestServer) !Stream {
         const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(test_server.server.port()) };
         const options: std.Io.net.IpAddress.ConnectOptions = .{
@@ -126,8 +127,7 @@ const TestServer = struct {
         const stream = try address.connect(io, options);
         errdefer stream.close(io);
 
-        const timeout: std.c.timeval = .{ .sec = test_read_timeout_s, .usec = 0 };
-        try socket_option_set(stream, std.c.SO.RCVTIMEO, std.mem.asBytes(&timeout));
+        try Client.timeout_set(stream.socket.handle, .read, test_read_timeout_ms);
         return stream;
     }
 
@@ -135,7 +135,7 @@ const TestServer = struct {
     /// (set after, it changes nothing). The system still grows it, but less:
     /// with the server's send buffer small too, macOS takes about 330 KB of
     /// an answer the client does not read before the server's write blocks,
-    /// below a full comment page. Its reads fail after `test_read_timeout_s`.
+    /// below a full comment page. Its reads fail after `test_read_timeout_ms`.
     fn connect_small_window(test_server: *const TestServer) !Stream {
         const handle = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
         if (handle < 0) return error.Socket;
@@ -160,8 +160,7 @@ const TestServer = struct {
         const address_length: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
         if (std.c.connect(handle, @ptrCast(&address), address_length) != 0) return error.Connect;
 
-        const timeout: std.c.timeval = .{ .sec = test_read_timeout_s, .usec = 0 };
-        try socket_option_set(stream, std.c.SO.RCVTIMEO, std.mem.asBytes(&timeout));
+        try Client.timeout_set(handle, .read, test_read_timeout_ms);
         return stream;
     }
 
@@ -765,7 +764,7 @@ test "the 65th stream gets 503 until a slot is free" {
         // Heartbeats may come before the event: at most one each 100 ms
         // until the read timeout.
         var event = try read_until(stream, &event_buffer, "\n\n");
-        const heartbeat_count_max = @divFloor(test_read_timeout_s * 1000, test_stream_heartbeat_ms);
+        const heartbeat_count_max = @divFloor(test_read_timeout_ms, test_stream_heartbeat_ms);
         for (0..heartbeat_count_max) |_| {
             if (!std.mem.eql(u8, event, ":\n\n")) break;
             event = try read_until(stream, &event_buffer, "\n\n");

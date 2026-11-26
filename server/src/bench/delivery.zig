@@ -180,7 +180,11 @@ pub const Listener = struct {
         stop: *const std.atomic.Value(bool),
     ) !void {
         std.debug.assert(port >= 1);
-        const stream = try Client.request_open(io, port, &request, read_wait_seconds);
+        const connection: Client.Connection = .{
+            .port = port,
+            .read_wait_seconds = read_wait_seconds,
+        };
+        const stream = try Client.request_open(io, connection, &request);
         errdefer stream.close(io);
         listener.* = .{
             .records = records,

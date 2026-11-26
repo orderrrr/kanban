@@ -192,7 +192,9 @@ pub fn write(report: *const Report, writer: *std.Io.Writer) !void {
     if (report.one_level_server) |*one_level_server| {
         try one_level_server.write(writer, "one-level");
     } else {
-        try writer.writeAll("one-level server: not run\n");
+        // The case may have stopped part-way, after some of its rows, or
+        // only in the server's stop: it did not always fail to run.
+        try writer.writeAll("one-level server: stopped on an error (see the log)\n");
     }
     const changed_count = report.records.changed_count;
     try writer.print("Sends held up by their own previous answer: {d}.\n", .{
@@ -365,7 +367,8 @@ test "a report where everything met passes" {
 
 // The one-level case stopped on an error after the load run, which met
 // every target: the load run is still reported, the one-level server's line
-// says it did not run, its operations have no times, and the run missed.
+// says it stopped on an error, its operations have no times, and the run
+// missed.
 test "a report without the one-level case missed" {
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
@@ -396,7 +399,7 @@ test "a report without the one-level case missed" {
         "one_level_read               0        -        -        -     10.00        0  missed\n",
         "board server: board.db, 0.0 MiB; start-up 1.000 s (target 1 s): met; memory 256.0" ++
             " MiB (target 256 MiB): met\n",
-        "one-level server: not run\n",
+        "one-level server: stopped on an error (see the log)\n",
         "Result: missed\n",
     };
     for (lines) |line| {

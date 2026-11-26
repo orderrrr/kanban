@@ -44,7 +44,8 @@ pub const Records = struct {
     failure_counts: std.EnumArray(targets.Operation, u32) = .initFill(0),
     /// Creates, adds and removes whose result is not known, and what a client
     /// still held at the end and could not remove. Each may have changed the
-    /// board's size, so the next run builds a new file.
+    /// board's size, so the next run may build a new file (it does when the
+    /// totals changed).
     changed_count: u32 = 0,
     /// Sends held up by their client's own previous answer, timed from when
     /// they were due (`Pacing.Moments.timed_from`): how often the server's
@@ -617,7 +618,7 @@ fn test_run(path: [:0]const u8, test_load: TestLoad, records: *Records) !void {
     const io = std.testing.io;
     var server: ServerProcess = undefined;
     try server.start(io, .{ .server_path = bench_options.server_path, .database_path = path });
-    errdefer ServerProcess.abort(&server.child, io);
+    errdefer server.abort(io);
     records.* = .{};
     const options: Options = .{
         .port = server.port,

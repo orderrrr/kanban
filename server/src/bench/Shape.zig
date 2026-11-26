@@ -97,10 +97,13 @@ pub fn place(shape: *const Shape, number: u32) Place {
     } else {
         std.debug.assert(result.depth == 1);
     }
-    const column_count = std.math.divCeil(u32, ticket_count_per_level, stage_count) catch {
-        unreachable; // The divisor is not 0.
-    };
-    std.debug.assert(result.column_index < column_count);
+    // The most tickets one column of a level holds: its tickets shared over
+    // the stages, rounded up.
+    const column_ticket_count_max =
+        std.math.divCeil(u32, ticket_count_per_level, stage_count) catch {
+            unreachable; // The divisor is not 0.
+        };
+    std.debug.assert(result.column_index < column_ticket_count_max);
     return result;
 }
 

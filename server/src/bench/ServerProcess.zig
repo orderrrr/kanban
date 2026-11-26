@@ -26,8 +26,10 @@ pub const Options = struct {
     /// past the start-up target, so a slow start is measured, not cut short.
     /// A server that exits at once also ends in this wait; its log gives the
     /// cause. Only a test sets it shorter, to see a start that times out.
-    start_up_wait_microseconds: u64 = 60 * std.time.us_per_s,
+    start_up_wait_microseconds: u64 = start_up_wait_microseconds_default,
 };
+/// The bench's wait for a started server: far past the start-up target.
+const start_up_wait_microseconds_default: u64 = 60 * std.time.us_per_s;
 /// The pause between two tries while the server starts.
 const try_pause_milliseconds: u32 = 1;
 /// The longest one try waits for an answer, so a server that takes the
@@ -41,17 +43,12 @@ const request: Client.Request = .{ .method = .GET, .target = "/api/levels/top" }
 const answer_ok = "HTTP/1.1 200 ";
 
 comptime {
-    const options_default: Options = .{ .server_path = "", .database_path = "" };
-    std.debug.assert(
-        options_default.start_up_wait_microseconds > targets.start_up_microseconds_max,
-    );
+    std.debug.assert(start_up_wait_microseconds_default > targets.start_up_microseconds_max);
     const port_max = std.math.maxInt(u16);
     std.debug.assert(std.fmt.comptimePrint("{d}", .{port_max}).len == port_digits_max);
     // The wait is timed in a `u32` of microseconds, which never saturates
     // within it, so the wait always ends.
-    std.debug.assert(
-        options_default.start_up_wait_microseconds < std.math.maxInt(u32),
-    );
+    std.debug.assert(start_up_wait_microseconds_default < std.math.maxInt(u32));
 }
 
 const ServerProcess = @This();
@@ -64,7 +61,7 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
     std.debug.assert(options.database_path.len >= 1);
     std.debug.assert(options.start_up_wait_microseconds >= 1);
     std.debug.assert(options.start_up_wait_microseconds < std.math.maxInt(u32));
-    const port = try port_free(io);
+    const port = try api.Server.port_free(io);
     var port_buffer: [port_digits_max]u8 = undefined;
     // The buffer holds the largest port (comptime above).
     const port_text = std.fmt.bufPrint(&port_buffer, "{d}", .{port}) catch unreachable;
@@ -81,7 +78,7 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
         .request_resource_usage_statistics = true,
         .pgid = null,
     });
-    errdefer abort(&child, io);
+    errdefer child_abort(&child, io);
     while (Histogram.microseconds_since(io, started_at) < options.start_up_wait_microseconds) {
         if (try top_answers(io, port)) {
             const start_up_microseconds = Histogram.microseconds_since(io, started_at);
@@ -110,11 +107,14 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
         // Gone already (it exited on its own): the wait still collects it.
         .SUCCESS, .SRCH => {},
         else => {
-            abort(&server.child, io);
+            child_abort(&server.child, io);
             return error.StopFailed;
         },
     }
-    const term = try server.child.wait(io);
+    const term = server.child.wait(io) catch |wait_error| {
+        child_abort(&server.child, io);
+        return wait_error;
+    };
     if (!term.success()) return error.StopUnclean;
     const memory_bytes = server.child.resource_usage_statistics.getMaxRss() orelse {
         return error.MemoryUnknown;
@@ -124,12 +124,22 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
     return memory_bytes;
 }
 
+/// Ends the started server on an error path and collects it, as
+/// `child_abort` does. Does nothing after `stop` collected it.
+pub fn abort(server: *ServerProcess, io: std.Io) void {
+    // Set by `start`, so a `server` that never started cannot get here.
+    std.debug.assert(server.port >= 1);
+    std.debug.assert(server.start_up_microseconds >= 1);
+    child_abort(&server.child, io);
+}
+
 /// Ends `child` on an error path and collects it. `SIGKILL`, not the
 /// `SIGTERM` of `Child.kill`: the server blocks `SIGTERM` until it serves, so
 /// a server stuck in start-up would make that wait never end. Does nothing
 /// after the child was collected. A failure is logged, as the error path
-/// already returns the error that brought it here.
-pub fn abort(child: *std.process.Child, io: std.Io) void {
+/// already returns the error that brought it here. It takes the child, not
+/// the server: `start` ends the child before `server` is set.
+fn child_abort(child: *std.process.Child, io: std.Io) void {
     const pid = child.id orelse return;
     std.debug.assert(pid > 0);
     switch (std.posix.errno(std.posix.system.kill(pid, .KILL))) {
@@ -147,24 +157,13 @@ pub fn abort(child: *std.process.Child, io: std.Io) void {
     std.debug.assert(child.id == null);
 }
 
-/// A port no one listens on now: the system's pick for a listener that is
-/// then closed, opened as the server opens its own. Another process could
-/// take it before the server does; the start then times out.
-fn port_free(io: std.Io) !u16 {
-    var listener = try api.Server.listener_open(0);
-    defer listener.deinit(io);
-
-    const port = listener.socket.address.getPort();
-    std.debug.assert(port >= 1);
-    return port;
-}
-
 /// Whether the server on `port` answers the top level with `200`: false
 /// while it does not yet listen, or gives no answer within a try's wait;
 /// `StartRefused` for any other answer.
 fn top_answers(io: std.Io, port: u16) !bool {
     std.debug.assert(port >= 1);
-    const stream = Client.request_open(io, port, &request, try_read_seconds) catch |open_error| {
+    const connection: Client.Connection = .{ .port = port, .read_wait_seconds = try_read_seconds };
+    const stream = Client.request_open(io, connection, &request) catch |open_error| {
         switch (open_error) {
             error.ConnectionRefused => return false, // Not listening yet.
             else => return open_error,
@@ -239,7 +238,7 @@ test "a server that never answers times out and is ended" {
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path = sqlite.testing.temporary_path(&path_buffer, &directory, "server.sh");
 
-    const wait_microseconds = 200 * std.time.us_per_ms;
+    const wait_microseconds: u64 = 200 * std.time.us_per_ms;
     const started_at = std.Io.Clock.awake.now(io);
     var server: ServerProcess = undefined;
     try std.testing.expectError(error.StartTimeout, server.start(io, .{

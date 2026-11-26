@@ -393,7 +393,7 @@ test "a stop signal stops the server, which closes the store" {
         var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
         var port_buffer: [8]u8 = undefined;
-        const port_number = try test_port_free(io);
+        const port_number = try api.Server.port_free(io);
         const port = try std.fmt.bufPrintSentinel(&port_buffer, "{d}", .{port_number}, 0);
 
         const config: std.Thread.SpawnConfig = .{
@@ -443,18 +443,6 @@ fn test_mask_set(mask: *const std.posix.sigset_t) void {
     var mask_now = std.posix.sigemptyset();
     const result = std.c.pthread_sigmask(std.posix.SIG.SETMASK, mask, &mask_now);
     std.debug.assert(result == 0);
-}
-
-/// A port no one listens on now: the system's pick for a listener, closed.
-fn test_port_free(io: std.Io) !u16 {
-    // Opened as the server opens its own.
-    var listener = try api.Server.listener_open(0);
-    defer listener.deinit(io);
-
-    std.debug.assert(listener.socket.address == .ip4);
-    const port = listener.socket.address.getPort();
-    std.debug.assert(port >= 1);
-    return port;
 }
 
 /// `std.c` does not declare it.

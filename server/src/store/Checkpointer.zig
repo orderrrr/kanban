@@ -114,11 +114,8 @@ fn run(checkpointer: *Checkpointer) void {
     // bound, and this thread's own.
     var writer_failure_logged = false;
     var thread_failure_logged = false;
-    // Until a complete checkpoint has folded the WAL the board was opened
-    // with, each due look tries one whatever the counts: that WAL has no
-    // commits of this run to show it. A try that is busy or stopped part-way
-    // is tried again when due, as any other.
-    var opened_wal_folded = false;
+    // Only this thread counts checkpoints, so none is counted before it runs.
+    std.debug.assert(checkpointer.checkpoint_count.load(.monotonic) == 0);
     // The first look runs as soon as the thread starts; the pause comes after
     // each look, `continue` too. The thread is never cancelled; `stop` ends it.
     const pause: std.Io.Duration = .fromMilliseconds(look_pause_ms);
@@ -133,7 +130,11 @@ fn run(checkpointer: *Checkpointer) void {
             }
         }
         const commit_count = checkpointer.wal.commit_count.load(.acquire);
-        if (opened_wal_folded) {
+        // Until a complete checkpoint has folded the WAL the board was opened
+        // with, each due look tries one whatever the counts: that WAL has no
+        // commits of this run to show it. A try that is busy or stopped
+        // part-way is tried again when due, as any other.
+        if (checkpointer.checkpoint_count.load(.monotonic) >= 1) {
             if (commit_count == checkpointer.commit_count_folded.load(.monotonic)) continue;
         }
         const now = std.Io.Clock.awake.now(checkpointer.io);
@@ -158,7 +159,6 @@ fn run(checkpointer: *Checkpointer) void {
         // `.acquire` sees the count too.
         _ = checkpointer.checkpoint_count.fetchAdd(1, .monotonic);
         checkpointer.commit_count_folded.store(commit_count, .release);
-        opened_wal_folded = true;
     }
 }
 

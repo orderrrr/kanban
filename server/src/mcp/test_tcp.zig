@@ -10,7 +10,7 @@ const test_mcp = @import("test_mcp.zig");
 const io = std.testing.io;
 
 /// How long the test waits on one read before it fails.
-const read_timeout_s = 10;
+const read_timeout_ms: u32 = 10_000;
 
 // A server on a free port, with one request thread, answers `server/discover`
 // over TCP and closes the connection after it.
@@ -66,7 +66,7 @@ test "a running server answers server/discover over TCP" {
 }
 
 /// A connection to the server on `port`, whose reads fail after
-/// `read_timeout_s`, so a server that never answers fails the test.
+/// `read_timeout_ms`, so a server that never answers fails the test.
 fn connect(port: u16) !std.Io.net.Stream {
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     const connect_options: std.Io.net.IpAddress.ConnectOptions = .{
@@ -77,14 +77,7 @@ fn connect(port: u16) !std.Io.net.Stream {
     const stream = try address.connect(io, connect_options);
     errdefer stream.close(io);
 
-    const timeout: std.c.timeval = .{ .sec = read_timeout_s, .usec = 0 };
-    const timeout_bytes = std.mem.asBytes(&timeout);
-    const length: std.c.socklen_t = @intCast(timeout_bytes.len);
-    const handle_socket = stream.socket.handle;
-    const option = std.c.SO.RCVTIMEO;
-    const level = std.c.SOL.SOCKET;
-    const result = std.c.setsockopt(handle_socket, level, option, timeout_bytes.ptr, length);
-    if (result != 0) return error.SocketOption;
+    try api.Client.timeout_set(stream.socket.handle, .read, read_timeout_ms);
     return stream;
 }
 
