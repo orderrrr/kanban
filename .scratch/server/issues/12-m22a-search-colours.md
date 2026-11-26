@@ -95,9 +95,19 @@ SearchResult: {
        | { in: "description", text, marks }         (text: a snippet)
        | { in: "comment", text, marks, commentId: "C-412", at: "…" }
 }
-marks: [start, end][]   (one or more; character offsets into the marked text, [start, end),
-                         in order, not overlapping; changed in M22a.13 so a name or ID
-                         match is marked too, as the mockup shows)
+marks: [start, end][]   (one or more; offsets into the marked text, [start, end), in order,
+                         not overlapping; changed in M22a.13 so a name or ID match is
+                         marked too, as the mockup shows)
+```
+
+The unit of a mark's offsets, a snippet's length and the query's length is
+the Unicode code point: the "character" every other limit in `types.ts` uses
+(`charCount`), which the Zig server already counts for names and texts. Not
+UTF-8 bytes (the server's strings) and not UTF-16 code units (a JS string's
+index): the page turns code points into string positions itself (`[...text]`).
+A mark never splits a code point.
+
+```
 SearchPage: { results: SearchResult[] }            (at most 50, best first; one result per ticket)
 ```
 
@@ -173,7 +183,7 @@ Server (work-decisions):
   quoted so no query is an FTS5 error), the best 50 tickets, best first, one
   result per ticket (its best match), with the snippet and its marks. Tests:
   a part word; one wrong letter and one missing letter in a word of 5 or more
-  letters; a ticket ID; name before description before comment on equal
+  letters; marks in code points after "é" and "🙂"; a ticket ID; name before description before comment on equal
   scores; 2, 3, 100 and 101 characters; quotes and FTS5 operators in the
   query; a removed ticket's text not found.
 - [ ] 8. **Query-plan test.** Search reads `ticket_search` through its index,
@@ -245,7 +255,9 @@ colour half of 17.
   "Search" without the key hint. Test: in the browser check (item 25).
 - [ ] 24. **Contract cases.** Colour and search cases in
   `api-contract.test.ts`, run against the fake and (once items 1 to 10 are on
-  main) the real binary.
+  main) the real binary. One case has non-ASCII text before the match in a
+  name, a description and a comment (an accented letter, "é", and an emoji
+  outside the BMP, "🙂"), and checks the marks' offsets in code points.
 - [ ] 25. **Browser check.** `.scratch/web/checks/search.mjs` on the real
   binary in Chromium and Zen: search by part word, typo, ID and comment; open
   each; set and clear a colour; a second window sees the colour through
