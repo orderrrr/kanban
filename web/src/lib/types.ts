@@ -99,6 +99,15 @@ export const decisionsMax = 1_000_000; // on the whole board
 // the server (its options in fixed buffers), so a page holds fewer than a page
 // of comments.
 export const decisionPageDecisions = 20;
+// A search query is trimmed as a name is. The search index matches by three
+// characters at a time, so a shorter query finds nothing (and is not an
+// error); one over `searchQueryCharsMax` is `too_long`.
+export const searchQueryCharsMin = 3;
+export const searchQueryCharsMax = 100;
+// A search gives at most this many results, the best first.
+export const searchResultsMax = 50;
+// A description or comment match shows this much of the text at most.
+export const snippetCharsMax = 160;
 
 // A refusal carries one of these codes; the list lets a client check an
 // answer's code.
@@ -112,6 +121,7 @@ export const apiErrorCodes = [
 	'bad_position',
 	'bad_options',
 	'bad_answer',
+	'bad_colour',
 	'has_sub_tickets',
 	'already_decided',
 	'ticket_limit',
@@ -220,7 +230,7 @@ export function isTicket(value: unknown): value is Ticket {
 	if (!('id' in value) || typeof value.id !== 'string' || !isTicketId(value.id)) return false;
 	if (!('name' in value) || typeof value.name !== 'string' || !isCleanName(value.name))
 		return false;
-	if (!('column' in value) || !columns.some((column) => column === value.column)) return false;
+	if (!('column' in value) || !isColumn(value.column)) return false;
 	if (!('schedule' in value) || !isWellFormedSchedule(value.schedule)) return false;
 	if (!('parent' in value)) return false;
 	if (value.parent !== null && (typeof value.parent !== 'string' || !isTicketId(value.parent))) {
@@ -240,6 +250,31 @@ export function isComment(value: unknown): value is TicketComment {
 		return false;
 	if (!('text' in value) || !isCleanText(value.text, commentCharsMax)) return false;
 	return 'at' in value && isTime(value.at);
+}
+
+// A search result: a ticket, and its best match. Marks are the matched parts,
+// as [start, end) offsets in characters, in order and not overlapping (one
+// may end where the next starts).
+export interface SearchResult {
+	ticketId: string;
+	ticketName: string;
+	column: Column;
+	match: SearchMatch;
+}
+
+export type Mark = [start: number, end: number];
+
+// Where a result matched: its name or ID (marked in `ticketName` or
+// `ticketId`), or a part of its description or of one of its comments.
+export type SearchMatch =
+	| { in: 'name'; marks: Mark[] }
+	| { in: 'id'; marks: Mark[] }
+	| { in: 'description'; text: string; marks: Mark[] }
+	| { in: 'comment'; text: string; marks: Mark[]; commentId: string; at: string };
+
+// A search's results, the best first, one for each ticket at most.
+export interface SearchPage {
+	results: SearchResult[];
 }
 
 // A decision is a question an agent asks on a ticket, for the operator to decide. Its
@@ -539,6 +574,60 @@ function isDecidedBy(value: unknown): value is DecidedBy {
 	if (Object.keys(value).length !== 1) return false;
 	if ('operator' in value) return value.operator === true;
 	return 'agent' in value && isCleanName(value.agent);
+}
+
+export function isSearchPage(value: unknown): value is SearchPage {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('results' in value) || !Array.isArray(value.results)) return false;
+	const results: unknown[] = value.results;
+	if (results.length > searchResultsMax || !results.every(isSearchResult)) return false;
+	return new Set(results.map((result) => result.ticketId)).size === results.length;
+}
+
+function isSearchResult(value: unknown): value is SearchResult {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('ticketId' in value) || typeof value.ticketId !== 'string' || !isTicketId(value.ticketId))
+		return false;
+	if (!('ticketName' in value) || !isCleanName(value.ticketName)) return false;
+	if (!('column' in value) || !isColumn(value.column)) return false;
+	return 'match' in value && isSearchMatch(value.match, value.ticketId, value.ticketName);
+}
+
+// Says whether `value` is a match on the ticket `ticketId` named `ticketName`:
+// a name or ID match marks that text, a description or comment match its own.
+function isSearchMatch(value: unknown, ticketId: string, ticketName: string): value is SearchMatch {
+	if (typeof value !== 'object' || value === null) return false;
+	if (!('in' in value) || !('marks' in value)) return false;
+	if (value.in === 'name') return isMarks(value.marks, ticketName);
+	if (value.in === 'id') return isMarks(value.marks, ticketId);
+	if (value.in !== 'description' && value.in !== 'comment') return false;
+	if (!('text' in value) || typeof value.text !== 'string') return false;
+	if (value.text === '' || charCount(value.text) > snippetCharsMax) return false;
+	if (!isMarks(value.marks, value.text)) return false;
+	if (value.in === 'description') return true;
+	if (!('commentId' in value) || typeof value.commentId !== 'string') return false;
+	return isCommentId(value.commentId) && 'at' in value && isTime(value.at);
+}
+
+// Says whether `value` is one or more marks within `text`, in order and not
+// overlapping.
+function isMarks(value: unknown, text: string): value is Mark[] {
+	if (!Array.isArray(value) || value.length === 0) return false;
+	const marks: unknown[] = value;
+	const length = charCount(text);
+	let previousEnd = 0;
+	for (const mark of marks) {
+		if (!Array.isArray(mark) || mark.length !== 2) return false;
+		const [start, end]: unknown[] = mark;
+		if (!isCount(start) || !isCount(end)) return false;
+		if (start < previousEnd || end <= start || end > length) return false;
+		previousEnd = end;
+	}
+	return true;
+}
+
+function isColumn(value: unknown): value is Column {
+	return columns.some((column) => column === value);
 }
 
 // Says whether `value` is a time as UTC in the form `Date.toISOString` gives.

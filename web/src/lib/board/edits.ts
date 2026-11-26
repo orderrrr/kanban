@@ -110,6 +110,7 @@ const messages: Record<ApiErrorCode, string> = {
 	bad_position: "That move didn't work.",
 	bad_options: `A decision offers ${optionsMin} to ${optionsMax} options, exactly one recommended, each with its own label.`,
 	bad_answer: 'That option is not one this decision offers.',
+	bad_colour: 'That colour is not one the board offers.',
 	has_sub_tickets: 'That ticket still has sub-tickets: remove or move them first.',
 	already_decided:
 		'That decision was already decided with another answer. Reopen it to change the answer.',

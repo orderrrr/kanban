@@ -104,6 +104,7 @@ describe('the decision codes', () => {
 			'bad_position',
 			'bad_options',
 			'bad_answer',
+			'bad_colour',
 			'has_sub_tickets',
 			'already_decided',
 			'ticket_limit',
