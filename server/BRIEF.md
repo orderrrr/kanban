@@ -6,7 +6,12 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 
 - Opens one SQLite file (`--db`), makes it if it is missing, and brings it to the newest schema with numbered migrations embedded in the binary.
 - Before it migrates a file at a schema version above 0, it copies the file to `<file>.before-<n>` (`n` is the first migration to run), so the operator can go back. It never overwrites an earlier copy: it stops and logs the copy's path for the operator to move. It refuses a file from a newer server, and a file at schema version 0 that already has a schema (another program made it, or its version was reset); it changes neither.
-- One connection writes and a fixed set (`--readers`, 1 to 12, default 8) only read. The file is in WAL mode, so readers and the writer do not block each other. The writer keeps up to 64 MiB of cache and each reader 12 MiB, so even 12 readers, each with its request thread's 2 MiB, keep the server within the design's 256 MiB, with 24 MiB to spare for the rest of the process.
+- One connection writes and a fixed set (`--readers`, 1 to 12, default 8) only read. The file is in WAL mode, so readers and the writer do not block each other. The writer keeps up to 64 MiB of cache and each reader 12 MiB, so even 12 readers, each with its request thread's 2 MiB, keep the server within the design's 256 MiB, with 24 MiB to spare for the rest of the process. The checkpointer takes 512 KiB of those 24 MiB: a 256 KiB cache and a 256 KiB stack, counted in `api.limits`.
+- The checkpoint is off the commit path (M21). On the full board each change writes about 119 KiB of WAL, so SQLite's own checkpoint at 1,000 pages (3.9 MiB at 4 KiB a page) ran inside about one change in 33. It took several milliseconds of that change, against the 5 ms target (measured in M21.17b). So the writer disables SQLite's auto-checkpoint. `store.Checkpointer` runs a PASSIVE checkpoint, which waits for no reader and no lock, on its own thread and connection:
+  - when the WAL reaches 1,000 pages;
+  - each second when there are new commits;
+  - at once on start-up, to fold the migrations' WAL or one a crashed server left.
+- A change checkpoints inside its commit only when the WAL passes 10,000 pages (39 MiB), which happens only if the checkpointer falls behind (`store.Wal.on_commit`, the writer's hook). A checkpoint stops at the oldest snapshot a reader holds, so this bound holds while each read is one short transaction, as every read here is.
 - The store keeps the board's tickets (M14). Each change runs in one `BEGIN IMMEDIATE` transaction, with the error order of `web/src/lib/api.ts` and the server's limits in the design's section 4:
   - `store.tickets`: `create`, `rename`, `set_schedule`, `set_description`, `move` and `remove`. Each refuses with a `board.refusal.Refusal`; a value in the file the store could not have written is `Corrupt`.
   - It keeps the column counts and the board's total beside the tickets (`stage_count`, `totals`), so no read counts rows.
@@ -38,18 +43,30 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - sixteen tools, one per operation but `decide` and `reopen`, which only the operator does from the page (four of them for decisions since M21b), each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
   - the MCP headers are checked against the body (`-32020`, `-32022`).
 - `--check` only opens and migrates the file, then exits. Live updates with event kinds (M22) come later, if M21's bench shows they are needed; see [MILESTONES.md](MILESTONES.md).
+- The `bench` executable (M21, `src/bench/`) measures the design's section 4 targets on full-size files, through the real binary over HTTP:
+  - It builds and keeps two files: a full board (999,680 tickets over 32 levels, 9,996,800 comments) and a one-level board (999,999 sub-tickets under one ticket).
+  - On the full board it runs the load mix from `--clients` threads (default 10) for `--seconds` (default 60). During the load it also times SSE delivery and the re-read of a page after a change (`Rereader`, the input for M22's scope), so the load's times include the re-read's requests.
+  - On the one-level board it runs the one-level case: the reads, the moves and one re-key.
+  - It writes a report every run, and exits 1 when a target is missed.
+  - The targets are measured at 10 clients on one 10-core machine, decided by the operator on 26/11/2026 (decision D-2 on TL-73). The measured results are in the design's section 4, "Measured (M21, 26/11/2026)": one change kind, `schedule`, missed its 5 ms target (p99 9.11 ms).
 
 ## How it is built
 
-- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-api`, `test-mcp`, `test-server`).
+- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-api`, `test-mcp`, `test-server`, `test-bench`).
 - **Modules:**
   - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket, comment and decision IDs, a decision's options and answer, the cleaning of names, descriptions, comments and a decision's texts, schedules, and the position keys (`board.rank`);
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
-  - `store`: the connection settings, the schema and its migrations, the open store, every SQL statement it runs (`Statements`, prepared once on each connection), the ticket, comment and decision changes, and the level and decision reads;
+  - `store`: the connection settings, the schema and its migrations, the open store, the writer's WAL hook (`Wal`) and the checkpointer (`Checkpointer`), every SQL statement it runs (`Statements`, prepared once on each connection), the ticket, comment and decision changes, and the level and decision reads;
   - `api`: the HTTP layer: the request checks, the routes, the board's operations (`operations`, which the routes and the tools share), the JSON bodies and answers, the web files, the MCP hook (`McpCall`), the event streams (`Streams`), and the server's threads (`Server`, `Client`, `Connections`);
   - `mcp`: the MCP server: the JSON-RPC message (`Envelope`), the header checks, the answers, the tool table (`tools`), each tool's arguments and call, and `handle`, the hook;
-  - `server`: the executable: its arguments, then the store and the server with the MCP hook.
+  - `server`: the executable: its arguments, then the store, its checkpointer and the server with the MCP hook;
+  - `bench`: the bench executable (M21): the board's shape, the two seeds, the kept files, the server process, the client, open-loop pacing, the load mix and run, the one-level case, SSE delivery, the re-read and the report.
 - **Dependencies** are vendored in `../vendor/` and nothing is fetched: SQLite 3.54.1 (the amalgamation); the operator's `log`, which carries `ztracy` (MIT; off unless `-Denable_ztracy`); and the operator's `snapshot` (tests only). Sources and commits are in `../vendor/README.md`.
+- **The bench:** `zig build bench -- --dir <dir> [--seconds <n>] [--clients <n>]`:
+  - It builds the bench (ReleaseFast) and the server it measures (ReleaseSafe, as the operator runs it, with its safety checks).
+  - It makes or reuses the two files in `<dir>` (a relative path is read from `server/`): 5,763,428,352 and 125,587,456 bytes (5.5 GiB in all). Before it builds a file, it checks for that file's estimated size plus a quarter: about 6.4 GiB for the full board.
+  - It writes `<dir>/report.txt`. With only `--dir`, it measures the targets as decided.
+- **The write-path probe:** with `KANBAN_PROBE_DIR` set to a folder of fresh copies of the kept files (`probe-a.db` and `probe-b.db` of the full board, `probe-one.db` and `probe-one-off.db` of the one-level board, each with its `-wal`), `zig build test` also runs `bench/write_probe.zig` (force a run with a fresh `--cache-dir`, as the build caches test runs), which times the store's changes with no server and no other load (M21).
 - **Tests:** `zig build test` runs every module's tests and the built binary (with `--check`) on a new file. The API's tests send raw HTTP through `api.request.handle` in memory, and a few start a real server on a free port (`api/test_tcp.zig`): requests at once, a full queue, the timeouts, a client that leaves. Every change test ends with a counts check (tickets, comments, decisions, their roll-up rows, and the comment, stage and decision totals), except the few that set the counts by SQL, and a query-plan test fails if any statement reads a whole table that grows. Each MCP part has its own unit tests; the end-to-end MCP tests send raw HTTP through `api.request.handle` with the hook, on a real store: each tool, the transport, and a contract test of each tool against its route; one reads `server/discover` from a running server. `zig build test -Dsnapshot=true` rewrites the snapshots in `snapshots/` (the schema, and the `tools/list` result).
 - **Style:** [`docs/STYLE.md`](../docs/STYLE.md) and [`docs/TIGER_STYLE.md`](../docs/TIGER_STYLE.md); functions and variables are `snake_case`, and a file that is a type is `PascalCase` (`STYLE.md` 1.1).
 

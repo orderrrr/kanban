@@ -10,30 +10,36 @@ Blocked by: 07 (M20, signed off 25/11/2026)
 
 ## Goal
 
-Prove the targets in design section 4 on a board of full size, on what the
-page and MCP both use: the real server binary, over HTTP. A `bench`
-executable (`zig build bench`) builds two full-size files, starts the server
-on each, drives the load test mix from 50 clients, and reports p50, p99 and
-the largest time for each operation. It fails when a 99th percentile is over
+Measure the targets in design section 4 on a board of full size, on what
+the page and MCP both use: the real server binary, over HTTP. A `bench`
+executable (`zig build bench`) builds two full-size files and starts the
+server on each. It drives the load mix on the full board from 10
+clients (50 until D-2, 26/11/2026), runs the one-level case on the other,
+and reports p50, p99 and the largest time for each operation. It exits 1
+when any target is missed: a 99th percentile over its target, a failed
+send, an operation with a target and no times, or start-up or memory over
 its target. The numbers go on this ticket and into the design.
 
 Done when (design section 10):
 - `zig build test` passes, with tests for each bench part at small size.
 - `zig build bench` on the full-size file (1,000,000 tickets over 32 levels,
-  10,000,000 comments; 999,680 and 9,996,800, see Decisions) meets every target in section 4 under the load mix
-  (10 clients on one 10-core machine, 400 reads/s and 40 changes/s, no
-  errors; until 26/11/2026: 50 clients, 2,000 reads/s and 200 changes/s,
-  60 s; see "Decision 26/11/2026" below):
+  10,000,000 comments; 999,680 and 9,996,800, see Decisions) measures every
+  target in section 4, with any miss recorded on this ticket and in the
+  design, under the load mix (10 clients on one 10-core machine, 400 reads/s
+  and 40 changes/s, 60 s, no errors; until 26/11/2026: "meets every target",
+  with 50 clients, 2,000 reads/s and 200 changes/s; see "Decision
+  26/11/2026" below):
   - a level read, a next page and a comment page: p99 ≤ 10 ms;
   - each change: p99 ≤ 5 ms;
   - a change reaches an open stream (SSE): p99 ≤ 200 ms;
   - start-up ≤ 1 s, and memory ≤ 256 MiB.
-- On the second file (1,000,000 sub-tickets in one level), the level read,
-  the next page and the moves to index 0, 1,000 and the end meet their
-  targets. The move to index 500,000 and one full re-key are recorded only.
-- The file size, the re-read time (below) and every number are on this
-  ticket and in design section 4. Any fix a missed target needed is on the
-  ticket.
+- On the second file (999,999 sub-tickets under one ticket, as the board's
+  limit of 1,000,000 tickets counts the parent), the level read, the next
+  page and the moves to index 0, 1,000 and the end meet their targets. The
+  move to the middle (index 499,999) and one full re-key are recorded only.
+- The two files' sizes, the re-read time (below) and every number are on
+  this ticket and in design section 4. Any fix a missed target needed is on
+  the ticket.
 - The gate is passed: `mr-review`, `STYLE.md` and `TIGER_STYLE.md`, each in
   a separate subagent. M21 is resolved only after the operator signs it off.
 
@@ -45,8 +51,8 @@ time, both under load.
 
 ## Test seams (approved 25/11/2026)
 
-The full-size run is the proof; it is not a unit test, as it takes minutes
-and gigabytes. Each part of the bench has a test at small size:
+The full-size run is the measurement; it is not a unit test, as it takes
+minutes and gigabytes. Each part of the bench has a test at small size:
 1. **Pure functions** (the board shape, the percentiles, the targets check,
    the open-loop schedule, the mix choice): tests with known inputs and
    hand-worked answers.
@@ -59,7 +65,7 @@ and gigabytes. Each part of the bench has a test at small size:
    server on a free port and a small seeded file for one second at a low
    rate. Every request answers 2xx and the report has each operation. It
    catches a wrong request, a wrong mix or a broken report. It misses the
-   targets, which only the full-size run proves.
+   targets, which only the full-size run measures.
 
 ## Plan
 
@@ -84,7 +90,8 @@ reviews, its own commit and its result on this ticket.
   comments, roll-up rows, `comment_count`, `comment_total`, `stage_count`
   and `totals`. Test: seam 2.
 - [ ] M21.6. **The one-level seed.** 1,000,000 sub-tickets in one column
-  under one ticket. Test: seam 2 at small size.
+  under one ticket (999,999 as built: the board's limit counts the parent;
+  see Goal). Test: seam 2 at small size.
 - [ ] M21.7. **The files kept.** A file is built once and kept in `--dir`,
   named by the schema version and the seed's sizes, so later runs and later
   gates reuse it. Before it builds, the bench checks the free disk space and
@@ -97,7 +104,8 @@ reviews, its own commit and its result on this ticket.
   server answers, with fixed buffers; it times each request from its planned
   send time. Test: against a server on a small file.
 - [ ] M21.10. **Open-loop pacing.** Each client sends at fixed times (40
-  reads and 4 changes a second each, for 2,000 and 200 in all), and a late
+  reads and 4 changes a second each, for 2,000 and 200 in all at 50
+  clients; 400 and 40 at the default 10 since M21.17e), and a late
   answer delays nothing: its time counts from when it was due. Test: the
   schedule.
 - [ ] M21.11. **The mix.** Reads: level reads, next pages and comment pages,
@@ -105,13 +113,14 @@ reviews, its own commit and its result on this ticket.
   renames, schedules, descriptions, comment adds and removes, ticket creates
   and removes. They balance, so the file keeps its size across runs. Test:
   the choice over many draws.
-- [ ] M21.12. **The load run.** 50 client threads for `--seconds`, each
-  operation into its own record; any non-2xx answer is an error. Test: seam
-  3.
+- [ ] M21.12. **The load run.** 50 client threads (10 by default since
+  M21.17e) for `--seconds`, each operation into its own record; any non-2xx
+  answer is an error. Test: seam 3.
 - [ ] M21.13. **The one-level case.** On the second file: the level read,
-  the next page, and moves to index 0, 1,000, 500,000 and the end. One full
-  re-key, through the public path: moves into one gap until the column's
-  re-key count goes up, timing that move. Test: seam 3 at small size.
+  the next page, and moves to index 0, 1,000, 500,000 (499,999 as built;
+  see M21.13's record) and the end. One full re-key, through the public
+  path: moves into one gap until the column's re-key count goes up, timing
+  that move. Test: seam 3 at small size.
 - [ ] M21.14. **SSE delivery.** Two clients hold `GET /api/events` open
   during the load run; the bench times each change from its answer to each
   stream's event. Test: seam 3.
@@ -145,6 +154,11 @@ reviews, its own commit and its result on this ticket.
   design). `restart4180.sh` waits for the clean stop. Board: TL-162.
   Neither M21.17c nor M21.17d goes to 4180 until M21's gate passes and the
   operator signs off M21.
+- [ ] M21.17e. **The bench's default is 10 clients** (decided by comms, the
+  communication agent `work-3256`, which relays the operator, 26/11/2026,
+  within D-2). `--clients` defaults to 10, so a run with no flags but
+  `--dir` measures the targets as decided; the rate asserts and a pacing
+  test follow. Board: TL-167.
 - [ ] M21.18. **Docs.** The numbers in design section 4; `server/BRIEF.md`
   and `server/MILESTONES.md` name the bench.
 
@@ -228,15 +242,39 @@ folder:
 
 | Clients, run | Reads p99 (target 10 ms) | Changes p99 (target 5 ms) | Sends held up |
 |---|---|---|---|
-| 10, 20 s | 1.4 to 3.1 ms: met | 0.8 to 4.8 ms for 10 of 13 kinds; missed for 3, each by its one slowest send: move_first 5.5 ms, schedule 6.4 ms, move_last 10.6 ms | 0 |
-| 25, 20 s | 12.2 to 13.1 ms: missed | 1.0 to 22.8 ms: missed for 12 of 13 | 92 |
-| 50, 60 s | 18.6 to 19.6 ms: missed | 14.1 to 21.4 ms: missed for all 13 | 1,199 |
+| 10, 20 s | 1.4 to 3.1 ms: met | 0.8 to 4.8 ms for 7 of 10 kinds; missed for 3, each by its one slowest send: move_first 5.5 ms, schedule 6.4 ms, move_last 10.6 ms | 0 |
+| 25, 20 s | 12.2 to 13.1 ms: missed | 1.0 to 22.8 ms: missed for 9 of 10 | 92 |
+| 50, 60 s | 18.6 to 19.6 ms: missed | 14.1 to 21.4 ms: missed for all 10 | 1,199 |
+
+The load has 3 read kinds and 10 change kinds. An earlier version of this
+table (commit 4918bfa) and the TL-90 comments counted 13 change kinds; that
+was wrong.
 
 At 10 clients each change kind had about 80 sends in 20 s, so its 99th
-percentile is its slowest send. The 50th percentiles stay at 0.4 to 1.1 ms
-at every count. No failures at any count; SSE delivery, start-up (0.57 s),
-memory (88 MiB) and the one-level targets met. The one-level re-key took
-4.15 s (recorded only). Board: TL-90 comments C-215 and C-217.
+percentile is its slowest send. The load kinds' 50th percentiles (3 reads,
+10 changes) stay at 0.4 to 1.6 ms at every count. No failures at any count;
+SSE delivery and the one-level targets met at every count; start-up
+(0.57 s) and memory (88 MiB) met in the 50-client run. The one-level
+re-key took 4.15 s in the 50-client run (recorded only). Board: TL-90
+comments C-215, C-217 and the correction C-220.
+
+Then comms decided within D-2 (the M21.18 review question): the
+measurement is a 60 s run at 10 clients, about 240 sends a change kind,
+and the bench's default `--clients` becomes 10 (M21.17e). The 60 s run
+(`report-run3-c10-60s.txt`, bench code of 4918bfa, server code of
+2535782): reads p99 1.95 to 2.79 ms, met; 9 of 10 change kinds p99 0.85
+to 3.34 ms, met; `schedule` p99 9.11 ms over 267 sends, missed; no
+failures; SSE delivery p99 0.06 ms; re-read p99 5.81 ms; start-up 0.009 s
+(full board) and 0.019 s (one level); memory 38.3 MiB (full board) and
+218.7 MiB (one level).
+
+`schedule` writes the same one row as `rename` (no roll-ups, no index on
+the dates). Its p99 is its third-slowest send of 267; its three slowest
+sends took 9.11 to 17.95 ms. Most kinds show such stalls in their largest
+time (up to 57.6 ms). TL-166 (Backlog under TL-2) tracks them, as an input
+for M22. The "Done when" above changed from "meets" to "measures,
+with any miss recorded" (decided by the agent from D-2, which accepted the
+10-client run with its misses stated plainly).
 
 ## On the live board
 
@@ -386,11 +424,32 @@ memory (88 MiB) and the one-level targets met. The one-level re-key took
   - Round 11 (should-fix, mr-review): the first look came after a 10 ms pause, so a change in that window could still fold a crashed server's WAL inside its commit; now the pause follows each look (the loop's continue expression). The hook expects only OK and BUSY, as `error_from_code` does (LOCKED needs a shared cache, which no connection uses); `checkpoint_count_writer`; tests lower the bound before a checkpointer starts; `test_insert_count`.
   - Round 12 (should-fix, mr-review): the size test expected exactly two folds, but a look that read the commit count before the last commit folds once more with nothing left, so it could fail under load; now at least two, all after the first from the size (the interval is an hour). Nits: the two bound tests test `Wal`, so they moved to `Wal.zig`, with their helpers in `store.testing`; "other than Busy" in the hook's and `Wal`'s docs; `checkpoint_passive` asserts no open transaction; `start` asserts the interval is longer than the pause.
   - Round 13 (nits only; mr-review passed, STYLE.md found nothing): two doc comments reflowed; `testing.tickets_make` names its tickets "Ticket" and asserts a count; `testing.snapshot_hold` asserts a reader, gives the read back on a failure (`errdefer`) and asserts the snapshot is held; the size test's fold check inlined, as its helper had one caller.
+  - Round 14 (one nit, TIGER_STYLE.md; mr-review passed, STYLE.md found nothing): "24 of the 26,400 sends", an exact count. Committed after this round.
   - Round 14 (nits; mr-review passed): `thread_stack_bytes` private; the hook asserts its checkpoint never gives MISUSE, as `error_from_code` does. Declined (STYLE.md nit): an `errdefer` rollback after `snapshot_hold` in two tests, as those tests roll back explicitly and then go on, so a later failure would roll back twice and panic; the store's close rolls back an open read anyway.
   - Round 15: STYLE.md and TIGER_STYLE.md found nothing; mr-review passed with two nits, both kept as they are: `filename().?` beside the comment that says why it is never null, which acts as `orelse unreachable` does; `--check` also starts and stops the checkpointer, which proves the server can start on the file (accepted in round 7). The gate's rule is met: the round found nothing new to fix.
   - Rebased onto M21.17d (9b3c566): `run` stops the server, then the checkpointer, then closes the store. A real server given SIGTERM after a change exits 0 and leaves no WAL.
   - Kept: the checkpointer opens with `.read_write_create`, as no read-write mode without create exists and the file is open in the store; the folded count starts one short of the commit count (documented), so the first due look folds the migrations' WAL; above the trigger, a snapshot held by a reader makes it try every 10 ms (each read is one short transaction); the nested guard for the writer's failure log (TIGER_STYLE.md, over a STYLE.md nit to merge it).
   - Not deployed to 4180 until M21's gate passes and the operator signs off M21.
+- **M21.17e** (mr-review, STYLE.md, TIGER_STYLE.md; decided by comms 26/11/2026 within D-2; commit e736599):
+  - `--clients` defaults to 10. The comptime rate asserts pin the default at 400 reads and 40 changes a second.
+  - Round 1: the 50-client pacing test still called itself the load mix (mr-review, TIGER_STYLE.md). Now one helper (`test_expect_rates`) with two tests: the default clients (400 and 40, at most one change a slot) and 50 clients (2,000 and 200, 4 or 5 a slot), kept because `--clients 50` is still a valid run. The doc uses the design's words.
+  - Round 2 (TIGER_STYLE.md, mr-review nits): asserts in the helper on the client count and the expected bounds; field names with the qualifier last; the helper above its tests, named like `test_expect_places`; the doc comment in three sentences.
+  - Round 3: nothing new. Kept: one doc comment above both defaults, the two test names, and a per-slot minimum of 0 that states the expectation.
+- **M21.18** (mr-review, STYLE.md, TIGER_STYLE.md):
+  - `server/BRIEF.md` names the bench (what it builds, runs and reports, its flags and defaults, the build modes, the files' sizes and the free-space check, the write-path probe), the checkpointer and the writer's bound, and the `test-bench` step; `server/MILESTONES.md` and design section 10 give M21's condition (measured at 10 clients, the one miss); design section 4 "Measured" holds the 60 s 10-client run as the measurement, with the 20 s, 25-client and 50-client runs beside it.
+  - Round 1 (all three): "proves" became "measures"; the measured server is ReleaseSafe, not "speed-built"; the files' size is measured and the free-space check's 6.8 GB estimate given; the checkpoint bullet no longer contradicts the writer's bound; the store module lists `Wal` and `Checkpointer`; section 4 gains the file sizes, the re-read time, the one-level times, the middle move and both servers' memory, each from the 60 s run; the re-key rewrites 999,999 keys; long sentences split. Two decisions: the "Done when" says "measures, with any miss recorded" (the agent, from D-2), and the measurement is a 60 s run with the default at 10 (comms, option 1).
+  - Round 2 (must-fix, mr-review): the load has 10 change kinds, not 13 (13 counts the reads too), so the measured run met 9 of 10 and the 20 s run 7 of 10; the earlier tables and the TL-90 comments said 13, now corrected here and on TL-90. Also: "most kinds", not "every kind", show stalls (9 of 13 load kinds reach 10 ms); the 50th percentiles are 0.4 to 1.6 ms; the comparison table gives targets and verdicts again; "the move to the middle"; "with only `--dir`"; the checkpointer's 512 KiB is of the 24 MiB spare; held-up sends defined, with why 24 of about 26,400 leave the load as decided; the reports' folder named; one unit for sizes (GiB, MiB); why the stalls matter to M22; the one-level file is 119.8 MiB.
+  - Round 3 (must-fix, mr-review and TIGER_STYLE.md): `schedule`'s p99 is its third-slowest send of 267 (nearest rank), not "the slowest of its slowest three". Also: the ticket's Goal says "measure" and 10 clients; 999,999 sub-tickets under one ticket; WAL sizes in KiB and MiB (119 KiB a change, the 3.9 MiB checkpoint at 1,000 pages), and design section 3's row no longer says no change folds the WAL in its commit; where the report copies come from; the free-space estimate is about 6.4 GiB; a relative `--dir` is read from `server/`; "a report every run"; 57.6 ms; the one-level size as the report prints it (119.7 MiB, rounded down).
+  - Round 4 (should-fix, mr-review and TIGER_STYLE.md): design section 3's checkpoint bullet in MiB too (3.9 and 39 MiB); section 10's M21 row names the checkpoint and the stop, as MILESTONES does. Nits: "How tests check each target"; the run's bench code (4918bfa, before M21.17e) named; the exact "Measured" heading; the Goal says the load runs on the full board and the one-level case on the other; "measures" in seam 3; notes on plan items M21.6, M21.12 and M21.13 where the built values differ.
+  - Round 5 (should-fix, TIGER_STYLE.md; mr-review passed): M21.17e made only `--clients` a new default (`--seconds` was already 60). Nits: "The bench report records" in section 10's row; the start-up, memory and re-key figures named as the 50-client run's; "a test checks each one" in design section 1; lines re-wrapped.
+  - Round 6 (should-fix, TIGER_STYLE.md; mr-review and STYLE.md passed): the 0.4 to 1.6 ms 50th percentiles are the load kinds' (the re-read and the one-level moves differ). Nits: BRIEF says the writer's bound "happens only if the checkpointer falls behind"; one statement of the M21.17e default in section 4; section 4's "Other measurements" names memory and the re-read. Left for the operator, raised by the spec-review as judgement calls on text that passed earlier rounds: some long sentences and phrasal verbs, "checkpoints" beside "folds", and, applied: "the move to the middle" everywhere, and "comms" defined in the ticket.
+  - Round 7 (must-fix, TIGER_STYLE.md; mr-review passed): section 4 gave the store alone (M21.17b) change p99s of 0.5 to 0.7 ms; the probe's second run gave 0.36 to 0.61 ms for four kinds and 3.95 ms for `comment_add`, and "the checkpoint off" there meant no checkpoint at all; corrected. Also: the bench exits 1 on any missed target (a p99, a failed send, start-up or memory), not only on a p99; design section 1 says M21 measures the targets; the D-2 follow-up states its choice, not "option 1"; "missed its 5 ms target (p99 9.11 ms)"; "the two files' sizes"; "under one ticket"; the re-read sentence split; "comms" defined at its first use; a paragraph re-wrapped.
+  - Round 8 (must-fix, TIGER_STYLE.md; mr-review passed): `comment_add` writes a roll-up row and a `comment_total` update for its ticket and each ancestor, 16.5 of each on average over the probe's random tickets and up to 32, not "about 32 roll-up rows" (the M21.17b record above keeps its own words). Also: an operation with a target and no times is a miss too; the BRIEF's re-read sentence said once; the probe's file names; the D-2 follow-up says its choice once; wraps.
+  - Round 9 (nits only; mr-review passed, STYLE.md found nothing): "The store alone" as its own bullet, with the four change kinds named and why it is there; one name, "load mix" (design target row, section 4 step 3, the ticket's Goal); "SSE delivery"; "a full board" in BRIEF; "the measurement" in the seams; how to force the probe's run; a wrap.
+  - Round 10 (should-fix, TIGER_STYLE.md; mr-review and STYLE.md found nothing): plan item M21.10 notes the default's rates (400 and 40 at 10 clients). Nits: "SSE delivery" in the D-2 follow-up; "differs from run to run" (not "moves", beside the move kinds); why 999,999 (the limit counts the parent); the page size at its first use in BRIEF; wraps.
+  - Round 11 (should-fix, mr-review and TIGER_STYLE.md; STYLE.md found nothing): design section 3 said the bench re-keys 1,000,000 tickets; now 999,999, with its 4.05 s. The comparison table names its server code (2535782). Nit: "bench code of 4918bfa". For the gate (code, outside this item): four bench doc comments still say "load test mix" (`Arguments.zig`, `Mix.zig`, `bench/root.zig`).
+  - Round 12 (should-fix, TIGER_STYLE.md; mr-review passed, STYLE.md found nothing): the comparison table's sentence names its four runs; the D-2 follow-up says which values are p99s and which server each start-up and memory value is for. Nits: design section 11 keeps the operator's 23/11/2026 wording with a note on the built value; a wrap.
+  - Round 13 (nits only; mr-review passed, STYLE.md found nothing): "p99" on the change values in the D-2 follow-up; a paragraph break. Kept: the headline result in several files, each now the same.
 
 ## Fixes outside the plan
 

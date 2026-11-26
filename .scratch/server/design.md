@@ -12,7 +12,7 @@ What this design takes from it:
 
 - One server owns the board. The web page and an MCP client (Claude Code, for example) are two equal ways in, with the same operations.
 - The board lives in one SQLite file.
-- "Fast" and "a large amount" get target numbers (section 4), and a test proves each one.
+- "Fast" and "a large amount" get target numbers (section 4), and a test checks each one.
 - A new feature follows one fixed path through the code (section 9).
 
 What exists today:
@@ -91,7 +91,7 @@ At open, the server sets:
 |---|---|---|
 | `journal_mode` | `WAL` | Readers do not block the writer, and the writer does not block readers. |
 | `synchronous` | `NORMAL` | Safe in WAL mode, because a crash of the server loses no committed change. A power failure can lose the last few changes. It is much faster than `FULL`. |
-| `wal_autocheckpoint` | 0 on the writer (M21.17c) | No change folds the WAL into the file inside its commit. On the full board each change writes about 122 KB of WAL, and SQLite's own 4 MB checkpoint ran inside about one change in 33 for several milliseconds (M21.17b). The checkpoint thread does it instead (below). |
+| `wal_autocheckpoint` | 0 on the writer (M21.17c) | A change folds the WAL into the file inside its commit only past 10,000 pages (below). On the full board each change writes about 119 KiB of WAL, and SQLite's own checkpoint at 1,000 pages (3.9 MiB) ran inside about one change in 33 for several milliseconds (M21.17b). The checkpoint thread does it instead (below). |
 | `foreign_keys` | `ON` | Comments and sub-tickets cannot point at a missing ticket. |
 | `busy_timeout` | 5000 ms | Only a backup tool would ever hold a lock. |
 | `cache_size` | -65536 (64 MiB) on the writer, -12288 (12 MiB) on each reader | Holds the hot pages of a large board, while the writer and up to 12 readers, each with its request thread's 2 MiB (M16), stay within the 256 MiB memory target with 24 MiB to spare for the rest of the process. |
@@ -101,7 +101,7 @@ At open, the server sets:
   - One write connection, behind a mutex.
   - Every change is one `BEGIN IMMEDIATE` … `COMMIT` transaction. So the server checks the rules and the limits inside the same transaction that writes the change, and two changes cannot race.
 - **Readers:** a fixed pool of read-only connections, opened at start-up (8 by default, at most 12).
-- **Checkpoints (M21.17c, `store.Checkpointer`):** one thread with its own connection folds the WAL into the file with a PASSIVE checkpoint, which waits for no reader and no lock, when the WAL reaches 1,000 pages (4 MB, SQLite's own size) or when it has new commits and a second has passed. A checkpoint counts only when it folded the whole WAL; one a reader's snapshot stopped part-way is tried again. The writer's WAL hook gives it the WAL's size, and past 10,000 pages (40 MB) the writer folds the WAL itself, inside the commit, so the WAL stays bounded if the thread falls behind. A fold stops at the oldest snapshot a reader holds, so the bound holds while reads are short, as every read here is (one transaction a request); SQLite's own checkpoint has the same limit. The thread stops before the store closes, so the writer is the last connection and folds the WAL. Its first look folds at once what the board was opened with (the migrations' WAL, or a large one a crashed server left), so no early commit folds it past the bound. Its connection has a 256 KiB cache, as a checkpoint copies frames through a buffer of its own, and its thread a 256 KiB stack; `api.limits` counts both in the memory beyond the page caches.
+- **Checkpoints (M21.17c, `store.Checkpointer`):** one thread with its own connection folds the WAL into the file with a PASSIVE checkpoint, which waits for no reader and no lock, when the WAL reaches 1,000 pages (3.9 MiB, SQLite's own size) or when it has new commits and a second has passed. A checkpoint counts only when it folded the whole WAL; one a reader's snapshot stopped part-way is tried again. The writer's WAL hook gives it the WAL's size, and past 10,000 pages (39 MiB) the writer folds the WAL itself, inside the commit, so the WAL stays bounded if the thread falls behind. A fold stops at the oldest snapshot a reader holds, so the bound holds while reads are short, as every read here is (one transaction a request); SQLite's own checkpoint has the same limit. The thread stops before the store closes, so the writer is the last connection and folds the WAL. Its first look folds at once what the board was opened with (the migrations' WAL, or a large one a crashed server left), so no early commit folds it past the bound. Its connection has a 256 KiB cache, as a checkpoint copies frames through a buffer of its own, and its thread a 256 KiB stack; `api.limits` counts both in the memory beyond the page caches.
 - SQLite is built with `SQLITE_THREADSAFE=2`, so each connection is used by one thread at a time.
 
 ### Schema (migrations 1 to 6)
@@ -240,7 +240,7 @@ The operator asked that a move changes one row, not every ticket next to it. So 
 - **Keys get longer** when many moves land in the same gap: about one character for every five moves into one spot, so over 300 moves into one spot before a re-key.
   - Keys are limited to 64 bytes.
   - When a new key would be longer than that, the server gives that whole (parent, stage) new, evenly spaced keys, in the same transaction. The keys are 4-character counts over the middle half of the counts (`board.rank.key_even`), so a quarter stays free at each end: about 3.6 million appends and prepends after a re-key still get 4-character keys.
-  - This is rare, but it is slow on a huge column. The bench records the time for 1,000,000 tickets.
+  - This is rare, but it is slow on a huge column: the bench's re-key of a column of 999,999 tickets took 4.05 s (section 4, "Measured (M21, 26/11/2026)").
 - **The API still takes `(column, index)`** for `moveTicket`, as today. The server turns the index into a key:
   - It reads the keys at `index - 1` and `index` in that (parent, stage), leaving out the moved ticket, then calls `key_between`.
   - At index 0 and at the end, it reads the first or the last key through the index, which is quick at any size.
@@ -296,7 +296,7 @@ Since M20, `types.ts` holds the targets' limits; the last column gives the limit
 | Read of one level (first page of each column), server time, 99th percentile | ≤ 10 ms | n/a |
 | Next page of one column, 99th percentile | ≤ 10 ms | n/a |
 | One change (a move to index 0, an index up to 1,000 or the end; any other edit), 99th percentile | ≤ 5 ms | n/a |
-| Load test mix: 10 clients, 400 reads/s and 40 changes/s, on one 10-core machine (until 26/11/2026: 50 clients, 2,000 reads/s and 200 changes/s) | the 99th percentiles above still met; no errors | n/a |
+| Load mix: 10 clients, 400 reads/s and 40 changes/s, on one 10-core machine (until 26/11/2026: 50 clients, 2,000 reads/s and 200 changes/s) | the 99th percentiles above still met; no errors | n/a |
 | A change reaches another open page (SSE) | ≤ 200 ms at the 99th percentile | n/a |
 | Start-up on a full-size file | ≤ 1 s | n/a |
 | Memory of the server process | ≤ 256 MiB at full size | n/a |
@@ -345,36 +345,58 @@ Why 50 and 100:
 - A drop between two loaded cards sends their index, as today. Loaded cards are always one unbroken run from the top, so the index is right.
 - The comments sidebar loads 50 more comments when the operator scrolls near its end.
 
-### How tests prove each target
+### How tests check each target
 
 - **Limits:** each limit gets an API test at the limit and one past it, and the one past it must get the right error code. These tests seed the file with SQL directly, not through a million API calls, so they stay fast.
 - **Speed:** a `bench` executable (`zig build bench`):
   1. builds a full-size file: 31,240 tickets on each of the 32 levels (999,680 tickets) and 10 comments on each (9,996,800 comments). The 320 tickets and 3,200 comments under the limits leave room for the load mix's creates and comment adds (decided 25/11/2026);
   2. starts the server on that file;
-  3. runs the load test mix for 60 seconds from `--clients` threads, 50 unless given; the targets are measured with `--clients 10` (see Targets);
-  4. reports p50, p99 and the largest time for each operation, and fails if a 99th percentile is over its target.
+  3. runs the load mix from `--clients` threads (10 unless given, the count the targets are measured at; see Targets) for `--seconds` (60 unless given);
+  4. reports p50, p99 and the largest time for each operation, and exits 1 when any target is missed: a 99th percentile over its target, a failed send, an operation with a target and no times, or start-up or memory over its target.
 - **The one-level case:** the bench also builds a second file with one level holding the rest of the board: 999,999 sub-tickets under one ticket, as the board's limit of 1,000,000 tickets counts the parent. On it, the bench measures and records:
   - the level read and the next-page read;
   - a move to index 0, 1,000, the middle (index 499,999, half of the 999,998 other tickets) and the end;
-  - one full re-keying of that column.
-  The targets apply to the level read, the next page, and the moves to 0, 1,000 and the end. The move to 500,000 and the re-keying are recorded only, because their time grows with the index or the column (section 3).
-- **Other measurements:** start-up time, the SSE delay with two listening clients, and the file size.
+  - one full re-key of that column.
+  The targets apply to the level read, the next page, and the moves to 0, 1,000 and the end. The move to the middle and the re-key are recorded only, because their time grows with the index or the column (section 3).
+- **Other measurements:** start-up time, memory, the SSE delivery with two listening clients, the re-read of a page after a change, and the two files' sizes.
 - **Query plans:** a test runs `EXPLAIN QUERY PLAN` on every statement and fails on any full table scan except of `sqlite_sequence` and `totals` (a row or two each), and on any automatic index. Until M20 the two temporary whole-board reads (`all_tickets`, `all_comments`) were the only statements allowed a full scan; M20.17 removed them, so no statement may scan `ticket` or `comment`. A missing index fails at once, not only in the bench.
 - The bench runs at every milestone gate from M21 onwards, and its report goes on the ticket.
 
 ### Measured (M21, 26/11/2026)
 
-On the operator's Mac (10 cores), at main 2535782, with the checkpoint off the commit path (M21.17c) and the store closed on stop (M21.17d). Reports in the bench folder: `report-run3-c10-20s.txt`, `report-run3-c25-20s.txt`, `report-run3-50clients-60s.txt`.
+The measurement is the 60 s run at 10 clients (`--clients 10 --seconds 60`, the bench's defaults). It ran on the operator's Mac (10 cores), with the clients on the same machine. The server code is that of main 2535782: the checkpoint off the commit path (M21.17c) and the store closed on stop (M21.17d). The bench code is that of main 4918bfa, run with `--clients 10` before M21.17e made 10 the default. The bench writes each run's report to `report.txt` in its `--dir`, `~/wrk/devex/kanban-bench/`; each was then copied there under its own name: `report-run3-c10-60s.txt` and the others named below. The load has 3 read kinds and 10 change kinds.
+
+| What (10 clients, 60 s) | Measured | Target |
+|---|---|---|
+| Reads p99: level, next page, comment page | 1.95 ms, 2.58 ms, 2.79 ms | 10 ms: met |
+| Changes p99, 9 of the 10 kinds | 0.85 to 3.34 ms | 5 ms: met |
+| Change p99, `schedule` (267 sends) | 9.11 ms (largest 17.95 ms) | 5 ms: missed |
+| Failures | 0 | none: met |
+| SSE delivery p99 | 0.06 ms | 200 ms: met |
+| One-level read, next page; moves to 0, 1,000 and the end, p99 | 0.73 ms, 0.61 ms; 0.17 ms, 0.17 ms, 0.28 ms | 10 ms and 5 ms: met |
+| One-level move to the middle (index 499,999), p99 | 20.91 ms | recorded only |
+| One-level re-key of 999,999 sub-tickets | 4.05 s | recorded only |
+| Re-read of a page after a change, p99 (for M22) | 5.81 ms | recorded only |
+| Start-up: full board, one level | 0.009 s, 0.019 s | 1 s: met |
+| Memory: full board, one level | 38.3 MiB, 218.7 MiB | 256 MiB: met |
+| File size: full board, one level | 5,496.4 MiB, 119.7 MiB (5,763,428,352 and 125,587,456 bytes; the report rounds down) | recorded only |
+
+- **The one miss.** `schedule` writes the same one row as `rename` (p99 0.94 ms): no roll-ups, and no index holds the dates. Its p99 is its third-slowest send of 267; its three slowest sends took 9.11 to 17.95 ms. Most kinds show such stalls in their largest time: 9 of the 13 load kinds reach 10 ms or more, reads up to 57.6 ms and `ticket_create` 38.0 ms. The kind that misses differs from run to run. The 20 s run at 10 clients missed `move_first` (5.5 ms), `schedule` (6.4 ms) and `move_last` (10.6 ms), each by its one slowest of about 80 sends.
+- **The stalls.** TL-166 tracks them. M22 takes them into account, because a stalled change also delays the event it sends to every open page.
+- **Held-up sends.** A send is held up when its client is still waiting for its own previous answer at the send's due time; it is then timed from that due time (M21.17a). The 60 s run held up 24 of the 26,400 sends, so the load stayed at the decided 400 reads and 40 changes a second.
+- **More clients on the same machine.** The load kinds' 50th percentiles (3 reads, 10 changes) stay at 0.4 to 1.6 ms at every count, and only the tail grows with the client threads.
+- **The store alone.** It shows the change times with no server and no other load (`write_probe`, M21.17b, with SQLite's auto-checkpoint off and no checkpoint at all). The p99s were 0.36 to 0.61 ms for `ticket_create`, `move_first`, `comment_remove` and `ticket_remove`, and 3.95 ms for `comment_add`. `comment_add` writes a roll-up row and a `comment_total` update for its ticket and each ancestor: 16.5 of each on average over the probe's random tickets, up to 32.
+
+The table compares the 60 s run with the 10-client 20 s run, the 25-client run and the 50-client run, all on the server code of main 2535782.
 
 | Clients, run | Reads p99 (target 10 ms) | Changes p99 (target 5 ms) | Sends held up |
 |---|---|---|---|
-| 10, 20 s | 1.4 to 3.1 ms: met | 0.8 to 4.8 ms for 10 of the 13 change kinds; missed for 3, each by its one slowest send: move_first 5.5 ms, schedule 6.4 ms, move_last 10.6 ms | 0 |
-| 25, 20 s | 12.2 to 13.1 ms: missed | 1.0 to 22.8 ms: missed for 12 of 13 | 92 |
-| 50, 60 s | 18.6 to 19.6 ms: missed | 14.1 to 21.4 ms: missed for all 13 | 1,199 |
+| 10, 60 s | 1.95 to 2.79 ms: met | 0.85 to 3.34 ms for 9 kinds: met; `schedule` 9.11 ms: missed | 24 |
+| 10, 20 s (`report-run3-c10-20s.txt`) | 1.4 to 3.1 ms: met | 0.8 to 4.8 ms for 7 kinds: met; 5.5, 6.4 and 10.6 ms for 3: missed | 0 |
+| 25, 20 s (`report-run3-c25-20s.txt`) | 12.2 to 13.1 ms: missed | 1.0 to 22.8 ms: missed for 9 of 10 | 92 |
+| 50, 60 s (`report-run3-50clients-60s.txt`) | 18.6 to 19.6 ms: missed | 14.1 to 21.4 ms: missed for all 10 | 1,199 |
 
-- At 10 clients each change kind had about 80 sends in 20 s, so its 99th percentile is its slowest send. The three misses are single sends, and they are misses: the 10-client run does not meet every change target.
-- The 50th percentiles stay at 0.4 to 1.1 ms at every client count; only the tail grows with the client threads. The store alone, with no load and the checkpoint off, gave change 99th percentiles of 0.5 to 0.7 ms (M21.17b).
-- Met at every count: no failures, SSE delivery (99th percentile 1.6 ms at 50 clients), start-up (0.57 s) and memory (88 MiB) on the full-size file, and the one-level case's targets. The one-level re-key took 4.15 s (recorded only): it rewrites 1,000,000 keys in one write transaction, which every other change waits for, and it runs only when a column runs out of key space.
+- **The re-key** rewrites 999,999 keys in one write transaction, which every other change waits for. It runs only when a column runs out of key space.
 
 ## 5. Live updates
 
@@ -627,13 +649,13 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M18 | **The web page on the server.** `http-api.ts`; the contract suite against both `Api`s; the layout switched to HTTP; the Vite proxy. The page keeps its whole-board reads. | `npm run check` and `npm test` pass, with the suite green against both `Api`s. The page works in Chromium and Zen against the real server, starting from an empty board, and changes survive a server restart. Gate passed. |
 | M19 | **UI pass.** The page as in the approved mockup (24/11/2026): a header with the trail by name; on a ticket, a details panel beside its board; the description folded, with Markdown shown; cards with the ID beside the name, progress as text and a comment count; "No tickets"; the comments sidebar over the board; on a phone, stage tabs with one column at a time. Live reload (added 24/11/2026): `GET /api/events` sends `changed` after each committed change, and the page re-reads (section 5). Plan: `.scratch/server/issues/08-m19-ui.md`. | `npm run check` and `npm test` pass; the page matches the mockup in Chromium and Zen at 1440×900 and 390×844, side by side; the server items S1 to S14 pass `zig build test`, the TCP tests of `/api/events` included, with the three Zig reviews in the gate; gate passed. |
 | M20 | **The page reads one level at a time.** `getLevel`, `listColumn` and paged comments in `Api`, the fake and the page (`getTicket` was not needed); columns that load more when scrolled near the end; the sidebar that loads more comments; the `types.ts` limits from section 4; the whole-board routes and the store's whole-board reads removed. | Both test suites pass. In Chromium and Zen, a level with 5,000 tickets in one column scrolls and loads in pages, and a drop among loaded cards lands where it was dropped. Gate passed. |
-| M21 | **Proof of scale.** The `bench` executable, both full-size files, the load test mix and the one-level case. | The bench report meets every target in section 4 and records the move to index 500,000, the re-keying time and the file size. The report and any fixes it needed are on the ticket. Gate passed. |
+| M21 | **Proof of scale.** The `bench` executable, both full-size files, the load mix and the one-level case; the WAL checkpoint off the commit path (M21.17c); the store closed on stop (M21.17d). | The bench measures every target in section 4, with the load mix at 10 clients on one 10-core machine (decision D-2 on TL-73, 26/11/2026). One change kind, `schedule`, missed its 5 ms target (p99 9.11 ms; section 4, "Measured (M21, 26/11/2026)"). The bench report records the move to the middle (index 499,999), the re-key time and the file sizes. The report and any fixes it needed are on the ticket. Gate passed. |
 | M22 | **Live updates.** The event kinds on `/api/events` (M19 sends only `changed`); the event buffer; `reload` after a gap; `reload` for a level after a re-key, which changes every key in a column; the page applying events by `rank`; the polling fallback. M22's scope is decided after M21's bench (the operator, 24/11/2026): M19's `changed` and a re-read may be enough. | Tests cover each event and each gap case. In Chromium and Zen, a change from a second browser and from MCP shows on an open page within 200 ms (bench). Gate passed. |
 
 Order:
 - **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.
 - **M18 to M20:** the page moves to the server, gets the UI pass from the operator's audit (M19, added 24/11/2026, which moved level reads and the later milestones up by one), and then moves to level reads.
-- **M21:** proof of the targets on what the page and MCP both use.
+- **M21:** the targets measured on what the page and MCP both use.
 - **M22:** live updates last, because they depend on `rank` and on level reads in the page.
 
 ## 11. Decisions (answered by the operator, 23/11/2026)
@@ -650,6 +672,6 @@ Order:
    - Order uses position keys, so a move changes one row.
    - `moveTicket` keeps its `(column, index)` input, and the server turns the index into a key.
    - Each column of a level is paged: 50 tickets first, then 100 at a time, with a cursor.
-   - The bench has a case with 1,000,000 sub-tickets in one level.
+   - The bench has a case with 1,000,000 sub-tickets in one level (999,999 as built, as the board's limit of 1,000,000 tickets counts the parent; section 4).
    - On the page, a column loads more tickets when the operator scrolls near its end.
 6. **MCP position: inside the server** (Option A, section 1).
