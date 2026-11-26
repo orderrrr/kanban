@@ -90,12 +90,14 @@ TicketCard, added: colour: TicketColour | null
 
 SearchResult: {
   ticketId: "TL-162", ticketName: "M21.17d: close store on stop", column: "in_progress",
-  match: { name: true }
-       | { id: true }
-       | { description: Snippet }
-       | { comment: Snippet & { commentId: "C-412", at: "…" } }
+  match: { in: "name", marks }                      (marks in ticketName)
+       | { in: "id", marks }                        (marks in ticketId)
+       | { in: "description", text, marks }         (text: a snippet)
+       | { in: "comment", text, marks, commentId: "C-412", at: "…" }
 }
-Snippet: { text: string, marks: [start, end][] }   (character offsets into text, in order)
+marks: [start, end][]   (one or more; character offsets into the marked text, [start, end),
+                         in order, not overlapping; changed in M22a.13 so a name or ID
+                         match is marked too, as the mockup shows)
 SearchPage: { results: SearchResult[] }            (at most 50, best first; one result per ticket)
 ```
 
@@ -186,6 +188,13 @@ Server (work-decisions):
 - [ ] 12. **Server docs.** `design.md` sections 4, 6 and 7 and `server/MILESTONES.md`.
 
 Web (work-web):
+
+Order (decided 26/11/2026, no change in scope): `npm test` runs the contract
+suite against the real server binary, so the `colour` field on `Ticket` and
+`TicketCard` waits for server items 3 and 4 on main. The web items that do
+not change the Ticket shape come first: 13 (without the field), 14, 16, the
+search half of 17, 20, 21, 22 and 23. Then the field, 15, 18, 19 and the
+colour half of 17.
 
 - [ ] 13. **Types.** `TicketColour` and `ticketColours`; `colour` on `Ticket`
   and `TicketCard`; `SearchResult`, `Snippet`, `SearchPage`; the limits;
