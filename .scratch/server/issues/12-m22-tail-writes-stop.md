@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: to do (plan waits for the operator's approval)
+Status: in progress (plan, seams and limits approved by the operator, 26/11/2026)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 09 (M21, signed off 26/11/2026)
@@ -38,8 +38,9 @@ item is written only after its diagnosis, with the operator's sign-off.
   this condition stays the same.
 - The write probe shows the log bytes per change by b-tree, before and
   after (M22.5). The average over the probe's change mix on the full-size
-  board is at most 61 KB (half of 122 KB). The operator confirms this
-  target at plan approval.
+  board is at most 61 KB (half of 122 KB), measured on the schema without
+  M22a's search index (approved 26/11/2026; M22a measures its index's own
+  write cost).
 - `Server.stop` ends within 1 s when no client connects, with no wake
   connection; a test shows it.
 - `zig build test` passes.
@@ -48,7 +49,7 @@ item is written only after its diagnosis, with the operator's sign-off.
   at defaults meets the conditions above. M22 is resolved only after the
   operator signs it off.
 
-## Test seams (proposed)
+## Test seams (approved 26/11/2026)
 
 1. **Pure functions** (the bench's choice of slow sends, the grouping of
    log frames by b-tree): tests with known inputs and hand-worked answers.
@@ -127,7 +128,7 @@ operator decides the next step.
 ## Out of M22
 
 - Live updates (the event kinds, the event buffer, `reload` after a gap):
-  M23, as M21's numbers showed M19's `changed` and a re-read are enough
+  M23 (numbering approved 26/11/2026; the web half runs as M22a), as M21's numbers showed M19's `changed` and a re-read are enough
   for now (SSE delivery 0.06 ms, re-read 5.81 ms).
 - The re-key's cost (4.05 s for 999,999 sub-tickets): recorded only.
 - A deploy to 4180: after the operator signs off M22. If M22.6 adds a
