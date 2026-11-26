@@ -1,4 +1,4 @@
-import type { Column } from '../types';
+import type { Column, TicketColour } from '../types';
 import { columns } from '../types';
 
 // Each stage's colour, for the status boxes and the progress bars. Each reaches
@@ -10,6 +10,20 @@ export const stageColours: Record<Column, string> = {
 	todo: '#9a7b00',
 	in_progress: '#c25100',
 	done: '#1a7f37'
+};
+
+// Each ticket colour gives its card a background (the tint) and a border one
+// shade darker, so a pale card stays apart from the grey column. On every tint
+// the card's text, muted text and red "Overdue" label reach 4.5:1 (WCAG
+// 1.4.3), and the stage colours, the selection outline and the decision line's
+// orange reach 3:1 (1.4.11); the tests check each.
+export const ticketTints: Record<TicketColour, { tint: string; border: string }> = {
+	red: { tint: '#ffebe9', border: '#ffcecb' },
+	orange: { tint: '#fff0e0', border: '#ffd1ac' },
+	yellow: { tint: '#fff8c5', border: '#eed888' },
+	green: { tint: '#dafbe1', border: '#aceebb' },
+	blue: { tint: '#ddf4ff', border: '#b6e3ff' },
+	purple: { tint: '#f5ecff', border: '#e0cffc' }
 };
 
 // A progress bar shows the stages from the left in this order, furthest along

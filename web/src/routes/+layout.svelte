@@ -4,6 +4,7 @@
 	import { localToday } from '../lib/board/dates';
 	import { setApi, setToday } from '../lib/context';
 	import { createHttpApi } from '../lib/http-api';
+	import { pageColours } from '../lib/colours';
 	import { durationLong, durationShort, easingCss } from '../lib/motion';
 
 	interface Props {
@@ -27,20 +28,27 @@
 	);
 </script>
 
-<!-- Gives every component's CSS transitions the same timing as `motion.ts`. -->
+<!-- Gives every component's CSS transitions the same timing as `motion.ts`,
+	and the shared colours of `colours.ts`. -->
 <div
 	class="app"
 	style:--duration-short="{durationShort}ms"
 	style:--duration-long="{durationLong}ms"
 	style:--easing={easingCss}
+	style:--text={pageColours.text}
+	style:--text-muted={pageColours.textMuted}
+	style:--line={pageColours.line}
+	style:--danger={pageColours.danger}
+	style:--link={pageColours.link}
 >
 	{@render children()}
 </div>
 
 <style>
-	/* Only passes the timing down; it adds no box of its own. */
+	/* Only passes the timing and the colours down; it adds no box of its own. */
 	.app {
 		display: contents;
+		color: var(--text);
 	}
 
 	/* When the system asks for reduced motion, nothing moves. */
@@ -53,18 +61,9 @@
 		}
 	}
 
-	/* The colours the components share, by what they are for. */
-	:global(:root) {
-		--text-muted: #59636e;
-		--line: #d8dee4;
-		--danger: #cf222e;
-		--link: #0969da;
-	}
-
 	:global(body) {
 		margin: 0;
 		font-family: system-ui, sans-serif;
-		color: #1f2328;
 		background: #f6f7f9;
 	}
 
