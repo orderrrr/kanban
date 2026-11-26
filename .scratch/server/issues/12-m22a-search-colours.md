@@ -308,3 +308,14 @@ colour half of 17.
   measures both. TL-163 (write less per change) and TL-166 (stalls) are open
   already; if the bench shows the index costs too much, the operator decides
   between a smaller index (names and descriptions only) and the cost.
+
+## Web item reviews
+
+- **M22a.13** (`504d4c2`). mr-review: the plan's old match shape (updated on
+  main, `dc21aeb`, `4055bb7`, `30290b9`: every match has a mark, offsets in
+  code points); the `too_long` message no longer names searches (the box's
+  `maxlength` stops at 100); tests for touching marks and a comment match
+  without its ID or time; one comment reworded. code-style: one `isColumn`
+  guard for both column checks; `start`/`end` names in `isMarks`; limits
+  from their constants in tests; test names. WEB_STYLE: neutral fixture text
+  (6.3); test names and one comment (7.1, 6.2).
