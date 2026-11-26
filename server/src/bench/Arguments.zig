@@ -13,9 +13,12 @@ duration_seconds: u16,
 client_count: u8,
 
 /// The load test mix's length and clients when they are not given, as in the
-/// design (section 4).
+/// design (section 4). The targets are measured at 10 clients on one 10-core
+/// machine. The clients run beside the server, so 50 clients there measure
+/// contention for the cores, not the server (the operator's decision of
+/// 26/11/2026).
 pub const duration_seconds_default: u16 = 60;
-pub const client_count_default: u8 = 50;
+pub const client_count_default: u8 = 10;
 /// The longest run, one hour: a longer one only repeats what it measured.
 pub const duration_seconds_max: u16 = 3600;
 /// The most clients: the server's connection queue holds 64, so more would
@@ -106,10 +109,10 @@ test "the directory, the length and the clients are read in any order" {
     try std.testing.expectEqual(8, given.client_count);
 }
 
-test "the length and the clients default to 60 seconds and 50 clients" {
+test "the length and the clients default to 60 seconds and 10 clients" {
     const given = try Arguments.parse(&.{ "--dir", "bench" });
     try std.testing.expectEqual(60, given.duration_seconds);
-    try std.testing.expectEqual(50, given.client_count);
+    try std.testing.expectEqual(10, given.client_count);
 }
 
 test "a number with leading zeros is read as its number" {

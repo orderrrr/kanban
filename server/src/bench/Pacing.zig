@@ -12,8 +12,8 @@ client_index: u8,
 /// How many clients share the run; each one's phase is its share of one gap.
 client_count: u8,
 
-/// Each client's rates (design section 4: 50 clients send 2,000 reads and 200
-/// changes a second).
+/// Each client's rates (design section 4: the default 10 clients send 400
+/// reads and 40 changes a second, and 50 send 2,000 and 200).
 const reads_per_second: u32 = 40;
 const changes_per_second: u32 = 4;
 /// Every send, read or change, is due at a fixed slot.
@@ -28,8 +28,8 @@ const slot_count_max = slot_count(Arguments.duration_seconds_max);
 comptime {
     std.debug.assert(changes_per_second >= 1);
     std.debug.assert(reads_per_second > changes_per_second);
-    std.debug.assert(@as(u32, Arguments.client_count_default) * reads_per_second == 2_000);
-    std.debug.assert(@as(u32, Arguments.client_count_default) * changes_per_second == 200);
+    std.debug.assert(@as(u32, Arguments.client_count_default) * reads_per_second == 400);
+    std.debug.assert(@as(u32, Arguments.client_count_default) * changes_per_second == 40);
 }
 
 /// What one send is.
@@ -168,14 +168,27 @@ test "each client starts at its own phase" {
     try std.testing.expectEqual(.read, pacing.kind(10));
 }
 
-// 50 clients for 1 s send 2,000 reads and 200 changes in all, and no slot
-// has more than 5 changes (50 clients over 11 places), so no burst.
-test "fifty clients send the load mix's rates, spread over the second" {
+/// The sends `client_count` clients make in 1 s, in all and in each slot, as
+/// a test expects them.
+const TestRates = struct {
+    read_count: u32,
+    change_count: u32,
+    slot_change_count_min: u32,
+    slot_change_count_max: u32,
+};
+
+fn test_expect_rates(client_count: u8, expected: TestRates) !void {
+    std.debug.assert(client_count >= 1);
+    std.debug.assert(client_count <= Arguments.client_count_max);
+    std.debug.assert(expected.slot_change_count_min <= expected.slot_change_count_max);
     var read_count: u32 = 0;
     var change_count: u32 = 0;
     var slot_change_counts: [sends_per_second]u32 = @splat(0);
-    for (0..50) |client_index| {
-        const pacing: Pacing = .{ .client_index = @intCast(client_index), .client_count = 50 };
+    for (0..client_count) |client_index| {
+        const pacing: Pacing = .{
+            .client_index = @intCast(client_index),
+            .client_count = client_count,
+        };
         for (0..slot_count(1)) |slot_index| {
             switch (pacing.kind(@intCast(slot_index))) {
                 .read => read_count += 1,
@@ -186,12 +199,34 @@ test "fifty clients send the load mix's rates, spread over the second" {
             }
         }
     }
-    try std.testing.expectEqual(2_000, read_count);
-    try std.testing.expectEqual(200, change_count);
+    try std.testing.expectEqual(expected.read_count, read_count);
+    try std.testing.expectEqual(expected.change_count, change_count);
     for (slot_change_counts) |count| {
-        try std.testing.expect(count >= 4);
-        try std.testing.expect(count <= 5);
+        try std.testing.expect(count >= expected.slot_change_count_min);
+        try std.testing.expect(count <= expected.slot_change_count_max);
     }
+}
+
+// The default clients for 1 s send the load mix: 400 reads and 40 changes,
+// at most one change in a slot (10 clients over 11 places), so no burst.
+test "the default clients send the load mix's rates, spread over the second" {
+    try test_expect_rates(Arguments.client_count_default, .{
+        .read_count = 400,
+        .change_count = 40,
+        .slot_change_count_min = 0,
+        .slot_change_count_max = 1,
+    });
+}
+
+// 50 clients, more than the change places, for 1 s send 2,000 reads and 200
+// changes, 4 or 5 changes in each slot (50 clients over 11 places).
+test "fifty clients send 2,000 reads and 200 changes, spread over the second" {
+    try test_expect_rates(50, .{
+        .read_count = 2_000,
+        .change_count = 200,
+        .slot_change_count_min = 4,
+        .slot_change_count_max = 5,
+    });
 }
 
 // For every client count up to the largest, the phase starts at 0, rises
