@@ -6,7 +6,6 @@
 const std = @import("std");
 const socket = @import("socket.zig");
 const limits = @import("limits.zig");
-const Client = @import("Client.zig");
 
 const Stream = std.Io.net.Stream;
 const test_http = @import("test_http.zig");
@@ -366,6 +365,8 @@ fn slot_join(streams: *Streams, index: u32) error{StreamGone}!void {
     std.debug.assert(index < limits.stream_count_max);
     // Only the stream thread frees a slot, and it passes one it found open.
     const open = streams.slots[index] orelse unreachable;
+    // The client's request thread set its socket's timeouts; the pool sets
+    // them again, with its own write timeout for both.
     const timeout_ms = streams.timings.write_timeout_ms;
     const timeouts: socket.Timeouts = .{
         .read_timeout_ms = timeout_ms,
