@@ -88,8 +88,10 @@ pub fn start(server: *ServerProcess, io: std.Io, options: Options) !void {
     return error.StartTimeout;
 }
 
-/// Stops the server and gives its peak memory in bytes. `SIGTERM` ends it,
-/// and the wait collects its resource use (`Child.kill` waits without it).
+/// Stops the server and gives its peak memory in bytes. On `SIGTERM` it
+/// closes its store and exits 0; any other end is `error.StopUnclean`, so
+/// every bench run checks the clean stop of a real process. The wait collects
+/// its resource use (`Child.kill` waits without it).
 /// The process is always ended and collected, even when the stop fails.
 pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
     const pid = server.child.id.?;
@@ -102,7 +104,8 @@ pub fn stop(server: *ServerProcess, io: std.Io) !u64 {
             return error.StopFailed;
         },
     }
-    _ = try server.child.wait(io);
+    const term = try server.child.wait(io);
+    if (!term.success()) return error.StopUnclean;
     const memory_bytes = server.child.resource_usage_statistics.getMaxRss() orelse {
         return error.MemoryUnknown;
     };

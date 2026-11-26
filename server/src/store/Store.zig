@@ -7,6 +7,7 @@ const migrations = @import("migrations.zig");
 const settings = @import("settings.zig");
 const Diagnostics = @import("Diagnostics.zig");
 const Connection = @import("Connection.zig");
+const testing = @import("testing.zig");
 
 writer: Connection,
 /// Only the first `reader_count` are open. The array has a fixed size, so the
@@ -189,6 +190,33 @@ test "a store opens with its readers at the newest schema, then closes" {
     try std.testing.expectEqual(8, store.reader_count);
     const schema_version = try migrations.schema_version(&store.readers[7].database);
     try std.testing.expectEqual(migrations.all.len, schema_version);
+}
+
+// A server that stops closes its store, so the next start finds no log to
+// fold before its first change.
+test "a store's close folds the log into the file and removes it" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+
+    const stat_options: std.Io.Dir.StatFileOptions = .{ .follow_symlinks = true };
+    var store: Store = undefined;
+    {
+        var diagnostics: Diagnostics = .{};
+        try store.open(path, 2, &diagnostics);
+        // Only while open: the close below is the one under test.
+        errdefer store.close();
+
+        try testing.chain_make(&store, 3);
+        const log = try directory.dir.statFile(std.testing.io, "board.db-wal", stat_options);
+        try std.testing.expect(log.size > 0);
+    }
+    store.close();
+
+    const closed = directory.dir.statFile(std.testing.io, "board.db-wal", stat_options);
+    try std.testing.expectError(error.FileNotFound, closed);
 }
 
 test "a store opens with one reader and with the most readers" {

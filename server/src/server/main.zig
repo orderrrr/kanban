@@ -1,6 +1,6 @@
 //! The kanban server's entry point: reads the arguments, opens the board's
-//! file, and serves it over HTTP on `127.0.0.1` until it is killed (or, with
-//! `--check`, exits once the file is ready).
+//! file, and serves it over HTTP on `127.0.0.1` until `SIGTERM` or `SIGINT`
+//! stops it (or, with `--check`, exits once the file is ready).
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -21,6 +21,10 @@ comptime {
 /// Reads the arguments after the program's name, then opens the board and
 /// serves it (see `run`). On macOS and Linux the arguments need no allocator.
 pub fn main(init: std.process.Init) u8 {
+    // First, so every thread started later inherits the block. The mask
+    // before it is not needed again.
+    _ = stop_signals_block();
+
     var iterator = init.minimal.args.iterate();
     defer iterator.deinit();
 
@@ -41,9 +45,9 @@ pub fn main(init: std.process.Init) u8 {
 
 /// Opens the board's file, migrating it to the newest schema, then serves it
 /// (or, for `--check`, closes it). Gives the exit code: 0 when a check finds
-/// the file ready, 1 on any failure, which is logged once here; serving runs
-/// until the process is killed. `allocator` makes the request threads'
-/// workers, once.
+/// the file ready or a stop signal ends serving, 1 on any failure, which is
+/// logged once here. The store closes on every path, which folds its log
+/// into the file. `allocator` makes the request threads' workers, once.
 fn run(io: std.Io, allocator: std.mem.Allocator, arguments: []const [:0]const u8) u8 {
     std.debug.assert(arguments.len <= argument_buffer_count);
     const given = Arguments.parse(arguments) catch {
@@ -89,8 +93,10 @@ fn run(io: std.Io, allocator: std.mem.Allocator, arguments: []const [:0]const u8
     };
 }
 
-/// Serves `board` over HTTP until the process is killed. SQLite's WAL keeps
-/// the file sound when it is. A failure to start is logged, and is 1.
+/// Serves `board` over HTTP until a stop signal comes, then stops the request
+/// threads, so `run` closes the store after the last change. A failure to
+/// start is logged, and is 1. The calling thread blocks the stop signals
+/// (`stop_signals_block`).
 fn run_serve(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -98,6 +104,7 @@ fn run_serve(
     serve: *const Arguments.Serve,
 ) u8 {
     std.debug.assert(serve.port >= api.limits.port_min);
+    std.debug.assert(stop_signals_blocked());
     const web: ?std.Io.Dir = if (serve.web) |path| web: {
         const options: std.Io.Dir.OpenOptions = .{
             .access_sub_paths = true,
@@ -143,10 +150,83 @@ fn run_serve(
         if (web == null) " (no web build: --web)" else "",
     }, @src());
     log.Logger.info("MCP at http://127.0.0.1:{d}/mcp", .{server.port()}, @src());
-    // The request threads serve; this one waits until the process is killed.
-    // Nothing cancels it today; if something did, the server would stop.
-    while (true) io.sleep(.fromSeconds(3600), .awake) catch break;
+    // The request threads serve; this one waits for a stop signal. A kill
+    // with no signal (`SIGKILL`, a crash) still leaves the file sound: SQLite
+    // folds the log at the next start.
+    const signal = run_serve_stop_wait();
+    log.Logger.info("stopping on {t}", .{signal}, @src());
     return 0;
+}
+
+/// The signals that stop the server cleanly: `kill`'s default and Ctrl-C.
+const stop_signals = [_]std.posix.SIG{ .TERM, .INT };
+
+comptime {
+    std.debug.assert(stop_signals.len >= 1);
+    // `SIGKILL` and `SIGSTOP` cannot be blocked or waited on.
+    for (stop_signals) |signal| {
+        std.debug.assert(signal != .KILL);
+        std.debug.assert(signal != .STOP);
+    }
+}
+
+/// The set of `stop_signals`.
+fn stop_signals_set() std.posix.sigset_t {
+    var set = std.posix.sigemptyset();
+    for (stop_signals) |signal| std.posix.sigaddset(&set, signal);
+    for (stop_signals) |signal| std.debug.assert(std.posix.sigismember(&set, signal));
+    return set;
+}
+
+/// Sets the stop signals to their default action, then blocks them in the
+/// calling thread, and so in every thread it starts after: they stay pending
+/// until `run_serve_stop_wait` takes one, never ending the process before the
+/// store closes. Gives the calling thread's mask from before.
+fn stop_signals_block() std.posix.sigset_t {
+    // A signal ignored at the start (a background job from a non-interactive
+    // `sh` ignores `SIGINT`) is thrown away even when blocked, so `sigwait`
+    // would never see it. Blocked, the default action never runs.
+    const default: std.posix.Sigaction = .{
+        .handler = .{ .handler = std.posix.SIG.DFL },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    for (stop_signals) |signal| std.posix.sigaction(signal, &default, null);
+    const set = stop_signals_set();
+    var mask_before = std.posix.sigemptyset();
+    // `pthread_sigmask` fails only on a bad `how`. It acts on the calling
+    // thread alone, where `sigprocmask` is unspecified once threads exist.
+    const result = std.c.pthread_sigmask(std.posix.SIG.BLOCK, &set, &mask_before);
+    std.debug.assert(result == 0);
+    std.debug.assert(stop_signals_blocked());
+    return mask_before;
+}
+
+/// Whether the calling thread blocks every stop signal.
+fn stop_signals_blocked() bool {
+    // Blocking the empty set reads the mask and changes nothing.
+    const empty = std.posix.sigemptyset();
+    var blocked = std.posix.sigemptyset();
+    const result = std.c.pthread_sigmask(std.posix.SIG.BLOCK, &empty, &blocked);
+    std.debug.assert(result == 0);
+    for (stop_signals) |signal| {
+        if (std.posix.sigismember(&blocked, signal)) continue;
+        return false;
+    }
+    return true;
+}
+
+/// Waits until a stop signal is pending, takes it, and gives it.
+fn run_serve_stop_wait() std.posix.SIG {
+    std.debug.assert(stop_signals_blocked());
+    var set = stop_signals_set();
+    var number: c_int = 0;
+    // `sigwait` fails only on a set with a signal that cannot be waited on.
+    const result = std.c.sigwait(&set, &number);
+    std.debug.assert(result == 0);
+    const signal: std.posix.SIG = @fromBackingInt(@intCast(number));
+    std.debug.assert(std.mem.indexOfScalar(std.posix.SIG, &stop_signals, signal) != null);
+    return signal;
 }
 
 /// Says why the store did not open, what the store found (`found`, if any), and
@@ -253,6 +333,10 @@ test "the server fails on a file another program made" {
 // Serving fails before it listens when the web build is not there, and when
 // another server holds the port (each reason is logged).
 test "the server fails to serve without its web build or its port" {
+    // As `main` does, before anything serves.
+    const mask = stop_signals_block();
+    defer test_mask_set(&mask);
+
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
 
@@ -278,4 +362,86 @@ test "the server fails to serve without its web build or its port" {
     const taken_port = taken.socket.address.getPort();
     const port = try std.fmt.bufPrintSentinel(&port_buffer, "{d}", .{taken_port}, 0);
     try std.testing.expectEqual(1, run(io, allocator, &.{ "--db", path, "--port", port }));
+}
+
+// Each stop signal ends serving with 0, and the store's close leaves no log.
+// The signal goes to this thread alone, once the server answers a connect.
+test "a stop signal stops the server, which closes the store" {
+    const mask = stop_signals_block();
+    defer test_mask_set(&mask);
+
+    const io = std.testing.io;
+    for (stop_signals) |signal| {
+        var directory = sqlite.testing.temporary_directory();
+        defer directory.cleanup();
+
+        var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const path = sqlite.testing.temporary_path(&path_buffer, &directory, "board.db");
+        var port_buffer: [8]u8 = undefined;
+        const port_number = try test_port_free(io);
+        const port = try std.fmt.bufPrintSentinel(&port_buffer, "{d}", .{port_number}, 0);
+
+        const config: std.Thread.SpawnConfig = .{
+            .stack_size = 256 * 1024,
+            .allocator = null,
+        };
+        const stopper = try std.Thread.spawn(config, test_stop_send, .{
+            io,
+            port_number,
+            std.c.pthread_self(),
+            signal,
+        });
+        defer stopper.join();
+
+        const serve = &.{ "--db", path, "--port", port };
+        try std.testing.expectEqual(0, run(io, std.testing.allocator, serve));
+        const closed = directory.dir.statFile(io, "board.db-wal", .{ .follow_symlinks = true });
+        try std.testing.expectError(error.FileNotFound, closed);
+    }
+}
+
+/// Gives the calling thread `mask` back, so a test leaves the stop signals
+/// as it found them: a `timeout` can still end a hung test binary.
+fn test_mask_set(mask: *const std.posix.sigset_t) void {
+    // The test blocked them with `stop_signals_block`, which gave `mask`.
+    std.debug.assert(stop_signals_blocked());
+    var mask_now = std.posix.sigemptyset();
+    const result = std.c.pthread_sigmask(std.posix.SIG.SETMASK, mask, &mask_now);
+    std.debug.assert(result == 0);
+}
+
+/// A port no one listens on now: the system's pick for a listener, closed.
+fn test_port_free(io: std.Io) !u16 {
+    // Opened as the server opens its own.
+    var listener = try api.Server.listener_open(0);
+    defer listener.deinit(io);
+
+    std.debug.assert(listener.socket.address == .ip4);
+    const port = listener.socket.address.getPort();
+    std.debug.assert(port >= 1);
+    return port;
+}
+
+/// Sends `signal` to `thread` once the server on `port` takes a connect; the
+/// connect closes at once, so no request thread waits on it.
+fn test_stop_send(io: std.Io, port: u16, thread: std.c.pthread_t, signal: std.posix.SIG) void {
+    std.debug.assert(port >= 1);
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    // At most 10 s for the server to open and listen.
+    for (0..1000) |_| {
+        const options: std.Io.net.IpAddress.ConnectOptions = .{
+            .mode = .stream,
+            .protocol = .tcp,
+            .timeout = .none,
+        };
+        if (address.connect(io, options)) |stream| {
+            stream.close(io);
+            break;
+        } else |_| {
+            // Nothing cancels this thread, so the sleep cannot fail.
+            io.sleep(.fromMilliseconds(10), .awake) catch unreachable;
+        }
+    } else @panic("the server did not listen within 10 s");
+    const result = std.c.pthread_kill(thread, signal);
+    std.debug.assert(result == 0);
 }
