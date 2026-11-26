@@ -27,6 +27,7 @@ pub const all = [_]Migration{
     embedded(4, "0004_comment_total.sql"),
     embedded(5, "0005_stage_total.sql"),
     embedded(6, "0006_decisions.sql"),
+    embedded(7, "0007_ticket_colour.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -965,7 +966,7 @@ fn test_board_at_6(database: *sqlite.Database) !void {
         \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
         \\VALUES (1, NULL, 1, 0, 'V', 'Login', 't', 't'), (2, 1, 2, 1, 'V', 'Form', 't', 't');
     );
-    try migrate(database, &all, &diagnostics);
+    try migrate(database, all[0..6], &diagnostics);
     try std.testing.expectEqual(6, try schema_version(database));
     // A bare `Database.open` does not apply the store's settings.
     try database.exec("PRAGMA foreign_keys = ON");
@@ -1025,6 +1026,46 @@ test "migration 6 adds the decision tables and keeps their rows to the rules" {
         "INSERT INTO decision_rollup (ancestor, open, decision) VALUES (2, 2, 1)",
         "INSERT INTO decision_rollup (ancestor, open, decision) VALUES (2, 1, 9)",
         "UPDATE decision_total SET count = -1 WHERE ticket = 2 AND open = 1",
+    };
+    for (refused) |statement| {
+        std.testing.expectError(error.Constraint, database.exec(statement)) catch |failure| {
+            std.debug.print("not refused: {s}\n", .{statement});
+            return failure;
+        };
+    }
+}
+
+// A board at version 6, with tickets, is migrated to 7: each ticket has no
+// colour, and the CHECK takes each colour's number and refuses any other,
+// a fraction and text included.
+test "migration 7 gives each ticket a colour, none at first, kept to the six" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, all[0..7], &diagnostics);
+    try std.testing.expectEqual(7, try schema_version(&database));
+
+    var colourless = try database.prepare("SELECT count(*) FROM ticket WHERE colour IS NULL");
+    defer colourless.finalize();
+
+    try std.testing.expectEqual(.row, try colourless.step());
+    try std.testing.expectEqual(2, colourless.column_integer(0));
+
+    try database.exec("UPDATE ticket SET colour = 0 WHERE number = 1");
+    try database.exec("UPDATE ticket SET colour = 5 WHERE number = 2");
+    const refused = [_][:0]const u8{
+        "UPDATE ticket SET colour = 6 WHERE number = 1",
+        "UPDATE ticket SET colour = -1 WHERE number = 1",
+        "UPDATE ticket SET colour = 2.5 WHERE number = 1",
+        "UPDATE ticket SET colour = 'red' WHERE number = 1",
     };
     for (refused) |statement| {
         std.testing.expectError(error.Constraint, database.exec(statement)) catch |failure| {
@@ -1390,6 +1431,20 @@ test "migration 1's stage check covers exactly the board's stages" {
         stages[stages.len - 1].number(),
     });
     try std.testing.expect(std.mem.indexOf(u8, all[0].sql, check) != null);
+}
+
+// Looks for migration 7's colour CHECK built from `board.Colour`'s numbers, as
+// migration 1's stage test does.
+test "migration 7's colour check covers exactly the board's colours" {
+    const check = comptime check: {
+        var text: []const u8 = "CHECK (colour IN (";
+        for (std.enums.values(board.Colour), 0..) |colour, index| {
+            if (index > 0) text = text ++ ", ";
+            text = text ++ std.fmt.comptimePrint("{d}", .{colour.number()});
+        }
+        break :check text ++ "))";
+    };
+    try std.testing.expect(std.mem.indexOf(u8, all[6].sql, check) != null);
 }
 
 // Looks for migration 5's walk cap built from `lookup.ancestor_count_max`, so
