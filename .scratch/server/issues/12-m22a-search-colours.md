@@ -120,15 +120,27 @@ A snippet is at most 160 characters.
 
 ### The search rules (the fake and the server both follow them)
 
+Rules 1 to 3 as amended on 26/11/2026 (comms decided; the operator may change
+it): a wrong letter from 6 characters, not 5; no results for a query with no
+word of 3 or more; the Unicode version of the lower-case table.
+
 1. **The query.** Trimmed as a name is. Over 100 characters: `too_long`.
    Under 3: no results. Otherwise it is split into words at runs of ASCII
-   space, tab, carriage return and line feed.
+   space, tab, carriage return and line feed. A query with no word of 3 or
+   more characters (such as "a b c") gives no results: the index finds text by
+   three characters at a time. A shorter word beside a word of 3 or more is
+   still checked.
 2. **Case.** Each code point is compared in lower case (its own lower case
-   when that is one code point; else as it is). "É" matches "é".
+   when that is one code point; else as it is). "É" matches "é". The server
+   holds a table of Unicode 16.0's one-code-point lower cases, generated from
+   its `UnicodeData.txt`.
 3. **A word matches a text** where the text holds the word as a part word.
-   A word of 5 or more characters also matches where the text holds it with
-   one character different (same length) or one character more (the word is
+   A word of 6 or more characters also matches where the text holds it with
+   one character different (same length). A word of 5 or more characters also
+   matches where the text holds it with one character more (the word is
    missing that character). The match is the run of the text that matched.
+   (A wrong letter in the middle of a 5-character word leaves none of its
+   trigrams, so finding it would read every row.)
 4. **A field matches** when every word of the query matches in it. Its marks
    are each word's first match, in order, with overlapping marks joined
    (touching marks stay apart).
@@ -204,7 +216,14 @@ Server (work-decisions):
   it. Tests: set, change, clear, `NotFound`, `BadColour`.
 - [ ] 5. **Migration 8: the search index.** An FTS5 table `ticket_search`
   (tokenizer `trigram`) over ticket names, IDs, descriptions and comments,
-  filled from the existing rows. Tests: a new file; a file at version 7 with
+  filled from the existing rows. One row per ticket (its name, ID and
+  description; rowid = the ticket's number) and one row per comment (rowid =
+  ticket number × 2^27 + comment number), so reading rowids highest first
+  gives rule 7's ticket order and rule 5's newest comment first. Bounds,
+  asserted at compile time: ticket and comment numbers are at most
+  `generated_number_max` (99,999,999), under 2^27 (134,217,728), so a comment's
+  rowid is under 2^54, inside SQLite's signed 64-bit rowid, and above every
+  ticket row's rowid. Tests: a new file; a file at version 7 with
   tickets and comments is indexed; the schema snapshot.
 - [ ] 6. **The index kept in each change.** Create, rename, describe, remove a
   ticket, add and remove a comment each update `ticket_search` in the same
@@ -213,8 +232,8 @@ Server (work-decisions):
 - [ ] 7. **`store.search`.** The query cleaned (trim, limit, FTS5 syntax
   quoted so no query is an FTS5 error), the best 50 tickets, best first, one
   result per ticket (its best match), with the snippet and its marks. Tests:
-  a part word; one wrong letter and one missing letter in a word of 5 or more
-  letters; marks in code points after "é" and "🙂"; a ticket ID; name before description before comment on equal
+  a part word; one wrong letter in a word of 6 characters (and not in one of
+  5); one missing letter in a word of 5; a query of only short words; marks in code points after "é" and "🙂"; a ticket ID; name before description before comment on equal
   scores; 2, 3, 100 and 101 characters; quotes and FTS5 operators in the
   query; a removed ticket's text not found.
 - [ ] 8. **Query-plan test.** Search reads `ticket_search` through its index,
