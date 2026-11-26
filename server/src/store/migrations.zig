@@ -31,6 +31,7 @@ pub const all = [_]Migration{
     embedded(7, "0007_ticket_colour.sql"),
     embedded(8, "0008_integer_types.sql"),
     embedded(9, "0009_ticket_search.sql"),
+    embedded(10, "0010_ticket_search_triggers.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -144,7 +145,8 @@ const version_digits_max = 10;
 /// Then it is copied beside itself, so a failed migration loses nothing.
 /// What the operator needs to know about a failure goes in
 /// `diagnostics`. First it adds the server's SQL functions to `writer`
-/// (`search.functions_register`): migration 9 calls them.
+/// (`search.functions_register`): migration 9 calls them, and the triggers
+/// migration 10 makes call them on each write of a ticket or comment.
 pub fn migrate(
     writer: *sqlite.Database,
     list: []const Migration,
@@ -1581,16 +1583,24 @@ test "migration 7's colour check covers exactly the board's colours" {
 
 // Looks for migration 9's ticket ID built from `board.ticket_id`'s prefix, so
 // the index holds the IDs the API writes.
-test "migration 9's ticket IDs are the API's" {
-    const id = std.fmt.comptimePrint("search_fold('{s}' || number)", .{board.ticket_id.id_prefix});
+test "migration 9's ticket IDs are the API's, and so are migration 10's" {
+    const prefix = board.ticket_id.id_prefix;
+    const id = std.fmt.comptimePrint("search_fold('{s}' || number)", .{prefix});
     try std.testing.expect(std.mem.indexOf(u8, all[8].sql, id) != null);
+    const new_id = std.fmt.comptimePrint("search_fold('{s}' || NEW.number)", .{prefix});
+    try std.testing.expectEqual(2, std.mem.count(u8, all[9].sql, new_id));
 }
 
 // Looks for migration 9's comment rowid built from `search.comment_rowid_base`,
 // so the index and the search agree on where a comment sits.
-test "migration 9's comment rowids are the search's" {
-    const rowid = std.fmt.comptimePrint("ticket * {d} + number", .{search.comment_rowid_base});
+test "migration 9's comment rowids are the search's, and so are migration 10's" {
+    const base = search.comment_rowid_base;
+    const rowid = std.fmt.comptimePrint("ticket * {d} + number", .{base});
     try std.testing.expect(std.mem.indexOf(u8, all[8].sql, rowid) != null);
+    const new_rowid = std.fmt.comptimePrint("NEW.ticket * {d} + NEW.number", .{base});
+    try std.testing.expect(std.mem.indexOf(u8, all[9].sql, new_rowid) != null);
+    const old_rowid = std.fmt.comptimePrint("OLD.ticket * {d} + OLD.number", .{base});
+    try std.testing.expect(std.mem.indexOf(u8, all[9].sql, old_rowid) != null);
 }
 
 // Looks for migration 5's walk cap built from `lookup.ancestor_count_max`, so

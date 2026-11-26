@@ -8,6 +8,7 @@ const settings = @import("settings.zig");
 const Diagnostics = @import("Diagnostics.zig");
 const Connection = @import("Connection.zig");
 const Wal = @import("Wal.zig");
+const search = @import("search.zig");
 const testing = @import("testing.zig");
 
 writer: Connection,
@@ -145,6 +146,9 @@ fn open_writer(
 fn open_reader(reader: *Connection, database: *sqlite.Database) Error!void {
     std.debug.assert(!database.in_transaction());
     try settings.apply_reader(database);
+    // A reader prepares every statement, the writes too, and preparing a
+    // write compiles migration 10's triggers, which call `search_fold`.
+    try search.functions_register(database);
     try Connection.init(reader, database.*);
 }
 

@@ -194,3 +194,39 @@ CREATE TRIGGER ticket__stage_integer_update BEFORE UPDATE OF stage ON ticket
 WHEN typeof(NEW.stage) <> 'integer'
 BEGIN SELECT RAISE(ABORT, 'ticket.stage is a whole number'); END
 
+trigger ticket_search__comment_delete
+CREATE TRIGGER ticket_search__comment_delete AFTER DELETE ON comment
+BEGIN
+  DELETE FROM ticket_search WHERE rowid = OLD.ticket * 134217728 + OLD.number;
+END
+
+trigger ticket_search__comment_insert
+CREATE TRIGGER ticket_search__comment_insert AFTER INSERT ON comment
+BEGIN
+  INSERT INTO ticket_search (rowid, comment)
+  VALUES (NEW.ticket * 134217728 + NEW.number, search_fold(NEW.text));
+END
+
+trigger ticket_search__ticket_delete
+CREATE TRIGGER ticket_search__ticket_delete AFTER DELETE ON ticket
+BEGIN
+  DELETE FROM ticket_search WHERE rowid = OLD.number;
+END
+
+trigger ticket_search__ticket_insert
+CREATE TRIGGER ticket_search__ticket_insert AFTER INSERT ON ticket
+BEGIN
+  INSERT INTO ticket_search (rowid, name, id, description)
+  VALUES (NEW.number, search_fold(NEW.name), search_fold('TL-' || NEW.number),
+    search_fold(NEW.description));
+END
+
+trigger ticket_search__ticket_update
+CREATE TRIGGER ticket_search__ticket_update AFTER UPDATE OF name, description ON ticket
+BEGIN
+  DELETE FROM ticket_search WHERE rowid = OLD.number;
+  INSERT INTO ticket_search (rowid, name, id, description)
+  VALUES (NEW.number, search_fold(NEW.name), search_fold('TL-' || NEW.number),
+    search_fold(NEW.description));
+END
+

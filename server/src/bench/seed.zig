@@ -163,6 +163,9 @@ fn seed_open(path: [:0]const u8) !sqlite.Database {
     var database = try sqlite.Database.open(path, .read_write_create);
     errdefer database.close();
     try database.exec(seed_settings);
+    // The search index's triggers call `search_fold` on each ticket and
+    // comment the seed writes, so the seed fills the index as the server would.
+    try store.search.functions_register(&database);
     try expect_empty(&database);
     std.debug.assert(!database.in_transaction());
     return database;

@@ -185,12 +185,17 @@ comptime {
     }).len <= name_bytes_max);
 }
 
+/// The bytes a ticket and a comment each take in the search index, rounded up
+/// from the full board's 11 million rows, migrated: 3.3 GB (decimal units here
+/// and below).
+const search_row_bytes: u64 = 300;
 /// The bytes a ticket, a comment and a roll-up row take in the file, with
-/// their indexes, rounded up from a seeded file of 8,192 tickets (8.9 MB;
-/// the test below checks the estimate against it). The full board comes to
-/// about 6.8 GB with the margin.
-const ticket_bytes: u64 = 200;
-const comment_bytes: u64 = 130;
+/// their indexes, the search index's included, rounded up from a seeded file
+/// of 8,192 tickets (8.9 MB before the search index, 15.6 MB with it; the test
+/// below checks the estimate against it). The full board comes to about
+/// 10.9 GB with the margin.
+const ticket_bytes: u64 = 200 + search_row_bytes;
+const comment_bytes: u64 = 130 + search_row_bytes;
 const rollup_row_bytes: u64 = 24;
 
 /// The bytes free for a new file in `directory`, as `df -Pk` gives them: the

@@ -4,6 +4,12 @@
 const std = @import("std");
 const board = @import("board");
 const sqlite = @import("sqlite");
+const Store = @import("Store.zig");
+const Ticket = @import("Ticket.zig");
+const Comment = @import("Comment.zig");
+const tickets = @import("tickets.zig");
+const comments = @import("comments.zig");
+const testing = @import("testing.zig");
 
 /// A comment's rowid is its ticket's number times this, plus its own number.
 /// Ticket and comment numbers are under it, so every comment's rowid is above
@@ -51,8 +57,9 @@ const SearchFold = struct {
 };
 
 /// Adds `search_fold` to `database`. Migration 9 calls it to fill the index,
-/// so the connection that runs that migration needs it: without it the
-/// migration fails with "no such function".
+/// and migration 10's triggers call it on every write of a ticket's name or
+/// description or of a comment, so every connection that writes those needs
+/// it: without it such a write fails with "no such function".
 pub fn functions_register(database: *sqlite.Database) sqlite.Error!void {
     try database.text_function_create("search_fold", SearchFold);
 }
@@ -82,4 +89,79 @@ test "a comment's rowid sorts by its ticket, then by itself, above every ticket"
     try std.testing.expect(newer > older);
     const last = comment_rowid(.{ .ticket_number = number_max, .comment_number = number_max });
     try std.testing.expectEqual(number_max * comment_rowid_base + number_max, last);
+}
+
+/// The rowids in the index that `query`, an FTS5 query, finds, highest first,
+/// written into `rowids`.
+fn test_found(store: *Store, query: [:0]const u8, rowids: []i64) ![]const i64 {
+    std.debug.assert(query.len >= 1);
+    std.debug.assert(rowids.len >= 1);
+    var rows = try store.readers[0].database.prepare(
+        "SELECT rowid FROM ticket_search WHERE ticket_search MATCH ?1 ORDER BY rowid DESC",
+    );
+    defer rows.finalize();
+
+    try rows.bind_all(&.{.{ .text = query }});
+    for (rowids, 0..) |*rowid, index| {
+        if (try rows.step() == .done) return rowids[0..index];
+        rowid.* = rows.column_integer(0);
+    }
+    try std.testing.expectEqual(.done, try rows.step());
+    return rowids;
+}
+
+/// Checks that `query` finds exactly `expected` in the index, highest first.
+fn test_expect_found(store: *Store, query: [:0]const u8, expected: []const i64) !void {
+    var rowids: [8]i64 = undefined;
+    std.debug.assert(expected.len <= rowids.len);
+    const found = try test_found(store, query, &rowids);
+    std.testing.expectEqualSlices(i64, expected, found) catch |failure| {
+        std.debug.print("query: {s}\n", .{query});
+        return failure;
+    };
+}
+
+// Each change that adds, changes or removes text changes the index in the same
+// transaction, so a search after it finds the new text and not the old.
+test "each change keeps the search index to the board's text" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var ticket: Ticket = undefined;
+    const login: tickets.New = .{ .parent = null, .name = "Login", .dates = null };
+    try tickets.create(&store, &login, &testing.now, &ticket);
+    const form: tickets.New = .{ .parent = 1, .name = "Form", .dates = null };
+    try tickets.create(&store, &form, &testing.now, &ticket);
+    try test_expect_found(&store, "name : \"login\"", &.{1});
+    try test_expect_found(&store, "id : \"tl-2\"", &.{2});
+
+    try tickets.rename(&store, 1, "Sign İn", &testing.now, &ticket);
+    try test_expect_found(&store, "name : \"login\"", &.{});
+    // The index holds the name folded by `search_fold`, as migration 9 does.
+    try test_expect_found(&store, "name : \"sign in\"", &.{1});
+
+    try tickets.set_description(&store, 2, "Fields for the address.", &testing.now, &ticket);
+    try test_expect_found(&store, "description : \"address\"", &.{2});
+    try tickets.set_description(&store, 2, "", &testing.now, &ticket);
+    try test_expect_found(&store, "description : \"address\"", &.{});
+    // A change that keeps the text, such as a move, leaves the row as it is.
+    try tickets.move(&store, 2, .{ .stage = .done, .index = .bottom }, &testing.now, &ticket);
+    try test_expect_found(&store, "name : \"form\"", &.{2});
+
+    var comment: Comment = undefined;
+    try comments.add(&store, 2, "The submit button is grey.", &testing.now, &comment);
+    try comments.add(&store, 1, "Submit works now.", &testing.now, &comment);
+    const on_form = comment_rowid(.{ .ticket_number = 2, .comment_number = 1 });
+    const on_sign_in = comment_rowid(.{ .ticket_number = 1, .comment_number = 2 });
+    try test_expect_found(&store, "comment : \"submit\"", &.{ on_form, on_sign_in });
+    try comments.remove(&store, 2);
+    try test_expect_found(&store, "comment : \"submit\"", &.{on_form});
+
+    // A removed ticket takes its own row and its comments' rows with it.
+    try tickets.remove(&store, 2);
+    try test_expect_found(&store, "\"form\" OR \"submit\" OR \"tl-2\"", &.{});
+    try test_expect_found(&store, "name : \"sign in\"", &.{1});
 }
