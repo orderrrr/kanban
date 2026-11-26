@@ -88,6 +88,11 @@ const TestServer = struct {
 
     fn stop(test_server: *TestServer) void {
         test_server.server.stop();
+        test_server.close();
+    }
+
+    /// Frees what `start` made, once the server has stopped.
+    fn close(test_server: *TestServer) void {
         std.testing.allocator.free(test_server.workers);
         test_server.store.close();
         test_server.directory.cleanup();
@@ -315,6 +320,68 @@ test "the server answers a request over TCP and stops" {
     const answer = try test_server.exchange(text, &answer_buffer);
     try std.testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 200 OK\r\n"));
     try std.testing.expect(std.mem.endsWith(u8, answer, "\"next\":null}}}"));
+}
+
+// A stop with no client ends within the accept thread's wait, and takes no
+// connection of its own to wake it: closing the listener does not wake a
+// waiting `accept` on macOS, and a wake connection that cannot be made would
+// leave the stop waiting for some other client.
+test "a server stops with no client and no wake connection" {
+    const test_server = try TestServer.start(1, .{});
+    const started = std.Io.Timestamp.now(io, .awake);
+    server_stop_within(&test_server.server) catch |cause| {
+        // A stop that hangs leaves its server running: nothing is freed.
+        if (cause != error.TestTimedOut) test_server.stop();
+        return cause;
+    };
+    defer test_server.close();
+
+    const stopped = std.Io.Timestamp.now(io, .awake);
+    try std.testing.expectEqual(0, test_server.server.accepted_count.load(.monotonic));
+    try std.testing.expect(started.durationTo(stopped).toMilliseconds() < test_stop_ms_max);
+}
+
+/// The longest a stop with no client may take: the plan's 1 s, ten of the
+/// accept thread's waits.
+const test_stop_ms_max: i64 = 1_000;
+
+comptime {
+    std.debug.assert(Server.accept_wait_ms * 10 == test_stop_ms_max);
+}
+
+// The accept thread's `accept` after its wait relies on this: a connection
+// the client resets before the server takes it stays in the accept queue,
+// so `accept` returns, with it or `ConnectionAborted`, and does not block.
+test "a connection reset before accept does not block accept" {
+    var listener = try Server.listener_open(0);
+    defer listener.deinit(io);
+
+    const port = listener.socket.address.getPort();
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    const options: std.Io.net.IpAddress.ConnectOptions = .{
+        .mode = .stream,
+        .protocol = .tcp,
+        .timeout = .none,
+    };
+    const client = try address.connect(io, options);
+    errdefer client.close(io);
+    // Linger on with no time: the close sends a reset, not the usual end.
+    const linger_none: std.c.linger = .{ .onoff = 1, .linger = 0 };
+    try socket.option_set(client.socket.handle, std.c.SO.LINGER, std.mem.asBytes(&linger_none));
+    client.close(io);
+
+    const watched = try test_http.Watched.start(test_accept_once, .{&listener});
+    try watched.join_within();
+}
+
+/// Takes one connection from `listener` and closes it. The client reset it,
+/// so the only failure allowed is `ConnectionAborted`.
+fn test_accept_once(listener: *std.Io.net.Server) void {
+    const stream = listener.accept(io) catch |cause| {
+        std.debug.assert(cause == error.ConnectionAborted);
+        return;
+    };
+    stream.close(io);
 }
 
 /// One test client thread: makes tickets and reads the top level,
@@ -767,7 +834,14 @@ test "the 65th stream gets 503 until a slot is free" {
 /// Stops `test_server` on a thread of its own and waits
 /// `test_http.thread_wait_ms` at most, so a stop that hangs fails the test.
 fn stop_within(test_server: *TestServer) !void {
-    const watched = try test_http.Watched.start(TestServer.stop, .{test_server});
+    try server_stop_within(&test_server.server);
+    test_server.close();
+}
+
+/// Stops `server` on a thread of its own and waits `test_http.thread_wait_ms`
+/// at most: `TestTimedOut` when it hangs, with the server left running.
+fn server_stop_within(server: *Server) !void {
+    const watched = try test_http.Watched.start(Server.stop, .{server});
     try watched.join_within();
 }
 
