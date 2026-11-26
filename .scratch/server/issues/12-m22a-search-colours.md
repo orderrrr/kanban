@@ -24,12 +24,45 @@ Two features the operator asked for on the board:
   choose a result; Enter or a click opens the ticket. A comment match opens
   the ticket with its comments sidebar on that comment.
 - **Ticket colours (TL-111).** The operator gives a ticket one of six colours,
-  or none, in the ticket's details panel. A coloured ticket's card has a 4px
-  edge of that colour on its left. Agents set it through MCP.
+  or none, in the ticket's details panel. A coloured ticket's whole card is
+  tinted: the tint is its background, with a 1px border one shade darker so it
+  stays apart from the grey column. Agents set it through MCP.
 
 The proposal is in `.scratch/web/mockups/Search-and-colours.html`: artboard A
-(search as a dialog, recommended), artboard B (search in the right sidebar,
-the alternative) and artboard C (colours).
+(search as a dialog, chosen by the operator on 26/11/2026), artboard B (search
+in the right sidebar, not chosen), artboard C (the tinted cards and the colour
+row) and artboard D (the six tints and None, light and dark, each with a
+decision line, a selected, a hovered, an overdue and a carried card).
+
+### The tints (checked 26/11/2026)
+
+| Colour | Light tint, border | Dark tint, border |
+|---|---|---|
+| None | `#ffffff`, none (as today) | `#161b22`, `#30363d` |
+| Red | `#ffebe9`, `#ffcecb` | `#3a1d21`, `#6e2b30` |
+| Orange | `#fff0e0`, `#ffd1ac` | `#3a2414`, `#6b3c1c` |
+| Yellow | `#fff8c5`, `#eed888` | `#33290d`, `#5c4a12` |
+| Green | `#dafbe1`, `#aceebb` | `#15301f`, `#22543a` |
+| Blue | `#ddf4ff`, `#b6e3ff` | `#122a40`, `#1f4a70` |
+| Purple | `#f5ecff`, `#e0cffc` | `#2b1f40`, `#4b3473` |
+
+On every tint (WCAG 2.2, 1.4.3 and 1.4.11):
+- card text (`#1f2328`; dark `#e6edf3`): light 13.8 to 15.8, dark 12.1 to 14.6, so 4.5:1 or more;
+- the ID and "done" text (`--text-muted`; dark `#9198a1`): light 5.3 to 6.1, dark 4.9 to 5.9, so 4.5:1 or more;
+- the four stage colours in the progress bar, the selection outline, the
+  overdue border and the decision line's border: 3:1 or more each.
+
+The states on a tinted card:
+- **Decision line:** keeps its own orange pill (border, background and text),
+  so it reads the same on every tint.
+- **Selected:** the blue outline inside the card, as today.
+- **Hovered:** the edit and remove buttons show; the strip behind them takes
+  the card's tint (today it is white).
+- **Overdue:** the red border replaces the tint's border.
+- **Carried:** the card keeps its tint, with today's shadow and tilt.
+
+Contrast is checked by a unit test from the values themselves (item 14), so a
+changed value cannot drop below its ratio unseen.
 
 Done when:
 - `zig build test` passes, with tests for migrations 7 and 8, the search index
@@ -82,7 +115,7 @@ order rule (a request's rules before the state of what is changed).
 
 ## Seams with the server and M22
 
-- **Server half (work-server).** Items 1 to 12 below are server work. They
+- **Server half (work-decisions, decided 26/11/2026).** Items 1 to 12 below are server work. They
   follow the design's "Room to grow" steps (section 9), whose example is this
   search. The web items that need the real binary (24 and 25) wait for them;
   the others run on the fake from the start.
@@ -93,14 +126,17 @@ order rule (a request's rules before the state of what is changed).
 - **The fuzzy rule.** The FTS5 `trigram` tokenizer matches part words and is
   case-insensitive, but it does not forgive a wrong letter. Item 7 adds that:
   each word of the query matches as a part word, or by its trigrams when the
-  part-word match finds nothing. work-server picks the exact SQL; the tests
+  part-word match finds nothing. work-decisions picks the exact SQL; the tests
   in item 7 fix the behaviour.
 - **M22 (live updates).** Neither feature needs a new event kind: both changes
   send `changed`, as every change does. Search results are not live: they are
   read again at the next keystroke. If M22 changes the events, the colour
   change follows whatever the other ticket changes do.
 - **The details panel and the card** (web) are M19 and M21b code; the colour
-  row and the edge change them in place.
+  row and the tint change them in place.
+- **Migration numbers.** M22 may add a migration too. Whoever commits first
+  takes 7; the other renumbers (the operator, 26/11/2026). Items 3 and 5 say
+  7 and 8 for now.
 
 ## Plan
 
@@ -108,7 +144,7 @@ Every item gets its reviews (server: `mr-review`, `STYLE.md`, `TIGER_STYLE.md`;
 web: `mr-review`, `WEB_STYLE.md`), each in a separate subagent, its findings
 applied and its own commit (`M22a.1: FTS5 in SQLite`, and so on).
 
-Server (work-server):
+Server (work-decisions):
 
 - [ ] 1. **FTS5 in SQLite.** `-DSQLITE_ENABLE_FTS5` in `vendor/sqlite/build.zig`.
   Test: `sqlite_compileoption_used('ENABLE_FTS5')` is 1.
@@ -154,10 +190,12 @@ Web (work-web):
   and `TicketCard`; `SearchResult`, `Snippet`, `SearchPage`; the limits;
   `bad_colour` in `apiErrorCodes`. Tests: the type guards on valid, invalid
   and boundary values.
-- [ ] 14. **Colour values.** `ticketColourValues: Record<TicketColour, string>`
+- [ ] 14. **Tint values.** `ticketTints: Record<TicketColour, { tint, border }>`
   beside `stageColours` in `stages.ts`, as the stage colours are kept: one
-  place holds the hex values, each 3:1 or more against white (WCAG 1.4.11),
-  with the ratios in its comment. Test: each value's contrast is 3:1 or more.
+  place holds the light values of "The tints". Test: on each tint, card text
+  and `--text-muted` reach 4.5:1, and the four stage colours, the selection
+  blue, the danger red and the decision line's orange reach 3:1, computed
+  from the values (a small WCAG contrast helper in the test).
 - [ ] 15. **Fake: colour.** `setColour` in `api.ts` and `fake-api.ts`, and
   the colour on the level reads. Tests: set, change, clear, the refusals in
   order.
@@ -166,9 +204,11 @@ Web (work-web):
 - [ ] 17. **HTTP: colour and search.** `http-api.ts`'s `setColour` and
   `searchTickets`. Tests: the request each sends; the answers read and
   checked.
-- [ ] 18. **The card's edge.** `TicketCard` draws the 4px edge from the
-  ticket's token; a card with no colour is as today. Tests: an edge for each
-  colour, none for null.
+- [ ] 18. **The card's tint.** `TicketCard` takes its background and border
+  from the ticket's colour (item 14's values); a card with no colour is as
+  today. The hover strip behind the edit and remove buttons takes the card's
+  background, not white. Overdue keeps the red border. Tests: each colour's
+  background and border; none for null; overdue on a tinted card.
 - [ ] 19. **The colour row.** `ColourPicker.svelte` in the details panel: a
   radio group of None and the six, named by colour for a screen reader, with
   arrow keys as a radio group has. A pick calls `setColour`; the server's
@@ -205,12 +245,11 @@ Web (work-web):
 
 ## Decided (the operator may change any of them)
 
-- **A fixed palette of six, not any colour.** A free colour can be too light
-  to see on white or clash with the stage colours; six named colours keep
-  each edge visible (3:1) and let an agent set one by name.
-- **The edge only, not a tint.** A tint behind the text would need its own
-  contrast check per colour, and would fight the orange "Waiting on a
-  decision" line.
+- **A fixed palette of six, not any colour.** A free colour can drop card
+  text below 4.5:1 or hide the stage colours; six checked tints keep every
+  ratio (see "The tints") and let an agent set one by name.
+- **The whole card tinted** (the operator, 26/11/2026, in place of the
+  proposed 4px edge).
 - **No inheritance.** A sub-ticket has its own colour or none. Inheriting
   would colour whole levels and lose the point (one ticket stands out).
 - **MCP gets both tools.** The design's rule: every change and read has a
@@ -224,14 +263,17 @@ Web (work-web):
 - **3 characters minimum.** The trigram index cannot answer fewer without a
   full scan.
 
+- **Search as a dialog over the page** (the operator, 26/11/2026, artboard A).
+
 ## Real decisions for the operator
 
-1. **The search's shape.** A dialog over the page (artboard A, recommended)
-   or the right sidebar (artboard B). The dialog is what Cmd+K means in most
-   tools, it leaves the comments or decisions sidebar as it was, and a comment
-   match can open the comments sidebar beside it. The sidebar reuses
-   `Sidebar` as it is, but replaces the open sidebar while searching. Cost of
-   the dialog: one new component (`SearchDialog`), with its own focus trap.
+1. **Dark mode.** The board has no dark mode today: every colour in the page
+   is a light one. The dark tints are chosen and checked (artboard D and "The
+   tints"), but recommended: ship the light tints only, and put the dark
+   values in when a dark mode is built. Building dark tints now would be code
+   no screen shows (WEB_STYLE 1.4, YAGNI). The other option is to add a dark
+   mode for the whole page to M22a, which is about every component's colours
+   and out of this milestone's scope.
 
 ## Risks
 
