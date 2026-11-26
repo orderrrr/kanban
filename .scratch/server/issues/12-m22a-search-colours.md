@@ -421,3 +421,14 @@ colour half of 17.
   browser does, so the dialog keeps no box reference. WEB_STYLE: the
   failure uses `Problem` (1.2); no unused `close` stub (1.4); marks found by
   role (7.2); `isPageFault` decides what is reported.
+- **M22a.21** (`580db65`). Two review rounds. Round 1 mr-review: Escape in
+  the search also closed a sidebar under it (now marked used, with a test);
+  Cmd+K in a text field (the operator chose to ignore it there, and Cmd only
+  on a Mac); the `sidebarOpeners` comment; Shift and Alt with K. Round 1
+  code-style and WEB_STYLE: `controlsId` in place of `sidebarId` (done in
+  TL-207's `HeaderButton`), full-sentence comments. Round 2 code-style: one
+  `fieldSelector` for the search keys, the sidebars' Escape and the board's;
+  the search's own ID in `opensSearch`; comments on `onCancel`,
+  `focusOpener` and `HeaderButton`; one `afterEach`. Round 2 mr-review: the
+  plan's items 21 and 23 and the decisions (`6165ab9`). Round 2 WEB_STYLE:
+  nothing.
