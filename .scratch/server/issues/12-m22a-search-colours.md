@@ -3,7 +3,8 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written 26/11/2026; waiting for the operator's approval. No code before it.
+Status: plan approved by the operator on 26/11/2026, as written, with light tints only. Server items
+  1 to 12: work-decisions. Web items 13 to 26: work-web (items 24 and 25 wait for the server items on main).
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-179 (under TL-2), with items M22a.1 to M22a.26 as TL-180 to TL-205 in To do.
@@ -265,9 +266,11 @@ Web (work-web):
 
 - **Search as a dialog over the page** (the operator, 26/11/2026, artboard A).
 
-## Real decisions for the operator
+- **Light tints only** (the operator, 26/11/2026, with the plan's approval).
 
-1. **Dark mode.** The board has no dark mode today: every colour in the page
+## Real decisions for the operator (answered)
+
+1. **Dark mode.** Answered 26/11/2026: light tints only. The board has no dark mode today: every colour in the page
    is a light one. The dark tints are chosen and checked (artboard D and "The
    tints"), but recommended: ship the light tints only, and put the dark
    values in when a dark mode is built. Building dark tints now would be code
