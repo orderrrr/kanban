@@ -356,6 +356,59 @@ pub fn cache_miss_count(database: *const Database) u64 {
     return @intCast(current);
 }
 
+/// One finished statement, as SQLite's profile hook gives it: its SQL as it
+/// was prepared, valid only during the call, and how long it ran, from its
+/// first step to its last, the caller's time between steps included.
+/// SQLite measures it on the wall clock, to the millisecond.
+pub const StatementTime = struct { sql: []const u8, duration_nanoseconds: u64 };
+
+/// Calls `on_statement` with `context` as each statement on this connection
+/// finishes (`SQLITE_TRACE_PROFILE`), until `profile_clear`. A trigger's
+/// work counts in the statement that fired it. A virtual table's own
+/// statements (FTS5's) are reported too, and also count in the statement
+/// that ran them; COMMIT includes FTS5's flush of its pending rows. The WAL
+/// hook, and any checkpoint it runs, comes after and counts in none.
+pub fn profile_set(
+    database: *Database,
+    comptime Context: type,
+    context: *Context,
+    comptime on_statement: fn (*Context, *const StatementTime) void,
+) void {
+    const hook = struct {
+        fn call(
+            mask: c_uint,
+            raw: ?*anyopaque,
+            statement: ?*anyopaque,
+            elapsed: ?*anyopaque,
+        ) callconv(.c) c_int {
+            std.debug.assert(mask == c.SQLITE_TRACE_PROFILE);
+            const nanoseconds: *const i64 = @ptrCast(@alignCast(elapsed.?));
+            // The wall clock can step back during a statement.
+            const duration_nanoseconds: u64 = @intCast(@max(0, nanoseconds.*));
+            const sql = c.sqlite3_sql(@ptrCast(statement.?));
+            std.debug.assert(sql != null);
+            const time: StatementTime = .{
+                .sql = std.mem.span(sql),
+                .duration_nanoseconds = duration_nanoseconds,
+            };
+            on_statement(@ptrCast(@alignCast(raw.?)), &time);
+            // The hook's answer is unused for a profile.
+            return 0;
+        }
+    };
+    const mask: c_uint = c.SQLITE_TRACE_PROFILE;
+    const result = c.sqlite3_trace_v2(database.handle, mask, &hook.call, context);
+    // The mask and the handle are good, so SQLite has no reason to refuse.
+    std.debug.assert(result == c.SQLITE_OK);
+}
+
+/// Stops the calls `profile_set` started.
+pub fn profile_clear(database: *Database) void {
+    const result = c.sqlite3_trace_v2(database.handle, 0, null, null);
+    // No mask and no hook: SQLite has no reason to refuse.
+    std.debug.assert(result == c.SQLITE_OK);
+}
+
 /// SQLite's message about the most recent call on this connection, for the
 /// log, or null when that call worked. Read it straight after the failed call:
 /// the next call on the connection replaces it.
@@ -432,6 +485,34 @@ test "a connection counts the pages its cache did not hold" {
     notes.reset();
     try std.testing.expectEqual(.row, try notes.step());
     try std.testing.expectEqual(miss_count_cold, reader.cache_miss_count());
+}
+
+// Each statement that finishes is reported once, with its SQL; after the
+// hook is taken away, none is.
+test "a connection reports each finished statement" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try Database.open(path, .read_write_create);
+    defer database.close();
+
+    const Seen = struct {
+        count: u32 = 0,
+        last_create: bool = false,
+        fn on_statement(seen: *@This(), time: *const StatementTime) void {
+            seen.count += 1;
+            seen.last_create = std.mem.startsWith(u8, time.sql, "CREATE TABLE note");
+        }
+    };
+    var seen: Seen = .{};
+    database.profile_set(Seen, &seen, Seen.on_statement);
+    try database.exec("CREATE TABLE note (text TEXT)");
+    try std.testing.expectEqual(1, seen.count);
+    try std.testing.expect(seen.last_create);
+    database.profile_clear();
+    try database.exec("INSERT INTO note VALUES ('a')");
+    try std.testing.expectEqual(1, seen.count);
 }
 
 test "a missing file cannot be opened read-only" {

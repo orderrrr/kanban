@@ -844,14 +844,77 @@ const Structure = struct {
     write_count: u64,
 };
 
+/// The start of a statement's SQL E keeps: enough to tell the store's
+/// statements apart.
+const statement_sql_bytes_max: u8 = 60;
+
+/// One statement E keeps: the start of its SQL and how long it ran.
+const KeptStatement = struct {
+    sql_buffer: [statement_sql_bytes_max]u8,
+    sql_bytes: u8,
+    duration_nanoseconds: u64,
+
+    fn sql(kept: *const KeptStatement) []const u8 {
+        std.debug.assert(kept.sql_bytes >= 1);
+        std.debug.assert(kept.sql_bytes <= statement_sql_bytes_max);
+        return kept.sql_buffer[0..kept.sql_bytes];
+    }
+};
+
+/// The statements of a change E keeps: its longest. The outer statement
+/// counts the time of FTS5's statements inside it, so with several kept, the
+/// gap between COMMIT and its FTS5 statements is the log write's.
+const longest_kept_count_max: u8 = 4;
+
+/// A change's longest statements as SQLite's profile hook reports them,
+/// longest first, and how many statements it ran.
+const Longest = struct {
+    kept: [longest_kept_count_max]KeptStatement = undefined,
+    kept_count: u8 = 0,
+    statement_count: u32 = 0,
+
+    fn on_statement(longest: *Longest, time: *const sqlite.Database.StatementTime) void {
+        std.debug.assert(time.sql.len >= 1);
+        std.debug.assert(longest.kept_count <= longest_kept_count_max);
+        longest.statement_count += 1;
+        // Where it goes among the kept, longest first.
+        var index: u8 = longest.kept_count;
+        while (index > 0) : (index -= 1) {
+            if (longest.kept[index - 1].duration_nanoseconds >= time.duration_nanoseconds) break;
+        }
+        if (index == longest_kept_count_max) return;
+        const last_index: u8 = @min(longest.kept_count, longest_kept_count_max - 1);
+        var move_index: u8 = last_index;
+        while (move_index > index) : (move_index -= 1) {
+            longest.kept[move_index] = longest.kept[move_index - 1];
+        }
+        const sql = time.sql[0..@min(time.sql.len, statement_sql_bytes_max)];
+        longest.kept[index] = .{
+            .sql_buffer = undefined,
+            .sql_bytes = @intCast(sql.len),
+            .duration_nanoseconds = time.duration_nanoseconds,
+        };
+        @memcpy(longest.kept[index].sql_buffer[0..sql.len], sql);
+        longest.kept_count = last_index + 1;
+        std.debug.assert(longest.kept_count >= 1);
+    }
+
+    fn slice(longest: *const Longest) []const KeptStatement {
+        std.debug.assert(longest.kept_count <= longest_kept_count_max);
+        return longest.kept[0..longest.kept_count];
+    }
+};
+
 /// One change E timed: how long it took, the log frames it wrote, the pages
 /// it read that the writer's cache did not hold, the reads it sent to the
-/// disk, and the search index's structure before and after it.
+/// disk, its longest statements, and the search index's structure before
+/// and after it.
 const TailChange = struct {
     duration_microseconds: u32,
     frame_count: u32,
     cache_miss_count: u64,
     disk_read_count: u64,
+    longest: Longest,
     before: Structure,
     after: Structure,
 
@@ -948,6 +1011,15 @@ const Slowest = struct {
                 if (change.merge_due()) "  merge due" else "",
                 if (change.merge_finished()) ", finished" else "",
             });
+            std.debug.print("    {d} statements, the longest:\n", .{
+                change.longest.statement_count,
+            });
+            for (change.longest.slice()) |*statement| {
+                std.debug.print("      {d} ms: {s}\n", .{
+                    @divFloor(statement.duration_nanoseconds, std.time.ns_per_ms),
+                    statement.sql(),
+                });
+            }
         }
     }
 };
@@ -1042,7 +1114,38 @@ fn tail_change(
     const log_bytes_before = try wal_bytes(io, path);
     const cache_miss_count_before = database.cache_miss_count();
     const disk_read_count_before = disk_read_count();
-    const started_at = std.Io.Clock.awake.now(io);
+    var longest: Longest = .{};
+    const duration_microseconds = timed: {
+        database.profile_set(Longest, &longest, Longest.on_statement);
+        // The hook holds a pointer to `longest`, and the readings after the
+        // change are not its statements.
+        defer database.profile_clear();
+        const started_at = std.Io.Clock.awake.now(io);
+        try tail_change_make(board_store, options, text);
+        break :timed Histogram.microseconds_since(io, started_at);
+    };
+    std.debug.assert(longest.kept_count >= 1);
+    const cache_miss_count_after = database.cache_miss_count();
+    // SQLite's count only grows: it is read, never reset.
+    std.debug.assert(cache_miss_count_after >= cache_miss_count_before);
+    const disk_read_count_after = disk_read_count();
+    std.debug.assert(disk_read_count_after >= disk_read_count_before);
+    const log_bytes_after = try wal_bytes(io, path);
+    return .{
+        .duration_microseconds = duration_microseconds,
+        .frame_count = try tail_frame_count(log_bytes_before, log_bytes_after),
+        .cache_miss_count = cache_miss_count_after - cache_miss_count_before,
+        .disk_read_count = disk_read_count_after - disk_read_count_before,
+        .longest = longest,
+        .before = before,
+        .after = try structure_read(database),
+    };
+}
+
+/// Makes the change `options` names, with `text`.
+fn tail_change_make(board_store: *store.Store, options: TailOptions, text: []const u8) !void {
+    std.debug.assert(options.ticket_number >= 1);
+    std.debug.assert(text.len >= 1);
     switch (options.kind) {
         .description => {
             var ticket: store.Ticket = undefined;
@@ -1065,15 +1168,11 @@ fn tail_change(
             );
         },
     }
-    const duration_microseconds = Histogram.microseconds_since(io, started_at);
-    const cache_miss_count_after = database.cache_miss_count();
-    // SQLite's count only grows: it is read, never reset.
-    std.debug.assert(cache_miss_count_after >= cache_miss_count_before);
-    const cache_miss_count = cache_miss_count_after - cache_miss_count_before;
-    const disk_read_count_after = disk_read_count();
-    std.debug.assert(disk_read_count_after >= disk_read_count_before);
-    const disk_read_count_change = disk_read_count_after - disk_read_count_before;
-    const log_bytes_after = try wal_bytes(io, path);
+}
+
+/// The log frames a change wrote: the log's growth over it, from `log_bytes_before`
+/// to `log_bytes_after`, less the log's own header when it began empty.
+fn tail_frame_count(log_bytes_before: u64, log_bytes_after: u64) !u32 {
     std.debug.assert(log_bytes_after > log_bytes_before);
     // An empty log gains its own header with its first frame.
     const log_header_bytes: u64 = if (log_bytes_before == 0) wal_head_bytes else 0;
@@ -1082,15 +1181,7 @@ fn tail_change(
     if (change_log_bytes > change_log_bytes_max) return error.ChangeTooLarge;
     // Every change writes at least its own page.
     std.debug.assert(change_log_bytes >= wal_frame_bytes);
-    const frame_count = @divExact(change_log_bytes, wal_frame_bytes);
-    return .{
-        .duration_microseconds = duration_microseconds,
-        .frame_count = @intCast(frame_count),
-        .cache_miss_count = cache_miss_count,
-        .disk_read_count = disk_read_count_change,
-        .before = before,
-        .after = try structure_read(database),
-    };
+    return @intCast(@divExact(change_log_bytes, wal_frame_bytes));
 }
 
 /// E: `tail_change_count` changes of each kind, on random tickets of the
@@ -1161,6 +1252,26 @@ test "a structure record's head gives its segments and write counter" {
     try std.testing.expectError(error.Corrupt, structure_parse(&too_many));
 }
 
+// Worked by hand: times 3, 1, 5, 2, 4 and 0 ms keep 5, 4, 3 and 2, longest
+// first; six statements counted.
+test "a change keeps its longest statements, longest first" {
+    var longest: Longest = .{};
+    for ([_]u64{ 3, 1, 5, 2, 4, 0 }) |milliseconds| {
+        const time: sqlite.Database.StatementTime = .{
+            .sql = "SELECT 1",
+            .duration_nanoseconds = milliseconds * std.time.ns_per_ms,
+        };
+        longest.on_statement(&time);
+    }
+    try std.testing.expectEqual(6, longest.statement_count);
+    try std.testing.expectEqual(longest_kept_count_max, longest.kept_count);
+    var kept_milliseconds: [longest_kept_count_max]u64 = undefined;
+    for (longest.slice(), 0..) |kept, index| {
+        kept_milliseconds[index] = @divExact(kept.duration_nanoseconds, std.time.ns_per_ms);
+    }
+    try std.testing.expectEqualSlices(u64, &.{ 5, 4, 3, 2 }, &kept_milliseconds);
+}
+
 // Worked by hand: nine bytes, eight of 0xff (7 bits each, 56 ones) and a
 // ninth of 0xff (8 bits), is 2^64 - 1.
 test "a nine-byte varint takes all eight bits of its last byte" {
@@ -1181,6 +1292,7 @@ test "the slowest changes are kept, and every change due merge work is counted" 
             .frame_count = 1,
             .cache_miss_count = 2,
             .disk_read_count = 1,
+            .longest = .{},
             .before = .{ .segment_count = 4, .write_count = if (worked) 63 else 64 },
             .after = .{ .segment_count = 5, .write_count = if (worked) 64 else 127 },
         });
@@ -1215,6 +1327,10 @@ test "a single change's frames and structure on a small board" {
         .text_index = 0,
     });
     try std.testing.expect(change.after.write_count > change.before.write_count);
+    // At least the change's own update and its commit, each reported.
+    try std.testing.expect(change.longest.statement_count >= 2);
+    try std.testing.expect(change.longest.kept_count >= 2);
+    try std.testing.expect(change.longest.slice()[0].sql().len >= 1);
     // SQLite's own count of the log's frames, the second column.
     var checkpoint = try database.prepare("PRAGMA wal_checkpoint(PASSIVE)");
     defer checkpoint.finalize();
