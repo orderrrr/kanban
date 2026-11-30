@@ -189,6 +189,14 @@ one-level misses are cold reads):
     as the board phase is warmed by its load; design section 4 records the
     cold first read (up to about 20 ms) as a known start-up cost.
 
+Decided by the operator on 30/11/2026, after the control run: keep M22.14
+and M22.15 as planned, then the gate (a flush stall that remains comes back
+with numbers); the old probe copy (`probe-pages.db`, 5.4 GB) and the v7
+one-level board deleted (free disk 9.2 to 15 GB); after migration 11 the
+bench's v10 files are renamed to their v11 names and migrate as the server
+opens them, which tests the upgrade a live board takes, in place of a
+9 GB reseed.
+
 Then the gate (M22.10) again in full: the three reviews from round 1 over
 all new code, and three default bench runs.
 
