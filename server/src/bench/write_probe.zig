@@ -16,15 +16,20 @@
 //!   `KANBAN_PROBE_DIR` and a fresh clone `probe-pages.db` of the full board:
 //!   the log frames each kind of change writes, by the table or index of
 //!   their page, which is what makes up the bytes a change writes to the log.
+//! - E, run on its own with `KANBAN_PROBE_TAIL_DIR` and a fresh clone
+//!   `probe-tail.db` of the full board: the slowest of many single changes
+//!   that write searchable text, each with the log frames it wrote, whether
+//!   it was due merge work in the search index, and whether it finished a
+//!   merge.
 //!
 //! Each run changes its clones and, as the store closes, folds their logs
 //! in: make fresh clones before every run (macOS's `/bin/cp -c`), of kept
 //! files at the store's page size, or the store rebuilds each clone as it
 //! opens it, with a copy beside it. The build
 //! caches a test run whatever the environment, so force one with a fresh
-//! `--cache-dir`, and leave `KANBAN_PROBE_DIR` and `KANBAN_PROBE_PAGES_DIR`
-//! unset otherwise, or `zig build test` runs the probes beside the other
-//! tests. The tests of D's counting run in the test step.
+//! `--cache-dir`, and leave the three variables unset otherwise, or
+//! `zig build test` runs the probes beside the other tests. The tests of
+//! D's and E's counting run in the test step.
 
 const std = @import("std");
 const store = @import("store");
@@ -354,13 +359,15 @@ const name_bytes_max: u8 = 64;
 /// The page size of every file the probe opens: the store rebuilds a file
 /// made with another size when it opens it.
 const page_bytes: u32 = store.settings.page_bytes;
+/// One log frame of a page of the probe's files: its header and the page.
+const wal_frame_bytes: u32 = wal_frame_head_bytes + page_bytes;
 /// The most log bytes one change may write: 4,000 frames, far past the about
 /// 60 the largest change writes.
-const change_log_bytes_max: u32 = 4_000 * (wal_frame_head_bytes + page_bytes);
+const change_log_bytes_max: u32 = 4_000 * wal_frame_bytes;
 
 comptime {
     // A whole number of frames.
-    std.debug.assert(change_log_bytes_max % (wal_frame_head_bytes + page_bytes) == 0);
+    std.debug.assert(change_log_bytes_max % wal_frame_bytes == 0);
 }
 /// Decimal kilobytes, the unit of the write-size target (61 KB a change).
 const bytes_per_kb_float: f64 = 1000;
@@ -570,7 +577,6 @@ const Pages = struct {
     /// the tables and indexes they went to, the most first.
     fn print(pages: *const Pages) void {
         std.debug.assert(pages.names.count >= 1);
-        const frame_bytes = wal_frame_head_bytes + page_bytes;
         var all_frames: u64 = 0;
         for (std.enums.values(Kind)) |kind| {
             const counts = pages.kind_counts.getPtrConst(kind);
@@ -579,7 +585,7 @@ const Pages = struct {
             std.debug.assert(kind_frames >= round_count);
             all_frames += kind_frames;
             const frames: Share = .{ .total = kind_frames, .count = round_count };
-            const bytes: Share = .{ .total = kind_frames * frame_bytes, .count = round_count };
+            const bytes: Share = .{ .total = kind_frames * wal_frame_bytes, .count = round_count };
             std.debug.print("{s}: {d:.1} frames, {d:.1} KB a change\n", .{
                 @tagName(kind),
                 frames.per_change(),
@@ -588,7 +594,7 @@ const Pages = struct {
             pages.print_names(counts);
         }
         std.debug.assert(all_frames >= change_count);
-        const all_bytes: Share = .{ .total = all_frames * frame_bytes, .count = change_count };
+        const all_bytes: Share = .{ .total = all_frames * wal_frame_bytes, .count = change_count };
         std.debug.print("all {d} changes: {d:.1} KB a change\n", .{
             change_count,
             all_bytes.per_change() / bytes_per_kb_float,
@@ -773,4 +779,392 @@ test "a change's log frames are counted by table on a small board" {
     defer checkpoint.finalize();
     try std.testing.expectEqual(.row, try checkpoint.step());
     try std.testing.expectEqual(@as(i64, @intCast(counts.total())), checkpoint.column_integer(1));
+}
+
+/// E's changes of each kind.
+const tail_change_count: u32 = 1_000;
+/// The slowest changes E keeps of each kind: with `tail_change_count`
+/// changes, the last of them is the p99 at nearest rank (`Histogram`).
+const tail_kept_count: u32 = tail_change_count / 100 + 1;
+/// The search index's structure record (SQLite's `fts5StructureDecode`): a
+/// 4-byte cookie, a 4-byte version 2 mark, then three varints: the level
+/// count, the segment count, and the write counter, the leaf pages written
+/// so far. The counts are at most `structure_segment_count_max`, 2 bytes
+/// each; the counter is up to 9.
+const structure_cookie_bytes: u32 = 4;
+const structure_version_2_mark = [4]u8{ 0xff, 0x00, 0x00, 0x01 };
+/// SQLite's `FTS5_MAX_SEGMENT`.
+const structure_segment_count_max: u32 = 2_000;
+const structure_count_bytes_max: u32 = 2;
+const varint_bytes_max: u32 = 9;
+const structure_head_bytes: u32 = structure_cookie_bytes + structure_version_2_mark.len +
+    2 * structure_count_bytes_max + varint_bytes_max;
+/// The record is at rowid 10 of the index's `_data` table
+/// (`FTS5_STRUCTURE_ROWID`); E reads its head as hex text.
+const structure_query = std.fmt.comptimePrint(
+    "SELECT hex(substr(block, 1, {d})) FROM ticket_search_data WHERE id = 10",
+    .{structure_head_bytes},
+);
+/// The leaf pages of one unit of FTS5's automatic merge work
+/// (`FTS5_WORK_UNIT`). A change whose writes cross a multiple of it is due
+/// merge work: SQLite then merges up to 64 leaf pages times the level
+/// count for each unit crossed, on the levels it picks, but only when a level has a merge in
+/// progress, `automerge` (4) or more segments, or enough deleted rows
+/// (`deletemerge`). A merge may take many changes to finish.
+const merge_work_leaf_count: u64 = 64;
+/// The text of E's changes, and its longest, with a u32's most digits.
+const tail_text_format = "Probe text {d}.";
+const tail_text_bytes_max: u32 = std.fmt.count(tail_text_format, .{std.math.maxInt(u32)});
+
+comptime {
+    std.debug.assert(tail_kept_count * 100 > tail_change_count);
+    std.debug.assert((tail_kept_count - 1) * 100 == tail_change_count);
+    std.debug.assert(structure_head_bytes == 21);
+    std.debug.assert(structure_segment_count_max < 1 << (7 * structure_count_bytes_max));
+}
+
+/// The kinds of change E times: the two that write searchable text and
+/// stalled in the gate's run.
+const TailKind = enum { description, comment_add };
+
+/// The search index's state E reads before and after each change.
+const Structure = struct {
+    segment_count: u32,
+    /// The leaf pages flushed to new segments, and the rows deleted, since
+    /// the index was made (`nWriteCounter`).
+    write_count: u64,
+};
+
+/// One change E timed: how long it took, the log frames it wrote, and the
+/// search index's structure before and after it.
+const TailChange = struct {
+    duration_microseconds: u32,
+    frame_count: u32,
+    before: Structure,
+    after: Structure,
+
+    /// It finished a merge: fewer segments after it. A merge of deleted
+    /// rows in a level of one segment leaves the count the same, so it does
+    /// not show here.
+    fn merge_finished(change: *const TailChange) bool {
+        std.debug.assert(change.before.segment_count <= structure_segment_count_max);
+        std.debug.assert(change.after.segment_count <= structure_segment_count_max);
+        return change.after.segment_count < change.before.segment_count;
+    }
+
+    /// It was due merge work: its writes crossed a unit of merge work
+    /// (`merge_work_leaf_count`), whether or not a level had any to do.
+    fn merge_due(change: *const TailChange) bool {
+        std.debug.assert(change.after.write_count >= change.before.write_count);
+        const units_before = change.before.write_count / merge_work_leaf_count;
+        const units_after = change.after.write_count / merge_work_leaf_count;
+        std.debug.assert(units_after >= units_before);
+        return units_after != units_before;
+    }
+
+    fn slower(_: void, left: TailChange, right: TailChange) bool {
+        return left.duration_microseconds > right.duration_microseconds;
+    }
+};
+
+/// The slowest changes of one kind, in no order, and how many of all its
+/// changes were due merge work.
+const Slowest = struct {
+    kept: [tail_kept_count]TailChange = undefined,
+    kept_count: u32 = 0,
+    added_count: u32 = 0,
+    merge_due_count: u32 = 0,
+
+    /// Counts `change`, and keeps it in place of the fastest kept when it is
+    /// slower, or when fewer than `tail_kept_count` are kept.
+    fn add(slowest: *Slowest, change: TailChange) void {
+        std.debug.assert(slowest.kept_count <= tail_kept_count);
+        std.debug.assert(slowest.merge_due_count <= slowest.added_count);
+        std.debug.assert(slowest.added_count < tail_change_count);
+        slowest.added_count += 1;
+        if (change.merge_due()) slowest.merge_due_count += 1;
+        if (slowest.kept_count < tail_kept_count) {
+            slowest.kept[slowest.kept_count] = change;
+            slowest.kept_count += 1;
+            return;
+        }
+        var fastest_index: u32 = 0;
+        for (slowest.kept, 0..) |candidate, index| {
+            const fastest_microseconds = slowest.kept[fastest_index].duration_microseconds;
+            if (candidate.duration_microseconds < fastest_microseconds) {
+                fastest_index = @intCast(index);
+            }
+        }
+        const fastest = &slowest.kept[fastest_index];
+        if (change.duration_microseconds > fastest.duration_microseconds) fastest.* = change;
+        std.debug.assert(slowest.kept_count == tail_kept_count);
+    }
+
+    /// Prints the kept changes, slowest first; the last is the p99.
+    fn print(slowest: *Slowest, kind: TailKind) void {
+        std.debug.assert(slowest.kept_count == tail_kept_count);
+        std.debug.assert(slowest.added_count == tail_change_count);
+        const kept = slowest.kept[0..slowest.kept_count];
+        std.mem.sort(TailChange, kept, {}, TailChange.slower);
+        const heading_format = "{t}: {d} of {d} were due merge work;" ++
+            " the {d} slowest (the last is the p99):\n";
+        std.debug.print(heading_format, .{
+            kind,
+            slowest.merge_due_count,
+            slowest.added_count,
+            slowest.kept_count,
+        });
+        for (kept) |*change| {
+            std.debug.print("  {d:>7} us {d:>6} frames  segments {d} -> {d}{s}{s}\n", .{
+                change.duration_microseconds,
+                change.frame_count,
+                change.before.segment_count,
+                change.after.segment_count,
+                if (change.merge_due()) "  merge due" else "",
+                if (change.merge_finished()) ", finished" else "",
+            });
+        }
+    }
+};
+
+/// Reads SQLite's varint at `index.*` in `bytes` and moves `index.*` past
+/// it: big-endian, 7 bits a byte while the top bit is set, at most 9 bytes,
+/// the ninth with all 8 bits (`sqlite3Fts5GetVarint`).
+fn varint_read(bytes: []const u8, index: *u32) error{Truncated}!u64 {
+    std.debug.assert(index.* <= bytes.len);
+    const start = index.*;
+    var value: u64 = 0;
+    for (0..varint_bytes_max) |position| {
+        if (index.* == bytes.len) return error.Truncated;
+        const byte = bytes[index.*];
+        index.* += 1;
+        if (position == varint_bytes_max - 1) {
+            value = (value << 8) | byte;
+            break;
+        }
+        value = (value << 7) | (byte & 0x7f);
+        if (byte & 0x80 == 0) break;
+    }
+    std.debug.assert(index.* - start >= 1);
+    std.debug.assert(index.* - start <= varint_bytes_max);
+    return value;
+}
+
+/// The segment count and write counter in `head`, the start of a structure
+/// record.
+fn structure_parse(head: []const u8) error{ Truncated, Corrupt }!Structure {
+    std.debug.assert(head.len <= structure_head_bytes);
+    if (head.len < structure_cookie_bytes) return error.Truncated;
+    var index: u32 = structure_cookie_bytes;
+    const mark = &structure_version_2_mark;
+    if (head.len >= index + mark.len) {
+        if (std.mem.eql(u8, head[index..][0..mark.len], mark)) index += mark.len;
+    }
+    _ = try varint_read(head, &index);
+    const segment_count = try varint_read(head, &index);
+    const write_count = try varint_read(head, &index);
+    std.debug.assert(index <= head.len);
+    if (segment_count > structure_segment_count_max) return error.Corrupt;
+    return .{ .segment_count = @intCast(segment_count), .write_count = write_count };
+}
+
+/// The search index's structure now.
+fn structure_read(database: *sqlite.Database) !Structure {
+    var statement = try database.prepare(structure_query);
+    defer statement.finalize();
+    if (try statement.step() != .row) return error.NoSearchStructure;
+    var head: [structure_head_bytes]u8 = undefined;
+    const bytes = try std.fmt.hexToBytes(&head, statement.column_text(0));
+    std.debug.assert(bytes.len <= structure_head_bytes);
+    const structure = try structure_parse(bytes);
+    std.debug.assert(structure.segment_count <= structure_segment_count_max);
+    return structure;
+}
+
+/// One change for E to make: its kind, the ticket it changes, and the
+/// number its text names.
+const TailOptions = struct { kind: TailKind, ticket_number: u32, text_index: u32 };
+
+/// Makes the change `options` names, and gives back its time, frames and
+/// the index's structure before and after. Nothing folds the log while E
+/// runs, so the log's growth is the change's frames.
+fn tail_change(
+    board_store: *store.Store,
+    io: std.Io,
+    path: []const u8,
+    options: TailOptions,
+) !TailChange {
+    std.debug.assert(options.ticket_number >= 1);
+    var text_buffer: [tail_text_bytes_max]u8 = undefined;
+    // `tail_text_bytes_max` holds the longest text.
+    const text = std.fmt.bufPrint(&text_buffer, tail_text_format, .{options.text_index}) catch
+        unreachable;
+    const database = &board_store.writer.database;
+    const before = try structure_read(database);
+    const log_bytes_before = try wal_bytes(io, path);
+    const started_at = std.Io.Clock.awake.now(io);
+    switch (options.kind) {
+        .description => {
+            var ticket: store.Ticket = undefined;
+            try store.tickets.set_description(
+                board_store,
+                options.ticket_number,
+                text,
+                &changed_at,
+                &ticket,
+            );
+        },
+        .comment_add => {
+            var comment: store.Comment = undefined;
+            try store.comments.add(
+                board_store,
+                options.ticket_number,
+                text,
+                &changed_at,
+                &comment,
+            );
+        },
+    }
+    const duration_microseconds = Histogram.microseconds_since(io, started_at);
+    const log_bytes_after = try wal_bytes(io, path);
+    std.debug.assert(log_bytes_after > log_bytes_before);
+    // An empty log gains its own header with its first frame.
+    const log_header_bytes: u64 = if (log_bytes_before == 0) wal_head_bytes else 0;
+    const change_log_bytes = log_bytes_after - log_bytes_before - log_header_bytes;
+    // A measured size: a change past the bound ends the run with an error.
+    if (change_log_bytes > change_log_bytes_max) return error.ChangeTooLarge;
+    // Every change writes at least its own page.
+    std.debug.assert(change_log_bytes >= wal_frame_bytes);
+    const frame_count = @divExact(change_log_bytes, wal_frame_bytes);
+    return .{
+        .duration_microseconds = duration_microseconds,
+        .frame_count = @intCast(frame_count),
+        .before = before,
+        .after = try structure_read(database),
+    };
+}
+
+/// E: `tail_change_count` changes of each kind, on random tickets of the
+/// full board in the clone `probe-tail.db`, from an empty log with no
+/// auto-checkpoint.
+fn probe_tail(io: std.Io, directory: []const u8, diagnostics: *store.Diagnostics) !void {
+    std.debug.assert(directory.len >= 1);
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = try files.path_join(&path_buffer, .{
+        .directory = directory,
+        .name = "probe-tail.db",
+    });
+    var board_store: store.Store = undefined;
+    try store_open(&board_store, io, path, diagnostics);
+    defer board_store.close();
+    try board_store.writer.database.exec(autocheckpoint_off);
+    try log_empty(&board_store.writer.database);
+    std.debug.print("E, single changes ({d}-byte pages):\n", .{page_bytes});
+
+    var prng: std.Random.DefaultPrng = .init(23);
+    const random = prng.random();
+    var slowest: std.EnumArray(TailKind, Slowest) = .initFill(.{});
+    for (0..tail_change_count) |index| {
+        for (std.enums.values(TailKind)) |kind| {
+            const change = try tail_change(&board_store, io, path, .{
+                .kind = kind,
+                .ticket_number = random.intRangeAtMost(u32, 1, Shape.full.ticket_count),
+                .text_index = @intCast(index),
+            });
+            slowest.getPtr(kind).add(change);
+        }
+    }
+    for (std.enums.values(TailKind)) |kind| {
+        std.debug.assert(slowest.getPtrConst(kind).added_count == tail_change_count);
+        slowest.getPtr(kind).print(kind);
+    }
+}
+
+test "write probe E (by hand: KANBAN_PROBE_TAIL_DIR)" {
+    const directory_pointer = std.c.getenv("KANBAN_PROBE_TAIL_DIR") orelse {
+        return error.SkipZigTest;
+    };
+    const directory = std.mem.span(directory_pointer);
+    try std.testing.expect(directory.len >= 1);
+    var diagnostics: store.Diagnostics = .{};
+    probe_tail(std.testing.io, directory, &diagnostics) catch |probe_error| {
+        std.debug.print("write probe failed: {s}\n", .{diagnostics.text() orelse "-"});
+        return probe_error;
+    };
+}
+
+// Worked by hand: a version 2 head (cookie 5, the mark), 3 levels, 0x81 0x04
+// segments (1 × 128 + 4 = 132), then a write counter of 0x82 0x80 0x00
+// (2 × 128² = 32,768); a version 1 head with 2 levels, 5 segments and a
+// counter of 7; and a head cut inside its counter.
+test "a structure record's head gives its segments and write counter" {
+    const version_2 = [_]u8{ 0, 0, 0, 5, 0xff, 0, 0, 1, 3, 0x81, 0x04, 0x82, 0x80, 0x00 };
+    const parsed = try structure_parse(&version_2);
+    try std.testing.expectEqual(132, parsed.segment_count);
+    try std.testing.expectEqual(32_768, parsed.write_count);
+    const version_1 = [_]u8{ 0, 0, 0, 5, 2, 5, 7 };
+    const expected: Structure = .{ .segment_count = 5, .write_count = 7 };
+    try std.testing.expectEqual(expected, try structure_parse(&version_1));
+    try std.testing.expectError(error.Truncated, structure_parse(version_2[0..12]));
+    try std.testing.expectError(error.Truncated, structure_parse(version_2[0..3]));
+    // 0x8f 0x51 is 15 × 128 + 81 = 2,001 segments, one past the most.
+    const too_many = [_]u8{ 0, 0, 0, 5, 2, 0x8f, 0x51, 7 };
+    try std.testing.expectError(error.Corrupt, structure_parse(&too_many));
+}
+
+// Worked by hand: nine bytes, eight of 0xff (7 bits each, 56 ones) and a
+// ninth of 0xff (8 bits), is 2^64 - 1.
+test "a nine-byte varint takes all eight bits of its last byte" {
+    const bytes: [9]u8 = @splat(0xff);
+    var index: u32 = 0;
+    try std.testing.expectEqual(std.math.maxInt(u64), try varint_read(&bytes, &index));
+    try std.testing.expectEqual(9, index);
+}
+
+// Worked by hand: a change from 63 to 64 leaf pages crosses a unit of merge
+// work, one from 64 to 127 does not.
+test "the slowest changes are kept, and every change due merge work is counted" {
+    var slowest: Slowest = .{};
+    for (0..tail_change_count) |index| {
+        const worked = index % 100 == 0;
+        slowest.add(.{
+            .duration_microseconds = @intCast(index),
+            .frame_count = 1,
+            .before = .{ .segment_count = 4, .write_count = if (worked) 63 else 64 },
+            .after = .{ .segment_count = 5, .write_count = if (worked) 64 else 127 },
+        });
+    }
+    try std.testing.expectEqual(tail_kept_count, slowest.kept_count);
+    try std.testing.expectEqual(10, slowest.merge_due_count);
+    for (slowest.kept) |change| {
+        try std.testing.expect(change.duration_microseconds >= tail_change_count - tail_kept_count);
+    }
+}
+
+// On a small board, from an empty log, a description change's frames are
+// the frames SQLite says its log holds, its header left out, and the
+// index's write counter grows.
+test "a single change's frames and structure on a small board" {
+    var directory = store.testing.temporary_directory();
+    defer directory.cleanup();
+    var board_store: store.Store = undefined;
+    try store.testing.store_open(&board_store, &directory);
+    defer board_store.close();
+
+    try store.testing.tickets_make(&board_store, 1);
+    const database = &board_store.writer.database;
+    try database.exec(autocheckpoint_off);
+    try log_empty(database);
+    const path = database.filename().?;
+    const change = try tail_change(&board_store, std.testing.io, path, .{
+        .kind = .description,
+        .ticket_number = 1,
+        .text_index = 0,
+    });
+    try std.testing.expect(change.after.write_count > change.before.write_count);
+    // SQLite's own count of the log's frames, the second column.
+    var checkpoint = try database.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+    defer checkpoint.finalize();
+    try std.testing.expectEqual(.row, try checkpoint.step());
+    try std.testing.expectEqual(@as(i64, change.frame_count), checkpoint.column_integer(1));
 }
