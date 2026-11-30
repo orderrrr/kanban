@@ -174,6 +174,21 @@ against M22's targets?). Items approved the same day:
     section 4 (each miss's cause and what is established), `server/BRIEF.md`
     and `server/MILESTONES.md`.
 
+Decided by the operator on 30/11/2026, after M22.13 (the slow
+`comment_add`s are not cold reads, and their cause is not found; the
+one-level misses are cold reads):
+
+13b. **M22.13b Probe E names each change's longest statement.** One
+    function in the SQLite wrapper: a hook on each finished statement
+    (`sqlite3_trace_v2`, `SQLITE_TRACE_PROFILE`; SQLite times it to the
+    millisecond), tested on a small file; probe E keeps each change's
+    longest statement and its time, and prints them for the slowest. One
+    timed run. Its result goes to the operator as the comment-add fix.
+17. **M22.17 The one-level phase warms its file.** The bench walks the
+    one-level column once, untimed, before it times the one-level reads,
+    as the board phase is warmed by its load; design section 4 records the
+    cold first read (up to about 20 ms) as a known start-up cost.
+
 Then the gate (M22.10) again in full: the three reviews from round 1 over
 all new code, and three default bench runs.
 
