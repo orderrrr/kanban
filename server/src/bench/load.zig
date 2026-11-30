@@ -463,8 +463,8 @@ const Sender = struct {
         timed_from: std.Io.Timestamp,
         duration_microseconds: u32,
     ) void {
-        std.debug.assert(timed_from.nanoseconds <= moments.sent_at.nanoseconds);
-        std.debug.assert(timed_from.nanoseconds >= moments.due_at.nanoseconds);
+        // The caller's one computation of it, passed so it is not done twice.
+        std.debug.assert(timed_from.nanoseconds == moments.timed_from().nanoseconds);
         sender.records.record(sender.io, choice.operation(), duration_microseconds);
         if (!SlowSends.slow(duration_microseconds)) return;
         sender.records.slow_send_add(sender.io, .{

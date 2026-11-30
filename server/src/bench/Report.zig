@@ -1,10 +1,11 @@
 //! The bench's report (design section 4): a table of every operation (its
 //! count, p50, p99 and longest time, its target, its failures and its
 //! verdict), then each server's file, start-up time and memory against
-//! their targets, the sends that may have changed the board, and the
-//! result. An operation with any failure has missed, whatever its times,
-//! as a failed send is an error of the run; an operation with a target and
-//! no time has missed too, as it was not measured.
+//! their targets, the slow connects, the held-up sends, the sends that may
+//! have changed the board, and the result. An operation with any failure
+//! has missed, whatever its times, as a failed send is an error of the run;
+//! an operation with a target and no time has missed too, as it was not
+//! measured.
 
 const std = @import("std");
 const units = @import("units");
@@ -288,7 +289,7 @@ test "a report from known records gives each verdict" {
     try std.testing.expect(!report.passed());
 }
 
-test "a report from known records" {
+test "a report from known records writes each line" {
     const records = try std.testing.allocator.create(load.Records);
     defer std.testing.allocator.destroy(records);
     const report = test_report_known(records);
