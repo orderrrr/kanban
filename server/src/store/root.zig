@@ -9,7 +9,7 @@ pub const Decision = @import("Decision.zig");
 pub const PageComment = @import("PageComment.zig");
 pub const Connection = @import("Connection.zig");
 pub const Statements = @import("Statements.zig");
-/// What tests that need a store share: a fixed time, a store on a new file.
+/// What the store's and the bench's tests share (see its module doc).
 pub const testing = @import("testing.zig");
 pub const Store = @import("Store.zig");
 pub const Checkpointer = @import("Checkpointer.zig");

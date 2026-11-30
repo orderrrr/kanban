@@ -567,8 +567,8 @@ pub fn page_bytes_migrate(
 
 /// Takes the writer's file out of WAL mode, as a page size cannot change in
 /// it. Another connection to the file keeps it in WAL mode: SQLite fails the
-/// change at once (`Busy`, with no wait), and the operator gets words that
-/// say what to do.
+/// change at once (`Busy`, with no wait), or answers with the mode it kept
+/// (`Busy` too); either way the operator gets words that say what to do.
 fn page_bytes_migrate_wal_leave(writer: *sqlite.Database, diagnostics: *Diagnostics) Error!void {
     std.debug.assert(!writer.in_transaction());
     // A database in memory never needs the rebuild.
@@ -601,7 +601,7 @@ pub fn page_bytes_read(database: *sqlite.Database) sqlite.Error!u32 {
     const page_bytes = statement.column_integer(0);
     const second = try statement.step();
     std.debug.assert(second == .done);
-    // SQLite keeps a power of two from 512 to 65,536.
+    // SQLite keeps a power of two in its range.
     std.debug.assert(page_bytes >= settings.page_bytes_min);
     std.debug.assert(page_bytes <= settings.page_bytes_max);
     std.debug.assert(std.math.isPowerOfTwo(page_bytes));

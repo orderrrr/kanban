@@ -52,7 +52,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 
 ## How it is built
 
-- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-api`, `test-mcp`, `test-server`, `test-bench`).
+- **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-units`, `test-sqlite`, `test-store`, `test-api`, `test-mcp`, `test-server`, `test-bench`).
 - **Modules:**
   - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket, comment and decision IDs, a decision's options and answer, the cleaning of names, descriptions, comments and a decision's texts, schedules, and the position keys (`board.rank`);
   - `units`: numbers printed in a larger unit with fixed places (`Decimal`), shared by the bench's report and slow sends and the server's log of slow checkpoints;
@@ -68,7 +68,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - It makes or reuses the two files in `<dir>` (a relative path is read from `server/`). Before it builds a file, it checks for that file's estimated size plus a quarter (`files.zig`). In M21, at 4 KiB pages and before the search index, they were 5,763,428,352 and 125,587,456 bytes; the gate of M22 records their sizes at 1 KiB with the index.
   - It writes `<dir>/report.txt`. With only `--dir`, it measures the targets as decided.
   - It also writes `<dir>/slow-sends.txt` (M22.1): each load send over 5 ms, with its wall-clock start, operation, client, time and whether its own previous answer held it up. It keeps 4,096 and counts the rest. The server logs each checkpoint over 5 ms with its start in the same form (M22.2). The bench passes the server's log to its own standard error, so send that to a file to keep it.
-  - Each load send connects first, untimed, and its time starts when it sends (M22.4). At the load's rate of new connections, macOS delays a connect by about 13 ms once a second (M22.3; inferred), which is not the server's time.
+  - Each load send connects first, untimed, and its time starts when it sends; a send held up by its own previous answer starts when it was due, plus its connect (M22.4). The report counts connects over 5 ms, so a run shows whether the system's connect delay is still there. At the load's rate of new connections, macOS delays a connect by about 13 ms once a second (M22.3; inferred), which is not the server's time.
   - It keeps a file only at the store's 1 KiB page size. It deletes a file at another page size and seeds it again, as the server would rebuild it at start-up, which takes longer than the bench waits for a start.
 - **The write-path probe:** with `KANBAN_PROBE_DIR` set to a folder of fresh copies of the kept files (`probe-a.db` and `probe-b.db` of the full board, `probe-one.db` and `probe-one-off.db` of the one-level board, each with its `-wal`), `zig build test` also runs `bench/write_probe.zig` (force a run with a fresh `--cache-dir`, as the build caches test runs), which times the store's changes with no server and no other load (M21).
   - Probe D, with `KANBAN_PROBE_PAGES_DIR` set to a folder with a fresh copy `probe-pages.db` of the full board (macOS's `/bin/cp -c`), counts the WAL frames each kind of change writes by table or index, through SQLite's `dbstat` table (`SQLITE_ENABLE_DBSTAT_VTAB`, built into the one shared SQLite library) (M22.5).

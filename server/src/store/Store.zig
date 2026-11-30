@@ -451,8 +451,7 @@ test "a board with another page size is rebuilt once, after a copy" {
         try std.testing.expect(store.wal.commit_count.load(.monotonic) > commit_count);
     }
     var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_name = test_copy_pages_name;
-    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, test_copy_pages_name);
     var copy = try sqlite.Database.open(copy_path, .read_only);
     defer copy.close();
 
@@ -487,8 +486,7 @@ test "a copy in the way stops a page-size rebuild, which keeps the pages" {
     }
     try testing.page_bytes_sqlite_set(path);
     var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_name = test_copy_pages_name;
-    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, test_copy_pages_name);
     {
         var copy = try sqlite.Database.open(copy_path, .read_write_create);
         defer copy.close();
@@ -499,7 +497,7 @@ test "a copy in the way stops a page-size rebuild, which keeps the pages" {
     var store: Store = undefined;
     var diagnostics: Diagnostics = .{};
     try std.testing.expectError(error.CopyExists, store.open(path, 1, &diagnostics));
-    try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, copy_name) != null);
+    try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, test_copy_pages_name) != null);
     {
         var database = try sqlite.Database.open(path, .read_only);
         defer database.close();
@@ -534,8 +532,7 @@ test "another connection stops a page-size rebuild before any copy" {
     }
     try testing.page_bytes_sqlite_set(path);
     var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_name = test_copy_pages_name;
-    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, test_copy_pages_name);
     {
         var other = try sqlite.Database.open(path, .read_only);
         defer other.close();

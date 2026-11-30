@@ -7,9 +7,9 @@
 //! no time has missed too, as it was not measured.
 
 const std = @import("std");
-const board = @import("board");
 const units = @import("units");
 const load = @import("load.zig");
+const SlowSends = @import("SlowSends.zig");
 const targets = @import("targets.zig");
 
 /// Both runs' times and failures. Borrowed: the caller keeps them alive
@@ -186,7 +186,8 @@ pub fn write(report: *const Report, writer: *std.Io.Writer) !void {
         try writer.writeAll("one-level server: stopped on an error (see the log)\n");
     }
     const changed_count = report.records.changed_count;
-    try writer.print("Connects over 5 ms, in no time: {d}.\n", .{
+    try writer.print("Connects over {d} ms, left out of every send's time: {d}.\n", .{
+        @divExact(SlowSends.threshold_microseconds, std.time.us_per_ms),
         report.records.connect_slow_count,
     });
     try writer.print("Sends held up by their own previous answer: {d}.\n", .{
@@ -243,10 +244,9 @@ fn milliseconds_or_dash(buffer: *[units.Decimal.bytes_max]u8, microseconds: ?u32
 // failure: missed. One comment add that failed and no time: missed. One
 // re-read of 50 ms: recorded. Two sends may have changed the board. The
 // one-level server started in 1.5 s and used 300 MiB: both missed. So the
-// run missed.
-test "a report from known records" {
-    const records = try std.testing.allocator.create(load.Records);
-    defer std.testing.allocator.destroy(records);
+// run missed. Four connects took over 5 ms, and three sends were held up.
+/// Fills `records` with these known records, and gives their report.
+fn test_report_known(records: *load.Records) Report {
     records.* = .{};
     const level_reads = records.histograms.getPtr(.level_read);
     for ([_]u32{ 1_000, 2_000, 3_000 }) |duration_microseconds| {
@@ -260,7 +260,7 @@ test "a report from known records" {
     records.changed_count = 2;
     records.held_up_count = 3;
     records.connect_slow_count = 4;
-    const report: Report = .{
+    return .{
         .records = records,
         .board_server = .{
             .file_name = "board.db",
@@ -275,12 +275,23 @@ test "a report from known records" {
             .memory_bytes_peak = 300 * bytes_per_mebibyte,
         },
     };
+}
+
+test "a report from known records gives each verdict" {
+    const records = try std.testing.allocator.create(load.Records);
+    defer std.testing.allocator.destroy(records);
+    const report = test_report_known(records);
     try std.testing.expectEqual(.met, report.operation_verdict(.level_read));
     try std.testing.expectEqual(.missed, report.operation_verdict(.rename));
     try std.testing.expectEqual(.missed, report.operation_verdict(.comment_add));
     try std.testing.expectEqual(.recorded, report.operation_verdict(.re_read));
     try std.testing.expect(!report.passed());
+}
 
+test "a report from known records" {
+    const records = try std.testing.allocator.create(load.Records);
+    defer std.testing.allocator.destroy(records);
+    const report = test_report_known(records);
     var buffer: [text_bytes_max]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&buffer);
     try report.write(&writer);
@@ -296,7 +307,7 @@ test "a report from known records" {
             " (target 256 MiB): met",
         "one-level server: one.db, 5.5 MiB; start-up 1.500 s (target 1 s): missed; memory 300.0" ++
             " MiB (target 256 MiB): missed",
-        "Connects over 5 ms, in no time: 4.",
+        "Connects over 5 ms, left out of every send's time: 4.",
         "Sends held up by their own previous answer: 3.",
         "Sends that may have changed the board's size: 2, so the next run may build a new file" ++
             " (it does when the totals changed).",

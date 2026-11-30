@@ -57,8 +57,9 @@ const writer_only = std.fmt.comptimePrint(
 pub const page_bytes: u32 = 1024;
 /// SQLite's default page size, which a board made before `page_bytes` has.
 pub const page_bytes_sqlite_default: u32 = 4096;
-/// The page sizes SQLite takes: a power of two in this range.
+/// The smallest page size SQLite takes (each is a power of two).
 pub const page_bytes_min: u32 = 512;
+/// The largest page size SQLite takes.
 pub const page_bytes_max: u32 = 65_536;
 
 comptime {
@@ -67,8 +68,9 @@ comptime {
         std.debug.assert(size >= page_bytes_min);
         std.debug.assert(size <= page_bytes_max);
     }
-    // A board at SQLite's default is one the store rebuilds.
-    std.debug.assert(page_bytes != page_bytes_sqlite_default);
+    // Smaller, so a change writes less; so a board at SQLite's default is one
+    // the store rebuilds.
+    std.debug.assert(page_bytes < page_bytes_sqlite_default);
 }
 
 /// A reader's own settings:

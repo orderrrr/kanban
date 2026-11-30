@@ -33,9 +33,9 @@ pub const Entry = struct {
     client_index: u8,
     /// Its client's previous answer held it up, so its time and start count
     /// from when it was due, moved on by its connect (`Pacing.Moments`), and
-    /// include that wait: one stall can then make
-    /// several slow sends in a row on one client, so to count stalls, count
-    /// only the first of such a run.
+    /// include that wait: one stall can then make several slow sends in a
+    /// row on one client, so to count stalls, count only the first of such
+    /// a run.
     held_up: bool,
 };
 

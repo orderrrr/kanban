@@ -29,17 +29,19 @@ comptime {
 /// bench's slow sends and the server's slow checkpoints print their starts,
 /// so the two line up.
 pub fn unix_seconds(microseconds: u64) Decimal {
+    const places = 6;
     // To the microsecond: one place for each power of ten in the unit.
-    comptime std.debug.assert(std.math.pow(u64, 10, 6) == std.time.us_per_s);
-    return .{ .value = microseconds, .unit = std.time.us_per_s, .places = 6 };
+    comptime std.debug.assert(std.math.pow(u64, 10, places) == std.time.us_per_s);
+    return .{ .value = microseconds, .unit = std.time.us_per_s, .places = places };
 }
 
 /// `microseconds` in milliseconds to the microsecond: how the bench's slow
 /// sends and the server's slow checkpoints print how long they took.
 pub fn milliseconds(microseconds: u64) Decimal {
+    const places = 3;
     // To the microsecond: one place for each power of ten in the unit.
-    comptime std.debug.assert(std.math.pow(u64, 10, 3) == std.time.us_per_ms);
-    return .{ .value = microseconds, .unit = std.time.us_per_ms, .places = 3 };
+    comptime std.debug.assert(std.math.pow(u64, 10, places) == std.time.us_per_ms);
+    return .{ .value = microseconds, .unit = std.time.us_per_ms, .places = places };
 }
 
 /// Prints `decimal` with `{f}`.

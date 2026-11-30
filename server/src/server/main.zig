@@ -85,11 +85,10 @@ fn run_open(io: std.Io, allocator: std.mem.Allocator, given: *const Arguments) u
 
     // Folds the WAL off the commit path; it stops before the store closes.
     var checkpointer: store.Checkpointer = undefined;
-    // The options' defaults are the settings' values; only tests change them.
     // `--check` starts it too: opening its connection proves the server can
-    // start on the file.
-    // Each option written out: the bench ties its slow-send threshold to
-    // `checkpoint_slow_ms`, so the server must log at that threshold.
+    // start on the file. Each option is written out, at the settings' values:
+    // the bench ties its slow-send threshold to `checkpoint_slow_ms`, so the
+    // server must log at that threshold.
     const checkpointer_options: store.Checkpointer.Options = .{
         .pages_trigger = store.settings.wal_pages_trigger,
         .interval_ms = store.settings.checkpoint_interval_ms,

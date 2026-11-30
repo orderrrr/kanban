@@ -414,7 +414,9 @@ const Sender = struct {
         };
         if (moments.held_up()) sender.records.held_up_add(sender.io);
         const connect_microseconds = moments.connect_duration().toMicroseconds();
-        if (connect_microseconds > SlowSends.threshold_microseconds) {
+        // A connect is far under an hour, so it fits a u32 in microseconds.
+        std.debug.assert(connect_microseconds <= std.math.maxInt(u32));
+        if (SlowSends.slow(@intCast(connect_microseconds))) {
             sender.records.connect_slow_add(sender.io);
         }
         const timed_from = moments.timed_from();
@@ -449,7 +451,7 @@ const Sender = struct {
             sender.records.fail(sender.io, &choice, size_change == .makes);
             return;
         };
-        sender.send_record(&choice, &moments, answer.duration_microseconds);
+        sender.send_record(&choice, &moments, timed_from, answer.duration_microseconds);
     }
 
     /// Records a send that fully succeeded: its time, and the send itself
@@ -458,12 +460,15 @@ const Sender = struct {
         sender: *Sender,
         choice: *const Mix.Choice,
         moments: *const Pacing.Moments,
+        timed_from: std.Io.Timestamp,
         duration_microseconds: u32,
     ) void {
+        std.debug.assert(timed_from.nanoseconds <= moments.sent_at.nanoseconds);
+        std.debug.assert(timed_from.nanoseconds >= moments.due_at.nanoseconds);
         sender.records.record(sender.io, choice.operation(), duration_microseconds);
         if (!SlowSends.slow(duration_microseconds)) return;
         sender.records.slow_send_add(sender.io, .{
-            .started_wall_microseconds = sender.clocks.wall_microseconds_of(moments.timed_from()),
+            .started_wall_microseconds = sender.clocks.wall_microseconds_of(timed_from),
             .duration_microseconds = duration_microseconds,
             .operation = choice.operation(),
             .client_index = sender.pacing.client_index,
@@ -743,6 +748,7 @@ test "the load run drives a real server, and the board keeps its size" {
     try std.testing.expectEqual(8 * Pacing.slot_count(2), total_count);
     // A send its own answer held up is one of those slots.
     try std.testing.expect(records.held_up_count <= total_count);
+    try std.testing.expect(records.connect_slow_count <= total_count);
     // Every committed change reached both streams: the timed changes, and
     // the removes of what the clients held at the end.
     var change_timed_count: u32 = 0;
