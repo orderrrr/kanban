@@ -1,5 +1,5 @@
 //! The page's re-read after a change (design section 5, from M20), timed as
-//! one operation during the load run, for the choice of M22's scope: after
+//! one operation during the load run, for the choice of M23's scope: after
 //! each event, it reads the top level, three next pages of its Backlog one
 //! after another (one column scrolled three pages; a page reads its columns
 //! side by side) and TL-1's comment page. No real page holds both: the top
