@@ -53,6 +53,19 @@ pub fn log_empty(database: *sqlite.Database) !void {
     std.debug.assert(truncate.column_integer(1) == 0);
 }
 
+/// The segments the search index holds now: each has rows in its `_idx`
+/// table.
+pub fn search_segment_count(database: *sqlite.Database) !u32 {
+    var segments = try database.prepare("SELECT count(DISTINCT segid) FROM ticket_search_idx");
+    defer segments.finalize();
+
+    const result = try segments.step();
+    std.debug.assert(result == .row);
+    const count = segments.column_integer(0);
+    std.debug.assert(count >= 0);
+    return @intCast(count);
+}
+
 pub fn store_open(store: *Store, directory: *std.testing.TmpDir) !void {
     try store_open_readers(store, directory, 1);
 }

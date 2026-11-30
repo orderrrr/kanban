@@ -1,5 +1,7 @@
-//! The board's file, open: one connection that writes and a fixed set that
-//! only read.
+//! The board's file, open: one connection that writes the board's changes
+//! and a fixed set that only read. `Checkpointer`'s own connection also
+//! writes, folds and merge steps; `writer_lock` makes its merge steps and the
+//! changes take turns.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -22,6 +24,10 @@ schema_version_opened: u31,
 /// The writer's WAL, as its hook sees it after each commit, for the
 /// checkpointer (`Checkpointer`).
 wal: Wal,
+/// Held for the whole of one write: a change on `writer` (`api.Changes`), or
+/// a merge step from `Checkpointer`, so they take turns in the process, not
+/// on SQLite's file lock and its sleeps.
+writer_lock: std.Io.Mutex = .init,
 
 /// The most read connections one store opens: as many as fit the design's
 /// memory target with the writer's cache (checked below, and with the request

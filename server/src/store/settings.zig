@@ -22,7 +22,8 @@ pub const cache_kib_writer = 64 * 1024;
 /// checkpointer's cache among it.
 pub const cache_kib_reader = 12 * 1024;
 /// The checkpointer's page cache: 256 KiB. A checkpoint copies the WAL's
-/// frames into the file through a buffer of its own, not the cache.
+/// frames into the file through a buffer of its own, not the cache; a merge
+/// step on the search index reads and writes its segments through it.
 pub const cache_kib_checkpointer: u32 = 256;
 /// The design's memory target for the whole server: 256 MiB.
 pub const memory_kib_max = 256 * 1024;
@@ -81,8 +82,13 @@ const reader_only = std.fmt.comptimePrint(
     \\PRAGMA cache_size = -{d};
 , .{cache_kib_reader});
 
-/// The checkpointer's own settings: `cache_size`, `cache_kib_checkpointer`.
+/// The checkpointer's own settings: `cache_size`, `cache_kib_checkpointer`;
+/// and, as its merge steps commit under the writer lock, as the writer's,
+/// `synchronous = NORMAL` and `wal_autocheckpoint = 0`, so no step folds the
+/// WAL while changes wait (only `Checkpointer`'s own checkpoints fold).
 const checkpointer_only = std.fmt.comptimePrint(
+    \\PRAGMA synchronous = NORMAL;
+    \\PRAGMA wal_autocheckpoint = 0;
     \\PRAGMA cache_size = -{d};
 , .{cache_kib_checkpointer});
 
@@ -106,7 +112,25 @@ pub const checkpoint_interval_ms: u32 = 1_000;
 /// bench's slow sends use the same threshold (asserted in `SlowSends`).
 pub const checkpoint_slow_ms: u32 = 5;
 
+/// The writer's commits between two of `Checkpointer`'s merge steps on the
+/// search index. A commit that writes searchable text adds one segment, and
+/// with FTS5's automatic merge off (migration 11) FTS5 merges level 0 inside
+/// the commit that brings it to 16 segments (its crisis merge, which can then
+/// cascade up the levels), so a step comes long before that.
+pub const search_merge_commit_count: u32 = 4;
+/// The leaf pages one merge step aims to write: FTS5's own unit of merge work
+/// (`FTS5_WORK_UNIT`). FTS5's own merge, inside a commit, did 64 pages for
+/// each level, so a step should hold the write lock a few milliseconds.
+/// FTS5 can pass it on one common term (`search.merge_step`).
+pub const search_merge_page_count: u32 = 64;
+/// FTS5's crisis merge: the segments on one level at which it merges them
+/// inside the commit (`FTS5_DEFAULT_CRISISMERGE`).
+pub const search_segment_count_crisis: u32 = 16;
+
 comptime {
+    std.debug.assert(search_merge_commit_count >= 1);
+    std.debug.assert(search_merge_commit_count < search_segment_count_crisis);
+    std.debug.assert(search_merge_page_count >= 1);
     std.debug.assert(wal_pages_trigger >= 1);
     std.debug.assert(wal_pages_bound > wal_pages_trigger);
     std.debug.assert(checkpoint_interval_ms >= 1);
@@ -115,9 +139,9 @@ comptime {
 /// SQLite's failures, and `WalUnavailable`: the file cannot use WAL.
 pub const Error = sqlite.Error || error{WalUnavailable};
 
-/// Sets up the one connection that writes, before any transaction. The journal
-/// mode belongs to the file, so this also puts the file in WAL mode, where
-/// readers and the writer do not block each other.
+/// Sets up the connection that writes the board's changes, before any
+/// transaction. The journal mode belongs to the file, so this also puts the
+/// file in WAL mode, where readers and the writer do not block each other.
 pub fn apply_writer(writer: *sqlite.Database) Error!void {
     std.debug.assert(!writer.in_transaction());
     try writer.exec(shared ++ writer_only);
@@ -141,8 +165,9 @@ pub fn apply_reader(reader: *sqlite.Database) sqlite.Error!void {
 /// has read nothing yet cannot checkpoint. The writer set the file's mode
 /// before, but the mode belongs to the file, and another process can change
 /// it, so a mode other than WAL is an error, not an assert. (A PASSIVE
-/// checkpoint never waits for a lock, so the busy timeout in the shared
-/// settings does not apply to it.)
+/// checkpoint never waits for a lock; a merge step takes the store's writer
+/// lock first, so within the server it meets no SQLite lock, and the busy
+/// timeout covers another process.)
 pub fn apply_checkpointer(database: *sqlite.Database) Error!void {
     std.debug.assert(!database.in_transaction());
     try database.exec(shared ++ checkpointer_only);
@@ -238,6 +263,9 @@ test "the checkpointer's settings read back" {
     try apply_checkpointer(&checkpointer);
     try expect_setting(&checkpointer, "PRAGMA cache_size", -@as(i64, cache_kib_checkpointer));
     try expect_setting(&checkpointer, "PRAGMA busy_timeout", 5000);
+    // NORMAL is 1.
+    try expect_setting(&checkpointer, "PRAGMA synchronous", 1);
+    try expect_setting(&checkpointer, "PRAGMA wal_autocheckpoint", 0);
 }
 
 test "the checkpointer refuses a file that is not in WAL mode" {

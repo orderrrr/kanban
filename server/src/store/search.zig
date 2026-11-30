@@ -14,6 +14,7 @@ const time = @import("time.zig");
 const tickets = @import("tickets.zig");
 const comments = @import("comments.zig");
 const testing = @import("testing.zig");
+const settings = @import("settings.zig");
 
 /// A comment's rowid is its ticket's number times this, plus its own number.
 /// Ticket and comment numbers are under it, so every comment's rowid is above
@@ -79,6 +80,28 @@ const SearchFold = struct {
         return board.fold.fold(input, output);
     }
 };
+
+/// Runs one step of merge work on the search index in its own transaction on
+/// `database`: about `page_count` leaf pages, on a level part-way through a
+/// merge, else the level with the most segments once one holds FTS5's
+/// `usermerge` (4) or more, else a level with enough deleted rows
+/// (`deletemerge`); with none, it writes nothing. FTS5 checks the budget
+/// only between terms, so one common term's whole list can pass it: the
+/// bench's slow-merge log shows such a step. Migration 11 turned off FTS5's
+/// merge inside each commit; `Checkpointer` merges with this instead.
+pub fn merge_step(database: *sqlite.Database, page_count: u32) sqlite.Error!void {
+    std.debug.assert(page_count >= 1);
+    std.debug.assert(!database.in_transaction());
+    var merge = try database.prepare(
+        "INSERT INTO ticket_search (ticket_search, rank) VALUES ('merge', ?1)",
+    );
+    defer merge.finalize();
+
+    try merge.bind_all(&.{.{ .integer = page_count }});
+    const result = try merge.step();
+    std.debug.assert(result == .done);
+    std.debug.assert(!database.in_transaction());
+}
 
 /// Adds `search_fold` to `database`. Migration 9 calls it to fill the index,
 /// and migration 10's triggers call it on every write of a ticket's name or
@@ -812,4 +835,35 @@ test "a query word that holds U+0000 is checked but not looked up" {
             .{ .start = 7, .end = 11 },
         } },
     });
+}
+
+// Each ticket made is its own commit and adds a segment to the index (FTS5's
+// own merge is off, migration 11); one merge step folds level 0's segments,
+// and search still finds every ticket.
+test "a merge step merges the search index's segments" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    const database = &store.writer.database;
+    const ticket_count: u32 = 12;
+    // Under FTS5's crisis merge, which would merge inside a commit.
+    comptime std.debug.assert(ticket_count < settings.search_segment_count_crisis);
+    try testing.tickets_make(&store, ticket_count);
+    const segment_count_before = try testing.search_segment_count(database);
+    try std.testing.expect(segment_count_before >= ticket_count);
+    try merge_step(database, settings.search_merge_page_count);
+    // The step merges all of level 0, where every segment is, into one.
+    try std.testing.expectEqual(1, try testing.search_segment_count(database));
+
+    var found = try database.prepare(
+        "SELECT count(*) FROM ticket_search WHERE ticket_search MATCH 'name : \"ticket\"'",
+    );
+    defer found.finalize();
+
+    try std.testing.expectEqual(.row, try found.step());
+    try std.testing.expectEqual(ticket_count, found.column_integer(0));
 }

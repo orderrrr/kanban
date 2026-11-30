@@ -9,6 +9,9 @@
 //! past `settings.wal_pages_bound`. The checkpointer logs each of its
 //! checkpoints that takes over `settings.checkpoint_slow_ms`, with its
 //! wall-clock start, so a stall a client saw can be lined up with it.
+//! It also runs a small merge step on the search index every few commits
+//! (`search.merge_step`), which FTS5 no longer does inside a commit
+//! (migration 11), and logs a slow one the same way.
 
 const std = @import("std");
 const units = @import("units");
@@ -17,10 +20,13 @@ const log = @import("log");
 const settings = @import("settings.zig");
 const Store = @import("Store.zig");
 const Wal = @import("Wal.zig");
+const search = @import("search.zig");
 
 database: sqlite.Database,
 /// The writer's WAL, in the store, which outlives the checkpointer.
 wal: *const Wal,
+/// The store's writer lock, taken around each merge step.
+writer_lock: *std.Io.Mutex,
 io: std.Io,
 options: Options,
 stop_requested: std.atomic.Value(bool) = .init(false),
@@ -34,13 +40,17 @@ checkpoint_count_slow: std.atomic.Value(u32) = .init(0),
 /// it folded. It starts at the count when the checkpointer starts; `run`
 /// folds what the board was opened with whatever the counts.
 commit_count_folded: std.atomic.Value(u32),
+/// Merge steps run on the search index, and those over `options.slow_ms`.
+merge_count: std.atomic.Value(u32) = .init(0),
+merge_count_slow: std.atomic.Value(u32) = .init(0),
 thread: std.Thread,
 
 /// When it checkpoints; the settings' values unless a test needs others.
 pub const Options = struct {
     pages_trigger: u32 = settings.wal_pages_trigger,
     interval_ms: u32 = settings.checkpoint_interval_ms,
-    /// A checkpoint over this is slow; at 0, every one that takes any time.
+    /// A checkpoint or merge step over this is slow; at 0, every one that
+    /// takes any time.
     slow_ms: u32 = settings.checkpoint_slow_ms,
 };
 
@@ -50,6 +60,9 @@ const Timed = struct {
     started_wall: std.Io.Timestamp,
     duration: std.Io.Duration,
 };
+
+/// The writer's commits a merge step was last run after, and now.
+const Commits = struct { merged: u32, now: u32 };
 
 /// The pause between two looks at the WAL: short against the interval, and
 /// a look is a few atomic loads, so 100 a second cost nothing measurable.
@@ -74,7 +87,7 @@ const Checkpointer = @This();
 pub fn start(
     checkpointer: *Checkpointer,
     io: std.Io,
-    store: *const Store,
+    store: *Store,
     options: Options,
 ) (settings.Error || std.Thread.SpawnError)!void {
     std.debug.assert(options.pages_trigger >= 1);
@@ -93,6 +106,7 @@ pub fn start(
     checkpointer.* = .{
         .database = database,
         .wal = &store.wal,
+        .writer_lock = &store.writer_lock,
         .io = io,
         .options = options,
         .commit_count_folded = .init(store.wal.commit_count.load(.acquire)),
@@ -130,6 +144,8 @@ fn run(checkpointer: *Checkpointer) void {
     // bound, and this thread's own.
     var writer_failure_logged = false;
     var thread_failure_logged = false;
+    var merge_failure_logged = false;
+    var commit_count_merged = checkpointer.commit_count_folded.load(.monotonic);
     // Only this thread counts checkpoints, so none is counted before it runs.
     std.debug.assert(checkpointer.checkpoint_count.load(.monotonic) == 0);
     // The first look runs as soon as the thread starts; the pause comes after
@@ -138,14 +154,18 @@ fn run(checkpointer: *Checkpointer) void {
     while (!checkpointer.stop_requested.load(.acquire)) : ({
         checkpointer.io.sleep(pause, .awake) catch unreachable;
     }) {
-        if (checkpointer.wal.checkpoint_count_failed.load(.monotonic) != 0) {
-            if (!writer_failure_logged) {
-                const text = "the writer's checkpoint failed; the next ones try again";
-                log.Logger.warn(text, .{}, @src());
-                writer_failure_logged = true;
-            }
-        }
+        checkpointer.run_writer_failure_log(&writer_failure_logged);
         const commit_count = checkpointer.wal.commit_count.load(.acquire);
+        const commits: Commits = .{ .merged = commit_count_merged, .now = commit_count };
+        if (checkpointer.run_merge_due(commits)) |merged| {
+            if (merged) commit_count_merged = commit_count;
+        } else |failure| {
+            // Tried again after the next commits, not at every look, so a
+            // step that keeps failing does not take the lock 100 times a
+            // second.
+            commit_count_merged = commit_count;
+            run_merge_failure_log(failure, &merge_failure_logged);
+        }
         // Until a complete checkpoint has folded the WAL the board was opened
         // with, each due look tries one whatever the counts: that WAL has no
         // commits of this run to show it. A try that is busy or stopped
@@ -182,6 +202,68 @@ fn run(checkpointer: *Checkpointer) void {
     }
 }
 
+/// Says once, in `logged.*`, that a checkpoint of the writer's past the bound
+/// failed.
+fn run_writer_failure_log(checkpointer: *const Checkpointer, logged: *bool) void {
+    if (logged.*) return;
+    if (checkpointer.wal.checkpoint_count_failed.load(.monotonic) == 0) return;
+    log.Logger.warn("the writer's checkpoint failed; the next ones try again", .{}, @src());
+    logged.* = true;
+}
+
+/// Says once, in `logged.*`, that a merge step failed. A failed step is tried
+/// again after the next `settings.search_merge_commit_count` commits. Busy (the writer held
+/// the lock past the timeout) is not said, so a later failure of another
+/// kind still is.
+fn run_merge_failure_log(failure: sqlite.Error, logged: *bool) void {
+    if (failure == error.Busy) return;
+    if (logged.*) return;
+    const text = "a search merge step failed ({t}); the next ones try again";
+    log.Logger.warn(text, .{failure}, @src());
+    logged.* = true;
+}
+
+/// Runs a merge step on the search index under the store's writer lock, and
+/// logs it when slow, once `settings.search_merge_commit_count` commits have
+/// come since `commits.merged`; gives back whether it ran one. Its time
+/// starts once it holds the lock, so it is how long a change waits for it.
+fn run_merge_due(checkpointer: *Checkpointer, commits: Commits) sqlite.Error!bool {
+    // The count wraps after 4 billion commits; the difference stays right.
+    const commit_count_unmerged = commits.now -% commits.merged;
+    if (commit_count_unmerged < settings.search_merge_commit_count) return false;
+    checkpointer.writer_lock.lockUncancelable(checkpointer.io);
+    defer checkpointer.writer_lock.unlock(checkpointer.io);
+    // Held for the step, as a change holds it (`api.Changes`).
+    std.debug.assert(checkpointer.writer_lock.state.load(.monotonic) != .unlocked);
+    const started_wall = std.Io.Clock.real.now(checkpointer.io);
+    const started_awake = std.Io.Clock.awake.now(checkpointer.io);
+    try search.merge_step(&checkpointer.database, settings.search_merge_page_count);
+    const duration = started_awake.durationTo(std.Io.Clock.awake.now(checkpointer.io));
+    std.debug.assert(duration.nanoseconds >= 0);
+    _ = checkpointer.merge_count.fetchAdd(1, .monotonic);
+    if (!checkpointer.run_slow(duration)) return true;
+    _ = checkpointer.merge_count_slow.fetchAdd(1, .monotonic);
+    run_merge_slow_log(started_wall, duration);
+    return true;
+}
+
+/// Logs a slow merge step with its wall-clock start, as `run_slow_log` does
+/// a checkpoint. A wall clock before 1970 has no start to print, and says so.
+fn run_merge_slow_log(started_wall: std.Io.Timestamp, duration: std.Io.Duration) void {
+    std.debug.assert(duration.nanoseconds >= 0);
+    const took = units.Decimal.milliseconds(@intCast(duration.toMicroseconds()));
+    const started_microseconds = started_wall.toMicroseconds();
+    if (started_microseconds < 0) {
+        const text = "slow search merge: started before 1970 (wrong wall clock), took {f} ms";
+        log.Logger.info(text, .{took}, @src());
+        return;
+    }
+    log.Logger.info("slow search merge: started {f} (Unix s), took {f} ms", .{
+        units.Decimal.unix_seconds(@intCast(started_microseconds)),
+        took,
+    }, @src());
+}
+
 /// Runs one PASSIVE checkpoint, timed on the awake clock and dated on the
 /// wall clock.
 fn run_checkpoint(checkpointer: *Checkpointer) sqlite.Error!Timed {
@@ -195,8 +277,8 @@ fn run_checkpoint(checkpointer: *Checkpointer) sqlite.Error!Timed {
     return .{ .checkpoint = checkpoint, .started_wall = started_wall, .duration = duration };
 }
 
-/// Whether a checkpoint that took `duration` is slow: over `options.slow_ms`,
-/// as the bench's slow sends are over their threshold.
+/// Whether a checkpoint or merge step that took `duration` is slow: over
+/// `options.slow_ms`, as the bench's slow sends are over their threshold.
 fn run_slow(checkpointer: *const Checkpointer, duration: std.Io.Duration) bool {
     std.debug.assert(duration.nanoseconds >= 0);
     const threshold_nanoseconds = @as(i96, checkpointer.options.slow_ms) * std.time.ns_per_ms;
@@ -401,6 +483,7 @@ test "a checkpoint is slow only over its threshold" {
     var checkpointer: Checkpointer = .{
         .database = undefined,
         .wal = &wal,
+        .writer_lock = undefined,
         .io = undefined,
         .options = .{ .slow_ms = 5 },
         .commit_count_folded = .init(0),
@@ -420,6 +503,7 @@ test "a look is due at the trigger or after the interval, and not before" {
     const checkpointer: Checkpointer = .{
         .database = undefined,
         .wal = &wal,
+        .writer_lock = undefined,
         .io = undefined,
         .options = .{ .pages_trigger = 8, .interval_ms = 1_000 },
         .commit_count_folded = .init(0),
@@ -431,4 +515,39 @@ test "a look is due at the trigger or after the interval, and not before" {
     try std.testing.expect(checkpointer.run_due(.fromMilliseconds(1_000)));
     wal.pages.store(8, .monotonic);
     try std.testing.expect(checkpointer.run_due(.fromMilliseconds(0)));
+}
+
+// With FTS5's own merge off, each ticket made adds a segment. 15 tickets stay
+// under FTS5's crisis merge, which would leave 15 segments; the checkpointer's
+// steps, one every 4 commits (at least one is asked, as the thread's looks
+// drift against the commits), leave at most 2 steps' worth.
+test "the checkpointer merges the search index every few commits" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{ .interval_ms = 50 });
+    defer checkpointer.stop();
+
+    const ticket_count: u32 = 15;
+    for (0..ticket_count) |_| {
+        try testing.tickets_make(&store, 1);
+        // A pause a look long, so the thread sees the commits in step.
+        try std.testing.io.sleep(.fromMilliseconds(look_pause_ms), .awake);
+    }
+    comptime std.debug.assert(ticket_count < settings.search_segment_count_crisis);
+    // The bound below only steps give: without them, 15 segments stay.
+    comptime std.debug.assert(2 * settings.search_merge_commit_count < ticket_count);
+    // The thread can trail the last commits by a few looks: waited for.
+    const segment_count_max = 2 * settings.search_merge_commit_count;
+    for (0..200) |_| {
+        const segment_count = try testing.search_segment_count(&store.writer.database);
+        if (segment_count <= segment_count_max) break;
+        try std.testing.io.sleep(.fromMilliseconds(10), .awake);
+    } else return error.TestSegmentsUnmerged;
+    try std.testing.expect(checkpointer.merge_count.load(.monotonic) >= 1);
 }

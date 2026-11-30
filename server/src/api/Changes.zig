@@ -12,8 +12,6 @@ const Streams = @import("Streams.zig");
 store: *Store,
 /// The event streams, which each committed change wakes.
 streams: *Streams,
-/// Held for the whole of one change, so one thread writes at a time.
-lock: std.Io.Mutex = .init,
 io: std.Io,
 /// Gives the time a change is made: `store.time.clock_real`, or a fixed
 /// clock in tests.
@@ -21,14 +19,14 @@ clock: *const fn (io: std.Io) Time,
 
 const Changes = @This();
 
-/// Locks the writer for one change and gives the time it is made at. The
-/// caller ends the change with `end_committed` once the store call has
-/// succeeded, and with `end_refused` (an `errdefer`) when it fails, so a
-/// change is counted exactly when it committed.
+/// Locks the writer (`Store.writer_lock`) for one change and gives the time
+/// it is made at. The caller ends the change with `end_committed` once the
+/// store call has succeeded, and with `end_refused` (an `errdefer`) when it
+/// fails, so a change is counted exactly when it committed.
 pub fn begin(changes: *Changes) Time {
-    changes.lock.lockUncancelable(changes.io);
+    changes.store.writer_lock.lockUncancelable(changes.io);
     // Held until `end_committed` or `end_refused`, which assert it.
-    std.debug.assert(changes.lock.state.load(.monotonic) != .unlocked);
+    std.debug.assert(changes.store.writer_lock.state.load(.monotonic) != .unlocked);
     const now = changes.clock(changes.io);
     std.debug.assert(store_module.time.is_time(&now));
     return now;
@@ -41,15 +39,15 @@ pub fn begin(changes: *Changes) Time {
 /// never takes the writer, so the two cannot deadlock.
 pub fn end_committed(changes: *Changes) void {
     // Only inside a change `begin` started.
-    std.debug.assert(changes.lock.state.load(.monotonic) != .unlocked);
+    std.debug.assert(changes.store.writer_lock.state.load(.monotonic) != .unlocked);
     changes.streams.changed();
-    changes.lock.unlock(changes.io);
+    changes.store.writer_lock.unlock(changes.io);
 }
 
 /// Ends a change the store refused: it committed nothing, so it is not
 /// counted. Unlocks the writer.
 pub fn end_refused(changes: *Changes) void {
     // Only inside a change `begin` started.
-    std.debug.assert(changes.lock.state.load(.monotonic) != .unlocked);
-    changes.lock.unlock(changes.io);
+    std.debug.assert(changes.store.writer_lock.state.load(.monotonic) != .unlocked);
+    changes.store.writer_lock.unlock(changes.io);
 }
