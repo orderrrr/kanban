@@ -32,17 +32,35 @@ pub const memory_kib_max = 256 * 1024;
 ///   committed change) and much faster than `FULL`;
 /// - `wal_autocheckpoint = 0`: no change folds the WAL into the file inside
 ///   its commit; `Checkpointer` does it on its own thread, and the writer only
-///   past `wal_pages_bound`. On the full board each change writes about 119 KiB
-///   of WAL, so SQLite's own 4 MB checkpoint ran in about one change in 33 and
-///   took several milliseconds of it;
+///   past `wal_pages_bound`. On the full board a change writes about 35
+///   pages of WAL (at 1 KiB; about 30 at 4 KiB), so a checkpoint at SQLite's
+///   own 1,000 pages comes in about one change in 28. At 4 KiB pages it took
+///   several milliseconds of that change (M21.17b);
 /// - `foreign_keys`: comments and sub-tickets cannot point at a missing ticket;
-/// - `cache_size`: `cache_kib_writer` (a negative size is in KiB).
+/// - `cache_size`: `cache_kib_writer` (a negative size is in KiB);
+/// - `page_size`: `page_bytes`, for a new file, which takes it at its first
+///   write; a file made with another size is rebuilt once
+///   (`migrations.page_bytes_migrate`).
 const writer_only = std.fmt.comptimePrint(
+    \\PRAGMA page_size = {d};
     \\PRAGMA synchronous = NORMAL;
     \\PRAGMA wal_autocheckpoint = 0;
     \\PRAGMA foreign_keys = ON;
     \\PRAGMA cache_size = -{d};
-, .{cache_kib_writer});
+, .{ page_bytes, cache_kib_writer });
+
+/// The file's page size: 1 KiB, not SQLite's 4 KiB. A change writes one
+/// whole page to the WAL for each row it touches, one for each ancestor of
+/// the ticket it changes, so a smaller page writes less: on the full board
+/// 36.9 KB a change at 1 KiB against 122.5 KB at 4 KiB (M22.5 and M22.6).
+pub const page_bytes: u32 = 1024;
+
+comptime {
+    // SQLite takes a power of two from 512 to 65,536.
+    std.debug.assert(std.math.isPowerOfTwo(page_bytes));
+    std.debug.assert(page_bytes >= 512);
+    std.debug.assert(page_bytes <= 65_536);
+}
 
 /// A reader's own settings:
 /// - `query_only`: any write through it fails, on top of the read-only open;
@@ -57,8 +75,10 @@ const checkpointer_only = std.fmt.comptimePrint(
     \\PRAGMA cache_size = -{d};
 , .{cache_kib_checkpointer});
 
-/// The WAL's pages at which `Checkpointer` folds it into the file: 1,000, 4 MB
-/// at 4 KiB a page, the size SQLite's own auto-checkpoint uses.
+/// The WAL's pages at which `Checkpointer` folds it into the file: 1,000, the
+/// count SQLite's own auto-checkpoint uses, 1 MB at `page_bytes`. As a change
+/// writes about as many pages at 1 KiB as at 4 KiB, a fold comes after about
+/// as many changes as before the pages shrank.
 pub const wal_pages_trigger: u32 = 1_000;
 /// The WAL's pages past which the writer folds it itself, inside the commit,
 /// as SQLite's own auto-checkpoint would, should the checkpointer fall behind
@@ -93,7 +113,8 @@ pub fn apply_writer(writer: *sqlite.Database) Error!void {
     // SQLite answers a request for a journal mode with the mode it now uses,
     // which is not WAL on a file system that cannot share memory between
     // connections, or for a database in memory.
-    if (!try journal_mode_is_wal(writer, "PRAGMA journal_mode = WAL")) return error.WalUnavailable;
+    const mode_wal = try journal_mode_is(writer, "PRAGMA journal_mode = WAL", "wal");
+    if (!mode_wal) return error.WalUnavailable;
     std.debug.assert(!writer.in_transaction());
 }
 
@@ -114,23 +135,28 @@ pub fn apply_reader(reader: *sqlite.Database) sqlite.Error!void {
 pub fn apply_checkpointer(database: *sqlite.Database) Error!void {
     std.debug.assert(!database.in_transaction());
     try database.exec(shared ++ checkpointer_only);
-    if (!try journal_mode_is_wal(database, "PRAGMA journal_mode")) return error.WalUnavailable;
+    if (!try journal_mode_is(database, "PRAGMA journal_mode", "wal")) return error.WalUnavailable;
     std.debug.assert(!database.in_transaction());
 }
 
-/// Whether `pragma`, a read or a set of the journal mode, answers WAL: both
-/// answer with the one mode the file now uses.
-fn journal_mode_is_wal(database: *sqlite.Database, pragma: [:0]const u8) sqlite.Error!bool {
+/// Whether `pragma`, a read or a set of the journal mode, answers `mode`:
+/// both answer with the one mode the file now uses.
+pub fn journal_mode_is(
+    database: *sqlite.Database,
+    pragma: [:0]const u8,
+    mode: []const u8,
+) sqlite.Error!bool {
     std.debug.assert(std.mem.startsWith(u8, pragma, "PRAGMA journal_mode"));
+    std.debug.assert(mode.len >= 1);
     var journal = try database.prepare(pragma);
     defer journal.finalize();
 
     const first = try journal.step();
     std.debug.assert(first == .row);
-    const is_wal = std.mem.eql(u8, journal.column_text(0), "wal");
+    const is_mode = std.mem.eql(u8, journal.column_text(0), mode);
     const second = try journal.step();
     std.debug.assert(second == .done);
-    return is_wal;
+    return is_mode;
 }
 
 test "the writer's settings read back" {
@@ -151,6 +177,7 @@ test "the writer's settings read back" {
     try expect_setting(&writer, "PRAGMA busy_timeout", 5000);
     try expect_setting(&writer, "PRAGMA cache_size", -cache_kib_writer);
     try expect_setting(&writer, "PRAGMA temp_store", 2); // MEMORY
+    try expect_setting(&writer, "PRAGMA page_size", page_bytes);
 }
 
 test "a reader's settings read back" {

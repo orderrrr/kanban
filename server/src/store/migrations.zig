@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const sqlite = @import("sqlite");
+const settings = @import("settings.zig");
 const snapshot = @import("snapshot");
 const log = @import("log");
 const Diagnostics = @import("Diagnostics.zig");
@@ -128,6 +129,9 @@ comptime {
 /// What follows the file's path in the name of its copy, before the number of
 /// the first migration about to run: `board.db.before-2`.
 const copy_suffix = ".before-";
+/// What follows the file's path in the name of its copy before it is rebuilt
+/// at `settings.page_bytes`: `board.db.before-pages`.
+const copy_pages_suffix = ".before-pages";
 
 /// The statement that records a migration's number, before the number.
 const set_version_prefix = "PRAGMA user_version = ";
@@ -473,14 +477,30 @@ fn migrate_copy(
 ) Error!void {
     std.debug.assert(!writer.in_transaction());
     std.debug.assert(migration_next >= 2);
-    // Only a file at a schema version above 0 is copied, and a database in
-    // memory is never one.
+    var name_buffer: [version_digits_max + copy_suffix.len]u8 = undefined;
+    const suffix = std.fmt.bufPrint(&name_buffer, copy_suffix ++ "{d}", .{migration_next}) catch {
+        unreachable; // The buffer holds the suffix and the largest number.
+    };
+    try copy_beside(writer, suffix, "an earlier migration", diagnostics);
+}
+
+/// Copies the writer's file beside itself, as its path and `suffix`, with
+/// `VACUUM INTO`, before something changes the whole file. A copy already
+/// there, from `cause`, is refused as `CopyExists`, and the file is not
+/// changed. `VACUUM INTO` writes the copy at the writer's page size.
+fn copy_beside(
+    writer: *sqlite.Database,
+    suffix: []const u8,
+    comptime cause: []const u8,
+    diagnostics: *Diagnostics,
+) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    std.debug.assert(suffix.len >= 1);
+    // Only a board already made is copied, and a database in memory is
+    // never one.
     const path = writer.filename() orelse unreachable;
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_path = std.fmt.bufPrintSentinel(&buffer, "{s}" ++ copy_suffix ++ "{d}", .{
-        path,
-        migration_next,
-    }, 0) catch {
+    const copy_path = std.fmt.bufPrintSentinel(&buffer, "{s}{s}", .{ path, suffix }, 0) catch {
         diagnostics.record("the path is too long for a copy beside it: {s}", .{path});
         return error.CantOpen;
     };
@@ -489,7 +509,7 @@ fn migrate_copy(
     // check is here to name that failure `CopyExists` for the operator, and it
     // also keeps an empty file of that name.
     if (try copy_exists(copy_path, diagnostics)) {
-        diagnostics.record("a copy from an earlier migration is in the way: {s}", .{copy_path});
+        diagnostics.record("a copy from " ++ cause ++ " is in the way: {s}", .{copy_path});
         return error.CopyExists;
     }
     var vacuum = try writer.prepare("VACUUM INTO ?1");
@@ -499,6 +519,89 @@ fn migrate_copy(
     const result = try vacuum.step();
     std.debug.assert(result == .done);
     std.debug.assert(!writer.in_transaction());
+}
+
+/// Rebuilds the writer's file once at `settings.page_bytes` when it was made
+/// with another page size, and logs it, as on a large file it takes minutes;
+/// a file at the size, a new one too, is left as it is. A page size cannot
+/// change in WAL mode, so the file leaves it first: another connection to
+/// the file keeps it there (`Busy`), before anything is copied. Then the
+/// board is copied beside itself (`.before-pages`, at the new page size, as
+/// `VACUUM INTO` writes it), rebuilt (`VACUUM`, in a temporary file in
+/// SQLite's temp directory, not in memory), and given the writer's settings
+/// again, back in WAL mode. Only the writer may have the file open: the store
+/// runs this before it sets its WAL hook, which the writer's settings would
+/// remove, and before its readers. A failure after the copy leaves the copy,
+/// which stops the next open (`CopyExists`) until the operator moves it
+/// away; a death during the `VACUUM` rolls the file back to its old pages.
+pub fn page_bytes_migrate(
+    writer: *sqlite.Database,
+    diagnostics: *Diagnostics,
+) (Error || settings.Error)!void {
+    std.debug.assert(!writer.in_transaction());
+    const page_bytes_before = try page_bytes_read(writer);
+    if (page_bytes_before == settings.page_bytes) return;
+    // A database in memory always has the page size it was set to.
+    const path = writer.filename() orelse unreachable;
+    log.Logger.info("{s}: rebuilding its {d}-byte pages as {d}-byte pages", .{
+        path,
+        page_bytes_before,
+        settings.page_bytes,
+    }, @src());
+    try page_bytes_migrate_wal_leave(writer, diagnostics);
+    try copy_beside(writer, copy_pages_suffix, "an earlier page-size rebuild", diagnostics);
+    // `synchronous = FULL` while out of WAL mode, where `NORMAL` can lose the
+    // file on a power loss; the writer's settings put `NORMAL` back.
+    try writer.exec(std.fmt.comptimePrint(
+        \\PRAGMA synchronous = FULL;
+        \\PRAGMA temp_store = FILE;
+        \\PRAGMA page_size = {d};
+        \\VACUUM;
+    , .{settings.page_bytes}));
+    try settings.apply_writer(writer);
+    const page_bytes_after = try page_bytes_read(writer);
+    std.debug.assert(page_bytes_after == settings.page_bytes);
+    std.debug.assert(!writer.in_transaction());
+    log.Logger.info("{s}: rebuilt as {d}-byte pages", .{ path, page_bytes_after }, @src());
+}
+
+/// Takes the writer's file out of WAL mode, as a page size cannot change in
+/// it. Another connection to the file keeps it in WAL mode: SQLite fails the
+/// change at once (`Busy`, with no wait), and the operator gets words that
+/// say what to do.
+fn page_bytes_migrate_wal_leave(writer: *sqlite.Database, diagnostics: *Diagnostics) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    // A database in memory never needs the rebuild.
+    const path = writer.filename() orelse unreachable;
+    const pragma = "PRAGMA journal_mode = DELETE";
+    const mode_delete = settings.journal_mode_is(writer, pragma, "delete") catch |cause| {
+        if (cause == error.Busy) {
+            diagnostics.record("another connection has {s} open, so its pages cannot be " ++
+                "rebuilt: stop it and start again", .{path});
+        }
+        return cause;
+    };
+    // SQLite either leaves WAL mode or fails the change: it does not answer
+    // with another mode.
+    std.debug.assert(mode_delete);
+    std.debug.assert(!writer.in_transaction());
+}
+
+/// The page size of the file `database` has open.
+pub fn page_bytes_read(database: *sqlite.Database) sqlite.Error!u32 {
+    var statement = try database.prepare("PRAGMA page_size");
+    defer statement.finalize();
+
+    const first = try statement.step();
+    std.debug.assert(first == .row);
+    const page_bytes = statement.column_integer(0);
+    const second = try statement.step();
+    std.debug.assert(second == .done);
+    // SQLite keeps a power of two from 512 to 65,536.
+    std.debug.assert(page_bytes >= 512);
+    std.debug.assert(page_bytes <= 65_536);
+    std.debug.assert(std.math.isPowerOfTwo(page_bytes));
+    return @intCast(page_bytes);
 }
 
 /// Whether a file is at `copy_path`. SQLite opens a missing file read-only only

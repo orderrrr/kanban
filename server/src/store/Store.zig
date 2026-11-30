@@ -101,12 +101,13 @@ pub fn open(
     std.debug.assert(store.reader_count == reader_count);
 }
 
-/// Checks the writer's file, sets the writer up with `wal` as its WAL hook,
-/// migrates the file, and builds `writer` from `database` with its
-/// statements. Gives the file's schema version before the migrations: 0 for
-/// a new file. A file from a newer binary, or a file another program made, is
-/// refused before anything in it changes, even its journal mode. On a failure
-/// the caller still owns `database`.
+/// Checks the writer's file, sets the writer up, rebuilds a file made with
+/// another page size (`migrations.page_bytes_migrate`, after a copy beside
+/// it), sets `wal` as its WAL hook, migrates the file, and builds `writer`
+/// from `database` with its statements. Gives the file's schema version
+/// before the migrations: 0 for a new file. A file from a newer binary, or a
+/// file another program made, is refused before anything in it changes, even
+/// its journal mode. On a failure the caller still owns `database`.
 fn open_writer(
     writer: *Connection,
     database: *sqlite.Database,
@@ -131,6 +132,10 @@ fn open_writer(
         }
     }
     try settings.apply_writer(database);
+    // Before the hook is set, which the rebuild's writer settings would
+    // remove, and before the readers open: a rebuild needs the file to
+    // itself, and leaves WAL mode while it runs.
+    try migrations.page_bytes_migrate(database, diagnostics);
     // The writer's settings turned SQLite's own auto-checkpoint off; this hook
     // tells the checkpointer the WAL's size, and folds it past the bound, the
     // migrations' commits too.
@@ -397,4 +402,219 @@ test "an empty file that exists is made a new board" {
     try std.testing.expectEqual(0, store.schema_version_opened);
     const schema_version = try migrations.schema_version(&store.writer.database);
     try std.testing.expectEqual(migrations.all.len, schema_version);
+}
+
+test "a new board has the store's page size" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    const page_bytes = try migrations.page_bytes_read(&store.writer.database);
+    try std.testing.expectEqual(settings.page_bytes, page_bytes);
+}
+
+// A board made with 4 KiB pages, SQLite's own, is rebuilt at the store's page
+// size when it opens, with a copy of the board beside it and every count
+// kept. `VACUUM INTO` writes the copy at the writer's page size, so the copy
+// holds the board's rows, not its old pages. A second open finds the size
+// right and copies nothing: a copy already there would stop it. The WAL hook
+// is in place after the rebuild: a change is counted.
+test "a board with another page size is rebuilt once, after a copy" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+
+    {
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+
+        try testing.chain_make(&store, 3);
+        try testing.tickets_make(&store, 5);
+    }
+    try test_page_bytes_old(path);
+    for (0..2) |_| {
+        var store: Store = undefined;
+        var diagnostics: Diagnostics = .{};
+        try store.open(path, 1, &diagnostics);
+        defer store.close();
+
+        const page_bytes = try migrations.page_bytes_read(&store.writer.database);
+        try std.testing.expectEqual(settings.page_bytes, page_bytes);
+        try testing.expect_counts(&store);
+        const commit_count = store.wal.commit_count.load(.monotonic);
+        try testing.tickets_make(&store, 1);
+        try std.testing.expect(store.wal.commit_count.load(.monotonic) > commit_count);
+    }
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_name = "board.db.before-pages";
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+    var copy = try sqlite.Database.open(copy_path, .read_only);
+    defer copy.close();
+
+    var tickets = try copy.prepare("SELECT count(*) FROM ticket");
+    defer tickets.finalize();
+
+    try std.testing.expectEqual(.row, try tickets.step());
+    // The chain's 3 and the 5 more, as the board was before its rebuild.
+    try std.testing.expectEqual(3 + 5, tickets.column_integer(0));
+}
+
+/// SQLite's own page size, which a board made before the store's own has.
+const test_page_bytes_sqlite: u32 = 4096;
+
+comptime {
+    // A board at it is one the store rebuilds.
+    std.debug.assert(test_page_bytes_sqlite != settings.page_bytes);
+}
+
+/// Rebuilds the board at `path`, closed, with SQLite's own page size, as a
+/// board made before the store's own page size.
+fn test_page_bytes_old(path: [:0]const u8) !void {
+    std.debug.assert(path.len >= 1);
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try database.exec(std.fmt.comptimePrint(
+        "PRAGMA journal_mode = DELETE; PRAGMA page_size = {d}; VACUUM; PRAGMA journal_mode = WAL;",
+        .{test_page_bytes_sqlite},
+    ));
+    try std.testing.expectEqual(test_page_bytes_sqlite, try migrations.page_bytes_read(&database));
+}
+
+// A copy in the way of the rebuild stops the open with `CopyExists`, words
+// naming the copy, and leaves the board's pages as they were and the copy as
+// the operator left it. The board is out of WAL mode by then; the next open
+// puts it back.
+test "a copy in the way stops a page-size rebuild, which keeps the pages" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+
+    {
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+
+        try testing.tickets_make(&store, 2);
+    }
+    try test_page_bytes_old(path);
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_name = "board.db.before-pages";
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+    {
+        var copy = try sqlite.Database.open(copy_path, .read_write_create);
+        defer copy.close();
+
+        try copy.exec("CREATE TABLE in_the_way (x)");
+    }
+
+    var store: Store = undefined;
+    var diagnostics: Diagnostics = .{};
+    try std.testing.expectError(error.CopyExists, store.open(path, 1, &diagnostics));
+    try std.testing.expect(std.mem.indexOf(u8, diagnostics.text().?, copy_name) != null);
+    {
+        var database = try sqlite.Database.open(path, .read_only);
+        defer database.close();
+
+        const page_bytes = try migrations.page_bytes_read(&database);
+        try std.testing.expectEqual(test_page_bytes_sqlite, page_bytes);
+    }
+    var copy = try sqlite.Database.open(copy_path, .read_only);
+    defer copy.close();
+
+    var table = try copy.prepare("SELECT count(*) FROM sqlite_schema WHERE name = 'in_the_way'");
+    defer table.finalize();
+
+    try std.testing.expectEqual(.row, try table.step());
+    try std.testing.expectEqual(1, table.column_integer(0));
+}
+
+// Another connection to the file stops a rebuild with `Busy` and words,
+// before anything is copied, so the next open, once it has gone, rebuilds.
+test "another connection stops a page-size rebuild before any copy" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+
+    {
+        var store: Store = undefined;
+        try testing.store_open(&store, &directory);
+        defer store.close();
+
+        try testing.tickets_make(&store, 2);
+    }
+    try test_page_bytes_old(path);
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_name = "board.db.before-pages";
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+    {
+        var other = try sqlite.Database.open(path, .read_only);
+        defer other.close();
+
+        // Another connection with the file open keeps it in WAL mode; the read
+        // makes sure it has opened the WAL.
+        try other.exec("BEGIN");
+        var read = try other.prepare("SELECT count(*) FROM ticket");
+        defer read.finalize();
+
+        try std.testing.expectEqual(.row, try read.step());
+        var store: Store = undefined;
+        var diagnostics: Diagnostics = .{};
+        try std.testing.expectError(error.Busy, store.open(path, 1, &diagnostics));
+        const words = diagnostics.text().?;
+        try std.testing.expect(std.mem.indexOf(u8, words, "another connection") != null);
+        try std.testing.expect(std.mem.indexOf(u8, words, path) != null);
+        try std.testing.expectError(error.CantOpen, sqlite.Database.open(copy_path, .read_only));
+        read.reset();
+        try other.exec("COMMIT");
+    }
+    var store: Store = undefined;
+    var diagnostics: Diagnostics = .{};
+    try store.open(path, 1, &diagnostics);
+    defer store.close();
+
+    const page_bytes = try migrations.page_bytes_read(&store.writer.database);
+    try std.testing.expectEqual(settings.page_bytes, page_bytes);
+}
+
+// The live board's path: a board at SQLite's page size and an older schema is
+// rebuilt, then migrated, with a copy before each, and every count holds.
+test "an older board at another page size is rebuilt, then migrated" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+
+    {
+        var database = try sqlite.Database.open(path, .read_write_create);
+        defer database.close();
+
+        var diagnostics: Diagnostics = .{};
+        try settings.apply_writer(&database);
+        try migrations.migrate(&database, migrations.all[0..6], &diagnostics);
+    }
+    try test_page_bytes_old(path);
+
+    var store: Store = undefined;
+    var diagnostics: Diagnostics = .{};
+    try store.open(path, 1, &diagnostics);
+    defer store.close();
+
+    try std.testing.expectEqual(6, store.schema_version_opened);
+    const page_bytes = try migrations.page_bytes_read(&store.writer.database);
+    try std.testing.expectEqual(settings.page_bytes, page_bytes);
+    try testing.expect_counts(&store);
+    for ([_][]const u8{ "board.db.before-pages", "board.db.before-7" }) |copy_name| {
+        var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
+        var copy = try sqlite.Database.open(copy_path, .read_only);
+        copy.close();
+    }
 }

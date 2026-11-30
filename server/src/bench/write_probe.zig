@@ -18,7 +18,9 @@
 //!   their page, which is what makes up the bytes a change writes to the log.
 //!
 //! Each run changes its clones and, as the store closes, folds their logs
-//! in: make fresh clones before every run (macOS's `/bin/cp -c`). The build
+//! in: make fresh clones before every run (macOS's `/bin/cp -c`), of kept
+//! files at the store's page size, or the store rebuilds each clone as it
+//! opens it, with a copy beside it. The build
 //! caches a test run whatever the environment, so force one with a fresh
 //! `--cache-dir`, and leave `KANBAN_PROBE_DIR` and `KANBAN_PROBE_PAGES_DIR`
 //! unset otherwise, or `zig build test` runs the probes beside the other
@@ -348,15 +350,16 @@ const wal_head_bytes: u32 = 32;
 const name_count_max: u8 = 64;
 /// A table's or index's longest name the probe keeps.
 const name_bytes_max: u8 = 64;
-/// The page size the log buffer is sized for: SQLite's default, the board's.
-const page_bytes_expected: u32 = 4096;
-/// The most log bytes one change may write: 4,000 frames, far past the
-/// about 37 the largest change writes.
-const change_log_bytes_max: u32 = 4_000 * (wal_frame_head_bytes + page_bytes_expected);
+/// The page size of every file the probe opens: the store rebuilds a file
+/// made with another size when it opens it.
+const page_bytes: u32 = store.settings.page_bytes;
+/// The most log bytes one change may write: 4,000 frames, far past the about
+/// 60 the largest change writes.
+const change_log_bytes_max: u32 = 4_000 * (wal_frame_head_bytes + page_bytes);
 
 comptime {
     // A whole number of frames.
-    std.debug.assert(change_log_bytes_max % (wal_frame_head_bytes + page_bytes_expected) == 0);
+    std.debug.assert(change_log_bytes_max % (wal_frame_head_bytes + page_bytes) == 0);
 }
 /// Decimal kilobytes, the unit of the write-size target (61 KB a change).
 const bytes_per_kb_float: f64 = 1000;
@@ -452,7 +455,7 @@ const Names = struct {
 /// run frees and uses again keeps its first name, a small error over 1,000
 /// rounds. Page 1 is named `sqlite_schema`, but a change also writes it for
 /// the file's header (its free-page list and change counter). Made in place,
-/// on the heap (its log buffer is 16 MB), with `init`.
+/// on the heap (its log buffer is about 4 MB), with `init`.
 const Pages = struct {
     allocator: std.mem.Allocator,
     names: Names = .{},
@@ -482,9 +485,9 @@ const Pages = struct {
         try database.exec(autocheckpoint_off);
 
         try log_empty(database);
-        // The log buffer is sized for this page size.
-        const page_bytes = try pragma_integer(database, "PRAGMA page_size");
-        if (page_bytes != page_bytes_expected) return error.PageSizeUnexpected;
+        // The store opened the file at its page size, the log buffer's.
+        const page_bytes_opened = try store.migrations.page_bytes_read(database);
+        std.debug.assert(page_bytes_opened == page_bytes);
         const page_count: u32 = @intCast(try pragma_integer(database, "PRAGMA page_count"));
         std.debug.assert(page_count >= 1);
 
@@ -553,7 +556,7 @@ const Pages = struct {
         std.debug.assert(read == log.len);
         const counted = pages.kind_counts.getPtr(kind).frames_add(.{
             .log = log,
-            .page_bytes = page_bytes_expected,
+            .page_bytes = page_bytes,
             .page_names = pages.page_names,
         });
         // Every change writes at least its own page.
@@ -565,7 +568,7 @@ const Pages = struct {
     /// the tables and indexes they went to, the most first.
     fn print(pages: *const Pages) void {
         std.debug.assert(pages.names.count >= 1);
-        const frame_bytes = wal_frame_head_bytes + page_bytes_expected;
+        const frame_bytes = wal_frame_head_bytes + page_bytes;
         var all_frames: u64 = 0;
         for (std.enums.values(Kind)) |kind| {
             const counts = pages.kind_counts.getPtrConst(kind);
@@ -641,7 +644,9 @@ fn log_empty(database: *sqlite.Database) !void {
     var truncate = try database.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
     defer truncate.finalize();
 
-    if (try truncate.step() != .row) return error.CheckpointNoRow;
+    // SQLite answers the checkpoint with one row.
+    const answer = try truncate.step();
+    std.debug.assert(answer == .row);
     if (truncate.column_integer(0) != 0) return error.CheckpointBusy;
 }
 
@@ -651,7 +656,9 @@ fn pragma_integer(database: *sqlite.Database, pragma: [:0]const u8) !i64 {
     var statement = try database.prepare(pragma);
     defer statement.finalize();
 
-    if (try statement.step() != .row) return error.PragmaNoRow;
+    // A pragma that gives a value gives it in one row.
+    const answer = try statement.step();
+    std.debug.assert(answer == .row);
     return statement.column_integer(0);
 }
 
@@ -674,14 +681,12 @@ fn probe_pages(
 
     var log_path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const log_path = try wal_path_print(&log_path_buffer, path);
-    std.debug.print("D, log frames by table or index ({d}-byte pages):\n", .{
-        page_bytes_expected,
-    });
     const pages = try allocator.create(Pages);
     defer allocator.destroy(pages);
 
     try pages.init(allocator, io, &board_store, log_path);
     defer pages.deinit(io);
+    std.debug.print("D, log frames by table or index ({d}-byte pages):\n", .{page_bytes});
 
     try rounds_run(&board_store, io, pages);
     pages.print();
@@ -705,8 +710,8 @@ test "write probe by table or index (by hand: KANBAN_PROBE_PAGES_DIR)" {
 // and 9 count 2 for name 0, 1 for name 1, 1 free, and 2 grown (5, the first
 // past the 4 pages, and 9).
 test "log frames are counted by the table or index of their page" {
-    const page_bytes: u32 = 16;
-    const frame_bytes = wal_frame_head_bytes + page_bytes;
+    const test_page_bytes: u32 = 16;
+    const frame_bytes = wal_frame_head_bytes + test_page_bytes;
     var log: [6 * frame_bytes]u8 = @splat(0xaa);
     for ([_]u32{ 2, 3, 2, 4, 5, 9 }, 0..) |page_number, index| {
         std.mem.writeInt(u32, log[index * frame_bytes ..][0..4], page_number, .big);
@@ -715,7 +720,7 @@ test "log frames are counted by the table or index of their page" {
     var counts: Counts = .{};
     const frames: Counts.Frames = .{
         .log = &log,
-        .page_bytes = page_bytes,
+        .page_bytes = test_page_bytes,
         .page_names = &page_names,
     };
     try std.testing.expectEqual(6, counts.frames_add(frames));

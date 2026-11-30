@@ -240,7 +240,10 @@ fn bytes_free_read_parse(output: []const u8) ?u64 {
 }
 
 /// Whether the file at `path` holds all of `board`: only a finished seed
-/// writes the totals, so totals that match mean the seed ended.
+/// writes the totals, so totals that match mean the seed ended. A file at
+/// another page size than the store's is not kept: the server would rebuild
+/// it when it starts, which on a full board takes longer than the bench
+/// waits for a start.
 fn kept(path: [:0]const u8, board: *const Board) !bool {
     std.debug.assert(path.len >= 1);
     var database = sqlite.Database.open(path, .read_only) catch |open_error| switch (open_error) {
@@ -248,6 +251,8 @@ fn kept(path: [:0]const u8, board: *const Board) !bool {
         else => return open_error,
     };
     defer database.close();
+
+    if (try store.migrations.page_bytes_read(&database) != store.settings.page_bytes) return false;
     // A file with no totals table (not a board) fails to prepare as `Other`;
     // any other failure, such as a busy file, is no reason to delete it.
     var statement = database.prepare("SELECT tickets, comments FROM totals") catch |prepare_error| {
@@ -424,7 +429,8 @@ test "a board is built, kept, rebuilt when not whole, and spot-checked" {
 
 // The one-level board is built and spot-checked, and a second run keeps it.
 // A file whose totals have a second row, even with the right counts, was not
-// made by the seed, so it is not kept.
+// made by the seed, so it is not kept; nor is one at another page size than
+// the store's, which the server would rebuild as it starts.
 test "a one-level board is built, then kept" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -434,6 +440,19 @@ test "a one-level board is built, then kept" {
     const allocator = std.testing.allocator;
     try std.testing.expectEqual(.built, try ensure(allocator, std.testing.io, path, &board));
     try std.testing.expectEqual(.kept, try ensure(allocator, std.testing.io, path, &board));
+    {
+        var database = try sqlite.Database.open(path, .read_write_create);
+        defer database.close();
+        // SQLite's own page size, which the store rebuilds.
+        const page_bytes_sqlite: u32 = 4096;
+        comptime std.debug.assert(page_bytes_sqlite != store.settings.page_bytes);
+        try database.exec(std.fmt.comptimePrint(
+            "PRAGMA journal_mode = DELETE; PRAGMA page_size = {d}; VACUUM;",
+            .{page_bytes_sqlite},
+        ));
+    }
+    try std.testing.expect(!try kept(path, &board));
+    try std.testing.expectEqual(.built, try ensure(allocator, std.testing.io, path, &board));
     {
         var database = try sqlite.Database.open(path, .read_write_create);
         defer database.close();
