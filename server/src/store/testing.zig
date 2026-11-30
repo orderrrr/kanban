@@ -1,6 +1,7 @@
-//! What the store's tests share: a fixed time, a store on a new file, text
-//! at a limit, tickets made one commit each, a reader's snapshot held, and a
-//! board rebuilt at SQLite's default page size.
+//! What the store's tests and the write probe share: a fixed time, a store
+//! on a new file, text at a limit, tickets made one commit each, a reader's
+//! snapshot held, a board rebuilt at SQLite's default page size, a WAL folded
+//! and emptied, and the search index's segment count.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -37,7 +38,6 @@ pub const temporary_directory = sqlite.testing.temporary_directory;
 /// The time the tests make every change at.
 pub const now: time.Time = "2026-11-23T10:00:00.000Z".*;
 
-/// Opens a store with one reader on a new file in `directory`.
 /// Folds in what the WAL of `database` holds and empties it, so it starts
 /// again at its header: a clone may come with a WAL, or one its migrations
 /// left. A reader's snapshot that stops the fold is `CheckpointBusy`.
@@ -66,6 +66,7 @@ pub fn search_segment_count(database: *sqlite.Database) !u32 {
     return @intCast(count);
 }
 
+/// Opens a store with one reader on a new file in `directory`.
 pub fn store_open(store: *Store, directory: *std.testing.TmpDir) !void {
     try store_open_readers(store, directory, 1);
 }

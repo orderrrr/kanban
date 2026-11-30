@@ -23,7 +23,8 @@ pub const cache_kib_writer = 64 * 1024;
 pub const cache_kib_reader = 12 * 1024;
 /// The checkpointer's page cache: 256 KiB. A checkpoint copies the WAL's
 /// frames into the file through a buffer of its own, not the cache; a merge
-/// step on the search index reads and writes its segments through it.
+/// step on the search index reads and writes its segments through it, and
+/// whether 256 KiB is enough for a step is not yet measured.
 pub const cache_kib_checkpointer: u32 = 256;
 /// The design's memory target for the whole server: 256 MiB.
 pub const memory_kib_max = 256 * 1024;

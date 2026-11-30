@@ -212,9 +212,9 @@ fn run_writer_failure_log(checkpointer: *const Checkpointer, logged: *bool) void
 }
 
 /// Says once, in `logged.*`, that a merge step failed. A failed step is tried
-/// again after the next `settings.search_merge_commit_count` commits. Busy (the writer held
-/// the lock past the timeout) is not said, so a later failure of another
-/// kind still is.
+/// again after the next `settings.search_merge_commit_count` commits. Busy
+/// is not said (under the writer lock, only another program holding the
+/// file can make a step Busy), so a later failure of another kind still is.
 fn run_merge_failure_log(failure: sqlite.Error, logged: *bool) void {
     if (failure == error.Busy) return;
     if (logged.*) return;
