@@ -375,14 +375,15 @@ test "the room check at its edge" {
     try std.testing.expect(exact.fits());
 }
 
-// The room covers the file and the search index twice more, for the WAL and
-// the file's growth in the seed's `optimize`, on both kinds of board.
+// Worked by hand: a one-level board of 3 sub-tickets is 2,000 bytes of file,
+// a quarter more (500), and twice its 1,200 bytes of search index, 4,900; the
+// full board is 8,757,196,800 bytes, 2,189,299,200 more, and twice
+// 3,298,944,000: 17,544,384,000 (about 17.5 GB).
 test "the room covers the search index twice for optimize" {
-    const boards = [_]Board{ .{ .shape = Shape.full }, .{ .one_level = 3 } };
-    for (&boards) |*board| {
-        const index_twice = 2 * board.search_bytes_estimated();
-        try std.testing.expect(board.bytes_needed() > board.file_bytes_estimated() + index_twice);
-    }
+    const one_level: Board = .{ .one_level = 3 };
+    try std.testing.expectEqual(4_900, one_level.bytes_needed());
+    const full: Board = .{ .shape = Shape.full };
+    try std.testing.expectEqual(17_544_384_000, full.bytes_needed());
 }
 
 // `df -Pk`'s output on macOS, and what is not it: no second line, a fourth

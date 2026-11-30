@@ -135,8 +135,8 @@ pub fn segment_count(database: *sqlite.Database) !u32 {
 
     if (try statement.step() != .row) return error.NoSearchStructure;
     var head: [structure_head_bytes]u8 = undefined;
-    // SQLite's hex() gives an even count of hex digits, and substr() caps the
-    // text at `structure_head_bytes` bytes, so it decodes into `head`.
+    // substr() caps the blob at `structure_head_bytes` bytes, and hex() gives
+    // an even count of hex digits, so its text decodes into `head`.
     const bytes = std.fmt.hexToBytes(&head, statement.column_text(0)) catch unreachable;
     std.debug.assert(bytes.len <= structure_head_bytes);
     const count = try segment_count_parse(bytes);

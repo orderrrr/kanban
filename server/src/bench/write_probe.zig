@@ -1093,11 +1093,14 @@ fn probe_tail(io: std.Io, directory: []const u8, diagnostics: *store.Diagnostics
     var board_store: store.Store = undefined;
     try store_open(&board_store, io, path, diagnostics);
     defer board_store.close();
+
     try board_store.writer.database.exec(autocheckpoint_off);
     try store.testing.wal_empty(&board_store.writer.database);
+
     // The merge steps' own connection, as `store.Checkpointer.start` opens it.
     var merge_database = try sqlite.Database.open(path, .read_write_create);
     defer merge_database.close();
+
     try store.settings.apply_checkpointer(&merge_database);
     std.debug.print("E, single changes ({d}-byte pages):\n", .{page_bytes});
 
