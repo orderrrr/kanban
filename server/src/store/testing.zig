@@ -38,6 +38,21 @@ pub const temporary_directory = sqlite.testing.temporary_directory;
 pub const now: time.Time = "2026-11-23T10:00:00.000Z".*;
 
 /// Opens a store with one reader on a new file in `directory`.
+/// Folds in what the WAL of `database` holds and empties it, so it starts
+/// again at its header: a clone may come with a WAL, or one its migrations
+/// left. A reader's snapshot that stops the fold is `CheckpointBusy`.
+pub fn log_empty(database: *sqlite.Database) !void {
+    var truncate = try database.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
+    defer truncate.finalize();
+
+    // SQLite answers the checkpoint with one row.
+    const answer = try truncate.step();
+    std.debug.assert(answer == .row);
+    if (truncate.column_integer(0) != 0) return error.CheckpointBusy;
+    // A whole fold leaves no frames.
+    std.debug.assert(truncate.column_integer(1) == 0);
+}
+
 pub fn store_open(store: *Store, directory: *std.testing.TmpDir) !void {
     try store_open_readers(store, directory, 1);
 }

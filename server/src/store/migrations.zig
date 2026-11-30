@@ -33,6 +33,7 @@ pub const all = [_]Migration{
     embedded(8, "0008_integer_types.sql"),
     embedded(9, "0009_ticket_search.sql"),
     embedded(10, "0010_ticket_search_triggers.sql"),
+    embedded(11, "0011_ticket_search_automerge.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -1708,6 +1709,56 @@ test "migration 9's comment rowids are the search's, and so are migration 10's" 
     try std.testing.expect(std.mem.indexOf(u8, all[9].sql, new_rowid) != null);
     const old_rowid = std.fmt.comptimePrint("OLD.ticket * {d} + OLD.number", .{base});
     try std.testing.expect(std.mem.indexOf(u8, all[9].sql, old_rowid) != null);
+}
+
+/// FTS5's `automerge` setting on `database`, or null while the index has
+/// none of its own (SQLite's default, 4).
+fn test_automerge(database: *sqlite.Database) !?i64 {
+    var setting = try database.prepare(
+        "SELECT v FROM ticket_search_config WHERE k = 'automerge'",
+    );
+    defer setting.finalize();
+
+    if (try setting.step() == .done) return null;
+    const value = setting.column_integer(0);
+    // One row for each setting.
+    try std.testing.expectEqual(.done, try setting.step());
+    return value;
+}
+
+// A board at migration 10 with indexed rows, then migration 11: the setting
+// comes only with it, every connection reads it, and search still finds the
+// board's rows.
+test "migration 11 turns the search index's automatic merge off" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated,
+    // and a second connection opens it.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, all[0..10], &diagnostics);
+    try std.testing.expectEqual(null, try test_automerge(&database));
+    try migrate(&database, all[0..11], &diagnostics);
+    try std.testing.expectEqual(11, try schema_version(&database));
+    try std.testing.expectEqual(0, try test_automerge(&database));
+
+    var other = try sqlite.Database.open(path, .read_only);
+    defer other.close();
+
+    try std.testing.expectEqual(0, try test_automerge(&other));
+    var found = try database.prepare(
+        "SELECT rowid FROM ticket_search WHERE ticket_search MATCH 'name : \"logi\"'",
+    );
+    defer found.finalize();
+
+    try std.testing.expectEqual(.row, try found.step());
+    try std.testing.expectEqual(1, found.column_integer(0));
 }
 
 // Looks for migration 5's walk cap built from `lookup.ancestor_count_max`, so

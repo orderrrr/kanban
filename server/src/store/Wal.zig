@@ -53,8 +53,8 @@ const testing = @import("testing.zig");
 const Store = @import("Store.zig");
 
 // With no checkpointer, the writer folds the WAL itself once it passes the
-// bound (lowered here), so the WAL never passes it by more than one commit's
-// pages, and starts again after each fold.
+// bound (lowered here), so from an empty WAL it never passes the bound by
+// more than one commit's pages, and starts again after each fold.
 test "the writer bounds the WAL when nothing else folds it" {
     var directory = testing.temporary_directory();
     defer directory.cleanup();
@@ -63,10 +63,14 @@ test "the writer bounds the WAL when nothing else folds it" {
     try testing.store_open(&store, &directory);
     defer store.close();
 
+    // Opening the store writes the schema, which can pass the lowered bound.
+    // The fold calls no hook, so `wal.pages` keeps the schema's count until
+    // the next commit; the test counts from 0, the WAL's size after it.
+    try testing.log_empty(&store.writer.database);
     const pages_bound: u32 = 64;
     store.wal.pages_bound = pages_bound;
     var pages_max: u32 = 0;
-    var pages_before: u32 = store.wal.pages.load(.monotonic);
+    var pages_before: u32 = 0;
     var pages_commit_max: u32 = 0;
     var restart_count: u32 = 0;
     for (0..200) |_| {
