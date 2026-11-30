@@ -127,6 +127,23 @@ operator decides the next step.
    M23), `server/BRIEF.md` and `server/MILESTONES.md`.
 10. **M22.10 The gate.** The three reviews until a round finds nothing new,
     and the gate's bench run at defaults.
+11. **M22.11 Probe E: the long tail of single changes** (added 30/11/2026 at
+    the operator's choice, after the gate's run 1 stalled on a `description`
+    change and a `comment_add`). One function in the write probe: on a
+    clone of the full board, 1,000 `description` changes and 1,000
+    `comment_add`s, each timed, with the log frames it wrote and the search
+    index's segment rows before and after. It prints the ten slowest, and
+    for each whether the segment rows fell (an FTS5 merge). Test with a
+    small board. With it, probe D runs again on a clone (no code): the
+    bytes a change writes with the search index.
+12. **M22.12 Probe F: one-level page reads at two page sizes** (added
+    30/11/2026 at the operator's choice, after `one_level_page` missed in
+    all three gate runs). One function in the write probe: on a clone of
+    the one-level file at 1 KiB and a `VACUUM INTO` copy at 4 KiB, the
+    one-level bench's page reads, timed, with p99 and the longest, and the
+    read's query plan. Test with a small one-level board.
+
+The fixes these two show come to the operator as decisions, then as items.
 
 ## Item reviews
 
