@@ -4,7 +4,8 @@
 //! 0, 1,000, the middle (499,999 of the full column's 999,998 others) and the
 //! end. Then one full re-key through the public path: moves into one gap,
 //! between the column's first two tickets, until the column's re-key count
-//! goes up, timing the move that re-keyed it.
+//! goes up, timing the move that re-keyed it. Before any of it, it reads the
+//! level and the pages it will time once, untimed, to warm them.
 
 const std = @import("std");
 const api = @import("api");
@@ -49,6 +50,9 @@ comptime {
     );
 }
 
+/// Whether a walk of next pages records its times.
+const Timing = enum { timed, untimed };
+
 /// Where a move goes in the column.
 const Position = enum { first, second, near, middle, last };
 
@@ -87,8 +91,17 @@ pub fn run(records: *load.Records, io: std.Io, client: *Client, sub_ticket_count
         .sub_ticket_count = sub_ticket_count,
         .random = prng.random(),
     };
+    const cursor_warm = try case.warm_run();
+    // The warm-up records nothing.
+    for (sampled) |operation| {
+        std.debug.assert(records.histograms.getPtr(operation).total_count == 0);
+    }
+    std.debug.assert(records.histograms.getPtr(.one_level_rekey).total_count == 0);
     const cursor_first = try case.reads_run();
-    try case.pages_run(&cursor_first);
+    // Nothing changed the column in between, so the warm-up read the pages
+    // the timed walk reads.
+    std.debug.assert(std.mem.eql(u8, cursor_warm.text(), cursor_first.text()));
+    try case.pages_run(&cursor_first, .timed);
     try case.moves_run();
     try case.rekey_run();
     for (sampled) |operation| {
@@ -110,22 +123,44 @@ const Case = struct {
     fn reads_run(case: *Case) !Cursor {
         var cursor_first: Cursor = undefined;
         for (0..sample_count) |_| {
-            const answer = try case.send_timed(.one_level_read, &.{
-                .method = .GET,
-                .target = level_target,
-            });
-            const next = try scan.column_next(answer.body, .backlog) orelse {
-                return error.ColumnShort;
-            };
-            cursor_first.set(next);
+            cursor_first.set(try case.backlog_next_read(.timed));
         }
         std.debug.assert(cursor_first.length >= 1);
         return cursor_first;
     }
 
-    /// Times `sample_count` next pages, walking the column from its first
-    /// cursor and starting again at the first when it reaches the end.
-    fn pages_run(case: *Case, cursor_first: *const Cursor) !void {
+    /// Reads the level and the pages the timed walk reads, untimed, so the
+    /// timed reads find the file in the system's file cache, as the board's
+    /// reads find theirs after its load, and gives the Backlog's first
+    /// next-page cursor. The case runs after the board's run, which likely
+    /// pushes this file out of the cache, and a cold read of a page takes up
+    /// to about 20 ms (design section 4).
+    fn warm_run(case: *Case) !Cursor {
+        var cursor_first: Cursor = undefined;
+        cursor_first.set(try case.backlog_next_read(.untimed));
+        try case.pages_run(&cursor_first, .untimed);
+        return cursor_first;
+    }
+
+    /// Reads the level, timed as `timing` says, and gives the Backlog's
+    /// next-page cursor, valid until the next send.
+    fn backlog_next_read(case: *Case, comptime timing: Timing) ![]const u8 {
+        const request: Client.Request = .{ .method = .GET, .target = level_target };
+        const answer = switch (timing) {
+            .timed => try case.send_timed(.one_level_read, &request),
+            .untimed => try case.send_untimed(&request),
+        };
+        const next = try scan.column_next(answer.body, .backlog) orelse {
+            return error.ColumnShort;
+        };
+        std.debug.assert(next.len >= 1);
+        return next;
+    }
+
+    /// Reads `sample_count` next pages, timed as `timing` says, walking the
+    /// column from its first cursor and starting again at the first when it
+    /// reaches the end.
+    fn pages_run(case: *Case, cursor_first: *const Cursor, comptime timing: Timing) !void {
         std.debug.assert(cursor_first.length >= 1);
         var cursor = cursor_first.*;
         var target_buffer: [api.limits.target_bytes_max]u8 = undefined;
@@ -133,10 +168,11 @@ const Case = struct {
             const target = std.fmt.bufPrint(&target_buffer, page_format, .{cursor.text()}) catch {
                 unreachable; // The longest cursor fits (asserted at comptime).
             };
-            const answer = try case.send_timed(.one_level_page, &.{
-                .method = .GET,
-                .target = target,
-            });
+            const request: Client.Request = .{ .method = .GET, .target = target };
+            const answer = switch (timing) {
+                .timed => try case.send_timed(.one_level_page, &request),
+                .untimed => try case.send_untimed(&request),
+            };
             cursor.set(try scan.next(answer.body) orelse cursor_first.text());
         }
         std.debug.assert(cursor.length >= 1);
@@ -213,10 +249,7 @@ const Case = struct {
     fn rekey_count_read(case: *Case) !u32 {
         // The column re-keys only with a gap between two sub-tickets to move into.
         std.debug.assert(case.sub_ticket_count >= 2);
-        const answer = try case.send_untimed(&.{ .method = .GET, .target = level_target });
-        const next = try scan.column_next(answer.body, .backlog) orelse {
-            return error.ColumnShort;
-        };
+        const next = try case.backlog_next_read(.untimed);
         const cursor = api.column_cursor.parse(next) catch return error.AnswerMalformed;
         // A Backlog cursor's ticket is one of the sub-tickets.
         if (cursor.number <= parent_number) return error.AnswerMalformed;
