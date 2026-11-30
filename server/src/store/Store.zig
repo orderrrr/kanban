@@ -1,7 +1,7 @@
 //! The board's file, open: one connection that writes the board's changes
 //! and a fixed set that only read. `Checkpointer`'s own connection also
-//! writes, folds and merge steps; `writer_lock` makes its merge steps and the
-//! changes take turns.
+//! writes: its checkpoints fold the WAL and its merge steps commit;
+//! `writer_lock` makes its merge steps and the changes take turns.
 
 const std = @import("std");
 const sqlite = @import("sqlite");

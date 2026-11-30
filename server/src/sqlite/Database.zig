@@ -340,7 +340,7 @@ pub fn in_transaction(database: *const Database) bool {
 
 /// The pages this connection has read since it opened that its own cache did
 /// not hold (`SQLITE_DBSTATUS_CACHE_MISS`): each came from the database file
-/// or its log, through the system's file cache or from the disk.
+/// or its WAL, through the system's file cache or from the disk.
 pub fn cache_miss_count(database: *const Database) u64 {
     var current: i64 = 0;
     var highwater: i64 = 0;

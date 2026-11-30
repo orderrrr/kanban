@@ -103,6 +103,108 @@ pub fn merge_step(database: *sqlite.Database, page_count: u32) sqlite.Error!void
     std.debug.assert(!database.in_transaction());
 }
 
+/// The most segments the index can hold (SQLite's `FTS5_MAX_SEGMENT`).
+pub const segment_count_max: u32 = 2_000;
+/// The search index's structure record (SQLite's `fts5StructureDecode`): a
+/// 4-byte cookie, a 4-byte version 2 mark, then the level count and the
+/// segment count, varints of at most `segment_count_max`, 2 bytes each.
+/// `segment_count` reads no further.
+const structure_cookie_bytes: u32 = 4;
+const structure_version_2_mark = [4]u8{ 0xff, 0x00, 0x00, 0x01 };
+const structure_count_bytes_max: u32 = 2;
+const varint_bytes_max: u32 = 9;
+const structure_head_bytes: u32 = structure_cookie_bytes + structure_version_2_mark.len +
+    2 * structure_count_bytes_max;
+/// The record is at rowid 10 of the index's `_data` table
+/// (`FTS5_STRUCTURE_ROWID`); its head is read as hex text, in one row.
+const segment_count_sql = std.fmt.comptimePrint(
+    "SELECT hex(substr(block, 1, {d})) FROM ticket_search_data WHERE id = 10",
+    .{structure_head_bytes},
+);
+
+comptime {
+    std.debug.assert(structure_head_bytes == 12);
+    std.debug.assert(segment_count_max < 1 << (7 * structure_count_bytes_max));
+}
+
+/// The segments the search index holds now, over all its levels, from the
+/// head of its structure record: one row, not a scan of the index.
+pub fn segment_count(database: *sqlite.Database) !u32 {
+    var statement = try database.prepare(segment_count_sql);
+    defer statement.finalize();
+
+    if (try statement.step() != .row) return error.NoSearchStructure;
+    var head: [structure_head_bytes]u8 = undefined;
+    const bytes = try std.fmt.hexToBytes(&head, statement.column_text(0));
+    std.debug.assert(bytes.len <= structure_head_bytes);
+    const count = try segment_count_parse(bytes);
+    std.debug.assert(count <= segment_count_max);
+    return count;
+}
+
+/// The segment count in `head`, the start of a structure record.
+fn segment_count_parse(head: []const u8) error{ Truncated, Corrupt }!u32 {
+    std.debug.assert(head.len <= structure_head_bytes);
+    if (head.len < structure_cookie_bytes) return error.Truncated;
+    var index: u32 = structure_cookie_bytes;
+    const mark = &structure_version_2_mark;
+    if (head.len >= index + mark.len) {
+        if (std.mem.eql(u8, head[index..][0..mark.len], mark)) index += mark.len;
+    }
+    _ = try varint_read(head, &index);
+    const count = try varint_read(head, &index);
+    std.debug.assert(index <= head.len);
+    if (count > segment_count_max) return error.Corrupt;
+    return @intCast(count);
+}
+
+/// Reads SQLite's varint at `index.*` in `bytes` and moves `index.*` past
+/// it: big-endian, 7 bits a byte while the top bit is set, at most 9 bytes,
+/// the ninth with all 8 bits (`sqlite3Fts5GetVarint`).
+fn varint_read(bytes: []const u8, index: *u32) error{Truncated}!u64 {
+    std.debug.assert(index.* <= bytes.len);
+    const start = index.*;
+    var value: u64 = 0;
+    for (0..varint_bytes_max) |position| {
+        if (index.* == bytes.len) return error.Truncated;
+        const byte = bytes[index.*];
+        index.* += 1;
+        if (position == varint_bytes_max - 1) {
+            value = (value << 8) | byte;
+            break;
+        }
+        value = (value << 7) | (byte & 0x7f);
+        if (byte & 0x80 == 0) break;
+    }
+    std.debug.assert(index.* - start >= 1);
+    std.debug.assert(index.* - start <= varint_bytes_max);
+    return value;
+}
+
+// Worked by hand: a version 2 head (cookie 5, the mark), 3 levels, then 0x81
+// 0x04 segments (1 × 128 + 4 = 132); a version 1 head with 2 levels and 5
+// segments; and a head cut inside its segment count.
+test "a structure record's head gives its segment count" {
+    const version_2 = [_]u8{ 0, 0, 0, 5, 0xff, 0, 0, 1, 3, 0x81, 0x04 };
+    try std.testing.expectEqual(132, try segment_count_parse(&version_2));
+    const version_1 = [_]u8{ 0, 0, 0, 5, 2, 5 };
+    try std.testing.expectEqual(5, try segment_count_parse(&version_1));
+    try std.testing.expectError(error.Truncated, segment_count_parse(version_2[0..10]));
+    try std.testing.expectError(error.Truncated, segment_count_parse(version_2[0..3]));
+    // 0x8f 0x51 is 15 × 128 + 81 = 2,001 segments, one past the most.
+    const too_many = [_]u8{ 0, 0, 0, 5, 2, 0x8f, 0x51 };
+    try std.testing.expectError(error.Corrupt, segment_count_parse(&too_many));
+}
+
+// Worked by hand: nine bytes, eight of 0xff (7 bits each, 56 ones) and a
+// ninth of 0xff (8 bits), is 2^64 - 1.
+test "a nine-byte varint takes all eight bits of its last byte" {
+    const bytes: [9]u8 = @splat(0xff);
+    var index: u32 = 0;
+    try std.testing.expectEqual(std.math.maxInt(u64), try varint_read(&bytes, &index));
+    try std.testing.expectEqual(9, index);
+}
+
 /// Adds `search_fold` to `database`. Migration 9 calls it to fill the index,
 /// and migration 10's triggers call it on every write of a ticket's name or
 /// description or of a comment, so every connection that writes those needs
@@ -853,11 +955,11 @@ test "a merge step merges the search index's segments" {
     // Under FTS5's crisis merge, which would merge inside a commit.
     comptime std.debug.assert(ticket_count < settings.search_segment_count_crisis);
     try testing.tickets_make(&store, ticket_count);
-    const segment_count_before = try testing.search_segment_count(database);
+    const segment_count_before = try segment_count(database);
     try std.testing.expect(segment_count_before >= ticket_count);
     try merge_step(database, settings.search_merge_page_count);
     // The step merges all of level 0, where every segment is, into one.
-    try std.testing.expectEqual(1, try testing.search_segment_count(database));
+    try std.testing.expectEqual(1, try segment_count(database));
 
     var found = try database.prepare(
         "SELECT count(*) FROM ticket_search WHERE ticket_search MATCH 'name : \"ticket\"'",

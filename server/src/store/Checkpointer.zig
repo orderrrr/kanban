@@ -140,8 +140,8 @@ fn run(checkpointer: *Checkpointer) void {
     // inside that commit.
     const interval: std.Io.Duration = .fromMilliseconds(checkpointer.options.interval_ms);
     var tried_at = std.Io.Clock.awake.now(checkpointer.io).subDuration(interval);
-    // Each source of failure is said once: the writer's checkpoints past the
-    // bound, and this thread's own.
+    // Logged once each: the writer's checkpoints past the bound, this thread's checkpoints, and
+    // its merge steps, whose Busy is not logged (`run_merge_failure_log` says why).
     var writer_failure_logged = false;
     var thread_failure_logged = false;
     var merge_failure_logged = false;
@@ -209,6 +209,7 @@ fn run_writer_failure_log(checkpointer: *const Checkpointer, logged: *bool) void
     if (checkpointer.wal.checkpoint_count_failed.load(.monotonic) == 0) return;
     log.Logger.warn("the writer's checkpoint failed; the next ones try again", .{}, @src());
     logged.* = true;
+    std.debug.assert(logged.*);
 }
 
 /// Says once, in `logged.*`, that a merge step failed. A failed step is tried
@@ -218,9 +219,11 @@ fn run_writer_failure_log(checkpointer: *const Checkpointer, logged: *bool) void
 fn run_merge_failure_log(failure: sqlite.Error, logged: *bool) void {
     if (failure == error.Busy) return;
     if (logged.*) return;
+    std.debug.assert(failure != error.Busy);
     const text = "a search merge step failed ({t}); the next ones try again";
     log.Logger.warn(text, .{failure}, @src());
     logged.* = true;
+    std.debug.assert(logged.*);
 }
 
 /// Runs a merge step on the search index under the store's writer lock, and
@@ -545,9 +548,36 @@ test "the checkpointer merges the search index every few commits" {
     // The thread can trail the last commits by a few looks: waited for.
     const segment_count_max = 2 * settings.search_merge_commit_count;
     for (0..200) |_| {
-        const segment_count = try testing.search_segment_count(&store.writer.database);
+        const segment_count = try search.segment_count(&store.writer.database);
         if (segment_count <= segment_count_max) break;
         try std.testing.io.sleep(.fromMilliseconds(10), .awake);
     } else return error.TestSegmentsUnmerged;
+    try std.testing.expect(checkpointer.merge_count.load(.monotonic) >= 1);
+}
+
+// At a threshold of 0 every merge step that takes any time is slow, so a step
+// is counted (and logged, through `run_merge_slow_log`) as slow.
+test "every merge step is slow at a threshold of 0" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    var checkpointer: Checkpointer = undefined;
+    try checkpointer.start(std.testing.io, &store, .{ .interval_ms = 50, .slow_ms = 0 });
+    defer checkpointer.stop();
+
+    // Enough commits for a step, each a look apart, so the thread sees them.
+    for (0..settings.search_merge_commit_count) |_| {
+        try testing.tickets_make(&store, 1);
+        try std.testing.io.sleep(.fromMilliseconds(look_pause_ms), .awake);
+    }
+    // The step counts itself before it counts itself slow: waited for.
+    for (0..200) |_| {
+        if (checkpointer.merge_count_slow.load(.monotonic) >= 1) break;
+        try std.testing.io.sleep(.fromMilliseconds(10), .awake);
+    } else return error.TestNoSlowMerge;
     try std.testing.expect(checkpointer.merge_count.load(.monotonic) >= 1);
 }

@@ -66,7 +66,7 @@ test "the writer bounds the WAL when nothing else folds it" {
     // Opening the store writes the schema, which can pass the lowered bound.
     // The fold calls no hook, so `wal.pages` keeps the schema's count until
     // the next commit; the test counts from 0, the WAL's size after it.
-    try testing.log_empty(&store.writer.database);
+    try testing.wal_empty(&store.writer.database);
     const pages_bound: u32 = 64;
     store.wal.pages_bound = pages_bound;
     var pages_max: u32 = 0;

@@ -83,6 +83,7 @@ pub fn write(path: [:0]const u8, shape: *const Shape, tallies: []Tally) !void {
         &.{ .{ .integer = shape.ticket_count }, .{ .integer = shape.comment_count() } },
     );
     try database.commit();
+    try search_optimize(&database);
 }
 
 /// Writes the one-level board into the new file at `path`, as `write` does:
@@ -154,6 +155,7 @@ pub fn write_one_level(path: [:0]const u8, sub_ticket_count: u32) !void {
         .{ .integer = comment_count },
     });
     try database.commit();
+    try search_optimize(&database);
 }
 
 /// Makes and migrates the file at `path` through the store, then opens it
@@ -169,6 +171,20 @@ fn seed_open(path: [:0]const u8) !sqlite.Database {
     try expect_empty(&database);
     std.debug.assert(!database.in_transaction());
     return database;
+}
+
+/// Merges the search index into one segment, once, after the seed's rows:
+/// FTS5's `optimize`, in its own transaction. FTS5's own merge is off since
+/// migration 11, so a fresh seed leaves up to 15 segments on each level. On
+/// such an index the server's merge steps first work a large merge on a
+/// higher level, while level 0 reaches FTS5's crisis merge inside a change's
+/// commit. So every seeded board starts with a one-segment index, as a
+/// board the merge steps have kept up with would have. The bench times no
+/// part of the seed.
+fn search_optimize(database: *sqlite.Database) !void {
+    std.debug.assert(!database.in_transaction());
+    try database.exec("INSERT INTO ticket_search(ticket_search) VALUES('optimize')");
+    std.debug.assert(!database.in_transaction());
 }
 
 /// Ticket `number`'s name, written into `buffer`.
@@ -418,6 +434,7 @@ const Batch = struct {
 // (every fourth ticket from TL-1) and the next page holds TL-201 to TL-253.
 // The deepest ticket's comment page holds its two comments, newest first;
 // TL-1's starts with the newest comment of the board, on the deepest ticket.
+// The search index is one segment (`search_optimize`).
 test "a seeded board passes the counts check and reads back through the store" {
     const shape: Shape = .{
         .ticket_count = 8_192,
@@ -438,6 +455,7 @@ test "a seeded board passes the counts check and reads back through the store" {
     try board_store.open(path, 1, &diagnostics);
     defer board_store.close();
     try store.testing.expect_counts(&board_store);
+    try std.testing.expectEqual(1, try store.search.segment_count(&board_store.writer.database));
 
     const reader = &board_store.readers[0];
     var level: store.levels.Level = undefined;
@@ -486,7 +504,8 @@ test "a seed into a file that holds a board is NotEmpty" {
 // TL-1 with 200 sub-tickets in its Backlog and no comments, so there is no
 // comment page to read. The counts check passes; TL-1's card counts 200
 // below it; under TL-1 the Backlog holds 200, its first page TL-2 to TL-51
-// and the next page TL-52 to TL-151, with a cursor after it.
+// and the next page TL-52 to TL-151, with a cursor after it. The search
+// index is one segment (`search_optimize`).
 test "a one-level board passes the counts check and reads back through the store" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -499,6 +518,7 @@ test "a one-level board passes the counts check and reads back through the store
     try board_store.open(path, 1, &diagnostics);
     defer board_store.close();
     try store.testing.expect_counts(&board_store);
+    try std.testing.expectEqual(1, try store.search.segment_count(&board_store.writer.database));
 
     const reader = &board_store.readers[0];
     var level: store.levels.Level = undefined;

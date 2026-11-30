@@ -1,6 +1,6 @@
-//! The board's changes: the request threads take turns at the store's one
-//! writer, each change stamped with the time it is made, and each committed
-//! change counted for the event streams.
+//! The board's changes: the request threads take turns at the store's
+//! writer, under its writer lock, each change stamped with the time it is
+//! made, and each committed change counted for the event streams.
 
 const std = @import("std");
 const store_module = @import("store");

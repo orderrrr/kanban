@@ -139,6 +139,7 @@ const Case = struct {
         var cursor_first: Cursor = undefined;
         cursor_first.set(try case.backlog_next_read(.untimed));
         try case.pages_run(&cursor_first, .untimed);
+        std.debug.assert(cursor_first.length >= 1);
         return cursor_first;
     }
 
@@ -146,10 +147,7 @@ const Case = struct {
     /// next-page cursor, valid until the next send.
     fn backlog_next_read(case: *Case, comptime timing: Timing) ![]const u8 {
         const request: Client.Request = .{ .method = .GET, .target = level_target };
-        const answer = switch (timing) {
-            .timed => try case.send_timed(.one_level_read, &request),
-            .untimed => try case.send_untimed(&request),
-        };
+        const answer = try case.send(timing, .one_level_read, &request);
         const next = try scan.column_next(answer.body, .backlog) orelse {
             return error.ColumnShort;
         };
@@ -169,10 +167,7 @@ const Case = struct {
                 unreachable; // The longest cursor fits (asserted at comptime).
             };
             const request: Client.Request = .{ .method = .GET, .target = target };
-            const answer = switch (timing) {
-                .timed => try case.send_timed(.one_level_page, &request),
-                .untimed => try case.send_untimed(&request),
-            };
+            const answer = try case.send(timing, .one_level_page, &request);
             cursor.set(try scan.next(answer.body) orelse cursor_first.text());
         }
         std.debug.assert(cursor.length >= 1);
@@ -255,6 +250,21 @@ const Case = struct {
         if (cursor.number <= parent_number) return error.AnswerMalformed;
         if (cursor.number > case.sub_ticket_count + 1) return error.AnswerMalformed;
         return cursor.rekey_count;
+    }
+
+    /// Sends `request` now, and records its time as `operation` when
+    /// `timing` says so.
+    fn send(
+        case: *Case,
+        comptime timing: Timing,
+        operation: targets.Operation,
+        request: *const Client.Request,
+    ) !Client.Answer {
+        std.debug.assert(request.target.len >= 1);
+        return switch (timing) {
+            .timed => case.send_timed(operation, request),
+            .untimed => case.send_untimed(request),
+        };
     }
 
     /// Sends `request` now and records its time as `operation`.
