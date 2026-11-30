@@ -88,7 +88,14 @@ fn run_open(io: std.Io, allocator: std.mem.Allocator, given: *const Arguments) u
     // The options' defaults are the settings' values; only tests change them.
     // `--check` starts it too: opening its connection proves the server can
     // start on the file.
-    checkpointer.start(io, &board, .{}) catch |cause| {
+    // Each option written out: the bench ties its slow-send threshold to
+    // `checkpoint_slow_ms`, so the server must log at that threshold.
+    const checkpointer_options: store.Checkpointer.Options = .{
+        .pages_trigger = store.settings.wal_pages_trigger,
+        .interval_ms = store.settings.checkpoint_interval_ms,
+        .slow_ms = store.settings.checkpoint_slow_ms,
+    };
+    checkpointer.start(io, &board, checkpointer_options) catch |cause| {
         log.Logger.err("cannot start the checkpoint thread on {s}: {t}", .{
             given.path,
             cause,

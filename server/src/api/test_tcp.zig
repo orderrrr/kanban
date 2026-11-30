@@ -347,6 +347,9 @@ const test_stop_ms_max: i64 = 1_000;
 
 comptime {
     std.debug.assert(Server.accept_wait_ms * 10 == test_stop_ms_max);
+    // A slow stop fails the time check, not the watcher, which would leave
+    // the server running.
+    std.debug.assert(test_stop_ms_max < test_http.thread_wait_ms);
 }
 
 // The accept thread's `accept` after its wait relies on this: a connection
@@ -363,12 +366,15 @@ test "a connection reset before accept does not block accept" {
         .protocol = .tcp,
         .timeout = .none,
     };
-    const client = try address.connect(io, options);
-    errdefer client.close(io);
-    // Linger on with no time: the close sends a reset, not the usual end.
-    const linger_none: std.c.linger = .{ .onoff = 1, .linger = 0 };
-    try socket.option_set(client.socket.handle, std.c.SO.LINGER, std.mem.asBytes(&linger_none));
-    client.close(io);
+    {
+        const client = try address.connect(io, options);
+        defer client.close(io);
+
+        // Linger on with no time: the close sends a reset, not the usual end.
+        const linger_none: std.c.linger = .{ .onoff = 1, .linger = 0 };
+        const linger_bytes = std.mem.asBytes(&linger_none);
+        try socket.option_set(client.socket.handle, std.c.SO.LINGER, linger_bytes);
+    }
 
     const watched = try test_http.Watched.start(test_accept_once, .{&listener});
     try watched.join_within();

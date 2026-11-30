@@ -5,7 +5,7 @@
 //! counts the ones past it.
 
 const std = @import("std");
-const board = @import("board");
+const units = @import("units");
 const store = @import("store");
 const targets = @import("targets.zig");
 
@@ -32,7 +32,8 @@ pub const Entry = struct {
     operation: targets.Operation,
     client_index: u8,
     /// Its client's previous answer held it up, so its time and start count
-    /// from when it was due and include that wait: one stall can then make
+    /// from when it was due, moved on by its connect (`Pacing.Moments`), and
+    /// include that wait: one stall can then make
     /// several slow sends in a row on one client, so to count stalls, count
     /// only the first of such a run.
     held_up: bool,
@@ -105,23 +106,23 @@ pub fn add(slow_sends: *SlowSends, entry: Entry) void {
     std.debug.assert(@as(u64, slow_sends.count) + slow_sends.dropped_count == seen_before + 1);
 }
 
-/// Writes a head line, then one line for each kept send: its wall-clock
-/// start in Unix seconds to the microsecond (`board.Decimal`), its
+/// Writes two head lines, then one line for each kept send: its wall-clock
+/// start in Unix seconds to the microsecond (`units.Decimal`), its
 /// operation, client, time and whether it was held up.
 pub fn write(slow_sends: *const SlowSends, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     std.debug.assert(slow_sends.count <= count_max);
     if (slow_sends.dropped_count >= 1) std.debug.assert(slow_sends.count == count_max);
-    try writer.print("# sends over {d} ms, finish order: start (Unix s, due if held)," ++
-        " operation, client, ms, held\n", .{
+    try writer.print("# sends over {d} ms, finish order: start (Unix s), operation, client," ++
+        " ms, held\n# a held send starts when it was due, plus its connect\n", .{
         @divExact(threshold_microseconds, std.time.us_per_ms),
     });
     for (slow_sends.entries[0..slow_sends.count]) |*entry| {
         std.debug.assert(slow(entry.duration_microseconds));
         try writer.print("{f} {t} {d} {f} {s}\n", .{
-            board.Decimal.unix_seconds(entry.started_wall_microseconds),
+            units.Decimal.unix_seconds(entry.started_wall_microseconds),
             entry.operation,
             entry.client_index,
-            board.Decimal.milliseconds(entry.duration_microseconds),
+            units.Decimal.milliseconds(entry.duration_microseconds),
             if (entry.held_up) "held" else "-",
         });
     }
@@ -176,7 +177,8 @@ test "each slow send is a line with its start, operation, client and time" {
     var writer: std.Io.Writer = .fixed(&buffer);
     try slow_sends.write(&writer);
     try std.testing.expectEqualStrings(
-        \\# sends over 5 ms, finish order: start (Unix s, due if held), operation, client, ms, held
+        \\# sends over 5 ms, finish order: start (Unix s), operation, client, ms, held
+        \\# a held send starts when it was due, plus its connect
         \\1795605933.000250 rename 3 12.345 -
         \\1795605933.000250 level_read 0 5.001 held
         \\
@@ -196,7 +198,7 @@ test "an awake-clock moment maps to its wall-clock moment" {
     try std.testing.expectEqual(50_002_500, clocks.wall_microseconds_of(later));
 }
 
-test "with no slow sends, only the head line is written" {
+test "with no slow sends, only the head lines are written" {
     const slow_sends = try std.testing.allocator.create(SlowSends);
     defer std.testing.allocator.destroy(slow_sends);
     slow_sends.* = .{};
@@ -206,5 +208,6 @@ test "with no slow sends, only the head line is written" {
     try slow_sends.write(&writer);
     const text = writer.buffered();
     try std.testing.expect(std.mem.startsWith(u8, text, "# sends over 5 ms"));
-    try std.testing.expectEqual(1, std.mem.countScalar(u8, text, '\n'));
+    // The two head lines and nothing else.
+    try std.testing.expectEqual(2, std.mem.countScalar(u8, text, '\n'));
 }

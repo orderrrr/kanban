@@ -53,6 +53,10 @@ pub const Records = struct {
     /// often the server's answers made the clients fall behind. A held-up
     /// send whose connect fails is counted as failed, not here.
     held_up_count: u32 = 0,
+    /// Connects over `SlowSends.threshold_microseconds`, left out of every
+    /// send's time (`Pacing.Moments.connect_at`): whether the operating
+    /// system's delay to a new connect is still there (M22.3).
+    connect_slow_count: u32 = 0,
     /// The load's slow sends, for lining up with the server's log.
     slow_sends: SlowSends = .{},
     mutex: std.Io.Mutex = .init,
@@ -80,6 +84,14 @@ pub const Records = struct {
         records.mutex.lockUncancelable(io);
         defer records.mutex.unlock(io);
         records.slow_sends.add(entry);
+    }
+
+    /// Counts a connect that took over `SlowSends.threshold_microseconds`.
+    fn connect_slow_add(records: *Records, io: std.Io) void {
+        records.mutex.lockUncancelable(io);
+        defer records.mutex.unlock(io);
+        std.debug.assert(records.connect_slow_count < std.math.maxInt(u32));
+        records.connect_slow_count += 1;
     }
 
     /// Counts a send its client's own previous answer held up.
@@ -401,6 +413,10 @@ const Sender = struct {
             .sent_at = std.Io.Clock.awake.now(sender.io),
         };
         if (moments.held_up()) sender.records.held_up_add(sender.io);
+        const connect_microseconds = moments.connect_duration().toMicroseconds();
+        if (connect_microseconds > SlowSends.threshold_microseconds) {
+            sender.records.connect_slow_add(sender.io);
+        }
         const timed_from = moments.timed_from();
         // Counted before it is sent, so an answer's bound covers it. It takes
         // the answers' lock inside the timed time, which a listener holds for
@@ -408,9 +424,8 @@ const Sender = struct {
         if (kind == .change) sender.answers.begin(sender.io);
         const answer_result = sender.client.send_on(sender.io, stream, &request, timed_from);
         // Free less this send's connect, so a connect the operating system
-        // held up does not hold up the next send either.
-        const connect_duration = moments.connect_at.durationTo(moments.sent_at);
-        sender.free_at = std.Io.Clock.awake.now(sender.io).subDuration(connect_duration);
+        // delayed does not hold up the next send either.
+        sender.free_at = std.Io.Clock.awake.now(sender.io).subDuration(moments.connect_duration());
         std.debug.assert(moments.connect_at.nanoseconds <= sender.free_at.nanoseconds);
         const answer = answer_result catch {
             // A create, an add or a remove with no answer may still be made.
@@ -434,16 +449,26 @@ const Sender = struct {
             sender.records.fail(sender.io, &choice, size_change == .makes);
             return;
         };
-        sender.records.record(sender.io, choice.operation(), answer.duration_microseconds);
-        if (SlowSends.slow(answer.duration_microseconds)) {
-            sender.records.slow_send_add(sender.io, .{
-                .started_wall_microseconds = sender.clocks.wall_microseconds_of(timed_from),
-                .duration_microseconds = answer.duration_microseconds,
-                .operation = choice.operation(),
-                .client_index = sender.pacing.client_index,
-                .held_up = moments.held_up(),
-            });
-        }
+        sender.send_record(&choice, &moments, answer.duration_microseconds);
+    }
+
+    /// Records a send that fully succeeded: its time, and the send itself
+    /// when it was slow.
+    fn send_record(
+        sender: *Sender,
+        choice: *const Mix.Choice,
+        moments: *const Pacing.Moments,
+        duration_microseconds: u32,
+    ) void {
+        sender.records.record(sender.io, choice.operation(), duration_microseconds);
+        if (!SlowSends.slow(duration_microseconds)) return;
+        sender.records.slow_send_add(sender.io, .{
+            .started_wall_microseconds = sender.clocks.wall_microseconds_of(moments.timed_from()),
+            .duration_microseconds = duration_microseconds,
+            .operation = choice.operation(),
+            .client_index = sender.pacing.client_index,
+            .held_up = moments.held_up(),
+        });
     }
 
     /// Adds a committed change's answer, read `duration_microseconds` after

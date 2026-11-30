@@ -27,6 +27,7 @@ pub fn build(b: *std.Build) void {
     // `zig build test` runs them all.
     const test_all = b.step("test", "Run every module's tests");
     _ = build_module_tests(b, test_all, "board", libraries.board);
+    _ = build_module_tests(b, test_all, "units", libraries.units);
     _ = build_module_tests(b, test_all, "sqlite", libraries.sqlite);
     _ = build_module_tests(b, test_all, "store", libraries.store);
     _ = build_module_tests(b, test_all, "api", libraries.api);
@@ -90,7 +91,7 @@ fn build_bench_options(b: *std.Build, server: *std.Build.Step.Compile) *std.Buil
     return options.createModule();
 }
 
-/// Makes the `board`, `sqlite`, `store`, `api` and `mcp` modules (each
+/// Makes the `board`, `units`, `sqlite`, `store`, `api` and `mcp` modules (each
 /// exported on its own when `settings.exported`) and the executables'
 /// modules, wired to the vendored packages.
 fn build_modules(b: *std.Build, settings: *const Settings) Modules {
@@ -99,12 +100,15 @@ fn build_modules(b: *std.Build, settings: *const Settings) Modules {
 
     // The rules need nothing but std, so every other module can use them.
     const board = build_modules_add(b, settings, "board", .{ .link_libc = false }, &.{});
+    // Printing numbers in units needs nothing but std either.
+    const units = build_modules_add(b, settings, "units", .{ .link_libc = false }, &.{});
     // Only `sqlite` calls C (SQLite), so only it links libc.
     const sqlite = build_modules_add(b, settings, "sqlite", .{ .link_libc = true }, &.{
         .{ .name = "sqlite3", .module = packages.sqlite3 },
     });
     const store = build_modules_add(b, settings, "store", .{ .link_libc = false }, &.{
         .{ .name = "board", .module = board },
+        .{ .name = "units", .module = units },
         .{ .name = "sqlite", .module = sqlite },
         .{ .name = "log", .module = log },
         .{ .name = "snapshot", .module = packages.snapshot },
@@ -126,6 +130,7 @@ fn build_modules(b: *std.Build, settings: *const Settings) Modules {
     });
     const libraries: Libraries = .{
         .board = board,
+        .units = units,
         .sqlite = sqlite,
         .store = store,
         .api = api,
@@ -142,6 +147,7 @@ fn build_modules(b: *std.Build, settings: *const Settings) Modules {
 /// the executables import.
 const Libraries = struct {
     board: *std.Build.Module,
+    units: *std.Build.Module,
     sqlite: *std.Build.Module,
     store: *std.Build.Module,
     api: *std.Build.Module,
@@ -177,6 +183,7 @@ fn build_modules_executables(
         .optimize = settings.optimize,
         .imports = &.{
             .{ .name = "board", .module = libraries.board },
+            .{ .name = "units", .module = libraries.units },
             .{ .name = "sqlite", .module = libraries.sqlite },
             .{ .name = "store", .module = libraries.store },
             .{ .name = "api", .module = libraries.api },

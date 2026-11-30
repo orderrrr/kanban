@@ -1,5 +1,6 @@
 //! What the store's tests share: a fixed time, a store on a new file, text
-//! at a limit, tickets made one commit each, and a reader's snapshot held.
+//! at a limit, tickets made one commit each, a reader's snapshot held, and a
+//! board rebuilt at SQLite's default page size.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -12,6 +13,23 @@ const Comment = @import("Comment.zig");
 const comments = @import("comments.zig");
 const lookup = @import("lookup.zig");
 const time = @import("time.zig");
+const settings = @import("settings.zig");
+const migrations = @import("migrations.zig");
+
+/// Rebuilds the board at `path`, closed, with SQLite's default page size, as
+/// a board made before the store's own page size: one the store rebuilds.
+pub fn page_bytes_sqlite_set(path: [:0]const u8) !void {
+    std.debug.assert(path.len >= 1);
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try database.exec(std.fmt.comptimePrint(
+        "PRAGMA journal_mode = DELETE; PRAGMA page_size = {d}; VACUUM; PRAGMA journal_mode = WAL;",
+        .{settings.page_bytes_sqlite_default},
+    ));
+    const page_bytes = try migrations.page_bytes_read(&database);
+    try std.testing.expectEqual(settings.page_bytes_sqlite_default, page_bytes);
+}
 
 /// A temporary directory for one test's file.
 pub const temporary_directory = sqlite.testing.temporary_directory;

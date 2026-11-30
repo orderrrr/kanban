@@ -49,17 +49,26 @@ const writer_only = std.fmt.comptimePrint(
     \\PRAGMA cache_size = -{d};
 , .{ page_bytes, cache_kib_writer });
 
-/// The file's page size: 1 KiB, not SQLite's 4 KiB. A change writes one
-/// whole page to the WAL for each row it touches, one for each ancestor of
-/// the ticket it changes, so a smaller page writes less: on the full board
-/// 36.9 KB a change at 1 KiB against 122.5 KB at 4 KiB (M22.5 and M22.6).
+/// The file's page size: 1 KiB, not SQLite's default 4 KiB. A change writes
+/// one WAL frame for each page it changes, and the ancestors of the ticket it
+/// changes each have their rows on pages of their own, so a smaller page
+/// writes less: on the full board 36.9 KB a change at 1 KiB against 122.5 KB
+/// at 4 KiB, on the M21 schema (M22.5 and M22.6).
 pub const page_bytes: u32 = 1024;
+/// SQLite's default page size, which a board made before `page_bytes` has.
+pub const page_bytes_sqlite_default: u32 = 4096;
+/// The page sizes SQLite takes: a power of two in this range.
+pub const page_bytes_min: u32 = 512;
+pub const page_bytes_max: u32 = 65_536;
 
 comptime {
-    // SQLite takes a power of two from 512 to 65,536.
-    std.debug.assert(std.math.isPowerOfTwo(page_bytes));
-    std.debug.assert(page_bytes >= 512);
-    std.debug.assert(page_bytes <= 65_536);
+    for ([_]u32{ page_bytes, page_bytes_sqlite_default }) |size| {
+        std.debug.assert(std.math.isPowerOfTwo(size));
+        std.debug.assert(size >= page_bytes_min);
+        std.debug.assert(size <= page_bytes_max);
+    }
+    // A board at SQLite's default is one the store rebuilds.
+    std.debug.assert(page_bytes != page_bytes_sqlite_default);
 }
 
 /// A reader's own settings:

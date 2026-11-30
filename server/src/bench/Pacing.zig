@@ -134,12 +134,17 @@ pub const Moments = struct {
         moments.assert_ordered();
         if (moments.held_up()) {
             std.debug.assert(moments.due_at.nanoseconds < moments.connect_at.nanoseconds);
-            const connect_duration = moments.connect_at.durationTo(moments.sent_at);
-            const timed_from_held = moments.due_at.addDuration(connect_duration);
+            const timed_from_held = moments.due_at.addDuration(moments.connect_duration());
             std.debug.assert(timed_from_held.nanoseconds <= moments.sent_at.nanoseconds);
             return timed_from_held;
         }
         return moments.sent_at;
+    }
+
+    /// How long the connect took, which no time counts.
+    pub fn connect_duration(moments: *const Moments) std.Io.Duration {
+        moments.assert_ordered();
+        return moments.connect_at.durationTo(moments.sent_at);
     }
 
     fn assert_ordered(moments: *const Moments) void {
@@ -303,9 +308,7 @@ fn test_at(milliseconds: u32) std.Io.Timestamp {
 // Free at 90 ms, but woken late and sent at 106 ms, it is timed from 106 ms:
 // the 6 ms are the sleep's. Free at exactly 100 ms is not held up. Woken a
 // tick early, at 99 ms, it is timed from when it was sent. These connect at
-// once. A connect of 13 ms is left out: free at 90 ms, connecting at 100 ms
-// and sent at 113 ms, it is timed from 113 ms; held up until 120 ms,
-// connecting then and sent at 133 ms, it is timed from 113 ms (100 + 13).
+// once.
 test "a send is timed from its due moment only when its own answer held it up" {
     const due_at = test_at(100);
     const free_late = test_at_nanoseconds(100 * std.time.ns_per_ms + 1);
@@ -365,6 +368,20 @@ test "a send is timed from its due moment only when its own answer held it up" {
             },
             .timed_from = test_at(99),
         },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqual(case.timed_from, case.moments.timed_from());
+    }
+}
+
+// A connect of 13 ms is left out of a send's time: free at 90 ms, due at
+// 100 ms, connecting then and sent at 113 ms, it is timed from 113 ms; held
+// up until 120 ms, connecting then and sent at 133 ms, it is timed from
+// 113 ms (due, 100, plus the 13 ms connect).
+test "a send's connect is left out of its time" {
+    const due_at = test_at(100);
+    const Case = struct { moments: Moments, timed_from: std.Io.Timestamp };
+    const cases = [_]Case{
         .{
             .moments = .{
                 .due_at = due_at,
@@ -386,5 +403,7 @@ test "a send is timed from its due moment only when its own answer held it up" {
     };
     for (cases) |case| {
         try std.testing.expectEqual(case.timed_from, case.moments.timed_from());
+        const connect_duration = case.moments.connect_duration();
+        try std.testing.expectEqual(13 * std.time.ns_per_ms, connect_duration.nanoseconds);
     }
 }

@@ -42,7 +42,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `server/discover`, `tools/list` and `tools/call`; a notification gets `202`; one JSON answer per request, no session, no streaming;
   - sixteen tools, one per operation but `decide` and `reopen`, which only the operator does from the page (four of them for decisions since M21b), each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
   - the MCP headers are checked against the body (`-32020`, `-32022`).
-- `--check` only opens and migrates the file (and rebuilds it if its page size is not 1 KiB), then exits. Live updates with event kinds (M23) come later, if M21's bench shows they are needed; see [MILESTONES.md](MILESTONES.md).
+- `--check` only opens and migrates the file (and rebuilds it if its page size is not 1 KiB), then exits. Live updates (M23) are lean, from its ticket: the polling fallback and the 200 ms proof in browsers; the event kinds are outside it; see [MILESTONES.md](MILESTONES.md).
 - The `bench` executable (M21, `src/bench/`) measures the design's section 4 targets on full-size files, through the real binary over HTTP:
   - It builds and keeps two files: a full board (999,680 tickets over 32 levels, 9,996,800 comments) and a one-level board (999,999 sub-tickets under one ticket).
   - On the full board it runs the load mix from `--clients` threads (default 10) for `--seconds` (default 60). During the load it also times SSE delivery and the re-read of a page after a change (`Rereader`, the input for M23's scope), so the load's times include the re-read's requests.
@@ -55,6 +55,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - **Zig 0.17**, one build in `server/` (`zig build`, `zig build test`). Each module has its own test step (`zig build test-board`, `test-sqlite`, `test-store`, `test-api`, `test-mcp`, `test-server`, `test-bench`).
 - **Modules:**
   - `board`: the rules with no SQLite: the limits, the refusals and their order, the stages, ticket, comment and decision IDs, a decision's options and answer, the cleaning of names, descriptions, comments and a decision's texts, schedules, and the position keys (`board.rank`);
+  - `units`: numbers printed in a larger unit with fixed places (`Decimal`), shared by the bench's report and slow sends and the server's log of slow checkpoints;
   - `sqlite`: a thin wrapper over SQLite's C API (connections, statements, errors, transactions);
   - `store`: the connection settings, the schema and its migrations, the open store, the writer's WAL hook (`Wal`) and the checkpointer (`Checkpointer`), every SQL statement it runs (`Statements`, prepared once on each connection), the ticket, comment and decision changes, and the level and decision reads;
   - `api`: the HTTP layer: the request checks, the routes, the board's operations (`operations`, which the routes and the tools share), the JSON bodies and answers, the web files, the MCP hook (`McpCall`), the event streams (`Streams`), and the server's threads (`Server`, `Client`, `Connections`);

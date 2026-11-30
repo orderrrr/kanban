@@ -128,10 +128,10 @@ comptime {
 
 /// What follows the file's path in the name of its copy, before the number of
 /// the first migration about to run: `board.db.before-2`.
-const copy_suffix = ".before-";
+pub const copy_suffix = ".before-";
 /// What follows the file's path in the name of its copy before it is rebuilt
 /// at `settings.page_bytes`: `board.db.before-pages`.
-const copy_pages_suffix = ".before-pages";
+pub const copy_pages_suffix = ".before-pages";
 
 /// The statement that records a migration's number, before the number.
 const set_version_prefix = "PRAGMA user_version = ";
@@ -581,9 +581,13 @@ fn page_bytes_migrate_wal_leave(writer: *sqlite.Database, diagnostics: *Diagnost
         }
         return cause;
     };
-    // SQLite either leaves WAL mode or fails the change: it does not answer
-    // with another mode.
-    std.debug.assert(mode_delete);
+    // SQLite fails the change when another connection has the file; it may
+    // also answer with the mode it kept. Either way the rebuild stops here.
+    if (!mode_delete) {
+        diagnostics.record("{s} stayed in its journal mode, so its pages cannot be " ++
+            "rebuilt: stop any other program that has it open and start again", .{path});
+        return error.Busy;
+    }
     std.debug.assert(!writer.in_transaction());
 }
 
@@ -598,8 +602,8 @@ pub fn page_bytes_read(database: *sqlite.Database) sqlite.Error!u32 {
     const second = try statement.step();
     std.debug.assert(second == .done);
     // SQLite keeps a power of two from 512 to 65,536.
-    std.debug.assert(page_bytes >= 512);
-    std.debug.assert(page_bytes <= 65_536);
+    std.debug.assert(page_bytes >= settings.page_bytes_min);
+    std.debug.assert(page_bytes <= settings.page_bytes_max);
     std.debug.assert(std.math.isPowerOfTwo(page_bytes));
     return @intCast(page_bytes);
 }

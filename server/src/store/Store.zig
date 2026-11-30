@@ -436,7 +436,7 @@ test "a board with another page size is rebuilt once, after a copy" {
         try testing.chain_make(&store, 3);
         try testing.tickets_make(&store, 5);
     }
-    try test_page_bytes_old(path);
+    try testing.page_bytes_sqlite_set(path);
     for (0..2) |_| {
         var store: Store = undefined;
         var diagnostics: Diagnostics = .{};
@@ -451,7 +451,7 @@ test "a board with another page size is rebuilt once, after a copy" {
         try std.testing.expect(store.wal.commit_count.load(.monotonic) > commit_count);
     }
     var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_name = "board.db.before-pages";
+    const copy_name = test_copy_pages_name;
     const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
     var copy = try sqlite.Database.open(copy_path, .read_only);
     defer copy.close();
@@ -464,27 +464,9 @@ test "a board with another page size is rebuilt once, after a copy" {
     try std.testing.expectEqual(3 + 5, tickets.column_integer(0));
 }
 
-/// SQLite's own page size, which a board made before the store's own has.
-const test_page_bytes_sqlite: u32 = 4096;
-
-comptime {
-    // A board at it is one the store rebuilds.
-    std.debug.assert(test_page_bytes_sqlite != settings.page_bytes);
-}
-
-/// Rebuilds the board at `path`, closed, with SQLite's own page size, as a
-/// board made before the store's own page size.
-fn test_page_bytes_old(path: [:0]const u8) !void {
-    std.debug.assert(path.len >= 1);
-    var database = try sqlite.Database.open(path, .read_write_create);
-    defer database.close();
-
-    try database.exec(std.fmt.comptimePrint(
-        "PRAGMA journal_mode = DELETE; PRAGMA page_size = {d}; VACUUM; PRAGMA journal_mode = WAL;",
-        .{test_page_bytes_sqlite},
-    ));
-    try std.testing.expectEqual(test_page_bytes_sqlite, try migrations.page_bytes_read(&database));
-}
+/// The names of the copies beside a test's `board.db`.
+const test_copy_pages_name = "board.db" ++ migrations.copy_pages_suffix;
+const test_copy_migration_7_name = "board.db" ++ migrations.copy_suffix ++ "7";
 
 // A copy in the way of the rebuild stops the open with `CopyExists`, words
 // naming the copy, and leaves the board's pages as they were and the copy as
@@ -503,9 +485,9 @@ test "a copy in the way stops a page-size rebuild, which keeps the pages" {
 
         try testing.tickets_make(&store, 2);
     }
-    try test_page_bytes_old(path);
+    try testing.page_bytes_sqlite_set(path);
     var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_name = "board.db.before-pages";
+    const copy_name = test_copy_pages_name;
     const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
     {
         var copy = try sqlite.Database.open(copy_path, .read_write_create);
@@ -523,7 +505,7 @@ test "a copy in the way stops a page-size rebuild, which keeps the pages" {
         defer database.close();
 
         const page_bytes = try migrations.page_bytes_read(&database);
-        try std.testing.expectEqual(test_page_bytes_sqlite, page_bytes);
+        try std.testing.expectEqual(settings.page_bytes_sqlite_default, page_bytes);
     }
     var copy = try sqlite.Database.open(copy_path, .read_only);
     defer copy.close();
@@ -550,9 +532,9 @@ test "another connection stops a page-size rebuild before any copy" {
 
         try testing.tickets_make(&store, 2);
     }
-    try test_page_bytes_old(path);
+    try testing.page_bytes_sqlite_set(path);
     var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const copy_name = "board.db.before-pages";
+    const copy_name = test_copy_pages_name;
     const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
     {
         var other = try sqlite.Database.open(path, .read_only);
@@ -600,7 +582,7 @@ test "an older board at another page size is rebuilt, then migrated" {
         try settings.apply_writer(&database);
         try migrations.migrate(&database, migrations.all[0..6], &diagnostics);
     }
-    try test_page_bytes_old(path);
+    try testing.page_bytes_sqlite_set(path);
 
     var store: Store = undefined;
     var diagnostics: Diagnostics = .{};
@@ -611,7 +593,7 @@ test "an older board at another page size is rebuilt, then migrated" {
     const page_bytes = try migrations.page_bytes_read(&store.writer.database);
     try std.testing.expectEqual(settings.page_bytes, page_bytes);
     try testing.expect_counts(&store);
-    for ([_][]const u8{ "board.db.before-pages", "board.db.before-7" }) |copy_name| {
+    for ([_][]const u8{ test_copy_pages_name, test_copy_migration_7_name }) |copy_name| {
         var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, copy_name);
         var copy = try sqlite.Database.open(copy_path, .read_only);

@@ -440,17 +440,7 @@ test "a one-level board is built, then kept" {
     const allocator = std.testing.allocator;
     try std.testing.expectEqual(.built, try ensure(allocator, std.testing.io, path, &board));
     try std.testing.expectEqual(.kept, try ensure(allocator, std.testing.io, path, &board));
-    {
-        var database = try sqlite.Database.open(path, .read_write_create);
-        defer database.close();
-        // SQLite's own page size, which the store rebuilds.
-        const page_bytes_sqlite: u32 = 4096;
-        comptime std.debug.assert(page_bytes_sqlite != store.settings.page_bytes);
-        try database.exec(std.fmt.comptimePrint(
-            "PRAGMA journal_mode = DELETE; PRAGMA page_size = {d}; VACUUM;",
-            .{page_bytes_sqlite},
-        ));
-    }
+    try store.testing.page_bytes_sqlite_set(path);
     try std.testing.expect(!try kept(path, &board));
     try std.testing.expectEqual(.built, try ensure(allocator, std.testing.io, path, &board));
     {

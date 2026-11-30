@@ -7,12 +7,11 @@
 //! when it folded the whole WAL; otherwise it is tried again. The writer's
 //! hook (`Wal.on_commit`) gives it the WAL's size, and folds the WAL itself
 //! past `settings.wal_pages_bound`. The checkpointer logs each of its
-//! checkpoints that takes
-//! over `settings.checkpoint_slow_ms`, with its wall-clock start, so a stall a
-//! client saw can be lined up with it.
+//! checkpoints that takes over `settings.checkpoint_slow_ms`, with its
+//! wall-clock start, so a stall a client saw can be lined up with it.
 
 const std = @import("std");
-const board = @import("board");
+const units = @import("units");
 const sqlite = @import("sqlite");
 const log = @import("log");
 const settings = @import("settings.zig");
@@ -210,11 +209,11 @@ fn run_slow(checkpointer: *const Checkpointer, duration: std.Io.Duration) bool {
 fn run_slow_log(checkpointer: *const Checkpointer, timed: *const Timed) void {
     std.debug.assert(checkpointer.run_slow(timed.duration));
     std.debug.assert(timed.checkpoint.frames_folded <= timed.checkpoint.frames_wal);
-    const took = board.Decimal.milliseconds(@intCast(timed.duration.toMicroseconds()));
+    const took = units.Decimal.milliseconds(@intCast(timed.duration.toMicroseconds()));
     const started_microseconds = timed.started_wall.toMicroseconds();
     if (started_microseconds < 0) {
         const text = "slow checkpoint: started before 1970 (wrong wall clock), took {f} ms," ++
-            " folded {d} of {d} pages";
+            " folded {d} of {d} frames";
         log.Logger.info(text, .{
             took,
             timed.checkpoint.frames_folded,
@@ -222,9 +221,9 @@ fn run_slow_log(checkpointer: *const Checkpointer, timed: *const Timed) void {
         }, @src());
         return;
     }
-    const text = "slow checkpoint: started {f} (Unix s), took {f} ms, folded {d} of {d} pages";
+    const text = "slow checkpoint: started {f} (Unix s), took {f} ms, folded {d} of {d} frames";
     log.Logger.info(text, .{
-        board.Decimal.unix_seconds(@intCast(started_microseconds)),
+        units.Decimal.unix_seconds(@intCast(started_microseconds)),
         took,
         timed.checkpoint.frames_folded,
         timed.checkpoint.frames_wal,

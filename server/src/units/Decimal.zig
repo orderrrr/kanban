@@ -1,8 +1,7 @@
 //! A whole number printed in a larger unit with a fixed count of decimal
 //! places, rounded down: 1,234 µs in milliseconds to 3 places is "1.234".
 //! The bench's report and slow sends and the server's log of slow checkpoints
-//! print through it, so their numbers read alike and line up; it sits in
-//! `board`, the std-only module every other module imports.
+//! print through it, so their numbers read alike and line up.
 
 const std = @import("std");
 
@@ -30,19 +29,17 @@ comptime {
 /// bench's slow sends and the server's slow checkpoints print their starts,
 /// so the two line up.
 pub fn unix_seconds(microseconds: u64) Decimal {
-    const decimal: Decimal = .{ .value = microseconds, .unit = std.time.us_per_s, .places = 6 };
     // To the microsecond: one place for each power of ten in the unit.
-    std.debug.assert(std.math.pow(u64, 10, decimal.places) == decimal.unit);
-    return decimal;
+    comptime std.debug.assert(std.math.pow(u64, 10, 6) == std.time.us_per_s);
+    return .{ .value = microseconds, .unit = std.time.us_per_s, .places = 6 };
 }
 
 /// `microseconds` in milliseconds to the microsecond: how the bench's slow
 /// sends and the server's slow checkpoints print how long they took.
 pub fn milliseconds(microseconds: u64) Decimal {
-    const decimal: Decimal = .{ .value = microseconds, .unit = std.time.us_per_ms, .places = 3 };
     // To the microsecond: one place for each power of ten in the unit.
-    std.debug.assert(std.math.pow(u64, 10, decimal.places) == decimal.unit);
-    return decimal;
+    comptime std.debug.assert(std.math.pow(u64, 10, 3) == std.time.us_per_ms);
+    return .{ .value = microseconds, .unit = std.time.us_per_ms, .places = 3 };
 }
 
 /// Prints `decimal` with `{f}`.

@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const board = @import("board");
+const units = @import("units");
 const load = @import("load.zig");
 const targets = @import("targets.zig");
 
@@ -36,8 +37,9 @@ const operation_name_bytes_max: u32 = 21;
 const table_line_bytes_max: u32 = 128;
 const other_line_bytes_max: u32 = 512;
 /// The report's lines past the table: its head, a blank line, two servers,
-/// the held-up sends, the changes, the re-read's two and the result.
-const other_line_count: u32 = 9;
+/// the slow connects, the held-up sends, the changes, the re-read's two and
+/// the result.
+const other_line_count: u32 = 10;
 
 comptime {
     for (std.enums.values(targets.Operation)) |operation| {
@@ -100,28 +102,28 @@ pub const Served = struct {
         try writer.print(served_format, .{
             name,
             served.file_name,
-            board.Decimal{
+            units.Decimal{
                 .value = served.file_bytes,
                 .unit = bytes_per_mebibyte,
                 .places = 1,
             },
-            board.Decimal{
+            units.Decimal{
                 .value = served.start_up_microseconds,
                 .unit = microseconds_per_second,
                 .places = 3,
             },
-            board.Decimal{
+            units.Decimal{
                 .value = targets.start_up_microseconds_max,
                 .unit = microseconds_per_second,
                 .places = 0,
             },
             served.start_up_verdict(),
-            board.Decimal{
+            units.Decimal{
                 .value = served.memory_bytes_peak,
                 .unit = bytes_per_mebibyte,
                 .places = 1,
             },
-            board.Decimal{
+            units.Decimal{
                 .value = targets.memory_bytes_max,
                 .unit = bytes_per_mebibyte,
                 .places = 0,
@@ -184,6 +186,9 @@ pub fn write(report: *const Report, writer: *std.Io.Writer) !void {
         try writer.writeAll("one-level server: stopped on an error (see the log)\n");
     }
     const changed_count = report.records.changed_count;
+    try writer.print("Connects over 5 ms, in no time: {d}.\n", .{
+        report.records.connect_slow_count,
+    });
     try writer.print("Sends held up by their own previous answer: {d}.\n", .{
         report.records.held_up_count,
     });
@@ -206,10 +211,10 @@ fn write_operation(
     operation: targets.Operation,
 ) !void {
     const histogram = report.records.histograms.getPtrConst(operation);
-    var p50_buffer: [board.Decimal.bytes_max]u8 = undefined;
-    var p99_buffer: [board.Decimal.bytes_max]u8 = undefined;
-    var duration_microseconds_max_buffer: [board.Decimal.bytes_max]u8 = undefined;
-    var target_buffer: [board.Decimal.bytes_max]u8 = undefined;
+    var p50_buffer: [units.Decimal.bytes_max]u8 = undefined;
+    var p99_buffer: [units.Decimal.bytes_max]u8 = undefined;
+    var duration_microseconds_max_buffer: [units.Decimal.bytes_max]u8 = undefined;
+    var target_buffer: [units.Decimal.bytes_max]u8 = undefined;
     if (histogram.total_count == 0) std.debug.assert(histogram.percentile(50) == null);
     try writer.print(table_line_format, .{
         @tagName(operation),
@@ -224,9 +229,9 @@ fn write_operation(
 }
 
 /// `microseconds` in milliseconds to 0.01 ms, rounded down, or "-" for none.
-fn milliseconds_or_dash(buffer: *[board.Decimal.bytes_max]u8, microseconds: ?u32) []const u8 {
+fn milliseconds_or_dash(buffer: *[units.Decimal.bytes_max]u8, microseconds: ?u32) []const u8 {
     const value = microseconds orelse return "-";
-    const decimal: board.Decimal = .{ .value = value, .unit = std.time.us_per_ms, .places = 2 };
+    const decimal: units.Decimal = .{ .value = value, .unit = std.time.us_per_ms, .places = 2 };
     const text = decimal.print(buffer);
     std.debug.assert(text.len >= "0.00".len);
     return text;
@@ -254,6 +259,7 @@ test "a report from known records" {
     records.histograms.getPtr(.re_read).record(50_000);
     records.changed_count = 2;
     records.held_up_count = 3;
+    records.connect_slow_count = 4;
     const report: Report = .{
         .records = records,
         .board_server = .{
@@ -290,6 +296,7 @@ test "a report from known records" {
             " (target 256 MiB): met",
         "one-level server: one.db, 5.5 MiB; start-up 1.500 s (target 1 s): missed; memory 300.0" ++
             " MiB (target 256 MiB): missed",
+        "Connects over 5 ms, in no time: 4.",
         "Sends held up by their own previous answer: 3.",
         "Sends that may have changed the board's size: 2, so the next run may build a new file" ++
             " (it does when the totals changed).",

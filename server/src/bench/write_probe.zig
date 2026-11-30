@@ -31,6 +31,7 @@ const store = @import("store");
 const sqlite = @import("sqlite");
 const Histogram = @import("Histogram.zig");
 const Shape = @import("Shape.zig");
+const targets = @import("targets.zig");
 const files = @import("files.zig");
 
 /// Each probe's rounds: a comment added, a ticket created, a top ticket
@@ -46,7 +47,7 @@ const Autocheckpoint = enum { sqlite, off };
 const kind_count: u32 = std.enums.values(Kind).len;
 const change_count: u32 = round_count * kind_count;
 /// A change slower than this is a spike: the change target.
-const spike_microseconds: u32 = 5_000;
+const spike_microseconds: u32 = targets.change_microseconds_max;
 /// The moves timed after opening a file with a leftover log.
 const move_count_after_log: u32 = 5;
 /// The readers the store opens: one, the fewest it takes. Idle readers do
@@ -529,7 +530,8 @@ const Pages = struct {
             const page_number: u32 = @intCast(statement.column_integer(1));
             std.debug.assert(page_number >= 1);
             std.debug.assert(page_number <= pages.page_names.len);
-            // Each page is in one table or index.
+            // Each page is in one table or index, so the loop names each once.
+            std.debug.assert(named_count < pages.page_names.len);
             std.debug.assert(pages.page_names[page_number - 1] == null);
             pages.page_names[page_number - 1] = try pages.names.intern(statement.column_text(0));
             named_count += 1;
