@@ -49,8 +49,9 @@ pub const Records = struct {
     /// totals changed).
     changed_count: u32 = 0,
     /// Sends held up by their client's own previous answer, timed from when
-    /// they were due (`Pacing.Moments.timed_from`): how often the server's
-    /// answers made the clients fall behind.
+    /// they were due, less their connect (`Pacing.Moments.timed_from`): how
+    /// often the server's answers made the clients fall behind. A held-up
+    /// send whose connect fails is counted as failed, not here.
     held_up_count: u32 = 0,
     /// The load's slow sends, for lining up with the server's log.
     slow_sends: SlowSends = .{},
@@ -384,9 +385,19 @@ const Sender = struct {
         var body_buffer: [body_bytes_max]u8 = undefined;
         const request = sender.request_build(&choice, slot_index, &target_buffer, &body_buffer);
         const size_change = choice.size_change();
+        const connect_at = std.Io.Clock.awake.now(sender.io);
+        const stream = sender.client.connect(sender.io) catch {
+            // Nothing is sent, so the board does not change.
+            sender.free_at = std.Io.Clock.awake.now(sender.io);
+            sender.records.fail(sender.io, &choice, false);
+            return;
+        };
+        defer stream.close(sender.io);
+
         const moments: Pacing.Moments = .{
             .due_at = due_at,
             .free_at = sender.free_at,
+            .connect_at = connect_at,
             .sent_at = std.Io.Clock.awake.now(sender.io),
         };
         if (moments.held_up()) sender.records.held_up_add(sender.io);
@@ -395,9 +406,12 @@ const Sender = struct {
         // the answers' lock inside the timed time, which a listener holds for
         // microseconds while it records.
         if (kind == .change) sender.answers.begin(sender.io);
-        const answer_result = sender.client.send(sender.io, &request, timed_from);
-        sender.free_at = std.Io.Clock.awake.now(sender.io);
-        std.debug.assert(moments.sent_at.nanoseconds <= sender.free_at.nanoseconds);
+        const answer_result = sender.client.send_on(sender.io, stream, &request, timed_from);
+        // Free less this send's connect, so a connect the operating system
+        // held up does not hold up the next send either.
+        const connect_duration = moments.connect_at.durationTo(moments.sent_at);
+        sender.free_at = std.Io.Clock.awake.now(sender.io).subDuration(connect_duration);
+        std.debug.assert(moments.connect_at.nanoseconds <= sender.free_at.nanoseconds);
         const answer = answer_result catch {
             // A create, an add or a remove with no answer may still be made.
             sender.held_forget(&choice);

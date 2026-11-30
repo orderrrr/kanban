@@ -1,6 +1,8 @@
 //! One of the bench's clients: it sends each request on a new connection to
 //! the server on its port, reads the whole answer into its fixed buffer, and
-//! times it from the moment it was planned to be sent.
+//! times it from the moment it was planned to be sent. The load's senders
+//! open the connection first, untimed (`connect`), then send on it
+//! (`send_on`), so a connect the operating system holds up is not timed.
 
 const std = @import("std");
 const api = @import("api");
@@ -69,20 +71,47 @@ pub const Answer = struct {
     }
 };
 
-/// Where `request_open` connects and how long each read on it waits, named,
+/// Where `connection_open` connects and how long each read on it waits, named,
 /// so the two numbers cannot be swapped.
 pub const Connection = struct { port: u16, read_wait_seconds: u16 };
 
 const Client = @This();
 
-/// Sends `request` on a new connection and reads the whole answer, which
-/// ends when the server closes the connection (one request each). The time
-/// counts from `planned_at`, on the awake clock and not after now, so a
-/// request sent late because the one before it was slow still counts the
-/// wait (open loop).
+/// Sends `request` on a new connection and reads the whole answer, timed
+/// from `planned_at` (`send_on`), the connect included.
 pub fn send(
     client: *Client,
     io: std.Io,
+    request: *const Request,
+    planned_at: std.Io.Timestamp,
+) !Answer {
+    std.debug.assert(client.port >= 1);
+    std.debug.assert(request.target.len >= 1);
+    const stream = try client.connect(io);
+    defer stream.close(io);
+
+    return client.send_on(io, stream, request, planned_at);
+}
+
+/// A new connection to the server, for `send_on`, which the caller closes.
+pub fn connect(client: *const Client, io: std.Io) !std.Io.net.Stream {
+    std.debug.assert(client.port >= 1);
+    const connection: Connection = .{
+        .port = client.port,
+        .read_wait_seconds = answer_wait_seconds_max,
+    };
+    return connection_open(io, connection);
+}
+
+/// Sends `request` on `stream`, a new connection from `connect`, and reads
+/// the whole answer, which ends when the server closes the connection (one
+/// request each). The time counts from `planned_at`, on the awake clock and
+/// not after now, so a request sent late because the one before it was
+/// slow still counts the wait (open loop).
+pub fn send_on(
+    client: *Client,
+    io: std.Io,
+    stream: std.Io.net.Stream,
     request: *const Request,
     planned_at: std.Io.Timestamp,
 ) !Answer {
@@ -94,14 +123,8 @@ pub fn send(
     // A plan on another clock, or in the future, would give a wrong time.
     std.debug.assert(planned_at.nanoseconds <= std.Io.Clock.awake.now(io).nanoseconds);
 
-    const connection: Connection = .{
-        .port = client.port,
-        .read_wait_seconds = answer_wait_seconds_max,
-    };
-    const stream = try request_open(io, connection, request);
-    defer stream.close(io);
-
-    const answer_bytes = try client.send_answer_read(stream);
+    try request_write(io, stream, client.port, request);
+    const answer_bytes = try client.send_on_answer_read(stream);
     const head = try answer_parse(client.answer_buffer[0..answer_bytes]);
     return .{
         .status = head.status,
@@ -112,24 +135,38 @@ pub fn send(
 
 /// Opens a new connection to the server on the connection's port, sends
 /// `request` on it, and gives the stream for the caller to read the answer
-/// from and close. Each read on it fails with `WouldBlock` after the
-/// connection's `read_wait_seconds`, so a server that stops sending cannot
-/// stop the bench. Every connection the bench makes is opened here: a
-/// client's request, an event stream and the server's start-up probe. A
-/// server that does not listen yet is `ConnectionRefused`.
+/// from and close: an event stream's and the server's start-up probe's.
 pub fn request_open(
     io: std.Io,
     connection: Connection,
     request: *const Request,
 ) !std.Io.net.Stream {
     std.debug.assert(connection.port >= 1);
+    std.debug.assert(request.target.len >= 1);
+    const stream = try connection_open(io, connection);
+    errdefer stream.close(io);
+
+    try request_write(io, stream, connection.port, request);
+    return stream;
+}
+
+/// Opens a new connection to the server on the connection's port. Each read
+/// on it fails with `WouldBlock` after the connection's `read_wait_seconds`,
+/// so a server that stops sending cannot stop the bench. Every connection
+/// the bench makes is opened here: a client's request, an event stream and
+/// the server's start-up probe. A server that does not listen yet is
+/// `ConnectionRefused`.
+fn connection_open(io: std.Io, connection: Connection) !std.Io.net.Stream {
+    std.debug.assert(connection.port >= 1);
     std.debug.assert(connection.read_wait_seconds >= 1);
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(connection.port) };
-    // A connect on loopback is taken or refused at once while the server's
-    // queue has room, which it has: the clients are at most as many as it
-    // holds (`Arguments.client_count_max`), and the load run's other
-    // connections, the event streams and the re-reader's, fit as the request
-    // threads take connections from it.
+    // A connect on loopback is never refused for lack of room in the
+    // server's queue: the clients are at most as many as it holds
+    // (`Arguments.client_count_max`), and the load run's other connections,
+    // the event streams and the re-reader's, fit as the request threads take
+    // connections from it. The operating system may still hold a connect up
+    // at the load's rate of new connections, which is why the load's senders
+    // leave it out of their times (`Pacing.Moments.connect_at`).
     const stream = try address.connect(io, .{
         .mode = .stream,
         .protocol = .tcp,
@@ -143,9 +180,6 @@ pub fn request_open(
         .read,
         @as(u32, connection.read_wait_seconds) * std.time.ms_per_s,
     );
-    // The write needs no limit: a request is at most a head and a 64 KiB
-    // body, which the loopback socket's buffer takes whole.
-    try request_write(io, stream, connection.port, request);
     return stream;
 }
 
@@ -171,6 +205,8 @@ fn request_write(
     std.debug.assert(port >= 1);
     std.debug.assert(request.target.len >= 1);
     if (request.method == .GET) std.debug.assert(request.body.len == 0);
+    // The write needs no limit: a request is at most a head and a 64 KiB
+    // body, which the loopback socket's buffer takes whole.
     var write_buffer: [write_buffer_bytes]u8 = undefined;
     var writer = stream.writer(io, &write_buffer);
     const out = &writer.interface;
@@ -193,7 +229,7 @@ fn request_write(
 /// Reads the answer into the buffer until the server closes the connection,
 /// and gives its length. `AnswerTooLong` past the buffer, `AnswerTimeout`
 /// when the server stops sending.
-fn send_answer_read(client: *Client, stream: std.Io.net.Stream) !u32 {
+fn send_on_answer_read(client: *Client, stream: std.Io.net.Stream) !u32 {
     var answer_bytes: u32 = 0;
     // Each pass reads at least one byte, or ends, so the passes are bounded.
     var pass_count: u32 = 0;

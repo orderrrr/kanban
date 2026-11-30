@@ -101,35 +101,50 @@ pub fn wait_nanoseconds(pacing: *const Pacing, slot_index: u32, elapsed_nanoseco
     return 0;
 }
 
-/// The moments one send's time can count from, named, as three timestamps
+/// The moments one send's time can count from, named, as four timestamps
 /// in a row could be swapped.
 pub const Moments = struct {
     /// When the send was due.
     due_at: std.Io.Timestamp,
-    /// When the client was free to send: its previous send ended.
+    /// When the client was free to send: its previous send ended, less that
+    /// send's connect.
     free_at: std.Io.Timestamp,
-    /// When it really sent.
+    /// When it began to connect, which is untimed: the operating system
+    /// holds up a connect now and then at the load's rate of new
+    /// connections, and that is not the server's time.
+    connect_at: std.Io.Timestamp,
+    /// When it really sent, once connected.
     sent_at: std.Io.Timestamp,
 
     /// Whether the client's own previous answer held the send up: it was
     /// free only after the send was due.
     pub fn held_up(moments: *const Moments) bool {
-        std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
+        moments.assert_ordered();
         return moments.free_at.nanoseconds > moments.due_at.nanoseconds;
     }
 
-    /// The moment a send's time counts from. When its own previous answer
-    /// held it up, from when it was due: a slow answer delays the next send,
-    /// and that delay counts (open loop), with the bench's own work on that
-    /// answer. When the client was free by then, from when it really sent: a
-    /// late wake from its sleep is the operating system's, not the server's.
+    /// The moment a send's time counts from, with its connect left out. When
+    /// its own previous answer held it up, from when it was due, moved on by
+    /// the connect's time: a slow answer delays the next send, and that delay
+    /// counts (open loop), with the bench's own work on that answer. When the
+    /// client was free by then, from when it really sent: a late wake from
+    /// its sleep is the operating system's, not the server's, and so is a
+    /// slow connect.
     pub fn timed_from(moments: *const Moments) std.Io.Timestamp {
-        std.debug.assert(moments.free_at.nanoseconds <= moments.sent_at.nanoseconds);
+        moments.assert_ordered();
         if (moments.held_up()) {
-            std.debug.assert(moments.due_at.nanoseconds < moments.sent_at.nanoseconds);
-            return moments.due_at;
+            std.debug.assert(moments.due_at.nanoseconds < moments.connect_at.nanoseconds);
+            const connect_duration = moments.connect_at.durationTo(moments.sent_at);
+            const timed_from_held = moments.due_at.addDuration(connect_duration);
+            std.debug.assert(timed_from_held.nanoseconds <= moments.sent_at.nanoseconds);
+            return timed_from_held;
         }
         return moments.sent_at;
+    }
+
+    fn assert_ordered(moments: *const Moments) void {
+        std.debug.assert(moments.free_at.nanoseconds <= moments.connect_at.nanoseconds);
+        std.debug.assert(moments.connect_at.nanoseconds <= moments.sent_at.nanoseconds);
     }
 };
 
@@ -287,35 +302,86 @@ fn test_at(milliseconds: u32) std.Io.Timestamp {
 // those 20 or 25 ms count. Free 1 ns after it was due, it is held up too.
 // Free at 90 ms, but woken late and sent at 106 ms, it is timed from 106 ms:
 // the 6 ms are the sleep's. Free at exactly 100 ms is not held up. Woken a
-// tick early, at 99 ms, it is timed from when it was sent.
+// tick early, at 99 ms, it is timed from when it was sent. These connect at
+// once. A connect of 13 ms is left out: free at 90 ms, connecting at 100 ms
+// and sent at 113 ms, it is timed from 113 ms; held up until 120 ms,
+// connecting then and sent at 133 ms, it is timed from 113 ms (100 + 13).
 test "a send is timed from its due moment only when its own answer held it up" {
     const due_at = test_at(100);
     const free_late = test_at_nanoseconds(100 * std.time.ns_per_ms + 1);
     const Case = struct { moments: Moments, timed_from: std.Io.Timestamp };
     const cases = [_]Case{
         .{
-            .moments = .{ .due_at = due_at, .free_at = test_at(120), .sent_at = test_at(120) },
+            .moments = .{
+                .due_at = due_at,
+                .free_at = test_at(120),
+                .connect_at = test_at(120),
+                .sent_at = test_at(120),
+            },
             .timed_from = due_at,
         },
         .{
-            .moments = .{ .due_at = due_at, .free_at = test_at(120), .sent_at = test_at(125) },
+            .moments = .{
+                .due_at = due_at,
+                .free_at = test_at(120),
+                .connect_at = test_at(125),
+                .sent_at = test_at(125),
+            },
             .timed_from = due_at,
         },
         .{
-            .moments = .{ .due_at = due_at, .free_at = free_late, .sent_at = test_at(101) },
+            .moments = .{
+                .due_at = due_at,
+                .free_at = free_late,
+                .connect_at = test_at(101),
+                .sent_at = test_at(101),
+            },
             .timed_from = due_at,
         },
         .{
-            .moments = .{ .due_at = due_at, .free_at = test_at(90), .sent_at = test_at(106) },
+            .moments = .{
+                .due_at = due_at,
+                .free_at = test_at(90),
+                .connect_at = test_at(106),
+                .sent_at = test_at(106),
+            },
             .timed_from = test_at(106),
         },
         .{
-            .moments = .{ .due_at = due_at, .free_at = due_at, .sent_at = test_at(103) },
+            .moments = .{
+                .due_at = due_at,
+                .free_at = due_at,
+                .connect_at = test_at(103),
+                .sent_at = test_at(103),
+            },
             .timed_from = test_at(103),
         },
         .{
-            .moments = .{ .due_at = due_at, .free_at = test_at(90), .sent_at = test_at(99) },
+            .moments = .{
+                .due_at = due_at,
+                .free_at = test_at(90),
+                .connect_at = test_at(99),
+                .sent_at = test_at(99),
+            },
             .timed_from = test_at(99),
+        },
+        .{
+            .moments = .{
+                .due_at = due_at,
+                .free_at = test_at(90),
+                .connect_at = test_at(100),
+                .sent_at = test_at(113),
+            },
+            .timed_from = test_at(113),
+        },
+        .{
+            .moments = .{
+                .due_at = due_at,
+                .free_at = test_at(120),
+                .connect_at = test_at(120),
+                .sent_at = test_at(133),
+            },
+            .timed_from = test_at(113),
         },
     };
     for (cases) |case| {
