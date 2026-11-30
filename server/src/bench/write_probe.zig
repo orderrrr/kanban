@@ -844,11 +844,14 @@ const Structure = struct {
     write_count: u64,
 };
 
-/// One change E timed: how long it took, the log frames it wrote, and the
-/// search index's structure before and after it.
+/// One change E timed: how long it took, the log frames it wrote, the pages
+/// it read that the writer's cache did not hold, the reads it sent to the
+/// disk, and the search index's structure before and after it.
 const TailChange = struct {
     duration_microseconds: u32,
     frame_count: u32,
+    cache_miss_count: u64,
+    disk_read_count: u64,
     before: Structure,
     after: Structure,
 
@@ -876,13 +879,16 @@ const TailChange = struct {
     }
 };
 
-/// The slowest changes of one kind, in no order, and how many of all its
-/// changes were due merge work.
+/// The slowest changes of one kind, in no order, how many of all its changes
+/// were due merge work, and all its changes' cache misses and disk reads,
+/// the baseline the slowest are read against.
 const Slowest = struct {
     kept: [tail_kept_count]TailChange = undefined,
     kept_count: u32 = 0,
     added_count: u32 = 0,
     merge_due_count: u32 = 0,
+    cache_miss_total: u64 = 0,
+    disk_read_total: u64 = 0,
 
     /// Counts `change`, and keeps it in place of the fastest kept when it is
     /// slower, or when fewer than `tail_kept_count` are kept.
@@ -892,6 +898,8 @@ const Slowest = struct {
         std.debug.assert(slowest.added_count < tail_change_count);
         slowest.added_count += 1;
         if (change.merge_due()) slowest.merge_due_count += 1;
+        slowest.cache_miss_total += change.cache_miss_count;
+        slowest.disk_read_total += change.disk_read_count;
         if (slowest.kept_count < tail_kept_count) {
             slowest.kept[slowest.kept_count] = change;
             slowest.kept_count += 1;
@@ -923,10 +931,18 @@ const Slowest = struct {
             slowest.added_count,
             slowest.kept_count,
         });
+        std.debug.print("  all its changes: {d} cache misses, {d} disk reads\n", .{
+            slowest.cache_miss_total,
+            slowest.disk_read_total,
+        });
         for (kept) |*change| {
-            std.debug.print("  {d:>7} us {d:>6} frames  segments {d} -> {d}{s}{s}\n", .{
+            const line_format = "  {d:>7} us {d:>6} frames {d:>5} misses {d:>5} disk" ++
+                "  segments {d} -> {d}{s}{s}\n";
+            std.debug.print(line_format, .{
                 change.duration_microseconds,
                 change.frame_count,
+                change.cache_miss_count,
+                change.disk_read_count,
                 change.before.segment_count,
                 change.after.segment_count,
                 if (change.merge_due()) "  merge due" else "",
@@ -935,6 +951,18 @@ const Slowest = struct {
         }
     }
 };
+
+/// The reads this process has sent to a storage device since it began
+/// (`getrusage`'s `ru_inblock`): reads the system's file cache could not
+/// serve. macOS counts one for each read it sends, not for each block, and
+/// counts its read-ahead too, so a change can be charged for pages a later
+/// one uses. E runs on one thread, so the count's growth over a change is
+/// the change's.
+fn disk_read_count() u64 {
+    const usage = std.posix.getrusage(std.posix.rusage.SELF);
+    std.debug.assert(usage.inblock >= 0);
+    return @intCast(usage.inblock);
+}
 
 /// Reads SQLite's varint at `index.*` in `bytes` and moves `index.*` past
 /// it: big-endian, 7 bits a byte while the top bit is set, at most 9 bytes,
@@ -994,9 +1022,10 @@ fn structure_read(database: *sqlite.Database) !Structure {
 /// number its text names.
 const TailOptions = struct { kind: TailKind, ticket_number: u32, text_index: u32 };
 
-/// Makes the change `options` names, and gives back its time, frames and
-/// the index's structure before and after. Nothing folds the log while E
-/// runs, so the log's growth is the change's frames.
+/// Makes the change `options` names, and gives back its time, its frames,
+/// the pages it read that the writer's cache did not hold, the reads it sent
+/// to the disk, and the index's structure before and after. Nothing folds
+/// the log while E runs, so the log's growth is the change's frames.
 fn tail_change(
     board_store: *store.Store,
     io: std.Io,
@@ -1011,6 +1040,8 @@ fn tail_change(
     const database = &board_store.writer.database;
     const before = try structure_read(database);
     const log_bytes_before = try wal_bytes(io, path);
+    const cache_miss_count_before = database.cache_miss_count();
+    const disk_read_count_before = disk_read_count();
     const started_at = std.Io.Clock.awake.now(io);
     switch (options.kind) {
         .description => {
@@ -1035,6 +1066,13 @@ fn tail_change(
         },
     }
     const duration_microseconds = Histogram.microseconds_since(io, started_at);
+    const cache_miss_count_after = database.cache_miss_count();
+    // SQLite's count only grows: it is read, never reset.
+    std.debug.assert(cache_miss_count_after >= cache_miss_count_before);
+    const cache_miss_count = cache_miss_count_after - cache_miss_count_before;
+    const disk_read_count_after = disk_read_count();
+    std.debug.assert(disk_read_count_after >= disk_read_count_before);
+    const disk_read_count_change = disk_read_count_after - disk_read_count_before;
     const log_bytes_after = try wal_bytes(io, path);
     std.debug.assert(log_bytes_after > log_bytes_before);
     // An empty log gains its own header with its first frame.
@@ -1048,6 +1086,8 @@ fn tail_change(
     return .{
         .duration_microseconds = duration_microseconds,
         .frame_count = @intCast(frame_count),
+        .cache_miss_count = cache_miss_count,
+        .disk_read_count = disk_read_count_change,
         .before = before,
         .after = try structure_read(database),
     };
@@ -1139,12 +1179,16 @@ test "the slowest changes are kept, and every change due merge work is counted" 
         slowest.add(.{
             .duration_microseconds = @intCast(index),
             .frame_count = 1,
+            .cache_miss_count = 2,
+            .disk_read_count = 1,
             .before = .{ .segment_count = 4, .write_count = if (worked) 63 else 64 },
             .after = .{ .segment_count = 5, .write_count = if (worked) 64 else 127 },
         });
     }
     try std.testing.expectEqual(tail_kept_count, slowest.kept_count);
     try std.testing.expectEqual(10, slowest.merge_due_count);
+    try std.testing.expectEqual(2 * tail_change_count, slowest.cache_miss_total);
+    try std.testing.expectEqual(tail_change_count, slowest.disk_read_total);
     for (slowest.kept) |change| {
         try std.testing.expect(change.duration_microseconds >= tail_change_count - tail_kept_count);
     }

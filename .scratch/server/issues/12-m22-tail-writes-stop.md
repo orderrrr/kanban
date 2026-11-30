@@ -156,7 +156,7 @@ fix; the one-level misses are decided with them (do cold disk reads count
 against M22's targets?). Items approved the same day:
 
 13. **M22.13 Probe E counts cache misses.** One function in the SQLite
-    wrapper: the connection's cache misses (`sqlite3_db_status`,
+    wrapper: the connection's cache misses (`sqlite3_db_status64`,
     `SQLITE_DBSTATUS_CACHE_MISS`), tested on a small board; probe E prints
     each kept change's misses. One timed run on a fresh clone. Its result
     goes to the operator as the cold-read decision.
@@ -232,6 +232,8 @@ all new code, and three default bench runs.
   - Round 3: the store's plan reader reused; the `page_bytes` doc; the refusal said in one place (STYLE 4.2); asserts and names.
   - Round 4: nothing at must- or should-fix in mr-review; STYLE (walk counts default to 0; a file check the read-only open already makes, dropped from the reader, kept once on the clone for its clearer error, with the reason); TIGER (the worked wrap count tied to the walk length); a comptime check that repeated its constant, dropped. These last are left to the milestone gate's next round.
   - Results (`probe-m22-F2-v10.txt`, clone cold, copies just written): the clone's first walk had 4 of 1,000 pages over 10 ms, the longest 20.5 ms; its second walk at most 1.1 ms; the copies at most 2.7 (1 KiB) and 3.6 ms (4 KiB). `probe-m22-F3-v10.txt`, all three alike in the system's file cache: every walk at most 1.0 ms, none over 10 ms; p50 0.55 to 0.57 ms on all three. So neither the page size nor the file's wear makes the miss; the slow pages are cold reads from disk (established in isolation). Inferred: the bench's one-level phase runs right after the 8.7 GB board's run, which has pushed the one-level file out of the system's file cache, so its reads start cold.
+- **M22.13 Cache misses in probe E** (30/11/2026). `sqlite.Database.cache_miss_count` (`sqlite3_db_status64`, `SQLITE_DBSTATUS_CACHE_MISS`: pages read from the database file or its log that the connection's cache did not hold), tested with a cold read and a cached re-read. Probe E records each change's misses on the writer and, at the operator's choice (from mr-review: a miss cannot tell the file cache from the disk), its disk reads from `getrusage`'s `ru_inblock` (on macOS one per read sent to the device, read-ahead included), and prints both for the slowest changes and in total for each kind. Two review rounds: a test's writer closed on every path; a pair assert on each delta; a named reset flag and a highwater assert; a test that a cached re-read adds no miss; totals as the baseline for the slowest; `@divFloor` intent, then totals in place of rounded averages; docs (misses come from the log too; device reads, not blocks).
+  - Result (`probe-m22-E3-v10.txt`, a fresh clone, five work sessions paused): `description`: 2,000-odd misses in all; its slowest again merges (22.3 ms, 280 frames, 99 misses). `comment_add`: about 12 misses a change; its slowest 64.4 ms with 11 misses and 55 frames, then 25.4 ms with 14 misses, 19.7 ms with 175; no change of either kind sent a read to the disk. So the slow `comment_add`s are not cold reads: 11 page reads cannot take 64 ms even from the disk, and none went there. Their cause is still not found; nothing in the probe's counts (frames, misses, disk reads, merges) sets them apart from the fast ones. Caveat: macOS's `ru_inblock` was not checked against a cleared file cache (that needs `sudo purge`).
 
 ## Gate
 

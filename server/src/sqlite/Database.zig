@@ -338,6 +338,24 @@ pub fn in_transaction(database: *const Database) bool {
     return c.sqlite3_get_autocommit(database.handle) == 0;
 }
 
+/// The pages this connection has read since it opened that its own cache did
+/// not hold (`SQLITE_DBSTATUS_CACHE_MISS`): each came from the database file
+/// or its log, through the system's file cache or from the disk.
+pub fn cache_miss_count(database: *const Database) u64 {
+    var current: i64 = 0;
+    var highwater: i64 = 0;
+    const option = c.SQLITE_DBSTATUS_CACHE_MISS;
+    // Read only: a caller takes the difference of two readings.
+    const reset = 0;
+    const result = c.sqlite3_db_status64(database.handle, option, &current, &highwater, reset);
+    // The option is one SQLite knows, on an open connection.
+    std.debug.assert(result == c.SQLITE_OK);
+    std.debug.assert(current >= 0);
+    // SQLite keeps no highwater for this count.
+    std.debug.assert(highwater == 0);
+    return @intCast(current);
+}
+
 /// SQLite's message about the most recent call on this connection, for the
 /// log, or null when that call worked. Read it straight after the failed call:
 /// the next call on the connection replaces it.
@@ -386,6 +404,34 @@ test "a file that exists opens read-only" {
     writer.close();
     var reader = try Database.open(path, .read_only);
     reader.close();
+}
+
+// A new connection's cache is empty, so its first read of a table, the
+// schema's page included, is a miss.
+test "a connection counts the pages its cache did not hold" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = testing.temporary_path(&buffer, &directory, "board.db");
+    {
+        var writer = try Database.open(path, .read_write_create);
+        defer writer.close();
+        try writer.exec("CREATE TABLE note (text TEXT); INSERT INTO note VALUES ('a');");
+    }
+
+    var reader = try Database.open(path, .read_only);
+    defer reader.close();
+    const miss_count_before = reader.cache_miss_count();
+    var notes = try reader.prepare("SELECT text FROM note");
+    defer notes.finalize();
+    try std.testing.expectEqual(.row, try notes.step());
+    const miss_count_cold = reader.cache_miss_count();
+    try std.testing.expect(miss_count_cold > miss_count_before);
+    // The same page again comes from the cache: no new miss.
+    notes.reset();
+    try std.testing.expectEqual(.row, try notes.step());
+    try std.testing.expectEqual(miss_count_cold, reader.cache_miss_count());
 }
 
 test "a missing file cannot be opened read-only" {
