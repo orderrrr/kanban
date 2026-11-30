@@ -83,18 +83,37 @@ pub const Board = union(enum) {
         return written;
     }
 
-    /// The disk space a build needs: the file, and a quarter more for the
-    /// write-ahead log and the estimate's error.
+    /// The disk space a build needs: the file, a quarter more for the
+    /// write-ahead log and the estimate's error, and the search index twice
+    /// more for the seed's FTS5 `optimize`. Optimize writes the whole merged
+    /// index in one transaction, so the WAL holds all of it until the
+    /// checkpoint. The checkpoint then writes it into the file, which grows by
+    /// as much: the old segments become free pages, and the file keeps them.
     fn bytes_needed(board: *const Board) u64 {
-        const rows_bytes: u64 = switch (board.*) {
+        const file_bytes = board.file_bytes_estimated();
+        const margin_bytes = std.math.divCeil(u64, file_bytes, 4) catch unreachable; // Not 0.
+        const search_bytes = board.search_bytes_estimated();
+        std.debug.assert(search_bytes < file_bytes);
+        return file_bytes + margin_bytes + 2 * search_bytes;
+    }
+
+    /// The file's estimated bytes, the search index's included.
+    fn file_bytes_estimated(board: *const Board) u64 {
+        const bytes: u64 = switch (board.*) {
             .shape => |*shape| @as(u64, shape.ticket_count) * ticket_bytes +
                 @as(u64, shape.comment_count()) * comment_bytes +
                 shape.rollup_row_count() * rollup_row_bytes,
             .one_level => |sub_ticket_count| @as(u64, sub_ticket_count + 1) * ticket_bytes,
         };
-        std.debug.assert(rows_bytes >= ticket_bytes);
-        const margin_bytes = std.math.divCeil(u64, rows_bytes, 4) catch unreachable; // Not 0.
-        return rows_bytes + margin_bytes;
+        std.debug.assert(bytes >= ticket_bytes);
+        return bytes;
+    }
+
+    /// The search index's estimated bytes: one row for each ticket and comment.
+    fn search_bytes_estimated(board: *const Board) u64 {
+        const row_count = @as(u64, board.ticket_count()) + board.comment_count();
+        std.debug.assert(row_count >= 1);
+        return row_count * search_row_bytes;
     }
 
     /// The tickets on the board.
@@ -193,7 +212,7 @@ const search_row_bytes: u64 = 300;
 /// their indexes, the search index's included, rounded up from a seeded file
 /// of 8,192 tickets (8.9 MB before the search index, 15.6 MB with it; the test
 /// below checks the estimate against it). The full board comes to about
-/// 10.9 GB with the margin.
+/// 10.9 GB with the margin, and 17.5 GB with the room for `optimize`.
 const ticket_bytes: u64 = 200 + search_row_bytes;
 const comment_bytes: u64 = 130 + search_row_bytes;
 const rollup_row_bytes: u64 = 24;
@@ -356,6 +375,16 @@ test "the room check at its edge" {
     try std.testing.expect(exact.fits());
 }
 
+// The room covers the file and the search index twice more, for the WAL and
+// the file's growth in the seed's `optimize`, on both kinds of board.
+test "the room covers the search index twice for optimize" {
+    const boards = [_]Board{ .{ .shape = Shape.full }, .{ .one_level = 3 } };
+    for (&boards) |*board| {
+        const index_twice = 2 * board.search_bytes_estimated();
+        try std.testing.expect(board.bytes_needed() > board.file_bytes_estimated() + index_twice);
+    }
+}
+
 // `df -Pk`'s output on macOS, and what is not it: no second line, a fourth
 // field that is not a number, and one too large to give in bytes.
 test "the free bytes are read from df's fourth field" {
@@ -389,9 +418,9 @@ test "the free bytes of a real directory are read" {
 }
 
 // The seam board of the seed's test: built once, then kept, and its file is
-// within the estimate and more than half of it. With its totals damaged, as a
-// seed that stopped part-way leaves them, it is built again. A wrong count is
-// found by the spot check.
+// within the room a build needs and more than half the file's estimate. With
+// its totals damaged, as a seed that stopped part-way leaves them, it is built
+// again. A wrong count is found by the spot check.
 test "a board is built, kept, rebuilt when not whole, and spot-checked" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -408,9 +437,8 @@ test "a board is built, kept, rebuilt when not whole, and spot-checked" {
     try std.testing.expectEqual(.built, try ensure(allocator, io, path, &board));
     try std.testing.expectEqual(.kept, try ensure(allocator, io, path, &board));
     const stat = try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true });
-    const bytes_needed = board.bytes_needed();
-    try std.testing.expect(stat.size <= bytes_needed);
-    try std.testing.expect(stat.size * 2 > bytes_needed);
+    try std.testing.expect(stat.size <= board.bytes_needed());
+    try std.testing.expect(stat.size * 2 > board.file_bytes_estimated());
     {
         var database = try sqlite.Database.open(path, .read_write_create);
         defer database.close();

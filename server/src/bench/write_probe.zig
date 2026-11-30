@@ -1079,7 +1079,10 @@ fn tail_frame_count(log_bytes: LogBytes) !u32 {
 /// full board in the clone `probe-tail.db`, from an empty log with no
 /// auto-checkpoint. After every `store.settings.search_merge_commit_count`
 /// changes it runs one merge step on the search index, as the server's
-/// checkpointer does: untimed, outside the changes' readings.
+/// checkpointer does: on a second connection set up as the checkpointer's,
+/// untimed, outside the changes' readings. So, as in the server, the writer
+/// finds another connection's commit after each step, and SQLite drops the
+/// writer's page cache.
 fn probe_tail(io: std.Io, directory: []const u8, diagnostics: *store.Diagnostics) !void {
     std.debug.assert(directory.len >= 1);
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -1092,6 +1095,10 @@ fn probe_tail(io: std.Io, directory: []const u8, diagnostics: *store.Diagnostics
     defer board_store.close();
     try board_store.writer.database.exec(autocheckpoint_off);
     try store.testing.wal_empty(&board_store.writer.database);
+    // The merge steps' own connection, as `store.Checkpointer.start` opens it.
+    var merge_database = try sqlite.Database.open(path, .read_write_create);
+    defer merge_database.close();
+    try store.settings.apply_checkpointer(&merge_database);
     std.debug.print("E, single changes ({d}-byte pages):\n", .{page_bytes});
 
     var prng: std.Random.DefaultPrng = .init(23);
@@ -1108,9 +1115,10 @@ fn probe_tail(io: std.Io, directory: []const u8, diagnostics: *store.Diagnostics
             });
             slowest.getPtr(kind).add(change);
             change_count_unmerged += 1;
+            // The rule of `store.Checkpointer.run_merge_due`, one thread here.
             if (change_count_unmerged < merge_commit_count) continue;
             const page_count = store.settings.search_merge_page_count;
-            try store.search.merge_step(&board_store.writer.database, page_count);
+            try store.search.merge_step(&merge_database, page_count);
             change_count_unmerged = 0;
         }
     }

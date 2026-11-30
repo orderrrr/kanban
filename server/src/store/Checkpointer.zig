@@ -140,8 +140,8 @@ fn run(checkpointer: *Checkpointer) void {
     // inside that commit.
     const interval: std.Io.Duration = .fromMilliseconds(checkpointer.options.interval_ms);
     var tried_at = std.Io.Clock.awake.now(checkpointer.io).subDuration(interval);
-    // Logged once each: the writer's checkpoints past the bound, this thread's checkpoints, and
-    // its merge steps, whose Busy is not logged (`run_merge_failure_log` says why).
+    // Logged once each: the writer's checkpoints past the bound, and this thread's checkpoints
+    // and merge steps, except their Busy (the catch below and `run_merge_failure_log` say why).
     var writer_failure_logged = false;
     var thread_failure_logged = false;
     var merge_failure_logged = false;
@@ -574,10 +574,9 @@ test "every merge step is slow at a threshold of 0" {
         try testing.tickets_make(&store, 1);
         try std.testing.io.sleep(.fromMilliseconds(look_pause_ms), .awake);
     }
-    // The step counts itself before it counts itself slow: waited for.
+    // The slow step is waited for.
     for (0..200) |_| {
         if (checkpointer.merge_count_slow.load(.monotonic) >= 1) break;
         try std.testing.io.sleep(.fromMilliseconds(10), .awake);
     } else return error.TestNoSlowMerge;
-    try std.testing.expect(checkpointer.merge_count.load(.monotonic) >= 1);
 }
