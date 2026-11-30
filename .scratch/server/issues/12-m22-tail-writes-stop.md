@@ -150,6 +150,33 @@ operator decides the next step.
 
 The fixes these two show come to the operator as decisions, then as items.
 
+Decided by the operator on 30/11/2026, after M22.11 and M22.12: the FTS5
+merges move off the write; the slow `comment_add`s are proven before any
+fix; the one-level misses are decided with them (do cold disk reads count
+against M22's targets?). Items approved the same day:
+
+13. **M22.13 Probe E counts cache misses.** One function in the SQLite
+    wrapper: the connection's cache misses (`sqlite3_db_status`,
+    `SQLITE_DBSTATUS_CACHE_MISS`), tested on a small board; probe E prints
+    each kept change's misses. One timed run on a fresh clone. Its result
+    goes to the operator as the cold-read decision.
+14. **M22.14 Migration 11: FTS5 automerge off.** `ticket_search`'s
+    `automerge` set to 0, so no change runs a merge; the test reads it back.
+    FTS5's `crisismerge` (16 segments on one level) still merges inside a
+    change, so M22.15 keeps every level under it.
+15. **M22.15 Bounded merge steps off the write.** The checkpoint thread
+    runs `INSERT INTO ticket_search(ticket_search, rank) VALUES('merge', -N)`
+    after each checkpoint, a small page budget N, so a change waits at most
+    for one short step. Tests: segments stay bounded under many changes; a
+    search still finds every row. N chosen from a timed measurement and
+    recorded.
+16. **M22.16 Docs.** Design section 3 (the merge steps, migration 11),
+    section 4 (each miss's cause and what is established), `server/BRIEF.md`
+    and `server/MILESTONES.md`.
+
+Then the gate (M22.10) again in full: the three reviews from round 1 over
+all new code, and three default bench runs.
+
 ## Item reviews
 
 - **M22.1 Slow sends in the bench** (26/11/2026). New `bench/SlowSends.zig`: each successful load send over 5 ms (`targets.change_microseconds_max`) is kept with its wall-clock start, operation, client, time and whether its client's previous answer held it up; at most 4,096 are kept and the rest counted; the bench writes them to `slow-sends.txt` in `--dir` before the report. Four review rounds (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent).
