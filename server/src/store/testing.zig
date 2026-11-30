@@ -96,12 +96,13 @@ const explain_bytes_max: u32 = 1024;
 
 /// The steps of one statement's `EXPLAIN QUERY PLAN`, read one at a time.
 /// Some statements (an upsert) have no steps, and nested foreign-key actions
-/// (a cascade's own cascade) do not show in a plan.
-const Plan = struct {
+/// (a cascade's own cascade) do not show in a plan. Public for the bench's
+/// read probe, which prints a plan.
+pub const Plan = struct {
     explain: sqlite.Statement,
     row_count: u32 = 0,
 
-    fn init(plan: *Plan, database: *sqlite.Database, statement_sql: []const u8) !void {
+    pub fn init(plan: *Plan, database: *sqlite.Database, statement_sql: []const u8) !void {
         var buffer: [explain_bytes_max]u8 = undefined;
         const explain_sql = try std.fmt.bufPrintSentinel(&buffer, "EXPLAIN QUERY PLAN {s}", .{
             statement_sql,
@@ -109,13 +110,13 @@ const Plan = struct {
         plan.* = .{ .explain = try database.prepare(explain_sql) };
     }
 
-    fn deinit(plan: *Plan) void {
+    pub fn deinit(plan: *Plan) void {
         plan.explain.finalize();
         plan.* = undefined;
     }
 
     /// What the next step does, or null after the last.
-    fn next_detail(plan: *Plan) !?[]const u8 {
+    pub fn next_detail(plan: *Plan) !?[]const u8 {
         if (try plan.explain.step() == .done) return null;
         std.debug.assert(plan.row_count < explain_row_count_max);
         plan.row_count += 1;

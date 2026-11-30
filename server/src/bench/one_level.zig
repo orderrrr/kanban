@@ -34,7 +34,7 @@ const gap_move_count_rekey: u32 = 300;
 /// fault: several times what a re-key needs.
 const rekey_move_count_max: u32 = 2_000;
 /// TL-1, the parent of every other ticket.
-const parent_number: u32 = 1;
+pub const parent_number: u32 = 1;
 
 const level_target = std.fmt.comptimePrint("/api/levels/TL-{d}", .{parent_number});
 const page_format = std.fmt.comptimePrint("{s}/columns/backlog?after={{s}}", .{level_target});

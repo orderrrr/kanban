@@ -147,8 +147,9 @@ fn open_writer(
 }
 
 /// Sets a reader up and builds `reader` from `database` with its statements.
-/// On a failure the caller still owns `database`.
-fn open_reader(reader: *Connection, database: *sqlite.Database) Error!void {
+/// On a failure the caller still owns `database`. Public for the bench's
+/// read probe, which reads files the store would rebuild as it opens them.
+pub fn open_reader(reader: *Connection, database: *sqlite.Database) Error!void {
     std.debug.assert(!database.in_transaction());
     try settings.apply_reader(database);
     // A reader prepares every statement, the writes too, and preparing a

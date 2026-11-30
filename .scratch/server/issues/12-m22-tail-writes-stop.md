@@ -141,7 +141,12 @@ operator decides the next step.
     all three gate runs). One function in the write probe: on a clone of
     the one-level file at 1 KiB and a `VACUUM INTO` copy at 4 KiB, the
     one-level bench's page reads, timed, with p99 and the longest, and the
-    read's query plan. Test with a small one-level board.
+    read's query plan. Test with a small one-level board. Changed at the
+    operator's choice (30/11/2026, from mr-review): a third file, a packed
+    copy at 1 KiB, so the clone against it shows the bench's wear on the
+    file and the two copies show the page size; the reads go through the
+    store's own reader (`list_column`), and the plan shown is the next-page
+    query's (the page's other reads are key lookups).
 
 The fixes these two show come to the operator as decisions, then as items.
 
@@ -194,6 +199,12 @@ The fixes these two show come to the operator as decisions, then as items.
   - Round 4: nothing new but two nits (the budget is for each unit crossed; `version_2` in a test), applied.
   - Results (`probe-m22-E2-v10.txt`, at 1 KiB, schema 10, no other load; five work sessions paused): `description`: 32 of 1,000 due merge work; 10 of its 11 slowest finished a merge, the slowest 22.2 ms with 280 frames (segments 30 to 10), the next three 7.2 to 7.5 ms, each a merge. `comment_add`: 15 of 1,000 due merge work; none of its 10 slowest was due one or finished one (each added one segment); the slowest 17.0 ms with 72 frames. So FTS5 merges make the slow `description` changes (established in isolation); they do not explain the slow `comment_add`s. Neither reaches the gate's 69 and 57 ms, which ran under load with checkpoints.
   - Probe D again on a clone of the new board (no code; `probe-m22-gate-D-v10.txt`): 37.4 KB a change on average (target 61 KB); `comment_add` 51.3 KB, of which the search index's tables 7.6 frames.
+- **M22.12 Probe F** (30/11/2026). In the write probe, run by hand with `KANBAN_PROBE_READ_DIR`: makes two packed `VACUUM INTO` copies of a clone of the one-level board (1 KiB and 4 KiB, in WAL mode), which reads every page of the clone, then walks all three through the store's own reader (`Store.open_reader`, now public) with `levels.get_level` and `list_column`, 1,000 next pages a walk, twice each, and prints p50, p99, the longest, the pages over 10 ms and the next-page query's plan (through `store.testing.Plan`, now public). A store-only floor, warmer than the bench's 100 pages over pooled readers (decided: a stable p99).
+  - Round 1: it timed only the bare query on plain connections, with a different limit and first cursor (now the store's read path); an assert ran `VACUUM INTO`; a cursor default with no key; the copy's journal mode; a test that did not prove the wrap; the page-size check; assertions; names. Raised to the operator: a third file, a packed 1 KiB copy, to tell the file's wear from the page size (approved).
+  - Round 2: the copies made after the clone's walk left the clone cold and the copies warm (now made first); `journal_mode_is` reused; an allocator passed in, buffers made once; one reader-open helper; checks before the walks; comptime checks of the files' order and names; the plan item updated.
+  - Round 3: the store's plan reader reused; the `page_bytes` doc; the refusal said in one place (STYLE 4.2); asserts and names.
+  - Round 4: nothing at must- or should-fix in mr-review; STYLE (walk counts default to 0; a file check the read-only open already makes, dropped from the reader, kept once on the clone for its clearer error, with the reason); TIGER (the worked wrap count tied to the walk length); a comptime check that repeated its constant, dropped. These last are left to the milestone gate's next round.
+  - Results (`probe-m22-F2-v10.txt`, clone cold, copies just written): the clone's first walk had 4 of 1,000 pages over 10 ms, the longest 20.5 ms; its second walk at most 1.1 ms; the copies at most 2.7 (1 KiB) and 3.6 ms (4 KiB). `probe-m22-F3-v10.txt`, all three alike in the system's file cache: every walk at most 1.0 ms, none over 10 ms; p50 0.55 to 0.57 ms on all three. So neither the page size nor the file's wear makes the miss; the slow pages are cold reads from disk (established in isolation). Inferred: the bench's one-level phase runs right after the 8.7 GB board's run, which has pushed the one-level file out of the system's file cache, so its reads start cold.
 
 ## Gate
 

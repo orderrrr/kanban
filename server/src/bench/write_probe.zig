@@ -21,15 +21,21 @@
 //!   that write searchable text, each with the log frames it wrote, whether
 //!   it was due merge work in the search index, and whether it finished a
 //!   merge.
+//! - F, run on its own with `KANBAN_PROBE_READ_DIR` and a fresh clone
+//!   `probe-read.db` of the one-level board: the one-level bench's next-page
+//!   reads through the store's own reader, timed, on the clone and on two
+//!   packed copies it first makes beside it, at the store's page size and
+//!   at SQLite's default. Delete the copies, `probe-read-1k.db` and
+//!   `probe-read-4k.db`, after each run: a run refuses to start over them.
 //!
 //! Each run changes its clones and, as the store closes, folds their logs
 //! in: make fresh clones before every run (macOS's `/bin/cp -c`), of kept
 //! files at the store's page size, or the store rebuilds each clone as it
 //! opens it, with a copy beside it. The build
 //! caches a test run whatever the environment, so force one with a fresh
-//! `--cache-dir`, and leave the three variables unset otherwise, or
+//! `--cache-dir`, and leave the four variables unset otherwise, or
 //! `zig build test` runs the probes beside the other tests. The tests of
-//! D's and E's counting run in the test step.
+//! D's, E's and F's counting and walking run in the test step.
 
 const std = @import("std");
 const store = @import("store");
@@ -38,6 +44,8 @@ const Histogram = @import("Histogram.zig");
 const Shape = @import("Shape.zig");
 const targets = @import("targets.zig");
 const files = @import("files.zig");
+const seed = @import("seed.zig");
+const one_level = @import("one_level.zig");
 
 /// Each probe's rounds: a comment added, a ticket created, a top ticket
 /// moved to the top, then the comment and the ticket removed.
@@ -356,8 +364,9 @@ const wal_head_bytes: u32 = 32;
 const name_count_max: u8 = 64;
 /// A table's or index's longest name the probe keeps.
 const name_bytes_max: u8 = 64;
-/// The page size of every file the probe opens: the store rebuilds a file
-/// made with another size when it opens it.
+/// The store's page size: of every file probes A to E open, and of F's clone
+/// and first copy. The store rebuilds a file made with another size as it
+/// opens it; F reads its 4 KiB copy through a reader alone, which does not.
 const page_bytes: u32 = store.settings.page_bytes;
 /// One log frame of a page of the probe's files: its header and the page.
 const wal_frame_bytes: u32 = wal_frame_head_bytes + page_bytes;
@@ -1167,4 +1176,313 @@ test "a single change's frames and structure on a small board" {
     defer checkpoint.finalize();
     try std.testing.expectEqual(.row, try checkpoint.step());
     try std.testing.expectEqual(@as(i64, change.frame_count), checkpoint.column_integer(1));
+}
+
+/// F's next pages in each walk: ten times the one-level bench's samples, so
+/// its p99 (the 11th-longest page) is not decided by one or two pages. With
+/// one reader, warmer than the server's pool, it is a floor for the store's
+/// part of the bench's time, not that time.
+const walk_page_count: u32 = 10 * one_level.sample_count;
+/// The column F walks: the one-level board's parent's Backlog, where every
+/// sub-ticket is, as the one-level bench reads it.
+const walk_column: store.levels.Column = .{
+    .parent = one_level.parent_number,
+    .stage = .backlog,
+};
+/// The files F walks, in order: the clone as the bench left it, then two
+/// copies `VACUUM INTO` packs from it, at the store's page size and at
+/// SQLite's default. The clone against the first copy shows what the
+/// bench's changes did to the file; the two copies show the page size.
+const ReadFile = struct { name: []const u8, page_bytes_expected: u32, copied: bool };
+const read_files = [_]ReadFile{
+    .{ .name = "probe-read.db", .page_bytes_expected = page_bytes, .copied = false },
+    .{ .name = "probe-read-1k.db", .page_bytes_expected = page_bytes, .copied = true },
+    .{
+        .name = "probe-read-4k.db",
+        .page_bytes_expected = store.settings.page_bytes_sqlite_default,
+        .copied = true,
+    },
+};
+
+comptime {
+    std.debug.assert(walk_page_count >= 100);
+    // The names say 1k and 4k.
+    std.debug.assert(page_bytes == 1024);
+    std.debug.assert(store.settings.page_bytes_sqlite_default == 4096);
+    // The clone is first: every copy is made from it.
+    std.debug.assert(!read_files[0].copied);
+    for (read_files[1..]) |file| std.debug.assert(file.copied);
+}
+
+/// What a walk saw beyond its times: where its slowest page was, how many
+/// pages missed the read target, and how many times it went back to the
+/// column's start.
+const Walk = struct { slowest_index: u32 = 0, missed_count: u32 = 0, wrap_count: u32 = 0 };
+
+/// The level and page a walk reads into, made once, as each is too large
+/// for the stack.
+const WalkBuffers = struct { level: *store.levels.Level, page: *store.levels.ColumnPage };
+
+/// Times `walk_page_count` next pages of `walk_column` on `reader` into
+/// empty `times`, from the cursor the level read gives on, and back to it
+/// at the column's end, as the one-level bench walks them.
+fn read_walk(
+    reader: *store.Connection,
+    io: std.Io,
+    buffers: WalkBuffers,
+    times: *Histogram,
+) !Walk {
+    std.debug.assert(times.total_count == 0);
+    std.debug.assert(!reader.database.in_transaction());
+    try store.levels.get_level(reader, walk_column.parent, buffers.level);
+    const cursor_first = buffers.level.columns.getPtrConst(.backlog).page.next orelse {
+        return error.ColumnShort;
+    };
+    var cursor = cursor_first;
+    var walk: Walk = .{};
+    var duration_microseconds_max: u32 = 0;
+    for (0..walk_page_count) |index| {
+        const started_at = std.Io.Clock.awake.now(io);
+        try store.levels.list_column(reader, walk_column, &cursor, buffers.page);
+        const duration_microseconds = Histogram.microseconds_since(io, started_at);
+        times.record(duration_microseconds);
+        if (duration_microseconds > targets.read_microseconds_max) walk.missed_count += 1;
+        if (duration_microseconds > duration_microseconds_max) {
+            duration_microseconds_max = duration_microseconds;
+            walk.slowest_index = @intCast(index);
+        }
+        if (buffers.page.next) |next| {
+            cursor = next;
+        } else {
+            cursor = cursor_first;
+            walk.wrap_count += 1;
+        }
+    }
+    std.debug.assert(times.total_count == walk_page_count);
+    std.debug.assert(walk.missed_count <= walk_page_count);
+    std.debug.assert(walk.wrap_count <= walk_page_count);
+    std.debug.assert(walk.slowest_index < walk_page_count);
+    return walk;
+}
+
+/// Prints the plan SQLite gives the next-page query on `database`. The
+/// page's other reads are key lookups.
+fn read_plan_print(database: *sqlite.Database) !void {
+    std.debug.assert(!database.in_transaction());
+    var plan: store.testing.Plan = undefined;
+    try plan.init(database, store.Statements.sql.get(.column_after));
+    defer plan.deinit();
+    while (try plan.next_detail()) |detail| std.debug.print("  plan: {s}\n", .{detail});
+    std.debug.assert(plan.row_count >= 1);
+}
+
+/// The paths of a copy and the file it is made from.
+const CopyPaths = struct { source_path: [:0]const u8, target_path: [:0]const u8 };
+
+/// Makes `paths.target_path`, a packed copy of the file at
+/// `paths.source_path` with `page_bytes_copy` pages, in WAL mode as the store
+/// reads it. `VACUUM INTO` writes its copy at the connection's page size and
+/// refuses a target that is there, so a copy left over is refused first
+/// (`CopyExists`).
+fn read_copy_make(io: std.Io, paths: CopyPaths, page_bytes_copy: u32) !void {
+    std.debug.assert(!std.mem.eql(u8, paths.source_path, paths.target_path));
+    std.debug.assert(page_bytes_copy >= store.settings.page_bytes_min);
+    if (std.Io.Dir.cwd().statFile(io, paths.target_path, .{ .follow_symlinks = true })) |_| {
+        return error.CopyExists;
+    } else |stat_error| switch (stat_error) {
+        error.FileNotFound => {},
+        else => return stat_error,
+    }
+    {
+        var source = try sqlite.Database.open(paths.source_path, .read_only);
+        defer source.close();
+        var pragma_buffer: [32]u8 = undefined;
+        const pragma_format = "PRAGMA page_size = {d}";
+        const pragma = try std.fmt.bufPrintSentinel(&pragma_buffer, pragma_format, .{
+            page_bytes_copy,
+        }, 0);
+        try source.exec(pragma);
+        var vacuum = try source.prepare("VACUUM INTO ?1");
+        defer vacuum.finalize();
+        try vacuum.bind_all(&.{.{ .text = paths.target_path }});
+        const result = try vacuum.step();
+        std.debug.assert(result == .done);
+    }
+    var target = try sqlite.Database.open(paths.target_path, .read_write_create);
+    defer target.close();
+    const wal = try store.settings.journal_mode_is(&target, "PRAGMA journal_mode = WAL", "wal");
+    if (!wal) return error.JournalMode;
+}
+
+/// Opens the file at `path`, which must be there (a read-only open makes
+/// none), as one of the store's
+/// readers, with the store's reader settings, whatever its page size.
+fn read_reader_open(path: [:0]const u8, reader: *store.Connection) !void {
+    std.debug.assert(path.len >= 1);
+    var database = try sqlite.Database.open(path, .read_only);
+    errdefer database.close();
+    try store.Store.open_reader(reader, &database);
+    std.debug.assert(!reader.database.in_transaction());
+}
+
+/// Walks the file at `path`, which must have `page_bytes_expected` pages,
+/// twice through the store's reader, timing each walk into `times`, and
+/// prints both. The first walk reads cold pages into the reader's cache;
+/// the second finds many there, which the bench, reading each page once,
+/// does not.
+fn read_file_probe(
+    io: std.Io,
+    path: [:0]const u8,
+    page_bytes_expected: u32,
+    buffers: WalkBuffers,
+    times: *Histogram,
+) !void {
+    std.debug.assert(path.len >= 1);
+    std.debug.assert(page_bytes_expected >= store.settings.page_bytes_min);
+    var reader: store.Connection = undefined;
+    try read_reader_open(path, &reader);
+    defer reader.deinit();
+    const page_bytes_opened = try store.migrations.page_bytes_read(&reader.database);
+    if (page_bytes_opened != page_bytes_expected) return error.PageSize;
+    std.debug.print("{s}, {d}-byte pages:\n", .{ path, page_bytes_opened });
+    try read_plan_print(&reader.database);
+    for ([_][]const u8{ "first", "second" }) |walk_name| {
+        times.* = .{};
+        const walk = try read_walk(&reader, io, buffers, times);
+        std.debug.print("  {s} walk: p50 {d} us, p99 {d} us, max {d} us at page {d}, " ++
+            "over {d} us: {d}\n", .{
+            walk_name,
+            times.percentile(50).?,
+            times.percentile(99).?,
+            times.duration_max().?,
+            walk.slowest_index,
+            targets.read_microseconds_max,
+            walk.missed_count,
+        });
+    }
+    std.debug.assert(times.total_count == walk_page_count);
+}
+
+/// F: makes both copies of the one-level board in `probe-read.db`, which
+/// reads every page of it, so all three files start alike in the system's
+/// file cache; then walks each.
+fn probe_read(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    directory: []const u8,
+    times: *Histogram,
+) !void {
+    std.debug.assert(directory.len >= 1);
+    var path_buffers: [read_files.len][std.Io.Dir.max_path_bytes]u8 = undefined;
+    var paths: [read_files.len][:0]const u8 = undefined;
+    for (read_files, 0..) |file, index| {
+        paths[index] = try files.path_join(&path_buffers[index], .{
+            .directory = directory,
+            .name = file.name,
+        });
+    }
+    // SQLite's read-only open refuses a missing clone too, but only as
+    // `CantOpen`: a missing clone is the operator's likeliest slip.
+    _ = try std.Io.Dir.cwd().statFile(io, paths[0], .{ .follow_symlinks = true });
+    for (read_files[1..], paths[1..]) |file, path| {
+        const copy_paths: CopyPaths = .{ .source_path = paths[0], .target_path = path };
+        try read_copy_make(io, copy_paths, file.page_bytes_expected);
+    }
+    const level = try allocator.create(store.levels.Level);
+    defer allocator.destroy(level);
+    const page = try allocator.create(store.levels.ColumnPage);
+    defer allocator.destroy(page);
+
+    std.debug.print("F, next-page reads of the one-level board, {d} a walk:\n", .{
+        walk_page_count,
+    });
+    const buffers: WalkBuffers = .{ .level = level, .page = page };
+    for (read_files, paths) |file, path| {
+        try read_file_probe(io, path, file.page_bytes_expected, buffers, times);
+    }
+    std.debug.assert(times.total_count == walk_page_count);
+}
+
+test "write probe F (by hand: KANBAN_PROBE_READ_DIR)" {
+    const directory_pointer = std.c.getenv("KANBAN_PROBE_READ_DIR") orelse {
+        return error.SkipZigTest;
+    };
+    const directory = std.mem.span(directory_pointer);
+    try std.testing.expect(directory.len >= 1);
+    const allocator = std.testing.allocator;
+    const times = try allocator.create(Histogram);
+    defer allocator.destroy(times);
+    probe_read(allocator, std.testing.io, directory, times) catch |probe_error| {
+        // The one place the refusal is said, with what to do.
+        if (probe_error == error.CopyExists) {
+            std.debug.print("delete {s} and {s} first\n", .{
+                read_files[1].name,
+                read_files[2].name,
+            });
+        }
+        return probe_error;
+    };
+}
+
+/// The sub-tickets of the tests' small one-level board: three and a half
+/// pages after the level read's first 50, so a walk wraps.
+const test_sub_ticket_count: u32 = 350;
+
+// On a small one-level board, F makes both copies at their page sizes, in
+// WAL mode, and walks all three files; a second run over the copies is
+// refused.
+test "probe F on a small one-level board" {
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, read_files[0].name);
+    try seed.write_one_level(path, test_sub_ticket_count);
+    // The temporary directory, as the probe takes it: the clone's folder.
+    const directory_text = std.fs.path.dirname(path).?;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const times = try allocator.create(Histogram);
+    defer allocator.destroy(times);
+
+    try probe_read(allocator, io, directory_text, times);
+    try std.testing.expectError(error.CopyExists, probe_read(allocator, io, directory_text, times));
+    var copy_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const copy_path = sqlite.testing.temporary_path(&copy_buffer, &directory, read_files[2].name);
+    var copy = try sqlite.Database.open(copy_path, .read_only);
+    defer copy.close();
+    const page_bytes_copy = try store.migrations.page_bytes_read(&copy);
+    try std.testing.expectEqual(read_files[2].page_bytes_expected, page_bytes_copy);
+    var mode = try copy.prepare("PRAGMA journal_mode");
+    defer mode.finalize();
+    try std.testing.expectEqual(.row, try mode.step());
+    try std.testing.expectEqualStrings("wal", mode.column_text(0));
+}
+
+// Worked by hand: the level read gives the first 50 of 350 sub-tickets,
+// then pages of 100 hold 51 to 150, 151 to 250 and 251 to 350, the last
+// with no next page. So the walk goes back to the start every third page:
+// 333 times in 1,000 pages.
+test "a walk goes back to the column's start after its last page" {
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&path_buffer, &directory, "one.db");
+    try seed.write_one_level(path, test_sub_ticket_count);
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var reader: store.Connection = undefined;
+    try read_reader_open(path, &reader);
+    defer reader.deinit();
+    const level = try allocator.create(store.levels.Level);
+    defer allocator.destroy(level);
+    const page = try allocator.create(store.levels.ColumnPage);
+    defer allocator.destroy(page);
+    const times = try allocator.create(Histogram);
+    defer allocator.destroy(times);
+
+    times.* = .{};
+    const walk = try read_walk(&reader, io, .{ .level = level, .page = page }, times);
+    // The worked count holds for this walk's length.
+    comptime std.debug.assert(walk_page_count == 1_000);
+    try std.testing.expectEqual(333, walk.wrap_count);
 }
