@@ -201,6 +201,20 @@ Reviews, one round, in separate subagents:
 
 The fixes were a rename, a comment, one test and a CHANGELOG line, so no second round.
 
+### 5. V10 Phone: add a ticket on any tab (TL-226)
+
+Commit "UI2.V10: add a ticket on any phone tab". With decision 5 as recommended: on a phone, one `NewTicketLine` (reused as it is) sits under the stage tabs on every tab and adds to Backlog under the open ticket, as before; the Backlog column's own line does not show on a phone. Board decides where the line goes and passes Column a `newTicketLine` prop; Column no longer names Backlog. Desktop is unchanged. Tests first: the two new phone tests in `Board.svelte.test.ts` (one line on every tab, outside the stage panel, adding with `parent: null`; and with `parent: 'TL-4'` under a ticket) failed before the code; the 700 px test (one line, at the end of Backlog) guards the other side of the width. `npm run check` (0 errors, 0 warnings) and `npm test` (1119 tests, on main d579b15) pass.
+
+Browser check `phone-new-ticket.mjs` (new), on a fresh server of its own (port 4197) and private debugging ports, Chromium and Zen: at 390 px, on each of the four tabs, one line under the tabs, in sight without a scroll, and none in the stage shown; a ticket added from the In progress tab is in Backlog under the open ticket, and the Backlog tab's count goes from 3 to 4; at 750 and 1440 px, one line, at the end of Backlog. 16 of 16 pass. Screenshots `phone-fixture` and `phone-top` taken again in the check's scratch folder.
+
+Reviews in separate subagents, one round:
+
+- `mr-review`: pass, with nits. (1) Text typed in the open line is lost if the window crosses 700 px while it is open, as the line moves. Kept: rare, and keeping it means lifting the line's text out of `NewTicketLine`, which the item reuses as it is. (2) `NewTicketLine`'s style comment said the line sits at the end of the column. Fixed: it says what the line looks like, not where it is. (3) A snippet in place of the `newTicketLine` boolean. Kept: Column always shows the same component, and the boolean follows `headingHidden`. (4) On a phone the line is as wide as the tabs, not inset like the cards. Kept: it belongs to the tabs, not to the stage shown. Deferred: `call()` is copied in each check script.
+- `docs/WEB_STYLE.md`: Web 6.2, the same comment as (2). Fixed.
+- `code-style`: nothing to fix.
+
+A CHANGELOG line was added under "Changed". The fixes were a comment and a CHANGELOG line, so no second round.
+
 ### 6. V11 Wrap long lines in code blocks (TL-227)
 
 Commit "UI2.V11: wrap long lines in code blocks". `Markdown.svelte` styles only: `white-space: pre-wrap` on `pre`, and no `overflow-x: auto`. `overflow-wrap: anywhere` is not repeated on `pre`: the block takes it from `.markdown`, and the comment says so. `npm run check` (0 errors, 0 warnings) and `npm test` (1081 tests, after the rebase on V7) pass.

@@ -14,6 +14,7 @@
 	import { contains, edgeSpeed, landingIndex, middlesOf, pressToLift } from './lift';
 	import type { Box } from './select';
 	import { overlaps, visiblePart, pressToSelect } from './select';
+	import NewTicketLine from './NewTicketLine.svelte';
 	import StageTabs from './StageTabs.svelte';
 	import TicketCard from './TicketCard.svelte';
 
@@ -494,6 +495,12 @@
 			dropStage={carried?.target?.onTab ? carried.target.column : null}
 			onChoose={choose}
 		/>
+		<!-- New tickets go to Backlog. On a narrow screen Backlog is one tab of
+		     four, so the line that adds them sits under the tabs, in sight on
+		     every tab, and not at the end of Backlog as well. -->
+		<div class="new-ticket">
+			<NewTicketLine {parent} {onEdit} />
+		</div>
 	{/if}
 	<!-- Box selection is for a mouse or pen; the keyboard way is Space on a card's ID.
      On a narrow screen the board is the chosen tab's panel. -->
@@ -527,6 +534,7 @@
 				{onOpen}
 				{onCardDecisions}
 				headingHidden={narrow}
+				newTicketLine={column === 'backlog' && !narrow}
 			/>
 		{/each}
 	</div>
@@ -575,6 +583,10 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
+	}
+
+	.new-ticket {
+		margin: 12px 0;
 	}
 
 	.board {

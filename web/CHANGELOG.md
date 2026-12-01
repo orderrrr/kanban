@@ -109,6 +109,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - A carried card held within 40px of a column's top or bottom edge scrolls the column, faster
   nearer the edge, so it can land below the cards in sight; near the board's sides the board
   scrolls sideways, and on a phone the page scrolls.
+- On a phone, "+ New ticket" sits under the stage tabs, in sight on every tab, and adds to
+  Backlog; the Backlog stage no longer ends with a line of its own.
 - Level reads (M20): the page reads one level at a time and never the whole board.
   - Each column shows its first 50 cards and its total count; scrolling near a column's end
     loads 100 more. Headers and stage tabs give the total count, and Alt with Left or Right, or a

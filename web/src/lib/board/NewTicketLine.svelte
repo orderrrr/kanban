@@ -74,8 +74,8 @@
 {/if}
 
 <style>
-	/* The line sits like an empty card at the end of the column, with the
-	   same rounded corners as the cards. */
+	/* The line looks like an empty card, with the same rounded corners as
+	   the cards. */
 	.line {
 		display: block;
 		box-sizing: border-box;

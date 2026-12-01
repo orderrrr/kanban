@@ -407,6 +407,69 @@ describe('Board', () => {
 			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 		});
 
+		it('offers one new-ticket line under the tabs on every stage, adding to Backlog', async () => {
+			window.innerWidth = 699;
+			const onEdit = vi.fn(async () => true);
+			render(Board, {
+				level: levelUnder(seedTickets(today), [], null),
+				today,
+				onEdit,
+				onOpen: () => {},
+				onCardDecisions: () => {},
+				onMore: () => {}
+			});
+			for (const column of columns) {
+				await fireEvent.click(
+					screen.getByRole('tab', { name: new RegExp(`^${columnTitles[column]}`) })
+				);
+				expect(screen.getAllByRole('button', { name: '+ New ticket' })).toHaveLength(1);
+				const panel = within(screen.getByRole('tabpanel'));
+				expect(panel.queryByRole('button', { name: '+ New ticket' })).toBeNull();
+			}
+			await fireEvent.click(screen.getByRole('tab', { name: /^In progress/ }));
+			await fireEvent.click(screen.getByRole('button', { name: '+ New ticket' }));
+			const field = screen.getByLabelText('New ticket');
+			await fireEvent.input(field, { target: { value: 'Added on In progress' } });
+			await fireEvent.keyDown(field, { key: 'Enter' });
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'createTicket',
+				name: 'Added on In progress',
+				schedule: null,
+				parent: null
+			});
+		});
+
+		it('adds under the ticket the board is under, from the line under the tabs', async () => {
+			window.innerWidth = 699;
+			const onEdit = vi.fn(async () => true);
+			render(Board, {
+				level: levelUnder(seedTickets(today), [], 'TL-4'),
+				today,
+				onEdit,
+				onOpen: () => {},
+				onCardDecisions: () => {},
+				onMore: () => {}
+			});
+			await fireEvent.click(screen.getByRole('button', { name: '+ New ticket' }));
+			const field = screen.getByLabelText('New ticket');
+			await fireEvent.input(field, { target: { value: 'Sub-ticket' } });
+			await fireEvent.keyDown(field, { key: 'Enter' });
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'createTicket',
+				name: 'Sub-ticket',
+				schedule: null,
+				parent: 'TL-4'
+			});
+		});
+
+		it('offers the new-ticket line only at the end of Backlog from 700px', () => {
+			window.innerWidth = 700;
+			renderBoard();
+			expect(screen.getAllByRole('button', { name: '+ New ticket' })).toHaveLength(1);
+			const backlog = within(screen.getByRole('region', { name: 'Backlog' }));
+			expect(backlog.getByRole('button', { name: '+ New ticket' })).toBeTruthy();
+		});
+
 		it('shows all four columns and no tabs from 700px', () => {
 			window.innerWidth = 700;
 			renderBoard();

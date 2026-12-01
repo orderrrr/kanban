@@ -45,6 +45,8 @@
 		// On a narrow screen the stage tab names the column, so its own heading
 		// is kept for a screen reader only.
 		headingHidden: boolean;
+		// Whether the column ends with the line that adds a ticket to Backlog.
+		newTicketLine: boolean;
 	}
 
 	let {
@@ -65,7 +67,8 @@
 		onMoveKey,
 		onOpen,
 		onCardDecisions,
-		headingHidden
+		headingHidden,
+		newTicketLine
 	}: Props = $props();
 
 	// The gap where the carried card would land, as a row of the list. Its key
@@ -199,7 +202,7 @@
 			</li>
 		{/each}
 	</ul>
-	{#if column === 'backlog'}
+	{#if newTicketLine}
 		<NewTicketLine {parent} {onEdit} />
 	{/if}
 </section>
