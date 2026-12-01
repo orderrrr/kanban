@@ -178,6 +178,29 @@ pub fn move_ticket(
     return result;
 }
 
+/// Sets ticket `number`'s colour to the one `colour_name` names, or clears
+/// it when null.
+pub fn set_colour(
+    changes: *Changes,
+    result_slot: *Worker.Result,
+    number: u32,
+    colour_name: ?[]const u8,
+) store.tickets.SetColourError!*const store.Ticket {
+    std.debug.assert(number >= 1);
+    result_slot.* = .{ .ticket = undefined };
+    const result = &result_slot.ticket;
+    {
+        const now = changes.begin();
+        errdefer changes.end_refused();
+
+        try store.tickets.set_colour(changes.store, number, colour_name, &now, result);
+        changes.end_committed();
+    }
+    std.debug.assert(result.number == number);
+    std.debug.assert((colour_name == null) == (result.colour == null));
+    return result;
+}
+
 /// Removes ticket `number`, which has no sub-tickets.
 pub fn remove_ticket(changes: *Changes, number: u32) store.tickets.RemoveError!void {
     std.debug.assert(number >= 1);
@@ -253,6 +276,21 @@ pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError
         try store.comments.remove(changes.store, number);
         changes.end_committed();
     }
+}
+
+/// The best tickets for the search `text` (valid UTF-8), best first, at most
+/// `board.limits.search_result_count_max`.
+pub fn search(
+    reader: *store.Connection,
+    result_slot: *Worker.Result,
+    text: []const u8,
+) store.search.SearchError!*const store.search.Page {
+    std.debug.assert(std.unicode.utf8ValidateSlice(text));
+    result_slot.* = .{ .search_page = undefined };
+    const result = &result_slot.search_page;
+    try store.search.search(reader, text, result);
+    std.debug.assert(result.result_count <= board.limits.search_result_count_max);
+    return result;
 }
 
 /// The page of decisions `cursor` names, with its scope's totals.
@@ -454,16 +492,18 @@ test "each committed change counts once" {
     try board_test.expect_count(4);
     _ = try move_ticket(changes, result, number, .{ .stage = .done, .index = .bottom });
     try board_test.expect_count(5);
-    const comment = try add_comment(changes, result, number, "A comment.");
+    _ = try set_colour(changes, result, number, "red");
     try board_test.expect_count(6);
-    try remove_comment(changes, comment.number);
+    const comment = try add_comment(changes, result, number, "A comment.");
     try board_test.expect_count(7);
-    try remove_ticket(changes, number);
+    try remove_comment(changes, comment.number);
     try board_test.expect_count(8);
+    try remove_ticket(changes, number);
+    try board_test.expect_count(9);
 }
 
 // A refused change commits nothing, so it counts nothing: no stream reloads
-// for it. Each of the eight is refused once, and the writer is free after
+// for it. Each of the nine is refused once, and the writer is free after
 // each, as the change that follows shows.
 test "a refused change counts nothing" {
     const board_test = try test_operations.Board.create();
@@ -479,6 +519,7 @@ test "a refused change counts nothing" {
     try std.testing.expectError(error.NotFound, set_description(changes, result, 99, "Text."));
     const place: store.tickets.Position = .{ .stage = .done, .index = .bottom };
     try std.testing.expectError(error.NotFound, move_ticket(changes, result, 99, place));
+    try std.testing.expectError(error.NotFound, set_colour(changes, result, 99, "red"));
     try std.testing.expectError(error.NotFound, add_comment(changes, result, 99, "A comment."));
     try std.testing.expectError(error.NotFound, remove_comment(changes, 99));
     try board_test.expect_count(0);

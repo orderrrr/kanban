@@ -4,23 +4,29 @@
 const std = @import("std");
 const board = @import("board");
 const column_cursor = @import("column_cursor.zig");
+const limits = @import("limits.zig");
 
 /// The text after `?`, or null when the request target has no `?`.
 text: ?[]const u8,
 
 const Query = @This();
 
-/// The names a route takes: `after` (a column's cursor) and `before` (a
-/// comment's ID).
-pub const Name = enum { after, before };
+/// The names a route takes: `after` (a column's cursor), `before` (a
+/// comment's ID) and `q` (a search's text).
+pub const Name = enum { after, before, q };
 
-/// The longest value, decoded. It holds the longest value a route takes, a
-/// column cursor (checked below).
-pub const value_bytes_max: u8 = 128;
+/// The longest value, decoded: as long as the longest target, so every value
+/// a target can carry is read. A search's text over 100 characters that fits
+/// a target is then refused as too long by the board; a longer target is
+/// malformed.
+pub const value_bytes_max: u32 = limits.target_bytes_max;
 
 comptime {
     std.debug.assert(column_cursor.text_bytes_max <= value_bytes_max);
     std.debug.assert(board.comment_id.id_bytes_max <= value_bytes_max);
+    // The longest search text fits, even when every character is 4 bytes of
+    // UTF-8.
+    std.debug.assert(board.limits.search_query_chars_max * 4 <= value_bytes_max);
 }
 
 /// The value of `name` in the query, decoded into `buffer`, or null when the

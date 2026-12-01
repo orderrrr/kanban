@@ -27,7 +27,7 @@ const comment_page_bytes: u32 = 400 * 1000;
 /// socket timeout. Past this the server is stuck, and the run stops.
 pub const answer_wait_seconds_max: u16 = 10;
 /// The writer's buffer: a head fits; a body that does not is sent through it.
-const write_buffer_bytes: u32 = 2048;
+const write_buffer_bytes: u32 = 4 * 1024;
 
 comptime {
     std.debug.assert(answer_bytes_max >= comment_page_bytes);

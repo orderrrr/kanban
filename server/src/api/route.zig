@@ -32,6 +32,8 @@ pub const Route = union(enum) {
     ticket_description: []const u8,
     /// `PUT /api/tickets/{id}/place`.
     ticket_place: []const u8,
+    /// `PUT /api/tickets/{id}/colour`.
+    ticket_colour: []const u8,
     /// `DELETE /api/tickets/{id}`.
     ticket_remove: []const u8,
     /// `GET /api/tickets/{id}/comments`.
@@ -44,6 +46,8 @@ pub const Route = union(enum) {
     decision_ask: []const u8,
     /// `POST /api/tickets/{id}/decisions/recorded`.
     decision_record: []const u8,
+    /// `GET /api/search`.
+    search,
     /// `GET /api/events`: the event stream, handed to the stream pool.
     events,
     /// `GET` of any path outside `/api`: a file of the web build.
@@ -125,6 +129,11 @@ fn match(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
     if (std.mem.eql(u8, resource, "tickets")) return match_ticket(method, parts[1..]);
     if (std.mem.eql(u8, resource, "comments")) return match_comment(method, parts[1..]);
     if (std.mem.eql(u8, resource, "decisions")) return match_decision(method, parts[1..]);
+    if (std.mem.eql(u8, resource, "search")) {
+        if (parts.len != 1) return error.Malformed;
+        if (method != .GET) return error.Malformed;
+        return .search;
+    }
     if (std.mem.eql(u8, resource, "events")) {
         if (parts.len != 1) return error.Malformed;
         if (method != .GET) return error.Malformed;
@@ -186,6 +195,7 @@ fn match_ticket(method: std.http.Method, parts: []const Part) error{Malformed}!R
     if (std.mem.eql(u8, field, "schedule")) return .{ .ticket_schedule = id };
     if (std.mem.eql(u8, field, "description")) return .{ .ticket_description = id };
     if (std.mem.eql(u8, field, "place")) return .{ .ticket_place = id };
+    if (std.mem.eql(u8, field, "colour")) return .{ .ticket_colour = id };
     return error.Malformed;
 }
 
@@ -238,6 +248,8 @@ test "each API route is read from its method and path" {
     try expect_route(.PUT, "/api/tickets/TL-4/schedule", .{ .ticket_schedule = "TL-4" });
     try expect_route(.PUT, "/api/tickets/TL-4/description", .{ .ticket_description = "TL-4" });
     try expect_route(.PUT, "/api/tickets/TL-4/place", .{ .ticket_place = "TL-4" });
+    try expect_route(.PUT, "/api/tickets/TL-4/colour", .{ .ticket_colour = "TL-4" });
+    try expect_route(.GET, "/api/search", .search);
     try expect_route(.DELETE, "/api/tickets/TL-4", .{ .ticket_remove = "TL-4" });
     try expect_route(.GET, "/api/tickets/TL-4/comments", .{ .comment_list = "TL-4" });
     try expect_route(.POST, "/api/tickets/TL-4/comments", .{ .comment_add = "TL-4" });
@@ -338,6 +350,9 @@ test "an unknown route is malformed" {
         .{ .method = .OPTIONS, .target = "/api/tickets" },
         .{ .method = .POST, .target = "/api/events" },
         .{ .method = .HEAD, .target = "/api/events" },
+        .{ .method = .POST, .target = "/api/search" },
+        .{ .method = .GET, .target = "/api/search/x" },
+        .{ .method = .GET, .target = "/api/tickets/TL-4/colour" },
     };
     for (cases) |case| {
         const parsed = Route.parse(case.method, case.target);

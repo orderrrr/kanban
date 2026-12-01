@@ -17,10 +17,12 @@ pub const parse_bytes_max: u32 = 2 * body_bytes_max;
 /// The socket writer's buffer, which every answer goes through: it goes to
 /// the socket each time it fills, so no answer needs a buffer of its own size.
 pub const answer_buffer_bytes: u32 = 16 * 1024;
-/// The longest request target (path and query) a route takes. The target is
-/// copied out of the head before the body is read, as reading the body
-/// reuses the head's buffer. A longer target is a malformed request.
-pub const target_bytes_max: u32 = 1024;
+/// The longest request target (path and query) a route takes: it holds the
+/// longest search, 100 characters of 4 bytes each, percent-encoded, which is
+/// 1,214 bytes (checked below), rounded up to 2 KiB. The target is copied out of the head before the body is read, as
+/// reading the body reuses the head's buffer. A longer target is a malformed
+/// request.
+pub const target_bytes_max: u32 = 2 * 1024;
 /// The stack of one request thread, and of the accept thread and the stream
 /// thread. A request thread's large memory is in its worker, not on
 /// the stack. Measured by the TCP tests: a Debug build overflows at
@@ -84,6 +86,11 @@ pub const other_kib_reserve: u32 = 24 * 1024;
 const escape_bytes_max: u32 = 12;
 
 comptime {
+    // The longest search's target fits: each byte of a 4-byte character is
+    // sent as `%XX`.
+    const search_target_bytes_max =
+        "/api/search?q=".len + board.limits.search_query_chars_max * 4 * "%XX".len;
+    std.debug.assert(search_target_bytes_max <= target_bytes_max);
     // The longest description's body fits even when a client escapes every
     // character.
     const description_body_bytes_max =

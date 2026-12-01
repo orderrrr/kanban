@@ -155,6 +155,10 @@ fn handle_route_api(
             const change: routes.Change = .{ .id = id, .body_text = body };
             try routes.ticket_place(served.changes, served.worker, request, query, &change);
         },
+        .ticket_colour => |id| {
+            const change: routes.Change = .{ .id = id, .body_text = body };
+            try routes.ticket_colour(served.changes, served.worker, request, query, &change);
+        },
         .ticket_remove => |id| try routes.ticket_remove(served.changes, request, query, id),
         .comment_list => |id| {
             try routes.comment_list(served.reader, served.worker, request, query, id);
@@ -164,6 +168,7 @@ fn handle_route_api(
             try routes.comment_add(served.changes, served.worker, request, query, &change);
         },
         .comment_remove => |id| try routes.comment_remove(served.changes, request, query, id),
+        .search => try routes.search(served.reader, served.worker, request, query),
         .decision_list,
         .decision_get,
         .decision_decide,
@@ -219,10 +224,12 @@ fn handle_route_api_decision(
         .ticket_schedule,
         .ticket_description,
         .ticket_place,
+        .ticket_colour,
         .ticket_remove,
         .comment_list,
         .comment_add,
         .comment_remove,
+        .search,
         => unreachable,
     }
 }

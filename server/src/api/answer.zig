@@ -314,6 +314,82 @@ pub fn decision_page(json: *Json, page: *const decisions.Page) Json.Error!void {
     try json.endObject();
 }
 
+/// `{ results }`: each `{ ticketId, ticketName, column, match }`, best first.
+pub fn search_page(json: *Json, page: *const store.search.Page) Json.Error!void {
+    const results = page.slice();
+    std.debug.assert(results.len == page.result_count);
+    std.debug.assert(results.len <= board.limits.search_result_count_max);
+    try json.beginObject();
+    try json.objectField("results");
+    try json.beginArray();
+    for (results) |*result| try search_result(json, result);
+    try json.endArray();
+    try json.endObject();
+}
+
+/// One search result. Its `match` is `{ in, marks }` for a name or ID,
+/// marked in `ticketName` or `ticketId`; `{ in, text, marks }` for a
+/// description, marked in its snippet `text`; and a comment's has its
+/// `commentId` and `at` too.
+fn search_result(json: *Json, result: *const store.search.Result) Json.Error!void {
+    std.debug.assert(result.ticket_number >= 1);
+    std.debug.assert(result.mark_count <= board.search.word_count_max);
+    try json.beginObject();
+    try json.objectField("ticketId");
+    try ticket_id(json, result.ticket_number);
+    try json.objectField("ticketName");
+    try text(json, result.name());
+    try json.objectField("column");
+    try json.write(result.stage.name());
+    try json.objectField("match");
+    try json.beginObject();
+    try json.objectField("in");
+    try json.write(@tagName(result.match));
+    switch (result.match) {
+        .name, .id => {},
+        .description => |*snippet| {
+            try json.objectField("text");
+            try text(json, snippet.text());
+        },
+        .comment => |*comment_match| {
+            try json.objectField("text");
+            try text(json, comment_match.snippet.text());
+        },
+    }
+    try json.objectField("marks");
+    try search_marks(json, result.marks_slice());
+    switch (result.match) {
+        .name, .id, .description => {},
+        .comment => |*comment_match| {
+            try json.objectField("commentId");
+            try comment_id(json, comment_match.number);
+            try json.objectField("at");
+            try json.write(&comment_match.at);
+        },
+    }
+    try json.endObject();
+    try json.endObject();
+}
+
+/// Marks as `[[start, end], ...]`, in code points, in order.
+fn search_marks(json: *Json, marks: []const board.search.Mark) Json.Error!void {
+    std.debug.assert(marks.len >= 1);
+    std.debug.assert(marks.len <= board.search.word_count_max);
+    try json.beginArray();
+    var end_before: u32 = 0;
+    for (marks) |mark| {
+        std.debug.assert(mark.start >= end_before);
+        std.debug.assert(mark.start < mark.end);
+        std.debug.assert(mark.end <= board.search.field_chars_max);
+        end_before = mark.end;
+        try json.beginArray();
+        try json.write(mark.start);
+        try json.write(mark.end);
+        try json.endArray();
+    }
+    try json.endArray();
+}
+
 /// The fields a ticket writes, inside its object.
 fn ticket_fields(json: *Json, given: *const Ticket) Json.Error!void {
     std.debug.assert(given.number >= 1);

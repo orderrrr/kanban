@@ -181,6 +181,23 @@ pub fn ticket_place(
     try respond_json(request, .ok, result, answer.ticket);
 }
 
+/// `PUT /api/tickets/{id}/colour`: null clears the colour.
+pub fn ticket_colour(
+    changes: *Changes,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+    change: *const Change,
+) RouteError!void {
+    try query.expect_empty();
+    const given = try body.parse(body.Colour, change.body_text, &worker.parse_buffer);
+    const number = try board.ticket_id.parse(change.id);
+    const colour_name = if (given.colour) |colour| colour.value else null;
+    const result = try operations.set_colour(changes, &worker.result, number, colour_name);
+    std.debug.assert(result.number == number);
+    try respond_json(request, .ok, result, answer.ticket);
+}
+
 /// `DELETE /api/tickets/{id}`: answers `204` with no body.
 pub fn ticket_remove(
     changes: *Changes,
@@ -365,6 +382,23 @@ pub fn decision_record(
     };
     const result = try operations.record_decision(changes, &worker.result, &record);
     try respond_json(request, .created, result, answer.decision);
+}
+
+/// `GET /api/search?q=`: the best tickets for the text `q`, at most
+/// `board.limits.search_result_count_max`. The text must be UTF-8 once
+/// decoded: a client sends no other.
+pub fn search(
+    reader: *store.Connection,
+    worker: *Worker,
+    request: *Request,
+    query: *const Query,
+) RouteError!void {
+    var text_buffer: [Query.value_bytes_max]u8 = undefined;
+    const text = try query.required(.q, &text_buffer);
+    if (!std.unicode.utf8ValidateSlice(text)) return error.Malformed;
+    const result = try operations.search(reader, &worker.result, text);
+    std.debug.assert(result.result_count <= board.limits.search_result_count_max);
+    try respond_json(request, .ok, result, answer.search_page);
 }
 
 /// The ticket `id` names, or null for no ID (the top level).
@@ -847,6 +881,114 @@ test "a schedule and a description refuse in the error order" {
         .{ .PUT, "/api/tickets/TL-1/schedule", backwards, 422, "bad_schedule" },
         .{ .PUT, "/api/tickets/TL-9/description", too_long, 404, "not_found" },
         .{ .PUT, "/api/tickets/TL-1/description", too_long, 422, "too_long" },
+    });
+}
+
+// A colour is set, changed and cleared; the ticket and its card give it.
+test "a colour is set, changed and cleared, and the reads give it" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const red = try board_test.send(.PUT, "/api/tickets/TL-1/colour", "{\"colour\":\"red\"}");
+    try std.testing.expectEqual(200, red.status);
+    const red_json = "{\"id\":\"TL-1\",\"name\":\"Login\",\"column\":\"backlog\"," ++
+        "\"schedule\":null,\"parent\":null,\"description\":\"\",\"colour\":\"red\"}";
+    try std.testing.expectEqualStrings(red_json, red.body);
+    const blue = try board_test.send(.PUT, "/api/tickets/TL-1/colour", "{\"colour\":\"blue\"}");
+    try std.testing.expectEqual(200, blue.status);
+    const read = try board_test.get("/api/tickets/TL-1");
+    try std.testing.expect(std.mem.indexOf(u8, read.body, "\"colour\":\"blue\"") != null);
+    const level_read = try board_test.get("/api/levels/top");
+    try std.testing.expect(std.mem.indexOf(u8, level_read.body, "\"colour\":\"blue\"") != null);
+    const cleared = try board_test.send(.PUT, "/api/tickets/TL-1/colour", "{\"colour\":null}");
+    try std.testing.expectEqual(200, cleared.status);
+    try std.testing.expect(std.mem.indexOf(u8, cleared.body, "\"colour\":null") != null);
+}
+
+// A colour: a malformed body or query, then a bad ID, then a missing ticket,
+// then a name that is no colour.
+test "a colour refuses in the error order" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const grey = "{\"colour\":\"grey\"}";
+    try expect_refusals(board_test, &.{
+        .{ .PUT, "/api/tickets/tl-1/colour", "{\"colour\":3}", 400, "" },
+        .{ .PUT, "/api/tickets/tl-1/colour", "{}", 400, "" },
+        .{ .PUT, "/api/tickets/tl-1/colour?x=1", grey, 400, "" },
+        .{ .PUT, "/api/tickets/tl-1/colour", grey, 422, "invalid_id" },
+        .{ .PUT, "/api/tickets/TL-9/colour", grey, 404, "not_found" },
+        .{ .PUT, "/api/tickets/TL-1/colour", grey, 422, "bad_colour" },
+        .{ .PUT, "/api/tickets/TL-1/colour", "{\"colour\":\"Red\"}", 422, "bad_colour" },
+    });
+}
+
+// A search answers with each result's ticket, stage and match, as types.ts's
+// SearchPage: a name match marked in the name, a description or comment match
+// in its snippet, a comment's with its ID and time.
+test "a search answers with its results, best first" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(null, "Form");
+    var ticket: store.Ticket = undefined;
+    const now = &store.testing.now;
+    try store.tickets.set_description(&board_test.store, 2, "The login form.", now, &ticket);
+    try board_test.add_ticket(null, "Page");
+    var comment: store.Comment = undefined;
+    try store.comments.add(&board_test.store, 3, "Login fails.", now, &comment);
+
+    const found = try board_test.get("/api/search?q=login");
+    try std.testing.expectEqual(200, found.status);
+    const expected = "{\"results\":[" ++
+        "{\"ticketId\":\"TL-1\",\"ticketName\":\"Login\",\"column\":\"backlog\"," ++
+        "\"match\":{\"in\":\"name\",\"marks\":[[0,5]]}}," ++
+        "{\"ticketId\":\"TL-2\",\"ticketName\":\"Form\",\"column\":\"backlog\"," ++
+        "\"match\":{\"in\":\"description\",\"text\":\"The login form.\"," ++
+        "\"marks\":[[4,9]]}}," ++
+        "{\"ticketId\":\"TL-3\",\"ticketName\":\"Page\",\"column\":\"backlog\"," ++
+        "\"match\":{\"in\":\"comment\",\"text\":\"Login fails.\",\"marks\":[[0,5]]," ++
+        "\"commentId\":\"C-1\",\"at\":\"2026-11-23T10:00:00.000Z\"}}]}";
+    try std.testing.expectEqualStrings(expected, found.body);
+    const by_id = try board_test.get("/api/search?q=TL-2");
+    const id_match = "\"match\":{\"in\":\"id\",\"marks\":[[0,4]]}";
+    try std.testing.expect(std.mem.indexOf(u8, by_id.body, id_match) != null);
+}
+
+// A search's query: an empty one or 2 characters give no results, spaces
+// around it are trimmed, 100 are read (as 4-byte characters,
+// percent-encoded, the longest search's target), 101 are too long; a missing query,
+// another name, text that is not UTF-8, or bad percent-encoding (before the
+// length) is malformed.
+test "a search reads its query to the limits and refuses past them" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const short = try board_test.get("/api/search?q=lo");
+    try std.testing.expectEqual(200, short.status);
+    try std.testing.expectEqualStrings("{\"results\":[]}", short.body);
+    const empty = try board_test.get("/api/search?q=");
+    try std.testing.expectEqual(200, empty.status);
+    try std.testing.expectEqualStrings("{\"results\":[]}", empty.body);
+    const padded = try board_test.get("/api/search?q=%20%20login%09");
+    try std.testing.expectEqual(200, padded.status);
+    try std.testing.expect(std.mem.indexOf(u8, padded.body, "\"ticketId\":\"TL-1\"") != null);
+    const emoji = "%F0%9F%99%82";
+    const longest = "/api/search?q=" ++ comptime store.testing.repeated(emoji, 100);
+    const read = try board_test.send(.GET, longest, null);
+    try std.testing.expectEqual(200, read.status);
+    try std.testing.expectEqualStrings("{\"results\":[]}", read.body);
+    const too_long = "/api/search?q=" ++ comptime store.testing.repeated("a", 101);
+    try expect_refusals(board_test, &.{
+        .{ .GET, too_long, null, 422, "too_long" },
+        .{ .GET, "/api/search", null, 400, "" },
+        .{ .GET, "/api/search?x=login", null, 400, "" },
+        .{ .GET, "/api/search?q=%FF%FE%FD", null, 400, "" },
+        .{ .GET, too_long ++ "%G", null, 400, "" },
     });
 }
 

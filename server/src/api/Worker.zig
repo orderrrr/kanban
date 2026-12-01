@@ -39,6 +39,7 @@ pub const Result = union {
     comment: store.Comment,
     decision: store.Decision,
     decision_page: store.decisions.Page,
+    search_page: store.search.Page,
 };
 
 /// A ticket and the tickets above it, as `get_ticket` reads them.

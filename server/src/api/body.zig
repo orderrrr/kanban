@@ -39,6 +39,10 @@ pub const Dates = struct {
 pub const Comment = struct { text: Text };
 /// `PUT /api/tickets/{id}/place`: `{ column, index }`.
 pub const Place = struct { column: Column, index: Index };
+/// `PUT /api/tickets/{id}/colour`: `{ colour }`, a colour's name, or null
+/// to clear it. Whether the name is a colour is the store's call
+/// (`bad_colour`).
+pub const Colour = struct { colour: ?Text };
 
 /// `POST /api/tickets/{id}/decisions`: `{ question, options, askedBy }`.
 /// `askedBy` is named as the JSON names it.
