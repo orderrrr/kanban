@@ -64,13 +64,14 @@ pub const Query = struct {
     /// no word the index can find (3 or more characters). `text` is valid UTF-8.
     pub fn parse(query: *Query, text: []const u8) error{TooLong}!bool {
         std.debug.assert(std.unicode.utf8ValidateSlice(text));
+        // A query that gives no results holds no words, not the last query's.
+        query.word_count = 0;
         const trimmed = std.mem.trim(u8, text, separators);
         const chars = std.unicode.utf8CountCodepoints(trimmed) catch unreachable; // Valid.
         if (chars > limits.search_query_chars_max) return error.TooLong;
         if (chars < limits.search_query_chars_min) return false;
         const folded = code_points_fold(trimmed, &query.code_points);
         std.debug.assert(folded.len == chars);
-        query.word_count = 0;
         var indexed = false;
         var start: u32 = 0;
         while (start < chars) {
@@ -464,8 +465,8 @@ test "one wrong letter matches a word of 6 characters, not one of 5" {
 }
 
 test "one missing letter matches a word of 5 characters, not one of 4" {
-    const five = (try test_match("logn", "the login page"));
-    try std.testing.expectEqual(null, five);
+    const four = (try test_match("logn", "the login page"));
+    try std.testing.expectEqual(null, four);
     const matched = (try test_match("logon", "the logoon page")).?;
     try std.testing.expect(!matched.exact);
     try std.testing.expectEqualSlices(Mark, &.{.{ .start = 4, .end = 10 }}, matched.marks);

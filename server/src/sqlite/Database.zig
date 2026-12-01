@@ -182,11 +182,13 @@ pub fn text_function_create(
             }
             // SQLite gives a null pointer when it runs out of memory reading
             // the text, and for empty text.
-            if (input_start == null and input_bytes > 0) {
-                c.sqlite3_result_error_nomem(context);
-                return;
-            }
-            const input: []const u8 = if (input_bytes == 0) "" else input_start[0..input_bytes];
+            const input: []const u8 = if (input_bytes == 0) "" else input: {
+                if (input_start == null) {
+                    c.sqlite3_result_error_nomem(context);
+                    return;
+                }
+                break :input input_start[0..input_bytes];
+            };
             // At least one byte: SQLite gives null for an allocation of zero.
             const output_bytes = @max(1, Function.bytes_max(input_bytes));
             const output_start: ?[*]u8 = @ptrCast(c.sqlite3_malloc64(output_bytes));

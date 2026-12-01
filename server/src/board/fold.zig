@@ -40,7 +40,10 @@ comptime {
 /// The bytes `fold` may need for a text of `text_bytes` bytes.
 pub fn bytes_max(text_bytes: u32) u32 {
     std.debug.assert(text_bytes <= text_bytes_max);
-    const bytes = text_bytes + text_bytes / 2;
+    // Rounded down: each code point grows by at most half its bytes, rounded
+    // down (checked above), so the text grows by at most half its bytes,
+    // rounded down.
+    const bytes = text_bytes + @divFloor(text_bytes, 2);
     std.debug.assert(bytes >= text_bytes);
     return bytes;
 }
@@ -54,7 +57,7 @@ pub fn lower(code_point: u21) u21 {
         std.debug.assert(low <= high);
         std.debug.assert(high <= table.pairs.len);
         if (low == high) return code_point;
-        const middle = low + (high - low) / 2;
+        const middle = low + @divFloor(high - low, 2);
         const pair = table.pairs[middle];
         if (pair[0] == code_point) return pair[1];
         if (pair[0] < code_point) low = middle + 1 else high = middle;

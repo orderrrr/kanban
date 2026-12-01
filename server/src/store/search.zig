@@ -284,20 +284,17 @@ pub const Result = struct {
         std.debug.assert(result.mark_count >= 1);
         return result.marks[0..result.mark_count];
     }
-
-    /// The snippet of `text`, of `chars` code points, around the result's
-    /// marks, which it moves to count from the snippet's start.
-    fn snippet_make(result: *Result, text: []const u8, chars: u32) SnippetText {
-        std.debug.assert(result.mark_count >= 1);
-        const cut = board.search.snippet(chars, result.marks[0..result.mark_count]);
-        result.mark_count = cut.mark_count;
-        const bytes = code_points_bytes(text, cut.range);
-        var snippet: SnippetText = .{ .buffer = undefined, .bytes = @intCast(bytes.len) };
-        @memcpy(snippet.buffer[0..bytes.len], bytes);
-        std.debug.assert(snippet.bytes >= 1);
-        return snippet;
-    }
 };
+
+/// The code points `range` of `text`, as a snippet.
+fn snippet_text(text: []const u8, range: Mark) SnippetText {
+    std.debug.assert(range.start < range.end);
+    const bytes = code_points_bytes(text, range);
+    var snippet: SnippetText = .{ .buffer = undefined, .bytes = @intCast(bytes.len) };
+    @memcpy(snippet.buffer[0..bytes.len], bytes);
+    std.debug.assert(snippet.bytes >= 1);
+    return snippet;
+}
 
 /// A search's results, best first (rule 7), and its working room. Large, so a
 /// request keeps one in its fixed memory and passes it by pointer.
@@ -407,14 +404,26 @@ pub const Page = struct {
         @memcpy(result.name_buffer[0..work.ticket.name_bytes], work.ticket.name());
         result.name_bytes = work.ticket.name_bytes;
         result.exact = matched.exact;
-        result.mark_count = matched.mark_count;
         const chars: u32 = @intCast(folded.len);
+        const cut: board.search.Snippet = switch (field) {
+            // A name or an ID is given whole, its marks as they are.
+            .name, .id => .{
+                .range = .{ .start = 0, .end = chars },
+                .mark_count = matched.mark_count,
+            },
+            // The marks move to count from the snippet's start.
+            .description, .comment => board.search.snippet(
+                chars,
+                result.marks[0..matched.mark_count],
+            ),
+        };
+        result.mark_count = cut.mark_count;
         result.match = switch (field) {
             .name => .name,
             .id => .id,
-            .description => .{ .description = result.snippet_make(field_text, chars) },
+            .description => .{ .description = snippet_text(field_text, cut.range) },
             .comment => .{ .comment = .{
-                .snippet = result.snippet_make(field_text, chars),
+                .snippet = snippet_text(field_text, cut.range),
                 .number = work.comment.number,
                 .at = work.comment.at,
             } },
