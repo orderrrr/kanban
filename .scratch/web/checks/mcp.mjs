@@ -1,10 +1,14 @@
-// The MCP call the checks make, as an agent would, at the server's pinned
-// revision.
+// The server accepts only this MCP revision.
 const version = '2026-07-28';
 
-// Calls the MCP tool `name` with `args` on the server at `origin`, and gives
-// its JSON result. A refusal or a transport error throws.
-export async function callTool(origin, name, args) {
+// Calls the MCP tool `name` with `toolArguments` on the server at `origin`,
+// as an agent would, and gives its JSON result. It is only for a tool that
+// gives a value; a removal gives a sentence, which does not parse. A refusal
+// or a transport error throws.
+export async function callTool(origin, name, toolArguments) {
+	// The revision wants the method, the tool and the revision in the headers
+	// as well as in the body, and the server refuses a request whose two
+	// copies differ.
 	const answer = await fetch(`${origin}/mcp`, {
 		method: 'POST',
 		headers: {
@@ -20,7 +24,7 @@ export async function callTool(origin, name, args) {
 			method: 'tools/call',
 			params: {
 				name,
-				arguments: args,
+				arguments: toolArguments,
 				_meta: {
 					'io.modelcontextprotocol/protocolVersion': version,
 					'io.modelcontextprotocol/clientCapabilities': {}

@@ -44,7 +44,7 @@ async function call(method, path, body) {
 }
 
 // Calls the MCP tool `name`, as an agent would, and gives its JSON result.
-const tool = (name, args) => callTool(origin, name, args);
+const tool = (name, toolArguments) => callTool(origin, name, toolArguments);
 
 // Makes a ticket under `parent` at the end of `column`.
 async function make(name, parent, column) {
