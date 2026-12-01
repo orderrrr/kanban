@@ -240,4 +240,6 @@ Round 1: `mr-review`: (nit) the chosen column was measured twice. `code-style`: 
 
 Commit "TL-271.7, TL-271.8: review round 1" holds the fixes for items 5 (round 2), 6 (round 2), 7 and 8 (round 1); they touch the same lines of `Board.svelte`. The board tests (361) and `npm run check` pass. `drag-gaps.mjs` in Zen on item 8's build: 34 of 34, glides 200 to 236 ms.
 
-Round 2 of items 5 to 8, on that commit: `mr-review` and `docs/WEB_STYLE.md` (Web 6.2): the comment on the new `Carry` type was a fragment and named only `targetAt`. Fixed. `code-style` (Style 2.5): `Carry` now sits above its first user, and `sameTarget`, whose only caller is now `targetAt`, sits beside it. `mr-review`, deferred and older: `placeOf`'s comment was a fragment too; fixed while there. Commit "TL-271.7, TL-271.8: review round 2".
+Round 2 of items 5 to 8, on that commit: `mr-review` and `docs/WEB_STYLE.md` (Web 6.2): the comment on the new `Carry` type was a fragment and named only `targetAt`. Fixed. `code-style` (Style 2.5): `Carry` now sits above its first user, and `sameTarget`, whose only caller is now `targetAt`, sits after `targetAt`'s other helpers. `mr-review`, deferred and older: `placeOf`'s comment was a fragment too; fixed while there. Commit "TL-271.7, TL-271.8: review round 2".
+
+Round 3, all three in one subagent: the `Carry` comment was still not a sentence. Now "A `Carry` is what `targetAt` and `findTarget` need of a carry: ..." (commit "TL-271.7, TL-271.8: review round 3"). Nothing else.

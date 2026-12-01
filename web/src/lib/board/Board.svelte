@@ -170,8 +170,8 @@
 	// a carried card.
 	let stages = $state<HTMLElement | null>(null);
 
-	// A carry, as far as `targetAt` and `findTarget` need it: its cards, its
-	// lift and its target so far.
+	// A `Carry` is what `targetAt` and `findTarget` need of a carry: its
+	// cards, its lift and its target so far.
 	type Carry = { group: ShownCard[]; lifted: Lifted; target: Target | null };
 
 	// Gives where the carried cards in `carry` would land, with the pointer
