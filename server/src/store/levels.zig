@@ -381,6 +381,17 @@ pub const Level = struct {
     /// The open and decided decisions on the parent and every ticket below
     /// it, or, at the top, on the whole board.
     decisions: decisions.Totals,
+
+    /// The most comments a card on the level can count: its parent's total,
+    /// or at the top the board's limit, as a card counts only comments on
+    /// and below its own ticket.
+    fn card_comment_total_max(level: *const Level) u32 {
+        if (level.parent) |*level_parent| {
+            std.debug.assert(level_parent.comment_total <= board.limits.comment_count_max);
+            return level_parent.comment_total;
+        }
+        return board.limits.comment_count_max;
+    }
 };
 
 /// The ticket a level is under, its comment total (the comments on it and on
@@ -409,17 +420,15 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
         std.debug.assert(level.parent == null);
         std.debug.assert(level.trail.step_count == 0);
     }
+    const comment_total_max = level.card_comment_total_max();
     for (&level.columns.values) |*column| {
         std.debug.assert(column.page.card_count <= column.count);
         // Every card is in the level's scope, so it counts no more open
-        // decisions, and no more comments than the parent; the read refused
-        // any other as `Corrupt`.
+        // decisions than the level, and no more comments than the parent; the
+        // read refused any other as `Corrupt`.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             std.debug.assert(card.decision_open_count <= level.decisions.open);
-            std.debug.assert(card.comment_total <= board.limits.comment_count_max);
-            if (level.parent) |level_parent| {
-                std.debug.assert(card.comment_total <= level_parent.comment_total);
-            }
+            std.debug.assert(card.comment_total <= comment_total_max);
         }
     }
 }
@@ -448,6 +457,7 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             if (level_parent.progress.get(stage) < counts.get(stage)) return error.Corrupt;
         }
     }
+    const comment_total_max = level.card_comment_total_max();
     for (std.enums.values(board.Stage)) |stage| {
         const column = level.columns.getPtr(stage);
         column.count = counts.get(stage);
@@ -457,12 +467,11 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             .count = column.count,
         }, board.limits.level_page_card_count);
         // A card's open decisions and comments are on the level's ticket or
-        // below it, so a sound file never counts more on a card than on the
-        // level.
+        // below it, so a sound file never counts more open decisions on a card
+        // than on the level, nor more comments than on the parent.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             if (card.decision_open_count > level.decisions.open) return error.Corrupt;
-            const level_parent = level.parent orelse continue;
-            if (card.comment_total > level_parent.comment_total) return error.Corrupt;
+            if (card.comment_total > comment_total_max) return error.Corrupt;
         }
     }
 }
