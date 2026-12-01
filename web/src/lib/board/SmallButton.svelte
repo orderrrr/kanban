@@ -1,12 +1,12 @@
 <!-- A small bordered button for an action beside text: Edit, Show all, Reopen,
-	Add, Use this answer, Reload, Dismiss, Remove. They all look and behave the same:
-	one padding, hover, focus ring, busy look and red confirm look, and a finger's size on a
-	touch screen. Where it sits is its owner's. -->
+	Add, Use this answer, Reload, Dismiss, Remove. They all look and behave the
+	same: one padding, hover, focus ring, busy look and red confirm look, and a
+	finger's size on a touch screen. Where it sits is its owner's. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 
 	interface Props {
-		onclick: () => void;
+		onclick: (event: MouseEvent) => void;
 		// It is true while what the button asks for is under way.
 		disabled?: boolean;
 		// It is true while the button asks to confirm what cannot be undone.

@@ -5,6 +5,7 @@ import type { Api } from '../lib/api';
 import { reloadPage } from '../lib/board/reload';
 import { createFakeApi } from '../lib/fake-api';
 import PageWithApi from './PageWithApi.test.svelte';
+import { pressRemoveTwice } from './press-remove';
 import { testToday } from './test-today';
 
 vi.mock('../lib/board/reload', () => ({ reloadPage: vi.fn() }));
@@ -59,10 +60,7 @@ describe('a new build of the page', () => {
 		served();
 		await screen.findByText('A new version of the board is ready.');
 		// TL-1 has sub-tickets, so it cannot be removed.
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-1' }));
-		await fireEvent.click(
-			screen.getByRole('button', { name: 'Remove TL-1? Press again to remove it' })
-		);
+		await pressRemoveTwice('TL-1');
 		await screen.findByText(/still has sub-tickets/);
 		expect(screen.getByText('A new version of the board is ready.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();

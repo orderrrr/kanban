@@ -30,11 +30,13 @@ const check = (what, ok, detail = '') => {
 	report.push(`${ok ? 'PASS' : 'FAIL'} ${what}${detail ? ` (${detail})` : ''}`);
 };
 
+// The probe ticket, removed at the end whatever happens.
+let id = null;
 try {
 	await openBrowser(browserName, scratch);
 	await page.setViewport(width, 900);
 	const made = await api('POST', '/api/tickets', { name: `probe ${browserName} ${width}`, schedule: null, parent });
-	const id = made.body.id;
+	id = made.body.id;
 	// On a phone in In progress, the tab a ticket opens on; wider, in Backlog.
 	const column = width < 700 ? 'in_progress' : 'backlog';
 	await api('PUT', `/api/tickets/${id}/place`, { column, index: 0 });
@@ -69,12 +71,13 @@ try {
 		const trashes = await page.evaluate(`document.querySelectorAll('${card} button[aria-label^="Remove"]').length`);
 		check('the card has no trash', trashes === 0, `${trashes} found`);
 	}
-	for (const [label, name] of [['pencil', `Edit ${id}`]]) {
+	{
+		const name = `Edit ${id}`;
 		const r = await rect(`${card} button[aria-label="${name}"]`);
-		check(`${label} area is at least 32px`, r.w >= 32 && r.h >= 32, `${r.w}x${r.h}`);
+		check('pencil area is at least 32px', r.w >= 32 && r.h >= 32, `${r.w}x${r.h}`);
 		const met = [];
 		for (const [x, y] of points(r)) met.push(await meets(x, y));
-		check(`${label}: the pointer meets it everywhere in its area`, met.every((m) => m === name), met.join(', '));
+		check('pencil: the pointer meets it everywhere in its area', met.every((m) => m === name), met.join(', '));
 		// A real mouse in 4px steps across the whole area: each point must
 		// hover this control, with a pointer cursor and its own tooltip.
 		const bad = [];
@@ -85,7 +88,7 @@ try {
 				if (!seen.hovered || seen.cursor !== 'pointer' || seen.title !== seen.own) bad.push(`${Math.round(x - r.x)},${Math.round(y - r.y)}:${seen.hovered ? '' : 'not hovered '}${seen.cursor} "${seen.title}"`);
 			}
 		}
-		check(`${label}: hover, pointer cursor and its own tooltip at every 4px step`, bad.length === 0, bad.slice(0, 4).join('; '));
+		check('pencil: hover, pointer cursor and its own tooltip at every 4px step', bad.length === 0, bad.slice(0, 4).join('; '));
 	}
 	// A press on the pencil, then a move: no carry.
 	{
@@ -103,10 +106,10 @@ try {
 	await page.evaluate(`(async () => { for (const g of [...document.querySelectorAll('[data-column="${column}"] [data-move-handle]')].slice(0, 2)) { g.focus(); g.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); await new Promise((r) => setTimeout(r, 50)); } })()`);
 	const offset = await page.evaluate(`getComputedStyle(document.querySelector('article.selected')).outlineOffset`);
 	check('a selected card draws its outline inside itself', offset === '-3px', offset);
-	await api('DELETE', `/api/tickets/${id}`);
 } catch (error) {
 	report.push(`ERROR ${error.message}`);
 } finally {
+	if (id !== null) await api('DELETE', `/api/tickets/${id}`);
 	for (const failure of page.failures) report.push(`FAIL ${failure}`);
 	console.log(`[${browserName} ${width}]\n` + report.join('\n'));
 	page.close?.();

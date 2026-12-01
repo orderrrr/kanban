@@ -798,7 +798,12 @@
 			// A failed read stays, unless the change reads it again (below).
 			clearMessageFrom('other');
 			clearMessageFrom('edit while not live');
-			if (change.kind === 'removeTicket' && change.ticketId === openTicket?.id) {
+			// A ticket opened while the remove was under way stays open; `apply`,
+			// above, has dropped the removed card if it showed. The page goes to
+			// the parent only while the removed ticket's level shows, as that is
+			// where its parent is known.
+			const removedOpen = change.kind === 'removeTicket' && change.ticketId === openId;
+			if (removedOpen && openTicket?.id === openId) {
 				goToParentOf(openTicket);
 				return true;
 			}

@@ -3,7 +3,9 @@ import { tick } from 'svelte';
 // The keys and focus of what lies over the page and closes: a sidebar (see
 // `Sidebar.svelte`), where the comments and the decisions pane lie in one
 // place over the board, and the trail's list of hidden steps (see
-// `HiddenSteps.svelte`). Each closes and takes focus the same way.
+// `HiddenSteps.svelte`). Each closes and takes focus the same way. The
+// details' Remove button (see `RemoveButton.svelte`) uses the same Escape and
+// focus rules while it asks to confirm.
 
 // This finds the controls that open a sidebar, each marked
 // `data-opens-sidebar`: the Comments button, the Decisions button, a card's
@@ -15,21 +17,22 @@ export const sidebarOpeners = '[data-opens-sidebar]';
 // This finds a text field, or a form, where a key belongs to what is typed.
 export const fieldSelector = 'input, textarea, select, form';
 
-// Says whether an Escape keypress is free for a sidebar or a list to close
-// on: nothing else heard it first and marked it so, and it was not pressed in
-// a field, where it gives up what was typed.
+// Says whether an Escape keypress is free to act on, as a sidebar or a list
+// closing on it: nothing else heard it first and marked it so, and it was not
+// pressed in a field, where it gives up what was typed.
 export function escapeIsFree(event: KeyboardEvent): boolean {
 	if (event.key !== 'Escape' || event.defaultPrevented) return false;
 	const inField = event.target instanceof Element && event.target.closest(fieldSelector) !== null;
 	return !inField;
 }
 
-// When a sidebar opens with focus nowhere (the control that opened it went
-// with the old view, or a browser does not focus a clicked button), focus
-// goes to its first button: its close button.
-export function focusIfLost(opened: HTMLElement): void {
+// When focus is nowhere, focus goes to the first button in `container`. A
+// sidebar that opens takes focus this way, to its close button, when the
+// control that opened it went with the old view or a browser does not focus a
+// clicked button; so does a button that was disabled while it had focus.
+export function focusIfLost(container: HTMLElement): void {
 	if (document.activeElement !== document.body) return;
-	opened.querySelector('button')?.focus();
+	container.querySelector('button')?.focus();
 }
 
 // Gives focus to the button that opens the element `id`, the one whose

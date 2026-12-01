@@ -214,9 +214,10 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   01/12/2026 added the words and the operator took them out the same day. Its name for screen
   readers and its hover text end at the last stage ("… 14 in backlog").
 - A ticket is removed only from its own details, with the Remove button at their end, pressed
-  twice: the first press turns it into a red "Remove?" for 4 s, and Escape, a press elsewhere
-  or the end of the wait put it back. After the remove the page shows the parent's level, or
-  all tickets for a top-level ticket, and Back skips the removed ticket. A ticket with
-  sub-tickets is refused, named, and stays open. The cards have no trash icon any more.
+  twice: the first press turns it into a red "Remove?" for 4 s, and Escape, a press elsewhere,
+  focus that leaves it or the end of the wait put it back. After the remove the page shows the
+  parent's level, or all tickets for a top-level ticket, and Back skips the removed ticket. A
+  ticket with sub-tickets is refused, named, and stays open. A double-click only turns it red.
+  The cards have no trash icon any more.
 - A card's pencil sits after its ID, in a room of its own kept while it is hidden, so it never
   covers the ID; the ID no longer fades while the card is hovered.

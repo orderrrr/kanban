@@ -3,7 +3,10 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { columns, columnTitles } from '../lib/types';
+import { createFakeApi } from '../lib/fake-api';
+import { pressRemoveTwice } from './press-remove';
 import { renderBoard } from './render-board';
+import { testToday } from './test-today';
 
 afterEach(() => {
 	localStorage.clear();
@@ -245,11 +248,7 @@ describe('removing a ticket', () => {
 		location.hash = `#${id}`;
 		renderBoard();
 		await screen.findByRole('heading', { level: 1, name });
-		const details = within(screen.getByRole('region', { name: 'Ticket details' }));
-		await fireEvent.click(details.getByRole('button', { name: `Remove ${id}` }));
-		await fireEvent.click(
-			details.getByRole('button', { name: `Remove ${id}? Press again to remove it` })
-		);
+		await pressRemoveTwice(id);
 	}
 
 	it('has no remove button on a card', async () => {
@@ -281,10 +280,7 @@ describe('removing a ticket', () => {
 		await screen.findByRole('heading', { level: 1, name: 'Write the design note' });
 		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
 		await screen.findByLabelText('Write a comment');
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-2' }));
-		await fireEvent.click(
-			screen.getByRole('button', { name: 'Remove TL-2? Press again to remove it' })
-		);
+		await pressRemoveTwice('TL-2');
 		await screen.findByRole('heading', { level: 1, name: 'Login page' });
 		await vi.waitFor(() => expect(columnIds('Done')).toEqual(['TL-3']));
 		expect(screen.queryByRole('alert')).toBeNull();
@@ -306,6 +302,41 @@ describe('removing a ticket', () => {
 		await removeFromDetails('TL-2', 'Write the design note');
 		await screen.findByRole('heading', { level: 1, name: 'Login page' });
 		expect(history.length).toBe(pages);
+	});
+
+	it('stays on a ticket opened while the remove was under way', async () => {
+		const api = createFakeApi(localStorage, testToday, () => new Date());
+		// The remove, and the first read of the ticket opened after it, each
+		// wait to be let go.
+		const removeTicket = api.removeTicket;
+		let finishRemove = () => {};
+		api.removeTicket = async (id) => {
+			await new Promise<void>((resolve) => (finishRemove = resolve));
+			return removeTicket(id);
+		};
+		const getLevel = api.getLevel;
+		let holdRead = true;
+		let finishRead = () => {};
+		api.getLevel = async (id) => {
+			if (id === 'TL-3' && holdRead) {
+				holdRead = false;
+				await new Promise<void>((resolve) => (finishRead = resolve));
+			}
+			return getLevel(id);
+		};
+		location.hash = '#TL-2';
+		renderBoard(api);
+		await screen.findByRole('heading', { level: 1, name: 'Write the design note' });
+		await pressRemoveTwice('TL-2');
+		location.hash = '#TL-3';
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		finishRemove();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		finishRead();
+		await screen.findByRole('heading', { level: 1, name: 'Create branch' });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(location.hash).toBe('#TL-3');
+		expect(screen.getByRole('heading', { level: 1, name: 'Create branch' })).toBeTruthy();
 	});
 
 	it('refuses one that has sub-tickets, says why, naming it, and stays on it', async () => {

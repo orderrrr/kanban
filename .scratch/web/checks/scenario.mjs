@@ -288,7 +288,7 @@ async function scenario() {
 			for (const text of ['Looks good', 'To delete']) {
 				const box = await __t.wait(() => document.querySelector('textarea[placeholder="Write a comment"]:not([disabled])'), 'comment box');
 				__t.type(box, text);
-				(await __t.wait(() => document.querySelector('#comments-panel button.add:not([disabled])'), 'Add button')).click();
+				(await __t.wait(() => [...document.querySelectorAll('#comments-panel button:not([disabled])')].find((button) => button.textContent.trim() === 'Add'), 'Add button')).click();
 				await __t.wait(() => [...document.querySelectorAll('li')].some((item) => item.textContent.includes(text)), 'comment ' + text);
 			}
 		})()`
@@ -302,10 +302,13 @@ async function scenario() {
 		})()`
 	);
 	await step(
-		'remove sub-ticket TL-4',
+		'remove sub-ticket TL-4 from its details, pressed twice',
 		`(async () => {
-			document.querySelector('button[aria-label="Remove TL-4"]').click();
-			await __t.wait(() => !__t.card('TL-4'), 'TL-4 gone');
+			__t.card('TL-4').querySelector('h3 button').click();
+			const remove = await __t.wait(() => document.querySelector('button[aria-label="Remove TL-4"]'), 'Remove TL-4');
+			remove.click();
+			(await __t.wait(() => document.querySelector('button[aria-label="Remove TL-4? Press again to remove it"]'), 'Remove TL-4?')).click();
+			await __t.wait(() => location.hash === '#TL-1' && __t.column('Backlog') && !__t.card('TL-4'), 'back on TL-1, TL-4 gone');
 		})()`
 	);
 }
