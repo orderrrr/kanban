@@ -1,0 +1,135 @@
+# UI audit 2 fixes
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan approved by the operator on 01/12/2026, with all eight recommended choices under "Real decisions for the operator".
+Assignee: nmcintosh
+Parent: [web](../map.md)
+Board: TL-217 (under TL-2), with the findings V2 to V11 as TL-218 to TL-227 in To do. V1 (one-press remove) is TL-216 in Backlog, not in this plan.
+Blocked by: none for items 1 to 6. Items 7 to 9 wait for M22a's web branch (`m22a-web`) on main. Item 10 waits for M22a on main and for M23.1. See "Clashes with M22a and M23".
+
+## Goal
+
+Fix the ten findings of UI audit 2 (TL-208) that the operator approved on 26/11/2026. The audit is `.scratch/web/ui-audit-2.md`, with its screenshots in `.scratch/web/ui-audit-2/`. Both are on branch `ui-audit-2` (commit 322b8d3), not on main.
+
+Each finding keeps the owner its ticket names:
+
+| Item | Finding | Ticket | Owner | Size |
+|---|---|---|---|---|
+| 1 | V3 One-line header trail | TL-219 | work-web | S |
+| 2 | V5 Auto-scroll while dragging | TL-221 | work-fixes | M |
+| 3 | V6 Say when a ticket is missing | TL-222 | work-fixes | S |
+| 4 | V7 Editor hint while editing | TL-223 | work-fixes | S |
+| 5 | V10 Phone: add a ticket on any tab | TL-226 | work-audit | S |
+| 6 | V11 Wrap long lines in code blocks | TL-227 | work-audit | S |
+| 7 | V4 Stack details below 1000 px | TL-220 | work-web | M |
+| 8 | V8 Error banner: name, no shift | TL-224 | work-live | S |
+| 9 | V9 Say what each count counts | TL-225 | work-audit | S |
+| 10 | V2 Show when the board is not live | TL-218 | work-live | S |
+
+The items are in the order they can start: items 1 to 6 can go now, the rest wait (see the clash table).
+
+## Done when
+
+- Each finding is fixed as its ticket says, with the operator's answers to the decisions below.
+- Each item's tests were written first and seen to fail (the `tdd` skill). Where jsdom cannot see the fix (layout, CSS), the item's browser check is its test, and the item says so.
+- `npm run check` and `npm test` pass on each commit.
+- Each item is checked in Chromium and Zen at 1440, 750 and 390 px on a copy of the board (`guard.mjs`), never on the operator's board. The audit's screenshot for the finding is taken again and shows the fix.
+- Each item got three reviews in separate subagents (`mr-review`, `code-style`, `docs/WEB_STYLE.md`) until a round finds nothing new, as TL-217 asks. Results go on the item's ticket.
+- Each item is rebased on main and main is fast-forwarded to it. No deploy.
+- TL-217 is resolved only after the operator signs it off.
+
+## Clashes with M22a and M23
+
+Measured on 01/12/2026 against `m22a-web` (675f207, not on main) and the M23 plan (`.scratch/server/issues/13-m23-live-updates.md`; M23.1 not built yet).
+
+| Item | Files it touches | M22a web changes | M23 changes | Can go |
+|---|---|---|---|---|
+| 1 V3 | `PageHeader.svelte`, new `trail.ts` | none of them (M22a.21 adds Search to the `actions` slot, not the trail) | none | now; check again at 390 px once Search is on main |
+| 2 V5 | `lift.ts`, `Board.svelte` | one line of `Board.svelte` (`clearOnEscape`), far from the drag code | none | now |
+| 3 V6 | `+page.svelte` (`readLevel`, `readPage`) | `+page.svelte`, other hunks (search, comments) | M23.1 does not touch `readLevel` | now; rebase over M22a |
+| 4 V7 | `Description.svelte` | none | none | now |
+| 5 V10 | `Board.svelte` (stage tabs), `Column.svelte` | one line of `Board.svelte`, far away | none | now |
+| 6 V11 | `Markdown.svelte` (styles) | none (M22a adds `MarkedText.svelte`) | none | now |
+| 7 V4 | `layout.ts`, `TicketView.svelte` | `TicketView.svelte`: the colour row goes into the details panel, Search into the header | none | after M22a is on main |
+| 8 V8 | `edits.ts` (`failureMessage`), `+page.svelte` (the banner) | `edits.ts`: `failureMessage(error, otherwise)` and `bad_colour`, the same lines | none | after M22a is on main |
+| 9 V9 | `ProgressBar.svelte`, `TicketView.svelte` (header bar) | `TicketView.svelte`: `{@render search()}` goes in beside the header bar | none | after M22a is on main |
+| 10 V2 | `api.ts`, `http-api.ts` (`watch`), `fake-api.ts`, `+page.svelte`, `PageHeader.svelte`, `TicketView.svelte` | `http-api.ts` (`setColour`), `fake-api.ts`, `+page.svelte`, `TicketView.svelte` | M23.1 changes `watch` itself | after M22a and M23.1 are on main, and after item 1 (same header) and item 8 (same banner) |
+
+Between the items: items 3, 8 and 10 all use the page's message banner. Item 8 moves the banner, so item 10 starts after it. Items 1 and 10 both change `PageHeader.svelte`, so item 10 starts after item 1.
+
+## Plan
+
+Each item is one finding and one commit (`TL-219: one-line header trail`), as TL-217 asks. The steps inside an item are small and test first. Files are under `web/src/` unless named otherwise.
+
+- [ ] 1. **V3 One-line header trail (TL-219).** Files: `lib/board/trail.ts` (new), `lib/board/trail.test.ts` (new), `lib/board/PageHeader.svelte`, `lib/board/PageHeader.svelte.test.ts`.
+  1. Test, then `trailParts(steps, phone)` in `trail.ts`: gives the steps hidden behind "…" and the steps shown. Desktop: "All tickets", then "…" for every step above the parent, then the parent. Phone: "…" for every step above the parent, "All" included, then the parent. A trail with no steps above the parent hides nothing and shows no "…".
+  2. Test, then the "…" button in `PageHeader`: `aria-expanded`, and a list of the hidden steps as links under it. Escape, a press outside or a chosen link closes it; Escape puts focus back on "…". It reuses the sidebars' Escape and focus helpers (`escapeIsFree`, `closeKeepingFocus` in `sidebar-keys.ts`). If the outside-press rule in `Sidebar.svelte` fits, it moves to `sidebar-keys.ts` and both use it, not a copy.
+  3. Styles: the trail does not wrap (`flex-wrap: nowrap`); a long name is cut with an ellipsis, the open ticket's last. Browser check: at depth 10 the header is one line at 1440, 750 and 390 px (the audit's `desktop-deep`, `mid-deep`, `phone-deep`).
+- [ ] 2. **V5 Auto-scroll while dragging (TL-221).** Files: `lib/board/lift.ts`, `lib/board/lift.test.ts`, `lib/board/Board.svelte`, `lib/board/Board.svelte.test.ts`, a check in `.scratch/web/checks/` (`drag-clipping.mjs` extended, or `drag-scroll.mjs`).
+  1. Test, then `edgeSpeed(pointer, start, end)` in `lift.ts`: 0 when the pointer is more than 40 px from both edges; it grows to its most (20 px a frame) at the edge; negative near the start, positive near the end.
+  2. Test, then the scroll in `Board.svelte`: while a card is carried, each animation frame scrolls the column list under the pointer by `edgeSpeed` of its top and bottom, and the board by `edgeSpeed` of its left and right. After a scroll the landing place is found again, as after a move. The loop stops at drop, cancel and unmount. The test stubs the boxes and `requestAnimationFrame` and checks that `scrollTop` grows while the card is held at the bottom edge.
+  3. Browser check: a card held at the To do column's bottom edge scrolls the column, and drops lower than the first screen (the audit's `desktop-drag-todo-edge`). Phone: the page scrolls, as the page is the scroller there.
+- [ ] 3. **V6 Say when a ticket is missing (TL-222).** Files: `routes/+page.svelte`, `routes/live-reload.svelte.test.ts` (or `routes/page.svelte.test.ts`).
+  1. Test, then: an address that names no ticket on the board (`#TL-99999`), on the first read or after the address changes, shows "TL-99999 is not on the board." in the message banner and replaces the address with the top level (`location.replace('#')`, so the back button never returns to it). `readLevel` gives whether it fell back to the top level, so `readPage` knows; no second read.
+  2. Test: an address that is not a ticket ID (`#foo`) says the same, in the words decided below.
+  3. The second half of the finding (the open ticket removed by another client) already works: since M19 the page says "TL-17 was removed elsewhere." (`live-reload.svelte.test.ts`, "says so, and goes to all tickets, when the open ticket is removed elsewhere"). The item checks it again in the browser and changes nothing there.
+- [ ] 4. **V7 Editor hint while editing (TL-223).** Files: `lib/board/Description.svelte`, a new `lib/board/Description.svelte.test.ts`.
+  1. Test, then: the hint shows under the open box and is gone while the text is only shown. The box points to it with `aria-describedby`.
+  2. The words: "Cmd+Enter saves · Esc cancels" with a pointer that can hover, "Tap outside to save" on a touch screen (`@media (hover: none)`), as two spans that the styles show one at a time. The test checks the hint is there; the browser check (Chromium mobile mode at 390 px) checks which words show.
+- [ ] 5. **V10 Phone: add a ticket on any tab (TL-226).** Files: `lib/board/Board.svelte`, `lib/board/Column.svelte`, `lib/board/Board.svelte.test.ts`; `NewTicketLine.svelte` reused as it is.
+  1. Test, then, in the shape the operator chooses (decision 5). Recommended shape: on a phone, one `NewTicketLine` under the stage tabs on every tab, which adds to Backlog as today; the Backlog column's own line does not show on a phone, so the page never has two. Desktop is unchanged.
+  2. Browser check at 390 px: on the In progress tab, the line shows without a scroll, and a ticket added there shows in Backlog (the audit's `phone-fixture`, `phone-top`).
+- [ ] 6. **V11 Wrap long lines in code blocks (TL-227).** Files: `lib/board/Markdown.svelte` (styles only).
+  1. Recommended: `white-space: pre-wrap` and `overflow-wrap: anywhere` on `pre`, and no sideways scroll. This is a style change, so jsdom cannot test it: the browser check is the test. It fails first on main: the code block's `scrollWidth` is more than its `clientWidth` at 1440 px; then it passes (the audit's `desktop-focus-8`).
+- [ ] 7. **V4 Stack details below 1000 px (TL-220).** Waits for M22a on main. Files: `lib/board/layout.ts`, `lib/board/TicketView.svelte`, `routes/ticket-view.svelte.test.ts`; `Description.svelte` only if decision 3 folds it.
+  1. Test, then `stackedQuery = '(max-width: 999px)'` in `layout.ts`, beside `phoneQuery`. Its comment says which rules follow which query.
+  2. Test, then `TicketView`: under 1000 px the details sit above the board, with no resizer and no chosen width; from 1000 px nothing changes. The styles repeat the query, as they repeat `phoneQuery` today. The board keeps its four columns from 700 to 999 px; the stage tabs stay a phone's.
+  3. What else follows the stacked layout (decision 3): the description's fold, the page scroll, and where the progress bar goes.
+  4. Browser check at 750 px: the board shows all four columns at full width and the header is one line (the audit's `mid-fixture`, `mid-decisions`), with the M22a colour row in the details.
+- [ ] 8. **V8 Error banner: name, no shift (TL-224).** Waits for M22a on main. Files: `lib/board/edits.ts`, `lib/board/edits.test.ts`, `routes/+page.svelte`, a check in `.scratch/web/checks/` (`card-controls.mjs` extended).
+  1. Test, then `editFailureMessage(error, edit)` in `edits.ts`: a refused `removeTicket` with `has_sub_tickets` says "TL-209 still has sub-tickets: remove or move them first."; every other case gives `failureMessage` as today. `edit` in `+page.svelte` calls it.
+  2. The banner (both the message and "A new version of the board is ready") lies over the top of the board in one fixed layer, so nothing under it moves. Dismiss stays. A style change: the browser check is the test. It measures a card's top before and after a refused remove, and fails first on main (84 px) (the audit's `desktop-remove-parent`).
+- [ ] 9. **V9 Say what each count counts (TL-225).** Waits for M22a on main. Files: `lib/board/ProgressBar.svelte`, `lib/board/TicketView.svelte`, `routes/ticket-view.svelte.test.ts`.
+  1. Test, then a prop on `ProgressBar` that says its counts are of all levels. The ticket's own bars (in the header, and under the name on a phone) use it and read "10/48 done, all levels"; the cards' bars do not change. "40 sub-tickets" stays. Where the words go is decision 6.
+- [ ] 10. **V2 Show when the board is not live (TL-218).** Waits for M22a and M23.1 on main, and for items 1 and 8. Files: `lib/api.ts`, `lib/http-api.ts`, `lib/http-api.test.ts`, `lib/fake-api.ts`, `routes/+page.svelte`, `lib/board/PageHeader.svelte`, `lib/board/TicketView.svelte`, the page tests (`routes/live-reload.svelte.test.ts`).
+  1. Test, then `watch(onChange, onNewVersion, onLive)`: `onLive(false)` on a stream error, whether the browser reconnects or gives up; `onLive(true)` when a stream opens. M23.1's polling does not change it: a poll is not a stream. The fake never calls it, so a test page is always live.
+  2. Test, then a quiet line in the header, "Not live: reconnecting…", while the page is not live (`role="status"`). The page passes `live` to `PageHeader`, through `TicketView` on a ticket's level.
+  3. Test, then: an edit that fails with no refusal while the page is not live says "Can't reach the server, and the change was not saved." It is its own kind of message (`MessageSource`), and `onLive(true)` takes it away.
+  4. Browser check: stop the copy's server; the line shows; an edit gives the new words; start the server; both go (the audit's `desktop-server-down`, `desktop-server-back`).
+
+## Decided (the operator may change any of them)
+
+- **One commit per finding, with small test-first steps inside it.** TL-217 asks for one commit per finding, so each finding is one plan item.
+- **V2 comes straight after M23.1, not inside M23.** M23's lean scope was approved as it stands; V2 as its own item keeps that approval.
+- **V2 uses a third callback on `watch`.** `watch` is the one place that follows the stream, so the page learns the state there, not from a second listener.
+- **V2 passes `live` as a prop**, not through a context: the header is the only reader.
+- **V3's rule is fixed, not measured.** The trail always shows the parent and the open ticket, and hides the rest behind "…". Measuring what fits needs a `ResizeObserver` and gives a header that changes as the window changes.
+- **V5's numbers:** a 40 px edge zone (the ticket's), up to 20 px a frame (about 1,200 px a second at 60 Hz). Each is one constant in `lift.ts`.
+- **V5 on a phone** scrolls the page, as the page is what scrolls there.
+- **V6 reads the level once.** `readLevel` reports the fall-back to the top level; the page does not read the level a second time to find out.
+- **V7 shows the hint by a style rule (`hover: none`)**, not by a `MediaQuery` in the script. That keeps `test-setup.ts` out of the item, which M22a changes too.
+- **V8 names the ticket only for `has_sub_tickets` on a remove.** That is the one refusal whose words say "that ticket" while the operator may not know which.
+- **V8's layer holds both banners.** A new-version banner that pushed the board down would have the same fault.
+- **V11 is tested in the browser.** jsdom has no layout, so no unit test can see a wrapped line.
+- **The audit stays on its branch.** The items point to it there; moving it to main is not part of this plan.
+
+## Real decisions for the operator
+
+1. **V3: the trail on a phone.** The ticket says "only '…' and the parent". Recommended: "…", the parent, and the open ticket's ID, as today's phone trail ends with the ID. The ID is short, and without it the header does not say which ticket is open until the name below. Other option: "…" and the parent only, as the ticket says.
+2. **V2: when the "Not live" line shows.** Recommended: after the stream has been down for 2 s. A browser reconnect after a short drop, or a server restart for a deploy, then shows nothing. Other option: at once on the first error, which flashes the line on every short drop.
+3. **V4: what else follows the stacked layout from 700 to 999 px.** Recommended: as on a phone, the description folds to three lines with "Show all", and the page scrolls as a whole; the progress bar stays in the header, as there is room; the board keeps four columns, not tabs. Other option: the details keep a height limit and scroll on their own, with the board below in a fixed height. That keeps the board on screen, but gives two scroll areas one above the other.
+4. **V6: the words, and the link.** The ticket says: "TL-99999 is not on the board", with a link to all tickets. The page goes to all tickets at once, so the link would open the view already shown. Recommended: "TL-99999 is not on the board." with Dismiss, as other messages have, and no link. For an address that is not a ticket ID: "That address names no ticket." Other option: keep the link, as the ticket says.
+5. **V10: one line under the tabs, or one line per stage.** Recommended: one "+ New ticket" line under the stage tabs, adding to Backlog: one request, as today. A line at the end of each stage that adds to that stage needs two requests (create, then move), which can leave the ticket in Backlog if the move fails; or a server change to create a ticket in a stage (API, contract, MCP), which is larger than this finding. Cost of the recommended option: a ticket added on the In progress tab goes to Backlog, out of sight; the Backlog tab's count rises.
+6. **V9: words on the bar, or in its tip.** Recommended: the words on the ticket's own bars, "10/48 done, all levels", as the confusion is between two numbers both in sight. Other option: only the tip (`title`) says "all levels", which keeps the header short but hidden from a touch screen.
+7. **V11: wrap, or a fade at the right edge.** Recommended: wrap. It is two style rules, and all of each line shows in the narrow panel. A fade needs a scroll listener on each code block, and the line is still hidden. Cost: a wrapped line can break a column layout typed with spaces (a table in a code block).
+8. **V7: the words under the shown text.** Today the line under a shown description says "Click the text to edit · Cmd+Enter saves · Esc cancels". Recommended: no line under the shown text, as the Edit button is there; the key hint shows only under the open box. Other option: keep "Click the text to edit" under the shown text.
+
+## Risks
+
+- **M22a lands late.** Items 7 to 10 then wait. Items 1 to 6 do not depend on it.
+- **Rebase over M22a.** Items 2, 3 and 5 change files that M22a changes in other places (`Board.svelte`, `+page.svelte`). The hunks are apart today, but whichever lands second rebases and runs the tests again.
+- **Header room at 390 px.** Item 1 is checked before M22a's Search button is on main. Search adds a button to the same header row, so the one-line check runs again once it lands.
+- **V5 in Zen.** The audit did not check dragging in Zen. The item checks it; if Zen scrolls a held list by itself, the two scrolls add up, and the speed is checked there.
+- **V2 and M23.1 together.** Both change `watch`. If M23.1 changes the stream states it reports, item 10's tests change with it.
