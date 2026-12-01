@@ -115,7 +115,8 @@ SearchPage: { results: SearchResult[] }            (at most 50, best first; one 
 
 Limits (`types.ts` and `board.limits`): a query is 3 to 100 characters after
 the trim. A query under 3 characters is answered with no results (not an
-error): the dialog says "Type 3 or more characters". Over 100 is `too_long`.
+error): the dialog shows nothing under its box (it said "Type 3 or more
+characters" until TL-263 took the hint out). Over 100 is `too_long`.
 A snippet is at most 160 characters.
 
 ### The search rules (the fake and the server both follow them)
@@ -294,8 +295,8 @@ colour half of 17.
 - [ ] 20. **The search dialog.** `SearchDialog.svelte`: a modal dialog with
   the query box and the results as a list box (`aria-activedescendant`), each
   result's name, ID, stage (by `columnTitles` in `types.ts`) and match with its marks.
-  Under 3 characters: "Type 3 or more characters"; no results: "Nothing
-  found"; a failed read: the page's plain-words message (WEB_STYLE 4.2).
+  Under 3 characters: nothing (TL-263; was "Type 3 or more
+  characters"); no results: "Nothing found"; a failed read: the page's plain-words message (WEB_STYLE 4.2).
   Reads go through one-under-way, one-queued, so the last keystroke's results
   always land last. Tests: each state; the queue; Up, Down, Enter and Escape.
 - [ ] 21. **Search button and Cmd+K.** An icon-only Search button in the

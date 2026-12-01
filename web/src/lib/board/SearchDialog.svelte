@@ -30,24 +30,23 @@
 
 	let { search, onOpen, onClose, onFault }: Props = $props();
 
-	// What the dialog shows under its box: a hint before there is enough to
+	// What the dialog shows under its box: nothing before there is enough to
 	// search, the results of the last search, or why it failed.
 	type Shown =
-		| { kind: 'hint' }
+		| { kind: 'short' }
 		| { kind: 'results'; results: SearchResult[] }
 		| { kind: 'failed'; message: string };
 
 	let query = $state('');
-	let shown = $state<Shown>({ kind: 'hint' });
+	let shown = $state<Shown>({ kind: 'short' });
 	// It is the place of the chosen result.
 	let active = $state(0);
 
 	const results = $derived(shown.kind === 'results' ? shown.results : []);
-	// What a screen reader hears of the search as it changes: the hint, how
-	// many were found, or nothing found. A failure is read out as an alert.
+	// What a screen reader hears of the search as it changes: how many were
+	// found, or nothing found. A failure is read out as an alert.
 	const status = $derived.by(() => {
-		if (shown.kind === 'hint') return `Type ${searchQueryCharsMin} or more characters`;
-		if (shown.kind === 'failed') return '';
+		if (shown.kind === 'short' || shown.kind === 'failed') return '';
 		if (results.length === 0) return 'Nothing found';
 		return results.length === 1 ? '1 result' : `${results.length} results`;
 	});
@@ -85,7 +84,7 @@
 	// changed since, when the next search shows instead.
 	async function readOnce(text: string): Promise<void> {
 		if (charCount(trimText(text)) < searchQueryCharsMin) {
-			shown = { kind: 'hint' };
+			shown = { kind: 'short' };
 			return;
 		}
 		try {
@@ -214,10 +213,13 @@
 			has a Close button there. -->
 			<span class="close-on-phone"><CloseButton label="Close the search" onclick={onClose} /></span>
 		</div>
-		<!-- Mounted always, so a screen reader hears each change of it; with
-			results shown, it is for a screen reader only. A press on a result
-			keeps focus in the box, so the keys still work after it. -->
-		<p class="note" class:visually-hidden={results.length > 0} role="status">{status}</p>
+		<!-- Mounted always, so a screen reader hears each change of it; it shows
+			only "Nothing found", and is for a screen reader only otherwise. A
+			press on a result keeps focus in the box, so the keys still work
+			after it. -->
+		<p class="note" class:visually-hidden={status === '' || results.length > 0} role="status">
+			{status}
+		</p>
 		{#if openFailure !== null}
 			<div class="note"><Problem>{openFailure}</Problem></div>
 		{/if}

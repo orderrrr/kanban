@@ -72,13 +72,14 @@ describe('the search dialog', () => {
 		expect(box.getAttribute('maxlength')).toBe(String(searchQueryCharsMax));
 	});
 
-	it('asks for 3 characters, and sends nothing before them', async () => {
+	it('shows nothing, and sends nothing, before 3 characters', async () => {
 		const { search } = heldSearch();
 		const { box } = renderDialog(search);
-		expect(screen.getByRole('status').textContent).toBe('Type 3 or more characters');
+		expect(screen.getByRole('status').textContent).toBe('');
 		await type(box, ' ab ');
 		expect(search).not.toHaveBeenCalled();
-		expect(screen.getByRole('status').textContent).toBe('Type 3 or more characters');
+		expect(screen.getByRole('status').textContent).toBe('');
+		expect(screen.queryAllByRole('option')).toEqual([]);
 	});
 
 	it('shows each result with its name, ID, stage and where it matched', async () => {
