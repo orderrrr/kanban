@@ -32,6 +32,7 @@ describe('glideDown', () => {
 	it('is 0 for a transform it cannot read', () => {
 		expect(glideDown('')).toBe(0);
 		expect(glideDown('translateY(30px)')).toBe(0);
+		expect(glideDown('matrix(1, 0)')).toBe(0);
 	});
 
 	it('is 0 for a glide only sideways', () => {
