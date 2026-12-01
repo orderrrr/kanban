@@ -11,7 +11,15 @@
 	import { phoneQuery } from './layout';
 	import type { OnEdit } from './edits';
 	import type { Lifted } from './lift';
-	import { contains, edgeSpeed, frameSeconds, landingIndex, middlesOf, pressToLift } from './lift';
+	import {
+		contains,
+		edgeSpeed,
+		frameSeconds,
+		landingIndex,
+		middlesOf,
+		nextGap,
+		pressToLift
+	} from './lift';
 	import type { Box } from './select';
 	import { overlaps, visiblePart, pressToSelect } from './select';
 	import NewTicketLine from './NewTicketLine.svelte';
@@ -152,7 +160,16 @@
 	// a carried card.
 	let stages = $state<HTMLElement | null>(null);
 
-	function targetAt(x: number, y: number, group: ShownCard[]): Target | null {
+	// Where the carry `carry`, held with the pointer at (x, y), would land. In
+	// a column it lands by the carried card's box, not the pointer, so where
+	// the card was grabbed makes no difference. In the column that already
+	// holds its gap, the gap moves from where it is (`nextGap`); in a column
+	// just entered, it opens by the carried card's middle.
+	function targetAt(
+		x: number,
+		y: number,
+		carry: { group: ShownCard[]; lifted: Lifted; target: Target | null }
+	): Target | null {
 		if (board === null) return null;
 		// A tab takes the card to the bottom of its stage, whichever is shown.
 		for (const tab of stages?.querySelectorAll('[role="tab"]') ?? []) {
@@ -162,11 +179,19 @@
 		}
 		// The carried cards may not have left the page yet, so they are never counted.
 		const others =
-			'[data-ticket]' + group.map((member) => `:not([data-ticket="${member.id}"])`).join('');
+			'[data-ticket]' + carry.group.map((member) => `:not([data-ticket="${member.id}"])`).join('');
+		const top = y - carry.lifted.offsetY;
+		const box = { top, bottom: top + carry.lifted.height };
+		const previous = carry.target;
 		for (const column of columns) {
 			const area = board.querySelector(`[data-column="${column}"]`);
 			if (area === null || !contains(area, x, y)) continue;
-			return { onTab: false, column, index: landingIndex(y, middlesOf(area, others)) };
+			const middles = middlesOf(area, others);
+			const index =
+				previous !== null && !previous.onTab && previous.column === column
+					? nextGap(box, middles, previous.index)
+					: landingIndex((box.top + box.bottom) / 2, middles);
+			return { onTab: false, column, index };
 		}
 		return null;
 	}
@@ -219,7 +244,7 @@
 		const seconds = edgeFrameTime === null ? 0 : frameSeconds(now - edgeFrameTime);
 		edgeFrameTime = now;
 		if (scrollUnder(carried.x, carried.y, seconds)) {
-			const target = targetAt(carried.x, carried.y, carried.group);
+			const target = targetAt(carried.x, carried.y, carried);
 			if (!sameTarget(target, carried.target)) carried = { ...carried, target };
 		}
 		edgeFrame = requestAnimationFrame(scrollAtEdges);
@@ -283,7 +308,7 @@
 			onMove: (x, y) => {
 				if (carried === null) return;
 				const tilt = tiltFor(x - carried.x);
-				const target = targetAt(x, y, carried.group);
+				const target = targetAt(x, y, carried);
 				carried = { ...carried, x, y, target, tilt };
 				clearTimeout(straighten);
 				straighten = setTimeout(() => {

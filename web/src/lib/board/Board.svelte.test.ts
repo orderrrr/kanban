@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, isInaccessible, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
 import { columns, columnTitles, levelPageCards } from '../types';
@@ -674,11 +675,13 @@ describe('a level with more tickets than it has loaded', () => {
 		useScrollingLayout();
 		const onEdit = vi.fn(async () => true);
 		renderWideLevel({ onEdit });
-		// Wide 2 rests at 100 to 200, but its glide draws it 100px lower.
+		// Wide 2 rests at 100 to 200, but its glide draws it 100px lower. The
+		// carried card, pressed 150px below its top, is at 150 to 250: its
+		// middle is past where Wide 2 rests, short of where it is drawn.
 		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
 		if (wideTwo === undefined) throw new Error('To do has no second card');
 		wideTwo.style.transform = 'matrix(1, 0, 0, 1, 0, 100)';
-		await carry('Moving', 450, 200);
+		await carry('Moving', 450, 300);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
 				kind: 'moveTicket',
@@ -710,6 +713,79 @@ describe('a level with more tickets than it has loaded', () => {
 			})
 		);
 	});
+
+	// Presses the card named `name` at height `pressY`, 700px across, then
+	// moves the pointer through `moves`, letting the board draw after each,
+	// and drops it at the last.
+	async function carryGrabbed(name: string, pressY: number, moves: [number, number][]) {
+		const card = screen.getByRole('heading', { name });
+		await fireEvent.pointerDown(card, {
+			button: 0,
+			isPrimary: true,
+			clientX: 700,
+			clientY: pressY
+		});
+		for (const [x, y] of moves) {
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
+			);
+			await tick();
+		}
+		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+	}
+
+	it.each([
+		['its top', 10],
+		['its bottom', 90]
+	])(
+		'lands a card by where it is carried, wherever it was grabbed: here by %s',
+		async (_where, grabY) => {
+			useScrollingLayout();
+			const onEdit = vi.fn(async () => true);
+			renderWideLevel({ onEdit });
+			// Moving rests at 0 to 100 in In progress. Carried to 120 to 220, its
+			// middle, 170, is past Wide 2's (150) and short of Wide 3's (250).
+			await carryGrabbed('Moving', grabY, [
+				[700, grabY + 20],
+				[450, 120 + grabY]
+			]);
+			await vi.waitFor(() =>
+				expect(onEdit).toHaveBeenCalledWith({
+					kind: 'moveTicket',
+					ticketId: 'TL-1',
+					column: 'todo',
+					index: 2
+				})
+			);
+		}
+	);
+
+	it.each([
+		['stays above it while its bottom is short of that middle', 145, 1],
+		['moves below it once its bottom passes that middle', 151, 2]
+	])(
+		"moves the gap by the carried card's leading edge against the next card's middle: it %s",
+		async (_what, carriedTop, index) => {
+			useScrollingLayout();
+			const onEdit = vi.fn(async () => true);
+			renderWideLevel({ onEdit });
+			// Grabbed 10px below its top. Carried to 90 to 190 the gap opens
+			// at 1, after Wide 1; Wide 2 then rests at 200 to 300 (middle 250).
+			await carryGrabbed('Moving', 10, [
+				[700, 30],
+				[450, 100],
+				[450, carriedTop + 10]
+			]);
+			await vi.waitFor(() =>
+				expect(onEdit).toHaveBeenCalledWith({
+					kind: 'moveTicket',
+					ticketId: 'TL-1',
+					column: 'todo',
+					index
+				})
+			);
+		}
+	);
 
 	describe('held at an edge', () => {
 		afterEach(() => {
@@ -795,7 +871,9 @@ describe('a level with more tickets than it has loaded', () => {
 			const frames = stubFrames();
 			const onEdit = vi.fn(async () => true);
 			renderWideLevel({ onEdit });
-			// Before the scroll it would land 20th, after the last row in sight.
+			// The carried card is at 1840 to 1940, as it was pressed 150px
+			// below its top. Before the scroll it would land at 19, before the
+			// last row in sight; the scroll brings one more row up past it.
 			await hold('Moving', ...nearToDoBottom);
 			frames.run(13);
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
@@ -804,7 +882,7 @@ describe('a level with more tickets than it has loaded', () => {
 					kind: 'moveTicket',
 					ticketId: 'TL-1',
 					column: 'todo',
-					index: 21
+					index: 20
 				})
 			);
 		});
