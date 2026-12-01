@@ -81,7 +81,7 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
 - [ ] 5. **V10 Phone: add a ticket on any tab (TL-226).** Files: `lib/board/Board.svelte`, `lib/board/Column.svelte`, `lib/board/Board.svelte.test.ts`; `NewTicketLine.svelte` reused as it is.
   1. Test, then, in the shape the operator chooses (decision 5). Recommended shape: on a phone, one `NewTicketLine` under the stage tabs on every tab, which adds to Backlog as today; the Backlog column's own line does not show on a phone, so the page never has two. Desktop is unchanged.
   2. Browser check at 390 px: on the In progress tab, the line shows without a scroll, and a ticket added there shows in Backlog (the audit's `phone-fixture`, `phone-top`).
-- [ ] 6. **V11 Wrap long lines in code blocks (TL-227).** Files: `lib/board/Markdown.svelte` (styles only).
+- [x] 6. **V11 Wrap long lines in code blocks (TL-227).** Files: `lib/board/Markdown.svelte` (styles only).
   1. Recommended: `white-space: pre-wrap` and `overflow-wrap: anywhere` on `pre`, and no sideways scroll. This is a style change, so jsdom cannot test it: the browser check is the test. It fails first on main: the code block's `scrollWidth` is more than its `clientWidth` at 1440 px; then it passes (the audit's `desktop-focus-8`).
 - [ ] 7. **V4 Stack details below 1000 px (TL-220).** Waits for M22a on main. Files: `lib/board/layout.ts`, `lib/board/TicketView.svelte`, `routes/ticket-view.svelte.test.ts`; `Description.svelte` only if decision 3 folds it.
   1. Test, then `stackedQuery = '(max-width: 999px)'` in `layout.ts`, beside `phoneQuery`. Its comment says which rules follow which query.
@@ -149,3 +149,15 @@ Reviews, one round, in separate subagents:
 - `code-style`: the same test name (fixed above), and no test opened the box from "Add a description". Added one.
 
 The fixes were a rename, a comment, one test and a CHANGELOG line, so no second round.
+
+### 6. V11 Wrap long lines in code blocks (TL-227)
+
+Commit "UI2.V11: wrap long lines in code blocks". `Markdown.svelte` styles only: `white-space: pre-wrap` on `pre`, and no `overflow-x: auto`. `overflow-wrap: anywhere` is not repeated on `pre`: the block takes it from `.markdown`, and the comment says so. `npm run check` (0 errors, 0 warnings) and `npm test` (1081 tests, after the rebase on V7) pass.
+
+The browser check is the test, as jsdom has no layout. It ran on a fresh server of its own (port 4211) with a ticket whose description has a code block with one 180 character line and an indented line. On main it failed in Chromium and Zen at 1440, 750 and 390 px: the block's `scrollWidth` was 1450 against a `clientWidth` of 311 to 336. After the change, in both browsers and at all three widths, `scrollWidth` equals `clientWidth`, the indent stays and the page does not scroll sideways. At 390 px the description's fold still cuts the text at three lines with "Show all".
+
+Reviews, in separate subagents:
+
+- Round 1, `mr-review`: (1) `CHANGELOG.md` had no entry. Fixed: a line at the end of "Changed". (2) Nit: the comment's second and third lines used two tabs, not one tab and three spaces as other comments do. Fixed.
+- Round 1, `docs/WEB_STYLE.md`: no findings.
+- Round 2 on the fixes, both reviews: no new findings.

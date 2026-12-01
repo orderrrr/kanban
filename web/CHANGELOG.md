@@ -152,3 +152,5 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - A carried card is fully opaque, so the cards it passes over never show through it. While the
   cards of a column glide after a card or the gap leaves it, the column keeps its height, so it
   never cuts off its lowest card.
+- A long line in a code block wraps at the panel's edge, keeping its leading spaces, rather than
+  scrolling sideways out of sight.

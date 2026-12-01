@@ -119,8 +119,11 @@
 		padding: 1px 4px;
 	}
 
+	/* A long line wraps, as a sideways scroll bar is hidden until used, so the
+	   rest of the line would not show. It breaks anywhere, by the
+	   `overflow-wrap` the block takes from `.markdown`; leading spaces stay. */
 	.markdown :global(pre) {
-		overflow-x: auto;
+		white-space: pre-wrap;
 		background: #eaeef2;
 		border-radius: 6px;
 		padding: 8px 10px;
