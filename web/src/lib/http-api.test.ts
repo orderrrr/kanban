@@ -46,6 +46,13 @@ class StubStream implements EventStream {
 	}
 }
 
+// Does what the browser does when it gives a stream up for good.
+function giveUp(stream: StubStream | undefined): void {
+	if (stream === undefined) throw new Error('no stream');
+	stream.readyState = streamClosed;
+	stream.send('error');
+}
+
 function json(status: number, body: unknown): () => Response {
 	return () =>
 		new Response(JSON.stringify(body), {
@@ -605,10 +612,7 @@ describe('watching the board', () => {
 	it('opens a new stream 3 s after the browser gives one up for good', () => {
 		vi.useFakeTimers();
 		const { streams, calls } = watched();
-		const first = streams[0];
-		if (first === undefined) throw new Error('no stream');
-		first.readyState = streamClosed;
-		first.send('error');
+		giveUp(streams[0]);
 		vi.advanceTimersByTime(2_999);
 		expect(streams).toHaveLength(1);
 		vi.advanceTimersByTime(1);
@@ -617,13 +621,75 @@ describe('watching the board', () => {
 		expect(calls).toHaveLength(1);
 	});
 
+	it('calls back every 10 s while the browser has given the stream up', () => {
+		vi.useFakeTimers();
+		const { streams, calls } = watched();
+		giveUp(streams[0]);
+		vi.advanceTimersByTime(9_999);
+		expect(calls).toHaveLength(0);
+		vi.advanceTimersByTime(1);
+		expect(calls).toHaveLength(1);
+		vi.advanceTimersByTime(10_000);
+		expect(calls).toHaveLength(2);
+	});
+
+	it('keeps calling back every 10 s while each new stream is given up too', () => {
+		vi.useFakeTimers();
+		const { streams, calls } = watched();
+		// The browser gives seven streams up in turn, and each is reopened 3 s
+		// later: 21 s in all.
+		for (let givenUp = 0; givenUp < 7; givenUp += 1) {
+			giveUp(streams.at(-1));
+			vi.advanceTimersByTime(3_000);
+		}
+		expect(calls).toHaveLength(2);
+	});
+
+	it('stops calling back on its own once a new stream opens', () => {
+		vi.useFakeTimers();
+		const { streams, calls } = watched();
+		giveUp(streams[0]);
+		vi.advanceTimersByTime(3_000);
+		streams[1]!.send('open');
+		vi.advanceTimersByTime(30_000);
+		expect(calls).toHaveLength(1);
+	});
+
+	it('calls back every 10 s again when a stream that opened is given up later', () => {
+		vi.useFakeTimers();
+		const { streams, calls } = watched();
+		giveUp(streams[0]);
+		vi.advanceTimersByTime(3_000);
+		streams[1]!.send('open');
+		giveUp(streams[1]);
+		vi.advanceTimersByTime(9_999);
+		expect(calls).toHaveLength(1);
+		vi.advanceTimersByTime(1);
+		expect(calls).toHaveLength(2);
+	});
+
+	it('calls back no more once it has stopped watching', () => {
+		vi.useFakeTimers();
+		const { streams, stop, calls } = watched();
+		giveUp(streams[0]);
+		stop();
+		vi.advanceTimersByTime(30_000);
+		expect(calls).toHaveLength(0);
+	});
+
+	it('calls back only on events while the browser reconnects to a stream by itself', () => {
+		vi.useFakeTimers();
+		const { streams, calls } = watched();
+		streams[0]?.send('error');
+		streams[0]?.send('changed');
+		vi.advanceTimersByTime(30_000);
+		expect(calls).toHaveLength(1);
+	});
+
 	it('opens none once it has stopped, even when one was due', () => {
 		vi.useFakeTimers();
 		const { streams, stop } = watched();
-		const first = streams[0];
-		if (first === undefined) throw new Error('no stream');
-		first.readyState = streamClosed;
-		first.send('error');
+		giveUp(streams[0]);
 		stop();
 		vi.advanceTimersByTime(10_000);
 		expect(streams).toHaveLength(1);

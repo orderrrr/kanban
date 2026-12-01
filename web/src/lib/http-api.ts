@@ -54,6 +54,10 @@ export const streamClosed = 2;
 // browser gave up.
 const reopenDelayMilliseconds = 3000;
 
+// How often `watch` calls back from the first give-up until a stream opens or
+// watching stops.
+const pollIntervalMilliseconds = 10_000;
+
 // `createHttpApi` opens the event stream at `path` through this function.
 export type OpenEvents = (path: string) => EventStream;
 
@@ -249,16 +253,25 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		// while the stream was away, so an open counts as a change too. The
 		// browser reconnects by itself after a lost connection, but gives a
 		// stream up for good after an answer that is not one; then a new one
-		// opens after a pause, until watching stops. Each time it opens, the
-		// server may have been started on a new build, so the served build is
-		// read too.
+		// opens after a pause, until watching stops. Each time a stream opens,
+		// the server may have been started on a new build, so the served build
+		// is read too.
+		//
+		// A new stream may not open for a long time (all the server's stream
+		// slots are taken, or a proxy answers 502 while the server restarts),
+		// and the page would show no change until one does. So from the first
+		// give-up until a stream opens or watching stops, `watch` also calls
+		// back every `pollIntervalMilliseconds`.
 		watch(onChange, onNewVersion) {
 			let stopped = false;
 			let reopening: ReturnType<typeof setTimeout> | undefined;
+			let polling: ReturnType<typeof setInterval> | undefined;
 			const open = (): EventStream => {
 				const stream = openEvents('/api/events');
 				stream.addEventListener('changed', () => onChange());
 				stream.addEventListener('open', () => {
+					clearInterval(polling);
+					polling = undefined;
 					onChange();
 					void servedVersion().then((served) => {
 						if (!stopped && served !== null && served !== pageVersion) onNewVersion();
@@ -266,6 +279,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 				});
 				stream.addEventListener('error', () => {
 					if (stopped || stream.readyState !== streamClosed) return;
+					polling ??= setInterval(() => onChange(), pollIntervalMilliseconds);
 					reopening = setTimeout(() => {
 						current = open();
 					}, reopenDelayMilliseconds);
@@ -276,6 +290,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 			return () => {
 				stopped = true;
 				clearTimeout(reopening);
+				clearInterval(polling);
 				current.close();
 			};
 		}
