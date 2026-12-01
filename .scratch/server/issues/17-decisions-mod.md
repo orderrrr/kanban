@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 01/12/2026 (all 17 items; real decisions 1, 2 and 3 as recommended); in progress.
+Status: plan approved by the operator on 01/12/2026 (all 17 items; real decisions 1, 2 and 3 as recommended); gate passed 01/12/2026, waiting for the operator's sign-off and install.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-240 (under TL-2), In progress. Sub-tickets: TL-241 "Mirror
@@ -386,7 +386,7 @@ Skill, TL-275 (the `skill-creator` steps):
 
 Close:
 
-- [ ] 17. **The gate.** `mr-review` and a `WEB_STYLE.md` pass (its
+- [x] 17. **The gate.** `mr-review` and a `WEB_STYLE.md` pass (its
   TypeScript rules) over items 1 to 13, and `mr-review` over the skill,
   each in its own subagent, until a round finds nothing new;
   `claude plugin validate`, `tsc -p` and `claude plugin test` pass, and
@@ -671,6 +671,10 @@ until a round finds nothing new.
   writing pass: two nits. Applied: the skill's note sentence shortened
   ("If the line also names…"). Kept: the test's `race !== undefined &&`
   guard, whose first half is there only so TypeScript narrows `race`.
+
+- **Round 5** (on df24ea6). mr-review and the writing rules: no findings.
+  **Gate passed** (01/12/2026). Waiting for the operator's sign-off and
+  install; TL-240 stays In progress until then.
 
 ## Decided (the operator may change any of them)
 
