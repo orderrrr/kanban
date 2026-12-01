@@ -53,6 +53,24 @@ pub fn list_column(
     return result;
 }
 
+/// The first page of `column`: its first `column_page_card_count` cards, and
+/// the cursor past them when more follow.
+pub fn list_column_first(
+    reader: *store.Connection,
+    result_slot: *Worker.Result,
+    column: store.levels.Column,
+) store.levels.ReadError!*const store.levels.ColumnPage {
+    if (column.parent) |number| std.debug.assert(number >= 1);
+    result_slot.* = .{ .column_page = undefined };
+    const result = &result_slot.column_page;
+    try store.levels.list_column_first(reader, column, result);
+    std.debug.assert(result.card_count <= board.limits.column_page_card_count);
+    if (result.next != null) {
+        std.debug.assert(result.card_count == board.limits.column_page_card_count);
+    }
+    return result;
+}
+
 /// Ticket `number` with the tickets above it.
 pub fn get_ticket(
     reader: *store.Connection,
@@ -473,6 +491,27 @@ const test_operations = struct {
         }
     };
 };
+
+// 120 tickets in Backlog: a column's first page through the operation is the
+// first 100 in the result slot, with the cursor on the 100th; a column under
+// a parent not on the board is `NotFound`.
+test "a column's first page is read into the result slot" {
+    const board_test = try test_operations.Board.create();
+    defer board_test.destroy();
+    const changes = &board_test.changes;
+    const result = &board_test.result;
+
+    const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };
+    for (0..120) |_| _ = try create_ticket(changes, result, &new);
+    const reader = &board_test.store.readers[0];
+    const backlog: store.levels.Column = .{ .parent = null, .stage = .backlog };
+    const page = try list_column_first(reader, result, backlog);
+    try std.testing.expectEqual(board.limits.column_page_card_count, page.card_count);
+    try std.testing.expectEqual(1, page.slice()[0].number);
+    try std.testing.expectEqual(page.slice()[page.card_count - 1].number, page.next.?.number);
+    const missing: store.levels.Column = .{ .parent = 999, .stage = .backlog };
+    try std.testing.expectError(error.NotFound, list_column_first(reader, result, missing));
+}
 
 // Each change that commits counts once, so each one reaches the open streams:
 // the ticket and comment changes, one after another.

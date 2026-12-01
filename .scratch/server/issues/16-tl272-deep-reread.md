@@ -223,7 +223,7 @@ Server:
   is. Tests: the cards are the level's first 50 and the next page's first
   50, with the same cursor; a column of fewer than 100 gives all, `next`
   null; an empty column; a parent not on the board is `NotFound`.
-- [ ] 2. **Operation.** `api.operations.list_column_first`, with the same
+- [x] 2. **Operation.** `api.operations.list_column_first`, with the same
   asserts as `list_column`, so the route calls the store once per page
   through `operations`, as every route does.
 - [ ] 3. **The column read's query, one type.** `ColumnRead`, a tagged
@@ -292,6 +292,11 @@ Web:
   - Applied: a 101-column line wrapped (Tiger Style); the stale comments on `ColumnPage` ("after the first") and `list_column` ("comes with its level") now name the first page; the file comment re-wrapped; the count read moved into `column_count_of` beside `rekey_count_of`, so the snapshot reads as three steps, as `list_column_snapshot` does.
   - STYLE.md: nothing found.
   - `zig build test-store`: exit 0.
+
+- **TL-272.2 Operation** (01/12/2026). `api.operations.list_column_first` fills the worker's result slot with a column's first page, with `list_column`'s asserts on the page (none on a cursor, as it takes none). Test, red first: 120 tickets give the first 100 with the cursor on the last given; a missing parent is `NotFound`. Reviews (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent):
+  - Applied: the test checks the cursor against the last card given, not a literal 100 (mr-review nit).
+  - STYLE.md and TIGER_STYLE.md: nothing found.
+  - `zig build test-api`: exit 0.
 
 ## Decided (the operator may change any of them)
 
