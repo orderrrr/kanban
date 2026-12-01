@@ -333,7 +333,7 @@ Mod, TL-241 (mirror):
 - [x] 8. **The move hook.** `tool.call` on `mcp__kanban__move_ticket`
   writes `$.state`. Test through `$.tool.call` with a recorded MCP
   result.
-- [ ] 9. **The ask half of the AskUserQuestion hook.** Tests: one `POST`
+- [x] 9. **The ask half of the AskUserQuestion hook.** Tests: one `POST`
   for each question with options, on the session's ticket; on
   `inboxTicket` when there is none; none and one debug line when neither
   is set; `not_found` tried once on the Inbox; the dialog (the test's hook
@@ -500,6 +500,21 @@ Close:
   answered"), three nits applied (the cut asserted with `toEqual`; why the
   answer is read with `getOwnPropertyDescriptor`; a clearer doc comment).
 
+- **9. The ask half.** `askOnBoard` in `hooks/mirror.ts`; the hook in
+  `register.ts`. mr-review: one design point, decided (see Decided: a call
+  refused before the dialog leaves its decisions open); findings applied:
+  braces round a two-line `if`; the null for a question without options
+  is explained (it keeps each ask in line with its question, which item 11
+  needs, so the list is not flattened); the two-question test compares the
+  URLs and bodies. Nits applied: one guard for the time-out; the log loop
+  inline; tests that the session's ticket wins over the Inbox and that a
+  slash at the end of the board URL is dropped (it gave `//api`). Left to
+  item 11: failures that settled before a time-out are logged too.
+  WEB_STYLE.md and code-style: one test gap, applied (no second ask when
+  the gone ticket is the Inbox, or when there is no Inbox); nits applied as
+  above, and the test counts every request; two nits kept for consistency
+  with `boardFetch` (three string parameters; a local `fetch`).
+
 ## Decided (the operator may change any of them)
 
 - **One `tool.call` hook, not two events.** Code before and after
@@ -517,6 +532,12 @@ Close:
   needed (121 of 3,379 calls were rejected). The operator answers or
   removes them on the board.
 - **One decision for each question**, also when a call holds several.
+- **A call refused before the dialog (a deny rule, a hook, a mode with no
+  one to ask) still leaves its decisions open** (from item 9's review). The
+  hook runs before the permission check, and the board has no route that
+  removes a decision; such refusals of AskUserQuestion are rare, and the
+  operator can answer or ignore the decision. So the skill's eval runs
+  under `claude -p` do not load the plugin (they copy the skill alone).
 - **Multi-select answers of several labels, and "Other" answers, are
   `other` text**; the board has no
   multi-choice answer, and its text keeps the labels.
@@ -537,9 +558,9 @@ Close:
 - **The gate for TypeScript outside `web/`** is `mr-review` and
   `WEB_STYLE.md`'s TypeScript rules: it is the repo's only TypeScript
   guide.
-- **Commits** go on `main` in the kanban repo, named by sub-ticket
-  (`TL-241.n`, `TL-242.n`, `TL-275.n`); each sub-ticket moves to In
-  progress and Done as its items run.
+- **Commits** go on branch `tl240` in the worktree `kanban-worktrees/tl240`
+  (not merged to `main`), named by item (`TL-240.n`); each sub-ticket moves
+  to In progress and Done as its items run.
 
 ## Real decisions for the operator
 
