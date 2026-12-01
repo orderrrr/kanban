@@ -89,7 +89,7 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
   3. What else follows the stacked layout (decision 3): the description's fold, the page scroll, and where the progress bar goes.
   4. Browser check at 750 px: the board shows all four columns at full width and the header is one line (the audit's `mid-fixture`, `mid-decisions`), with the M22a colour row in the details.
   5. The drag auto-scroll (V5): where the page scrolls as a whole from 700 to 999 px, the column lists no longer scroll, so `scrollUnder` in `Board.svelte` must treat that width as it treats a phone (scroll the page, not the list under the pointer). Today it picks the page by `phoneQuery` alone. `drag-scroll.mjs` at 750 px checks it.
-- [ ] 8. **V8 Error banner: name, no shift (TL-224).** Waits for M22a on main. Files: `lib/board/edits.ts`, `lib/board/edits.test.ts`, `routes/+page.svelte`, a check in `.scratch/web/checks/` (`card-controls.mjs` extended).
+- [x] 8. **V8 Error banner: name, no shift (TL-224).** Waits for M22a on main. Files: `lib/board/edits.ts`, `lib/board/edits.test.ts`, `routes/+page.svelte`, a check in `.scratch/web/checks/` (`card-controls.mjs` extended).
   1. Test, then `editFailureMessage(error, edit)` in `edits.ts`: a refused `removeTicket` with `has_sub_tickets` says "TL-209 still has sub-tickets: remove or move them first."; every other case gives `failureMessage` as today. `edit` in `+page.svelte` calls it.
   2. The banner (both the message and "A new version of the board is ready") lies over the top of the board in one fixed layer, so nothing under it moves. Dismiss stays. A style change: the browser check is the test. It measures a card's top before and after a refused remove, and fails first on main (84 px) (the audit's `desktop-remove-parent`).
 - [x] 9. **V9 Say what each count counts (TL-225).** Waits for M22a on main. Files: `lib/board/ProgressBar.svelte`, `lib/board/TicketView.svelte`, `routes/ticket-view.svelte.test.ts`.
@@ -243,6 +243,27 @@ Reviews, in separate subagents:
 - Round 2 on the fixes, both reviews: no new findings.
 
 - `code-style` (added 01/12/2026, as TL-217 asks for three reviews): no findings.
+
+### 8. V8 Error banner: name, no shift (TL-224)
+
+Commit "UI2.V8: error banner names the ticket, no shift" (202aab7), on branch `ui2-v8`: made from `m22a-web` (d273166), then rebased on main (339b72c) once M22a landed. The rebase joined only the CHANGELOG and this file by hand; of the code files it touches, only `+layout.svelte` had changed on main (a new `--waiting` colour), in other lines. Tests first: the four `editFailureMessage` tests in `edits.test.ts` and the changed page test in `editing.svelte.test.ts` ("refuses one that has sub-tickets, and says why, naming it") failed before the code. `npm run check` (0 errors, 0 warnings) and `npm test` (1290 tests) pass. Both banners lie in one fixed layer (`.messages` in `+page.svelte`): from 700 px just under the header, on a phone at the top of the window. It is centred on the window and keeps as far from each edge as a sidebar's Close button reaches. Its z-index (25) is over the sidebars (20) and under the header's "…" list (30). The header's height (`--header-height`) and the Close button's size (`--close-button-size`) are each set once, in `+layout.svelte`; `PageHeader` now has a fixed `height` from 700 px, not a `min-height`.
+
+The browser check is a new file, `error-banner.mjs`, not `card-controls.mjs` extended: it needs a width argument and nested levels, and the hover steps of `card-controls.mjs` do not work at phone width. It ran on a fresh server of its own (port 4194) and private debugging ports (9383, 9384). Before the layer it failed: the card moved 84 px at 1440 (as the audit says) and 102 px at 390, and the header buttons moved with it. Each later step was also seen to fail first: the "…" list blocked at z-index 40 (390 px), and the comments sidebar's Close covered at 750 and 390 px. Now 46 of 46 pass in Chromium and Zen at 1440, 750 and 390 px: the refusal names the ticket; the card and the header's buttons do not move; from 700 px the banner leaves the header in sight; the "…" list and the sidebar's Close take the pointer while the banner shows; no sideways scroll; Dismiss takes the banner away with nothing moving. The probe sits in Backlog from 700 px, as the board scrolls sideways below 1000 px until V4 lands.
+
+Reviews in separate subagents, five rounds:
+
+- Round 1, `mr-review`: (1) z-index 40 hid the "…" list. Fixed: 25, with a check step. (2) A work reference in the check's header. Removed. (3) `top: 60px` copied the header's 52 px. Fixed: `--header-height`. (4) "operator" and "user" in one comment. Fixed. (5) Prettier spacing in the check. Fixed.
+- Round 1, `code-style`: the advice text written twice (fixed: `hasSubTicketsAdvice`); a compound condition (fixed: guard clauses); the same `top` copy, comment wording and work reference; the check's POSTs not checked (fixed).
+- Round 1, `docs/WEB_STYLE.md`: Web 6.3, Web 2.1 (twice): the same three, fixed as above.
+- Round 2, `mr-review`: (1) at 700 to 760 px the banner covered a sidebar's Close button. Fixed: the layer keeps clear of it, with a check step that failed first at 750 and 390 px. (2) The plan asks for Zen and 750 px too. Run: all six pass. (3) A carried card passes under the banner. Kept: it passes under the sidebars too. (4) A failed cleanup is silent. Fixed.
+- Round 2, `code-style`: the check's `api` did not throw on a refused request (fixed, as the sibling checks do); `--header-height` used as a `min-height` (fixed: `height` from 700 px).
+- Round 2, `docs/WEB_STYLE.md`: the layout comment "this high from 700 px" said to be untrue. Kept: `PageHeader` sets the height to auto under 700 px, so it is true. Short callback names in the check: kept, as the sibling checks use them and the file is outside `web/`.
+- Round 3, `mr-review`: (1) on a ticket view from 700 px the banner lies over the name line and its Edit button; (2) with a wrapped banner on a phone, or two banners, it can lie over the top of a sidebar below its Close row. Kept: an overlay covers what is under it until Dismiss, as the plan chose; the CHANGELOG now says "over the top of the page, under the header". (3) The check exited 0 on a failure. Fixed.
+- Round 3, `code-style` and `docs/WEB_STYLE.md`: `right: 64px` copied the Close button's size (fixed: `--close-button-size`); `rect` gave null for a missing element (fixed: it throws naming it).
+- Round 4, `mr-review`: the banner sat 24 px left of centre. Fixed: centred, with a `max-width` that keeps clear of Close at both edges. `code-style`: a `press` helper that names a missing control, and one rounding for both shift tests. Fixed. `docs/WEB_STYLE.md`: Sidebar and HiddenSteps did not name their order against the banners. Fixed: a comment beside each z-index.
+- Round 5, `mr-review`: no findings. `code-style`: two names in the check (`left`, `moved`). Fixed: `remaining`, and one `cardShift` helper. `docs/WEB_STYLE.md`: the two z-index comments were not sentences. Fixed.
+
+The round 5 fixes were comment wording and two names in the check, so no sixth round; the check passed again after them (46 of 46).
 
 ### 9. V9 Say what each count counts (TL-225)
 
