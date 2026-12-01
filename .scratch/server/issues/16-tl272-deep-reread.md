@@ -274,7 +274,7 @@ Web:
   a carry and its drop, and scrolling to load pages still look and work as
   before (`page-scroll-paging.mjs`, `column-end.mjs`, `drag-scroll.mjs`,
   `drag-clipping.mjs`, `tab-drop.mjs`).
-- [ ] 11. **The 200 ms check, before and after.** `live-real.mjs` as it is,
+- [x] 11. **The 200 ms check, before and after.** `live-real.mjs` as it is,
   in Chromium and Zen, on a copy of the one-level file, quiet and under the
   load of real decision 2, from a clean worktree; 3 runs each on main and on
   the result. The times go on TL-272.
@@ -339,6 +339,18 @@ Web:
   - Applied, mr-review: the comment says the row now clips what draws past its edges, so a card's outlines, rings and shadows must stay inside it (and `TicketCard.svelte`'s outline comment names the row); `contain-intrinsic-block-size`, as only the height is meant.
   - Kept, for the operator: a row never drawn takes 64 px until it is first drawn, so the scroll bar's thumb can shift a little as such rows show (real decision 1), and a move that brings a never-drawn row into sight can make the rows below it jump by the difference during their glide (rare: only for moves past the browser's margin around the rows in sight).
   - WEB_STYLE.md: nothing found. `npm run check`: 0 errors, 0 warnings.
+
+- **TL-272.11 The 200 ms check, before and after** (01/12/2026). `live-real.mjs` as it is, from a private copy of the checks on debugging ports 9417 (Chromium) and 9418 (Zen), against a server on port 4210 on a copy of `one-level-v11-t999999.db`: before, a clean worktree of main at ce4251a; after, a clean worktree of 93e5ac0 (items 1 to 10), each server in ReleaseSafe with its own web build. The bench's load: `zig build bench -- --seconds 900` (the load mix, 10 clients) on fresh APFS copies of both kept files in a scratch folder, with the runs during the load. Other work on the machine (other sessions' builds and tests) kept the load average at 22 to 63 through the runs, and over 100 in the busy runs; each run is given with its load. Deep case (TL-1's Backlog scrolled to 1,950 cards), a rename by the HTTP API and by MCP:
+
+  | Case | Chromium before | Chromium after | Zen before | Zen after |
+  |---|---|---|---|---|
+  | No bench (load 32 to 36 before, 23 to 31 after) | 165 to 688 ms, 5 of 6 over | 70 to 94 ms, all pass | 176 to 407 ms, 2 of 6 over | 87 to 219 ms, 2 of 6 over (205, 219) |
+  | During a bench run (load 22 to 29 before, 50 to 63 after) | 296 to 619 ms, all 6 over | 82 to 194 ms, all 6 pass | 111 to 235 ms, 3 of 6 over | 101 to 206 ms in runs 1 to 3 (one over, 206); 6 runs in all, 2 of 12 over (206, 478) |
+  | 12 busy processes (load 40 to 138 before, 100 to 184 after) | 2.6 s to over 3 s | 310 to 1,047 ms | 127 to 191 ms (2 runs) | 86 to 92 ms (1 run) |
+
+  - The other lines (the top level, a ticket's own level) passed in every run without the busy processes, before and after. With them, both builds missed there too (up to about 2 s), and 4 of 12 runs could not start their browser.
+  - Split by the page's own resource timings, during the bench run (load 54), 6 renames each: Zen's two reads took 15 to 22 ms in 3 and 166 to 259 ms in the other 3, its render 71 to 143 ms; Chromium's reads 15 to 43 ms, render 58 to 82 ms.
+  - Against the done-when: Chromium passes in each of 3 runs under the bench's load, and Zen does not: one line of six at 206 ms, at a load twice what the bench alone gives (21 to 23 in the plan's findings). Main at the bench's own load missed every Chromium run and half of Zen's lines. Item 13 runs the check again on the result.
 
 ## Decided (the operator may change any of them)
 
