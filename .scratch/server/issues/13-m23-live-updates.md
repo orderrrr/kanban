@@ -10,7 +10,7 @@ Board: TL-210 (under TL-2), with items M23.1 to M23.5 as TL-211 to TL-215.
 Blocked by: none for the plan. The code items wait for the M22 and M22a items named under "Seams".
 
 Called M22 in `server/MILESTONES.md` and design section 10 until M22.9
-renames it (numbering approved 26/11/2026).
+renamed it (numbering approved 26/11/2026).
 
 ## Goal
 
@@ -195,10 +195,44 @@ Tests come first (the `tdd` skill).
   - The deep case is far slower than the plan's inferred 12 ms. A plain client reading TL-1's level and 19 next pages one after another took 59 to 92 ms with no load (about 3 to 4 ms a page from this deep in the column, against the bench's 0.61 ms p99 for a next page). So most of the time is the 20 sequential reads; the rest is the page's render. The margin to 200 ms is 31 ms at worst. A column scrolled further, or a change under the bench's load, could miss the target.
   - `level-reads.mjs` failed at its sidebar step (`.comments-toggle` no longer exists) on main as well, before M23. Main fixed it in 0e5a0a5, which came in with the rebase. The steps before it all pass with the shared `scrollColumnTo`.
   - The first Chromium run was stopped by a 5-minute timeout after its first two renames, and left their names on the board copy (now put back). Later runs found no hang; the cause was not found.
-- **M23.4 Docs** (01/12/2026, commit 72f9f41). M23's parts only; M22a.12's server docs come from their own branch. Design section 5: an "M23" block with what was built (the polling fallback, the MCP test, the 200 ms check and its times), what was left out and why, and the 64-stream text; section 10's M23 row; `server/MILESTONES.md`, `server/BRIEF.md` (the live-updates line moved off the `--check` bullet to the `/api/events` bullets), `web/MILESTONES.md`, `web/BRIEF.md` and the web changelog (the polling and the 502 message the operator kept). Reviews (mr-review and STYLE.md, each in its own subagent), five rounds:
+- **M23.4 Docs** (01/12/2026, commit 691696f). M23's parts only; M22a.12's server docs come from their own branch. Design section 5: an "M23" block with what was built (the polling fallback, the MCP test, the 200 ms check and its times), what was left out and why, and the 64-stream text; section 10's M23 row; `server/MILESTONES.md`, `server/BRIEF.md` (the live-updates line moved off the `--check` bullet to the `/api/events` bullets), `web/MILESTONES.md`, `web/BRIEF.md` and the web changelog (the polling and the 502 message the operator kept). Reviews (mr-review and STYLE.md, each in its own subagent), five rounds:
   - Round 1 applied: M19's 65th page did reopen every 3 s, so "did not reload itself" was wrong; the reason for leaving the event kinds out is "every case shows within 200 ms", as the scrolled case takes up to 169 ms, not "about 6 ms"; one phrase for the fallback in every row; `watch` calls back and the page reads; "interval", not "beat"; the cost list as a sub-list, with the two costs the table had; a line in `web/BRIEF.md`. STYLE 5.3 (no dead design kept as current): the unbuilt "Events", "How the page uses them" and "Gaps" removed, with a pointer to commit 474391b. STYLE 3.1 (one source of truth): the fallback stated fully once, in the M23 block, and pointed to from the rest.
   - Round 2 applied: "from the first give-up" (the interval runs on through later give-ups, `polling ??=`); section 10's row without "about 6 ms"; "within", not "well within", 200 ms; section 4's `rank` line no longer says the page places by rank; the MCP test makes `watch` call back; the done-when names the ticket's table of events and gaps; `server/BRIEF.md`'s `list_column` re-key gap points to section 4, not 5 (older text).
   - Round 3 applied: the `web/BRIEF.md` line points to the design; the M23 block names the `watch` callback, as `requestRead` does not read the decisions pane.
   - Round 4 applied: the re-read listed once (the decisions pane added to the M20 bullet, the M23 block points there); the `web/BRIEF.md` pointer is a link.
   - Round 5 found nothing new in either pass.
   - Sent to the operator, not applied: `TicketCard.rank` stays in the API with no use in the page (STYLE 5.3 by analogy). Removing it changes the API, the server and MCP, so it is a decision, not a docs fix.
+
+## Gate (01/12/2026)
+
+Over all of M23 (531f584, fd16c33, 56b99a7 on main; 691696f and the gate's commits on branch m23-4): the `mr-review` skill, a `STYLE.md` pass and a `WEB_STYLE.md` pass, each in its own subagent, seven rounds. The branch was rebased onto main twice (339b72c, then 9bd3a47), with round 5 run after the first.
+
+- Round 1 applied:
+  - The page's card count in one place for the checks (`scrollColumnTo` and `live-real.mjs` had two copies). On the second rebase main had made the same change (`cardsIn`, 6c251ff), so the branch uses main's.
+  - `settled` loops with do/while, with no -1 to start it (STYLE 3.5).
+  - `columnCards` gives null when the column has fewer than 20 pages; before, a 2-page column passed the guard and the deep case could time a shallow re-read.
+  - The check's times only in design section 5; section 10 and `server/MILESTONES.md` point there (one source of truth).
+  - The ticket: the table names the MCP test; item 1's commit is the one on main; items 1 to 4 ticked; the Status line.
+- Round 2 applied: `columnCards` takes the level already read (one read, not two) and its comment says when it gives null; items 2 and 3 name their commits; the Board line no longer says "in To do".
+- Round 3 applied: `columnCards` reads the parent from `level.parent.id`, not from a second argument.
+- Round 4: nothing new in all three passes.
+- Round 5 (after the first rebase) applied: one MCP request for the checks, `callTool` in `.scratch/web/checks/mcp.mjs`, used by `live-real.mjs` and `decisions.mjs` (one component per job); M23.4's commit after the rebase; the M22 naming note in the past tense.
+- Round 6 applied: `toolArguments`, not `args` (Web 6.1); `mcp.mjs`'s comments as sentences that say why the request repeats its method, tool and revision, and that `callTool` is for tools that give a value.
+- Round 7: nothing new in all three passes.
+- Not applied:
+  - Sharing `callTool` with `events.test.ts`'s own MCP request: that test runs under vitest in `web/` and cannot import from `.scratch/`; a wrong revision fails loudly (the server refuses it).
+  - Prettier layout of the `.scratch` check scripts: they were never Prettier-formatted and sit outside `web/`.
+  - `text.includes('"error"')` in the MCP call also matches a value that is exactly `error`: older than M23.
+- Sent to the operator: `TicketCard.rank` stays in the API with no use in the page (from M23.4's reviews).
+
+Checks on the result:
+- `npm run check`: 0 errors, 0 warnings (12 to 28 s). `npm test`: 58 files, 1,329 tests pass after the second rebase (check and test 72 s together); 1,314 after the first (94 s), 1,304 before it (89 s). The first run before the gate failed only the known "scrolls as far in the same time at 60 and at 120 frames a second", which passed with its file alone.
+- `zig build test`: exit 0 (186 s, then 345 s after the first rebase, each with a fresh cache), no server code in M23.
+- Item 3's check (`live-real.mjs`, port 4199, private debugging ports 9395 and 9396, a copy of the bench's one-level file `one-level-v11-t999999.db`, this branch's server and web build), about 45 runs between 11:36 and 12:17 while other work ran on the machine (load average 7 to 64 on 10 cores):
+  - The top level and TL-1's level passed in all runs but two, each at load 17 or more: TL-1's level at 301 and 219 ms (load 25), and the top level at 324 and 232 ms (load 18, the build from before the second rebase).
+  - The deep case (Backlog scrolled 20 pages, 1,950 cards) failed in most runs at load 12 and over: 206 to 848 ms in Chromium, 207 to 783 ms in Zen.
+  - At load 11 and under (12 runs, 12:06 to 12:10, before the second rebase): 11 passed all 7 lines, deep at most 176 ms (Chromium) and 138 ms (Zen); one Chromium run had the deep case by MCP at 235 ms.
+  - After the second rebase (6 runs at load 12 to 49): 1 passed; deep up to 841 ms.
+  - Not a regression: the web build of fd16c33 (M23.3) and of the gate's commit before the second rebase gave the same deep times as this branch, run in turn under the same load.
+  - Where the time goes: in the browser the 20 page reads took 90 to 537 ms under load, against 22 to 32 ms from a plain client at the same time; the render after them took about 90 to 130 ms more. So the page's main thread, sharing the CPU, is the cost, not the server.
+- Result: the reviews and the test suites pass. The 200 ms check passes on a quiet machine, but not reliably under the machine's other work, so the gate is not passed on that point. The decision is the operator's (the report to the main agent gives the options).
