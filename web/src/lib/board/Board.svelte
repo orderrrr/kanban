@@ -170,11 +170,12 @@
 	// a carried card.
 	let stages = $state<HTMLElement | null>(null);
 
-	// Where the carry `carry`, held with the pointer at (x, y), would land. In
-	// a column it lands by the carried card's box, not the pointer, so where
-	// the card was grabbed makes no difference. In the column that already
-	// holds its gap, the gap moves from where it is (`nextGap`); in a column
-	// just entered, it opens by the carried card's middle.
+	// Gives where the carried cards in `carry` would land, with the pointer
+	// at (x, y). In a column they land by the carried card's box, not the
+	// pointer, so where the card was grabbed makes no difference. In the
+	// column that already holds its gap, the gap moves from where it is
+	// (`nextGap`); in a column just entered, it opens by the carried card's
+	// middle.
 	function targetAt(
 		x: number,
 		y: number,
@@ -326,6 +327,10 @@
 				lifts++;
 				landed = [];
 				const group = groupFor(ticket);
+				// For a group, this place counts the carried cards above the
+				// grabbed one, so it is too low among the cards left; the move
+				// that lifts it finds the gap again from the carried card's box
+				// (`nextGap` moves it up) before the board is drawn.
 				const target: Target = { onTab: false, ...placeOf(ticket) };
 				carried = { ticket, group, lifted, x, y, target, tilt: 0, landing: null };
 				startEdgeScroll();

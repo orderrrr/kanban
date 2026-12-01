@@ -159,6 +159,8 @@ Run again on item 2's build at 1440 px in Chromium: (a), (c) and (e) fail as bef
 
 Round 3 (commit "TL-271.1: drag-gaps check, review round 3"): all three found that the page's matrix reading no longer matched `glideDown` after item 3's round 2 (it lacked the guard and `?? 0`). It is now the same code, named `glideDown`. `code-style`: `backAndForth` skipped a gap that closed or opened again; now counted as going back. `code-style` and `docs/WEB_STYLE.md` (Web 2.2): (c) kept two nullable values that had to agree; now one `outcome`, a failure or a time.
 
+Round 4: `mr-review` and `docs/WEB_STYLE.md`, no findings. `code-style`: `look()` read each row's computed transform twice; now once (commit "TL-271.1: drag-gaps check, review round 4").
+
 ### 2. The gap's border inside its height
 
 Commit "TL-271.2: the gap as tall as the card". `.gap` in `Column.svelte` takes `box-sizing: border-box`, so its 1 px border is inside the carried card's height. Test first: `drag-gaps.mjs` (d) failed before (18 cards moved by 2 px) and passes after at 1440, 750 and 390 px in Chromium.
@@ -177,6 +179,8 @@ Round 2 (commit "TL-271.3: glideDown, review round 2"):
 
 Round 3: `docs/WEB_STYLE.md` (Web 7.1) and `code-style`: the `?? 0` path had no test. `glideDown('matrix(1, 0)')` is 0 now, tested (commit "TL-271.3: glideDown, review round 3"). `mr-review`: no findings.
 
+Round 4: no findings from any of the three.
+
 `npm run check` found that the committed `glideDown` read a possibly missing array value; commit "TL-271.3: glideDown passes the type check" gives 0 for it.
 
 ### 4. middlesOf reads resting middles
@@ -191,13 +195,30 @@ Round 1:
 
 Commit "TL-271.4: middlesOf, review round 1". The board tests (350) and `npm run check` pass.
 
+Round 2: `docs/WEB_STYLE.md` and `code-style` on the commit, no findings. `mr-review` and `code-style`: item 6 later moved the carried card's middle off the test's line, so the inert test passed with or without the filter. Fixed in item 6's round: it carries to 300, where it fails without the filter (lands at 2) and passes with it.
+
 ### 5. nextGap
 
 Commit "TL-271.5: nextGap". `nextGap(carried, middles, gap)` in `lift.ts` moves the gap down while the carried card's bottom is below the next resting middle, or else up while its top is above the one before. Test first: its seven tests in `lift.test.ts` (stays between, down at the bottom edge, up at the top edge, several places in one step, the 10 px band after a move, stops at the top and the end, never among rows out of sight) failed before the function and pass after. `npm run check` passes.
 
+Round 1:
+
+- `mr-review`: (1) a gap past the end (a card taken away by another client during the carry) never moved, as the first middle above was missing. Fixed: it starts from the end. Test first: "moves from the end when the cards are fewer than its place" failed before (gave 3) and passes. (2) The comment said rows out of sight are never passed, but a gap scrolled out among them moves out past them, rightly. The comment now says so, and the test covers it.
+- `code-style` and `docs/WEB_STYLE.md`: no findings.
+
+Commit "TL-271.5: nextGap, review round 1".
+
 ### 6. targetAt uses the carried card's box
 
 Commit "TL-271.6: land by the carried card, not the pointer". `targetAt` takes the carry (its group, the grab offset and height, and its target so far). The carried card's box is the pointer less the grab offset, with the lifted height. In the column that holds the gap, `nextGap` moves it from where it is; in a column just entered, `landingIndex` of the carried card's middle opens it. Tests first, in `Board.svelte.test.ts`: "lands a card by where it is carried, wherever it was grabbed" (grabbed at its top and at its bottom, carried to the same place, both land at 2) failed for the top grab before; "moves the gap by the carried card's leading edge against the next card's middle" (stays at 1 while the bottom is short of the middle, 2 once past) failed for the second case before. Both pass after. Two older tests changed their numbers, not their point: "lands a card by where the cards rest" now carries to 300 (the carried card's middle, not the pointer, decides), and V5's "lands the card where the scroll brought it" lands at 20, not 21, as the carried card is 50 px above the pointer there; it still lands one row later than before the scroll. The board tests (354) and `npm run check` pass. `drag-gaps.mjs` at 1440 px in Chromium: (a) passes for every grab and the tall card, with (b) and (d); (c) and (e) still fail, for items 7 and 8.
+
+Round 1 (commit "TL-271.6: targetAt, review round 1"):
+
+- `mr-review` and `code-style`: (1) item 4's inert test no longer proved its claim (above). Fixed. (2) `carryGrabbed` copied `hold`. Now one `press(name, pressY, moves)` lets the board draw after each move; `hold`, `carryGrabbed` and item 7's test use it.
+- `code-style`: (3) a target's index meant two things at the lift: `placeOf` counts a group's carried cards above the grabbed one. The move that lifts it corrects the gap with `nextGap` before the board is drawn, so no wrong place shows or lands; a comment there says so. (4) The three-part condition in the ternary. Fixed in item 8 by `gapIndexIn`. (5) and `docs/WEB_STYLE.md` (Web 7.1): the leading-edge test's "stays" case was 5 px short of the line. Now on it (bottom 250 against middle 250).
+- `docs/WEB_STYLE.md` and `mr-review`: `targetAt`'s comment began with a fragment. Now "Gives where the carried cards in `carry` would land".
+
+The board tests (360) and `npm run check` pass.
 
 ### 7. A stable gap for Column
 

@@ -586,17 +586,31 @@ describe('a level with more tickets than it has loaded', () => {
 		});
 	}
 
-	// Lifts the card named `name`, pressed in the In progress column, and
-	// holds it at (toX, toY).
-	async function hold(name: string, toX: number, toY: number): Promise<void> {
+	// Presses the card named `name` at height `pressY`, 700px across, in the
+	// In progress column, then moves the pointer through `moves`, letting the
+	// board draw after each.
+	async function press(name: string, pressY: number, moves: [number, number][]): Promise<void> {
 		const card = screen.getByRole('heading', { name });
-		await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 700, clientY: 150 });
-		const moveTo = (x: number, y: number) =>
+		await fireEvent.pointerDown(card, {
+			button: 0,
+			isPrimary: true,
+			clientX: 700,
+			clientY: pressY
+		});
+		for (const [x, y] of moves) {
 			window.dispatchEvent(
 				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
 			);
-		moveTo(700, 170);
-		moveTo(toX, toY);
+			await tick();
+		}
+	}
+
+	// Lifts the card named `name`, pressed 150px down, and holds it at (toX, toY).
+	async function hold(name: string, toX: number, toY: number): Promise<void> {
+		await press(name, 150, [
+			[700, 170],
+			[toX, toY]
+		]);
 	}
 
 	async function carry(name: string, toX: number, toY: number): Promise<void> {
@@ -697,13 +711,14 @@ describe('a level with more tickets than it has loaded', () => {
 		const onEdit = vi.fn(async () => true);
 		renderWideLevel({ onEdit });
 		// Wide 2 is leaving: inert, and held where it was drawn by a translate
-		// of 100px. Without it, Wide 3 is the second card, and a card carried
-		// to 200 lands before it, at 1.
+		// of 100px. Without it, Wide 3 is the second card, resting at 200 to
+		// 300; the carried card, pressed 150px below its top, is at 150 to
+		// 250, and its middle, 200, lands it before Wide 3, at 1.
 		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
 		if (wideTwo === undefined) throw new Error('To do has no second card');
 		wideTwo.setAttribute('inert', '');
 		wideTwo.style.transform = 'matrix(1, 0, 0, 1, 0, 100)';
-		await carry('Moving', 450, 200);
+		await carry('Moving', 450, 300);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
 				kind: 'moveTicket',
@@ -714,23 +729,13 @@ describe('a level with more tickets than it has loaded', () => {
 		);
 	});
 
-	// Presses the card named `name` at height `pressY`, 700px across, then
-	// moves the pointer through `moves`, letting the board draw after each,
-	// and drops it at the last.
-	async function carryGrabbed(name: string, pressY: number, moves: [number, number][]) {
-		const card = screen.getByRole('heading', { name });
-		await fireEvent.pointerDown(card, {
-			button: 0,
-			isPrimary: true,
-			clientX: 700,
-			clientY: pressY
-		});
-		for (const [x, y] of moves) {
-			window.dispatchEvent(
-				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
-			);
-			await tick();
-		}
+	// As `press`, then drops the card where the last move left it.
+	async function carryGrabbed(
+		name: string,
+		pressY: number,
+		moves: [number, number][]
+	): Promise<void> {
+		await press(name, pressY, moves);
 		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 	}
 
@@ -761,7 +766,7 @@ describe('a level with more tickets than it has loaded', () => {
 	);
 
 	it.each([
-		['stays above it while its bottom is short of that middle', 145, 1],
+		['stays above it while its bottom is on that middle', 150, 1],
 		['moves below it once its bottom passes that middle', 151, 2]
 	])(
 		"moves the gap by the carried card's leading edge against the next card's middle: it %s",
@@ -790,16 +795,10 @@ describe('a level with more tickets than it has loaded', () => {
 	it("does not start the cards' glides afresh on a move that keeps the gap where it is", async () => {
 		useScrollingLayout();
 		renderWideLevel();
-		const card = screen.getByRole('heading', { name: 'Moving' });
-		await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 700, clientY: 10 });
-		const moveTo = async (x: number, y: number) => {
-			window.dispatchEvent(
-				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
-			);
-			await tick();
-		};
-		await moveTo(700, 30);
-		await moveTo(450, 100);
+		await press('Moving', 10, [
+			[700, 30],
+			[450, 100]
+		]);
 		const gap = within(toDoList())
 			.getAllByRole('listitem')
 			.find((row) => within(row).queryByText('Drop here') !== null);
@@ -808,7 +807,10 @@ describe('a level with more tickets than it has loaded', () => {
 		// among them; nothing else measures the gap while it holds still.
 		const measure = vi.mocked(Element.prototype.getBoundingClientRect);
 		measure.mockClear();
-		await moveTo(450, 101);
+		window.dispatchEvent(
+			new PointerEvent('pointermove', { clientX: 450, clientY: 101, isPrimary: true })
+		);
+		await tick();
 		expect(measure.mock.contexts).not.toContain(gap);
 		window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 	});
