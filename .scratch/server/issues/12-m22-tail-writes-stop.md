@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: in progress (plan, seams and limits approved by the operator, 26/11/2026)
+Status: resolved (signed off by the operator, 01/12/2026; deployed to 4180 the same day at 903d9cc)
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Blocked by: 09 (M21, signed off 26/11/2026)
@@ -310,3 +310,5 @@ Scope: M22's commits ec18798 (M22.1), 9a0401d (M22.2), b0554b8 (M22.3), bbc9cdd 
 - TL-108 (search) and TL-111 (ticket colours): web, not this milestone.
 
 ## Comments
+- **Signed off and deployed** (01/12/2026). The operator signed M22 off. 903d9cc built in a clean worktree (ReleaseSafe), tried with `--check` on a backup of the live board (migrations 7 to 11 and the 1 KiB rebuild, 227 tickets kept, integrity ok), installed (the old binary kept as `server.before-m22`) and restarted with `restart4180.sh`. The live board is at schema 11, 1 KiB pages, with its own copies `board.db.before-7` and `board.db.before-pages`. M22a's server half on main (its search index and store code) went live with it; its routes and web half come with M22a.
+
