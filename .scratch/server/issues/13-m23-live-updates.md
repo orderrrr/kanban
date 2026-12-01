@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 26/11/2026, with the lean scope (items 1 to 5, web only) and the points under "Decided". Order: M23.2, then M23.3 as far as it can go, then M23.1 once M22a.17's colour half is on main.
+Status: plan approved by the operator on 26/11/2026, with the lean scope (items 1 to 5, web only) and the points under "Decided". Items 1 to 4 done; the gate (item 5) under way. Resolved only after the operator signs it off.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-210 (under TL-2), with items M23.1 to M23.5 as TL-211 to TL-215 in To do.
@@ -71,7 +71,7 @@ measured). Item 3 measures it.
 | Case | Test |
 |---|---|
 | A committed change from a route sends `changed` | `test_tcp.zig`: "an event stream gets an event after a change from another connection" |
-| A change from MCP sends `changed` (same `api.operations` path) | `events.test.ts`: "hears a change made by another client within a second" covers a route; M23.2 adds MCP |
+| A change from MCP sends `changed` (same `api.operations` path) | `events.test.ts`: "hears a change an agent made through MCP within a second" (M23.2) |
 | A refused change sends nothing | `operations.zig`: "a refused change counts nothing", "a refused decision change counts nothing" |
 | A burst of changes comes as one event, newest ID | `Streams.zig`: "a burst of changes ends at the newest ID" |
 | A stream gets only changes after it joined | `Streams.zig`: "a joining stream gets the changes after it joined, and only those" |
@@ -119,17 +119,17 @@ Each item gets the web reviews (`mr-review` and `WEB_STYLE.md`, each in a
 separate subagent), its findings applied and its own commit (`M23.1: …`).
 Tests come first (the `tdd` skill).
 
-- [ ] 1. **Polling while the stream is given up.** `watch` in
+- [x] 1. **Polling while the stream is given up.** `watch` in
   `http-api.ts`: when the browser gives a stream up for good, it calls back
   every 10 s (`pollDelayMilliseconds`, beside `reopenDelayMilliseconds`) until
   a stream opens or watching stops. The 3 s reopen stays as it is. Tests
   (fake timers): a call back at 10 s and at 20 s while given up; none after a
   stream opens; none after watching stops; a stream the browser is
   reconnecting to itself (`streamConnecting`) gets no polling.
-- [ ] 2. **The MCP event case.** In `events.test.ts`, against the real
+- [x] 2. **The MCP event case.** In `events.test.ts`, against the real
   binary: a change made through `/mcp` calls the page back within a second.
   Closes the one row of the table with no test of its own.
-- [ ] 3. **The 200 ms check.** `live-real.mjs` times each outside change
+- [x] 3. **The 200 ms check.** `live-real.mjs` times each outside change
   (one by HTTP, one by MCP) from the change's answer to the card's new name in
   the page, with a `MutationObserver` started before the change (the 50 ms
   polling of `shows` is too coarse for 200 ms). Three cases: the top level, a
@@ -137,7 +137,7 @@ Tests come first (the `tdd` skill).
   Run in Chromium and Zen against a copy of the bench's one-level file (120
   MiB, the only kept file with a column that deep), never the operator's
   board (`guard.mjs`). The times go on the ticket.
-- [ ] 4. **Docs.** Design section 5: what M23 built (the polling), what was
+- [x] 4. **Docs.** Design section 5: what M23 built (the polling), what was
   left out and why (the table above), the 64-stream limit text. Section 10 and
   `server/MILESTONES.md`: M23's row. `server/BRIEF.md`: the line "Live updates
   with event kinds (M22) come later". `web/MILESTONES.md`: M23's row.
@@ -169,7 +169,7 @@ Tests come first (the `tdd` skill).
 
 ## Item reviews
 
-- **M23.1 Polling while the stream is given up** (01/12/2026, commit 7be503c). `watch` in `http-api.ts` calls back every `pollIntervalMilliseconds` (10 s) from the first give-up until a stream opens or watching stops; the 3 s reopen is unchanged. Six new tests (fake timers): calls at 10 s and 20 s (with the 9,999 ms boundary); one beat through seven give-ups in a row; none after a stream opens; a new beat after a later give-up; none after stop; none while the browser reconnects by itself. Each checked red first (the reconnect case already held, through the existing guard). Reviews (mr-review, STYLE.md, WEB_STYLE.md, each in its own subagent), four rounds:
+- **M23.1 Polling while the stream is given up** (01/12/2026, commit 56b99a7). `watch` in `http-api.ts` calls back every `pollIntervalMilliseconds` (10 s) from the first give-up until a stream opens or watching stops; the 3 s reopen is unchanged. Six new tests (fake timers): calls at 10 s and 20 s (with the 9,999 ms boundary); one beat through seven give-ups in a row; none after a stream opens; a new beat after a later give-up; none after stop; none while the browser reconnects by itself. Each checked red first (the reconnect case already held, through the existing guard). Reviews (mr-review, STYLE.md, WEB_STYLE.md, each in its own subagent), four rounds:
   - Round 1 applied: the constant renamed from the plan's `pollDelayMilliseconds` to `pollIntervalMilliseconds`, as it is a repeat period, not a one-time delay; one copy of the reason, in the `watch` comment, which names `watch` and the interval; the loop comment a full sentence (Web 6.2); the reconnect test sends a `changed`, so its name ("calls back only on events") is true.
   - Round 2 applied: the restart test checks 9,999 ms then 10,000 ms after the second give-up, so it pins the new beat to that give-up; `streams[1]!` where the stream must exist (Web 2.3 allows `!` in tests).
   - Not applied: the constant's comment as a full sentence (the same form as `reopenDelayMilliseconds` beside it); one word for "poll" and "calls back" (the constant's comment joins them); a comment on why `stop` does not reset `polling` (watching is over, as with `reopening`); `?.` in place of the `!` from round 2 (the reverse of a fix Web 2.3 supports); `!` in the reconnect test (it now expects one call, so a missing stream fails it); "from each give-up after a stream was open" in the comments ("until a stream opens" already covers the restart).
