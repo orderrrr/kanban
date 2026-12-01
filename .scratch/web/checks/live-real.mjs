@@ -139,10 +139,10 @@ async function settled(column) {
 	} while (count !== before);
 }
 
-// Reads the first `pageCount` pages of `column` of `parent`'s level, as the
-// page loads them; gives their cards, or null when the column has fewer pages.
-async function columnCards(parent, column, pageCount) {
-	const level = await call('GET', `/api/levels/${parent}`);
+// Reads the first `pageCount` pages of `column` of `parent`'s level `level`,
+// as the page loads them; gives their cards, or null when the column has
+// fewer than `pageCount` pages.
+async function columnCards(level, parent, column, pageCount) {
 	const cards = [...level.columns[column].cards];
 	let cursor = level.columns[column].next;
 	for (let pages = 1; pages < pageCount; pages += 1) {
@@ -158,7 +158,7 @@ try {
 	await openBrowser(browserName, scratch);
 	const level = await call('GET', `/api/levels/${parent}`);
 	const [column] = Object.entries(level.columns).sort(([, left], [, right]) => right.count - left.count)[0];
-	const cards = await columnCards(parent, column, scrolledPageCount);
+	const cards = await columnCards(level, parent, column, scrolledPageCount);
 	if (cards === null) throw new Error(`${parent} has no column of ${scrolledPageCount} pages`);
 	const top = await call('GET', '/api/levels/top');
 	const topCard = Object.values(top.columns).flatMap((each) => each.cards)[0];
