@@ -375,6 +375,9 @@ The Zig gate over items 1 to 5 (`mr-review`, a `STYLE.md` pass and a `TIGER_STYL
   - TIGER_STYLE.md: `next_cursor` asserts the cursor is on the last card given, as `assert_limited` does; the test board's comment says why its answer buffer is 512 KiB; the cap test's comment says what it checks, not "20 pages joined" (mr-review's nit and STYLE.md's note too); `format_arguments`, not `column_named`.
   - mr-review, web: a comment on why the sidebar's re-read keeps its own check, and this record's round 1 line corrected to say so.
   - STYLE.md and WEB_STYLE.md: nothing found.
+- Round 3 (on round 2's fixes and the rebase onto cee13cd, whose one conflict kept main's `search_row_count_max` beside the 512 KiB test buffer): server, nothing found in all three passes, so the Zig gate is passed. Web: WEB_STYLE.md found nothing; mr-review passed, with two nits.
+  - Applied: the sidebar comment in three short sentences (both web passes named it).
+  - Not applied: the fake's search cap checks its range with `Number.isInteger` and a negated condition, where this branch's count uses `Number.isSafeInteger` and a named check. The search cap is main's (M22a.27), outside this ticket.
 
 ## Decided (the operator may change any of them)
 
