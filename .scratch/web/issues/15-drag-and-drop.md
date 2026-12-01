@@ -149,10 +149,26 @@ Reviews in separate subagents, round 1:
 
 The fixed check, run on item 2's build in Chromium: as before, except (d), which item 2 fixes.
 
+Round 2 (commit "TL-271.1: drag-gaps check, review round 2"):
+
+- `mr-review`: (1) `backAndForth` missed a return on the first pair of changes. Fixed: a sweep goes one way, so any change against its way counts. (2) A change that closed the gap was skipped. Now a fault ("the gap closed"). (3) An unrounded shift in a detail. Rounded.
+- `code-style`: (1) as `mr-review` (2). (2) The page's matrix reading copies `glideDown` in `lift.ts`; a comment says to change both. (3) (c) had two exits; now one `check`, with the cause named ("the gap did not pass the card", "the card did not glide", "still gliding after 1000 ms"). (4) The 1 px early bound is named, `edgeEarlyMax`, with its reason. (5) (d) says "moves no other card", as it compares every card. (6) The sweep's loop counts steps.
+- `docs/WEB_STYLE.md`: Web 4.3, the tall cards' dates are local dates, not `toISOString()` of now. Web 6.1, `lift` gives `{ pointerX, pointerY }`, held as `pressed`. Web 4.4, the clean-up swallows only a 404 and reports any other failure. Web 2.2, a check with no detail passes `null`, not `''`.
+
+Run again on item 2's build at 1440 px in Chromium: (a), (c) and (e) fail as before, (b) and (d) pass.
+
 ### 2. The gap's border inside its height
 
 Commit "TL-271.2: the gap as tall as the card". `.gap` in `Column.svelte` takes `box-sizing: border-box`, so its 1 px border is inside the carried card's height. Test first: `drag-gaps.mjs` (d) failed before (18 cards moved by 2 px) and passes after at 1440, 750 and 390 px in Chromium.
 
+Reviews: `code-style` and `docs/WEB_STYLE.md`, no findings. `mr-review`: the commit message says nothing below moves "when it is dropped and saved", but nothing measured the save. Item 9 measures it.
+
 ### 3. restingMiddle
 
 Commit "TL-271.3: restingMiddle". `restingMiddle(box, transform)` in `lift.ts` gives a row's middle without the up and down part of its running glide, from `none`, a `matrix(...)` or a `matrix3d(...)`. Test first: its three tests in `lift.test.ts` failed before the function (not exported) and pass after.
+
+Round 2 (commit "TL-271.3: glideDown, review round 2"):
+
+- `code-style`: (1) `restingMiddle` and `seenMiddle` both worked out a middle, and item 4 could not pass one to the other. Fixed: the function is now `glideDown(transform)`, the offset down alone; `middlesOf` takes it from the drawn top and hands `seenMiddle` the resting box. (2) A test that a sideways glide leaves the offset 0. Added.
+- `docs/WEB_STYLE.md`: (1) Web 7.1 and 4.5, a transform it cannot read (`''`, as jsdom gives, or `translateY(...)`) gave `NaN`, which would land a card last. Now a guard clause gives 0, with a test. (2) Web 6.2, the comment named a use not yet made. It now says what the offset is for.
+- `mr-review`: no findings.

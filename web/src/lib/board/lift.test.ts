@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, frameSeconds, landingIndex, restingMiddle, seenMiddle } from './lift';
+import { edgeSpeed, frameSeconds, glideDown, landingIndex, seenMiddle } from './lift';
 
 describe('seenMiddle', () => {
 	const list = { top: 100, bottom: 400 };
@@ -19,22 +19,27 @@ describe('seenMiddle', () => {
 	});
 });
 
-describe('restingMiddle', () => {
-	const row = { top: 130, height: 40 };
-
-	it('gives the middle of a row that is not gliding', () => {
-		expect(restingMiddle(row, 'none')).toBe(150);
+describe('glideDown', () => {
+	it('is 0 for a row that is not gliding', () => {
+		expect(glideDown('none')).toBe(0);
 	});
 
-	it('takes away the up and down part of a glide, as a 2D matrix gives it', () => {
-		expect(restingMiddle(row, 'matrix(1, 0, 0, 1, 0, 30)')).toBe(120);
-		expect(restingMiddle(row, 'matrix(1, 0, 0, 1, 12, -20)')).toBe(170);
+	it('gives the up and down part of a glide, as a 2D matrix gives it', () => {
+		expect(glideDown('matrix(1, 0, 0, 1, 0, 30)')).toBe(30);
+		expect(glideDown('matrix(1, 0, 0, 1, 12, -20)')).toBe(-20);
 	});
 
-	it('takes away the up and down part of a glide, as a 3D matrix gives it', () => {
-		expect(
-			restingMiddle(row, 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 30, 0, 1)')
-		).toBe(120);
+	it('is 0 for a transform it cannot read', () => {
+		expect(glideDown('')).toBe(0);
+		expect(glideDown('translateY(30px)')).toBe(0);
+	});
+
+	it('is 0 for a glide only sideways', () => {
+		expect(glideDown('matrix(1, 0, 0, 1, 12, 0)')).toBe(0);
+	});
+
+	it('gives the up and down part of a glide, as a 3D matrix gives it', () => {
+		expect(glideDown('matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 30, 0, 1)')).toBe(30);
 	});
 });
 

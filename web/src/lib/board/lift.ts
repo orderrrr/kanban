@@ -108,17 +108,19 @@ export function middlesOf(container: Element, selector: string): number[] {
 	});
 }
 
-// Gives the vertical middle of a row drawn at `box` where it rests, without
-// the up and down part of its running glide. `transform` is the row's
+// Gives how far down a row's running glide draws it, from the row's
 // transform as `getComputedStyle` gives it: `none`, or a 2D or 3D matrix,
-// whose sixth or fourteenth value is the glide's offset down. So a glide in
-// flight never changes where a carried card would land.
-export function restingMiddle(box: { top: number; height: number }, transform: string): number {
-	const middle = box.top + box.height / 2;
-	if (transform === 'none') return middle;
-	const values = transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number);
-	const down = transform.startsWith('matrix3d') ? values[13] : values[5];
-	return middle - down;
+// whose sixth or fourteenth value is the offset down. Taking it from the
+// drawn box gives where the row rests, so a glide in flight never changes
+// where a carried card would land. A transform it cannot read, as where no
+// style is computed, counts as no glide, so a middle is never lost.
+export function glideDown(transform: string): number {
+	if (!transform.startsWith('matrix')) return 0;
+	const values = transform
+		.slice(transform.indexOf('(') + 1, -1)
+		.split(',')
+		.map(Number);
+	return transform.startsWith('matrix3d') ? values[13] : values[5];
 }
 
 // Gives a row's vertical middle, or, for a row scrolled out of its list,
