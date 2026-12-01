@@ -293,7 +293,8 @@ pub const Outcome = union(enum) {
     }
 };
 
-/// The longest sentence written, with the longest ID.
+/// Room for the longest sentence written: the `TooLong` sentence (asserted
+/// below), or one with the longest ID (see the test).
 const sentence_bytes_max: u32 = 256;
 /// The `TooLong` sentence: every text's limit, as a caller cannot tell from
 /// the code which of its texts was too long.
@@ -317,6 +318,7 @@ const too_long_sentence = std.fmt.comptimePrint(
 comptime {
     std.debug.assert(too_long_sentence.len <= sentence_bytes_max);
 }
+
 /// The colours' API names, as "red, orange, ..., purple", built from
 /// `board.Colour` so the `BadColour` sentence names every one.
 const colour_names = names: {
@@ -551,6 +553,8 @@ test "each refusal has a plain sentence that names its ID" {
     }
 }
 
+// Each text's limit is in the sentence, worded as the sentence words it. A
+// limit added to `board.limits` without a phrase here is not caught.
 test "the too_long sentence names every text's limit" {
     var buffer: [sentence_bytes_max]u8 = undefined;
     const refused: Outcome.Refused = .{ .refusal = error.TooLong, .id = null };

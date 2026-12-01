@@ -40,9 +40,8 @@ comptime {
 /// The bytes `fold` may need for a text of `text_bytes` bytes.
 pub fn bytes_max(text_bytes: u32) u32 {
     std.debug.assert(text_bytes <= text_bytes_max);
-    // Rounded down: each code point grows by at most half its bytes, rounded
-    // down (checked above), so the text grows by at most half its bytes,
-    // rounded down.
+    // Each code point grows by at most half its bytes, rounded down (checked
+    // above), so a text grows by at most half its bytes, rounded down.
     const bytes = text_bytes + @divFloor(text_bytes, 2);
     std.debug.assert(bytes >= text_bytes);
     return bytes;

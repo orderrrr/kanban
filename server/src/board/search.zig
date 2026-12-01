@@ -410,6 +410,9 @@ test "a query of 2 characters, or of only short words, gives no results" {
     // up, as a short word is not; it is still checked.
     try std.testing.expect(!try query.parse("ab\x00cde"));
     try std.testing.expect(try query.parse("ab\x00cde fgh"));
+    // A query that gives no results keeps none of the last query's words.
+    try std.testing.expect(!try query.parse("ab"));
+    try std.testing.expectEqual(0, query.word_count);
 }
 
 test "a query of 100 characters is read and one of 101 is too long" {
@@ -417,6 +420,7 @@ test "a query of 100 characters is read and one of 101 is too long" {
     const longest = comptime text_rules.repeated("é", limits.search_query_chars_max);
     try std.testing.expect(try query.parse(longest));
     try std.testing.expectError(error.TooLong, query.parse(longest ++ "x"));
+    try std.testing.expectEqual(0, query.word_count);
     // The trim comes before the count.
     try std.testing.expect(try query.parse(" " ++ longest ++ " "));
 }
