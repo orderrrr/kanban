@@ -28,6 +28,10 @@ pub const rank_even_bytes: u8 = 4;
 pub const level_page_card_count: u32 = 50;
 /// The cards in one column on every read after the first.
 pub const column_page_card_count: u32 = 100;
+/// The most cards one read of a column's first cards gives (`first=`): 20
+/// pages, about 400 KB, so a page that shows a deep column reads it again in
+/// one request. A column shown further goes on with pages after a cursor.
+pub const column_first_card_count_max: u32 = 2_000;
 /// The longest comment, in characters after trimming.
 pub const comment_chars_max: u32 = 2_000;
 /// The most comments on the board, on every ticket together.
@@ -104,6 +108,11 @@ comptime {
     std.debug.assert(rank_bytes_max >= 2 * rank_even_bytes);
     std.debug.assert(level_page_card_count >= 1);
     std.debug.assert(level_page_card_count <= column_page_card_count);
+    // The cap on a read of a column's first cards is a whole number of
+    // pages, at least one, and never more than the board holds.
+    std.debug.assert(column_first_card_count_max >= column_page_card_count);
+    std.debug.assert(column_first_card_count_max % column_page_card_count == 0);
+    std.debug.assert(column_first_card_count_max <= ticket_count_max);
     // Every comment can have its own number, and one ticket can hold the most
     // comments a ticket may have.
     std.debug.assert(comment_count_max <= generated_number_max);

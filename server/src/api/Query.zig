@@ -1,5 +1,6 @@
-//! A request's query: the `name=value` pairs after `?`. A route takes at most
-//! one name, so any other name is a malformed request.
+//! A request's query: the `name=value` pairs after `?`. A request gives at
+//! most one name, which its route must take (a column read takes one of two),
+//! so any other name is a malformed request.
 
 const std = @import("std");
 const board = @import("board");
@@ -12,8 +13,9 @@ text: ?[]const u8,
 const Query = @This();
 
 /// The names a route takes: `after` (a column's cursor), `before` (a
-/// comment's ID) and `q` (a search's text).
-pub const Name = enum { after, before, q };
+/// comment's ID), `first` (how many of a column's first cards) and `q` (a
+/// search's text).
+pub const Name = enum { after, before, first, q };
 
 /// The longest value, decoded: as long as the longest target, so every value
 /// a target can carry is read. A search's text over 100 characters that fits
@@ -50,6 +52,21 @@ pub fn value(
     }
     if (found) |decoded| std.debug.assert(decoded.len <= value_bytes_max);
     return found;
+}
+
+/// The name of the query's first pair, for a route that takes one of two
+/// names; `value` then checks that every pair has it. A missing or empty
+/// query, a first pair without `=`, or a name no route takes is `Malformed`.
+pub fn name_first(query: *const Query) error{Malformed}!Name {
+    const text = query.text orelse return error.Malformed;
+    if (text.len == 0) return error.Malformed;
+    const pair_end = std.mem.indexOfScalar(u8, text, '&') orelse text.len;
+    std.debug.assert(pair_end <= text.len);
+    const pair = text[0..pair_end];
+    const equals_index = std.mem.indexOfScalar(u8, pair, '=') orelse return error.Malformed;
+    std.debug.assert(equals_index < pair.len);
+    const name_text = pair[0..equals_index];
+    return std.meta.stringToEnum(Name, name_text) orelse error.Malformed;
 }
 
 /// The value of `name` in the query, as `value` gives it, and `Malformed`
@@ -155,6 +172,25 @@ test "each malformed query is refused" {
             std.debug.print("case: {s}\n", .{text});
             return failure;
         };
+    }
+}
+
+// The first pair's name, for each name a route takes; and `Malformed` for no
+// query, a pair without `=`, an unknown name, or one in another case.
+test "the first pair's name is read" {
+    const none: Query = .{ .text = null };
+    try std.testing.expectError(error.Malformed, none.name_first());
+    const blank: Query = .{ .text = "" };
+    try std.testing.expectError(error.Malformed, blank.name_first());
+    for (std.enums.values(Name)) |name| {
+        var buffer: [16]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buffer, "{s}=1&x", .{@tagName(name)});
+        const query: Query = .{ .text = text };
+        try std.testing.expectEqual(name, try query.name_first());
+    }
+    for ([_][]const u8{ "first", "x=1", "First=1", "=1", "&first=1" }) |text| {
+        const query: Query = .{ .text = text };
+        try std.testing.expectError(error.Malformed, query.name_first());
     }
 }
 

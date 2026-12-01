@@ -226,7 +226,7 @@ Server:
 - [x] 2. **Operation.** `api.operations.list_column_first`, with the same
   asserts as `list_column`, so the route calls the store once per page
   through `operations`, as every route does.
-- [ ] 3. **The column read's query, one type.** `ColumnRead`, a tagged
+- [x] 3. **The column read's query, one type.** `ColumnRead`, a tagged
   union of `after` (a cursor) and `first` (a count from 1 to
   `board.limits.column_first_card_count_max`, 2,000, with its comptime
   asserts), read from the query. `Query` takes `first` as a name, and the
@@ -297,6 +297,12 @@ Web:
   - Applied: the test checks the cursor against the last card given, not a literal 100 (mr-review nit).
   - STYLE.md and TIGER_STYLE.md: nothing found.
   - `zig build test-api`: exit 0.
+
+- **TL-272.3 The column read's query, one type** (01/12/2026). `board.limits.column_first_card_count_max` (2,000) with comptime asserts (a whole number of pages, at least one, at most the board's tickets); `Query` takes `first` and gives the first pair's name (`name_first`); `api.ColumnRead`, a union of `after` (a cursor) and `first` (1 to 2,000), with `ColumnRead.read(query)`; `column_cursor.parse_count` made public, so `first=` is read as a cursor's counts are. Tests, red first (they did not compile): each malformed form under "The new read" (neither name, both in either order, a name twice, empty, 0, 2,001, `01`, `1e3`, `+5`, `-5`, `5.0`, an encoded `5x`, past `u32`, a bad cursor, another name); the two good forms, a count at 1, at 2,000 and percent-encoded; `name_first` for each name and its refusals. The route uses it in item 5. Reviews (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent):
+  - Applied, STYLE.md: `read` is a function of `ColumnRead` (2.2), and `root.zig` exports the type itself, `api.ColumnRead` (1.3).
+  - Applied, TIGER_STYLE.md: `name_first` gives `Malformed` for a missing or empty query in place of null, as its one caller did that (simpler return type); asserts on the slicing in `name_first`, and on the count's upper bound in `read`; the name's text named once.
+  - Applied, mr-review: the comptime comment said a read "gives whole pages", which `first=150` does not; it now says the cap is a whole number of pages. `parse_count`'s comment no longer names a caller.
+  - `zig build test-api test-board`: exit 0.
 
 ## Decided (the operator may change any of them)
 

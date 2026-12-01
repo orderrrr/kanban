@@ -8,6 +8,7 @@ pub const Changes = @import("Changes.zig");
 pub const checks = @import("checks.zig");
 pub const Client = @import("Client.zig");
 pub const column_cursor = @import("column_cursor.zig");
+pub const ColumnRead = @import("column_read.zig").ColumnRead;
 pub const Connections = @import("Connections.zig");
 pub const limits = @import("limits.zig");
 pub const McpCall = @import("McpCall.zig");

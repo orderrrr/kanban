@@ -63,7 +63,7 @@ pub fn parse(text: []const u8) error{Malformed}!Cursor {
 
 /// The count in `text`: decimal digits only, with no leading zero (but `0`
 /// itself), that fit a `u32`.
-fn parse_count(text: []const u8) error{Malformed}!u32 {
+pub fn parse_count(text: []const u8) error{Malformed}!u32 {
     // Checked first, as the leading zero check reads the first digit.
     if (text.len == 0) return error.Malformed;
     if (text[0] == '0') {
