@@ -373,8 +373,8 @@ export type Progress = Record<Column, number>;
 // cards per column, so it never holds the whole board.
 
 // A ticket as a card on a level: the ticket without its description, with
-// its progress, how many comments it has itself, and its place in its column
-// as an opaque key.
+// its progress, how many comments are on it and on every ticket below it, and
+// its place in its column as an opaque key.
 export type TicketCard = Omit<Ticket, 'description'> & {
 	progress: Progress;
 	commentCount: number;
@@ -479,6 +479,11 @@ export function isLevel(value: unknown): value is Level {
 	// tickets do not overlap, so together they are at most the level's.
 	const cardsOpen = cards.reduce((sum, card) => sum + card.openDecisions, 0);
 	if (cardsOpen > openDecisions) return false;
+	// So do their comments under a parent, whose count also has its own.
+	if (typeof count === 'number') {
+		const cardsComments = cards.reduce((sum, card) => sum + card.commentCount, 0);
+		if (cardsComments > count) return false;
+	}
 	if (progress === null) return true;
 	// The tickets below the parent include its sub-tickets and the tickets below
 	// each loaded card. Those sets do not overlap, so their sum is a lower bound.

@@ -166,7 +166,7 @@ function cardOf(
 		parent: ticket.parent,
 		colour: ticket.colour,
 		progress,
-		commentCount: comments.filter((comment) => comment.ticketId === ticket.id).length,
+		commentCount: comments.filter((comment) => family.has(comment.ticketId)).length,
 		openDecisions: decisionCounts(decisions, family).open,
 		rank: String(index).padStart(8, '0')
 	};

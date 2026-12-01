@@ -173,6 +173,24 @@ describe('isLevel', () => {
 				in_progress: { count: 1, cards: [{ ...card, parent: null }], next: null }
 			})
 		],
+		['a card with more comments than its parent', changed(level, 'parentCommentCount', 1)],
+		[
+			"two cards with more comments together than their parent's",
+			{
+				...level,
+				// The progress leaves room for both cards, so only the comments refuse it.
+				parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
+				parentCommentCount: 3,
+				columns: {
+					...level.columns,
+					in_progress: {
+						count: 120,
+						cards: [card, { ...card, id: 'TL-8', rank: 'V003', openDecisions: 0 }],
+						next: '1.0.V003'
+					}
+				}
+			}
+		],
 		['no progress field', changed(level, 'parentProgress', undefined)],
 		['no progress under a parent', changed(level, 'parentProgress', null)],
 		[

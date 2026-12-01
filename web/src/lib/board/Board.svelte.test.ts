@@ -157,11 +157,11 @@ describe('Board', () => {
 		expect(card(/^TL-17 /).queryByText(/done$/)).toBeNull();
 	});
 
-	it("counts a ticket's own comments, and shows nothing when it has none", () => {
+	it('counts the comments on a ticket and every ticket below it, and shows nothing for none', () => {
 		renderBoard();
-		// TL-1 has one comment of its own; those on its sub-tickets are not its own.
-		const count = card(/^TL-1 /).getByText(wholeText('1 comment'));
-		expect(count.getAttribute('title')).toBe('1 comment');
+		// TL-1 has one comment of its own and three on the tickets below it.
+		const count = card(/^TL-1 /).getByText(wholeText('4 comments'));
+		expect(count.getAttribute('title')).toBe('4 comments');
 		expect(card(/^TL-17 /).queryByText(/comment/)).toBeNull();
 	});
 

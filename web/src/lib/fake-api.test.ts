@@ -600,7 +600,7 @@ describe('getLevel', () => {
 		expect(column.next).toBeNull();
 	});
 
-	it("counts a card's own comments, and the parent's with every ticket below it", async () => {
+	it("counts a card's comments and the parent's with every ticket below each", async () => {
 		const { api } = freshApi();
 		const parent = await api.createTicket('Parent', null, null);
 		const child = await api.createTicket('Child', null, parent.id);
@@ -612,7 +612,11 @@ describe('getLevel', () => {
 		await api.addComment(grandchild.id, 'On the grandchild');
 		const level = await api.getLevel(parent.id);
 		expect(level.parentCommentCount).toBe(3);
-		expect(level.columns.backlog.cards[0]?.commentCount).toBe(1);
+		// The child's own comment and its grandchild's.
+		expect(level.columns.backlog.cards[0]?.commentCount).toBe(2);
+		const top = await api.getLevel(null);
+		const parentCard = top.columns.backlog.cards.find((card) => card.id === parent.id);
+		expect(parentCard?.commentCount).toBe(3);
 	});
 
 	it('refuses a malformed ID, then a ticket that is not there', async () => {

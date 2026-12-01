@@ -606,7 +606,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				schedule: null,
 				parent: null,
 				progress: { backlog: 1, todo: 0, in_progress: 1, done: 0 },
-				commentCount: 1
+				// Its own comment and the one on TL-4 below it.
+				commentCount: 2
 			});
 			const under = await api.getLevel('TL-1');
 			expect(under.parentCommentCount).toBe(2);
