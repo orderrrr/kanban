@@ -130,22 +130,23 @@ async function renameShows(where, via, ticket, name) {
 // Waits until the page shows the same count of cards in `column` twice in a
 // row, so no page load is under way when a timed change starts.
 async function settled(column) {
-	let before = -1;
 	let count = await cardsIn(column);
-	while (count !== before) {
-		await pause(300);
+	let before;
+	do {
 		before = count;
+		await pause(300);
 		count = await cardsIn(column);
-	}
+	} while (count !== before);
 }
 
 // Reads the first `pageCount` pages of `column` of `parent`'s level, as the
-// page loads them; gives their cards.
+// page loads them; gives their cards, or null when the column has fewer pages.
 async function columnCards(parent, column, pageCount) {
 	const level = await call('GET', `/api/levels/${parent}`);
 	const cards = [...level.columns[column].cards];
 	let cursor = level.columns[column].next;
-	for (let pages = 1; pages < pageCount && cursor !== null; pages += 1) {
+	for (let pages = 1; pages < pageCount; pages += 1) {
+		if (cursor === null) return null;
 		const next = await call('GET', `/api/levels/${parent}/columns/${column}?after=${encodeURIComponent(cursor)}`);
 		cards.push(...next.cards);
 		cursor = next.next;
@@ -158,9 +159,7 @@ try {
 	const level = await call('GET', `/api/levels/${parent}`);
 	const [column] = Object.entries(level.columns).sort(([, left], [, right]) => right.count - left.count)[0];
 	const cards = await columnCards(parent, column, scrolledPageCount);
-	if (cards.length < level.columns[column].cards.length + 2) {
-		throw new Error(`${parent} has no column of ${scrolledPageCount} pages`);
-	}
+	if (cards === null) throw new Error(`${parent} has no column of ${scrolledPageCount} pages`);
 	const top = await call('GET', '/api/levels/top');
 	const topCard = Object.values(top.columns).flatMap((each) => each.cards)[0];
 	if (topCard === undefined) throw new Error('the top level has no ticket');
