@@ -2,6 +2,7 @@
 //! store on a new file, and their answers read back.
 
 const std = @import("std");
+const board = @import("board");
 const store = @import("store");
 const request = @import("request.zig");
 const Worker = @import("Worker.zig");
@@ -12,7 +13,13 @@ const limits = @import("limits.zig");
 
 pub const port: u16 = 4180;
 /// A site on the tests' port that serves no web files.
-pub const site_none: Site = .{ .port = port, .web = null, .io = std.testing.io, .mcp = null };
+pub const site_none: Site = .{
+    .port = port,
+    .web = null,
+    .io = std.testing.io,
+    .mcp = null,
+    .search_row_count_max = board.limits.search_row_count_max,
+};
 pub const host = "Host: 127.0.0.1:4180\r\n";
 pub const json = "Content-Type: application/json\r\n";
 const continue_line = "HTTP/1.1 100 Continue\r\n\r\n";

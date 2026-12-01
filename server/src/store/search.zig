@@ -374,7 +374,7 @@ pub const Page = struct {
         std.debug.assert(reader.database.in_transaction());
         std.debug.assert(page.result_count == 0);
         std.debug.assert(!page.capped);
-        page.work.row_count = 0;
+        std.debug.assert(page.work.row_count == 0);
         for ([_]board.search.Kind{ .exact, .fuzzy }) |kind| {
             for (std.enums.values(Field)) |field| {
                 if (page.result_count == result_count_max) return;
@@ -382,7 +382,6 @@ pub const Page = struct {
                 try page.fill_field(reader, kind, field, row_count_max);
             }
         }
-        std.debug.assert(page.work.row_count <= row_count_max);
     }
 
     /// Adds the tickets whose `field` matches by `kind`, newest first, that the
@@ -513,9 +512,13 @@ pub fn search(
     std.debug.assert(row_count_max <= board.limits.search_row_count_max);
     page.result_count = 0;
     page.capped = false;
+    page.work.row_count = 0;
     if (!try page.work.query.parse(text)) return;
     try reader.read(search_snapshot, .{ page, row_count_max });
     std.debug.assert(page.result_count <= result_count_max);
+    std.debug.assert(page.work.row_count <= row_count_max);
+    // A capped search read every row it could before the one past the cap.
+    if (page.capped) std.debug.assert(page.work.row_count == row_count_max);
 }
 
 /// The part of `search` inside its read transaction.
@@ -948,14 +951,17 @@ test "the cap counts the rows read over both passes" {
 
     _ = try test_ticket(&store, "Backup", "");
     _ = try test_ticket(&store, "Backup", "");
-    try search(&store.readers[0], "backup", 4, &page);
-    try std.testing.expectEqual(2, page.result_count);
-    try std.testing.expect(!page.capped);
-    try search(&store.readers[0], "backup", 3, &page);
-    try std.testing.expectEqual(2, page.result_count);
-    try std.testing.expect(page.capped);
+    for ([_]u32{ 4, 3 }) |cap| {
+        try search(&store.readers[0], "backup", cap, &page);
+        try std.testing.expectEqual(cap == 3, page.capped);
+        try std.testing.expectEqual(2, page.result_count);
+        try std.testing.expectEqual(2, page.results[0].ticket_number);
+        try std.testing.expectEqual(1, page.results[1].ticket_number);
+    }
 }
 
+// Five names give five exact rows, newest first; a cap of 4 stops before the
+// oldest, so ticket 1 is missing.
 test "a capped search gives the newest matches it read" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();

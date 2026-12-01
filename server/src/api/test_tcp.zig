@@ -76,6 +76,7 @@ const TestServer = struct {
             .io = io,
             .clock = store.time.clock_real,
             .workers = test_server.workers,
+            .search_row_count_max = board.limits.search_row_count_max,
             .socket_timeout_ms = options.socket_timeout_ms,
             .send_buffer_bytes = options.send_buffer_bytes,
             .stream_timings = .{

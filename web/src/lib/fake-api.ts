@@ -105,6 +105,11 @@ export function createFakeApi(
 	now: () => Date,
 	searchRows = searchRowsMax
 ): Api {
+	// The server refuses any other `--search-rows`, so a test that passes one
+	// would check a cap the server cannot have.
+	if (!Number.isInteger(searchRows) || searchRows < 1 || searchRows > searchRowsMax) {
+		throw new Error(`a search cap of ${searchRows} rows is out of range`);
+	}
 	let board = load(storage, today);
 
 	// Every change makes a new board and saves it before keeping it, so a failed

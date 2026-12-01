@@ -140,9 +140,10 @@ fn probe_run(
     clones.times_print();
     for (scan_queries) |query| {
         const scan = try scan_run(io, &clones.kept.board_store.readers[0], query, page);
-        std.debug.print("  search \"{s}\": {d} found, {d} to {d} us\n", .{
+        std.debug.print("  search \"{s}\": {d} found{s}, {d} to {d} us\n", .{
             query,
             scan.result_count,
+            if (scan.capped) " (capped)" else "",
             scan.duration_microseconds_min,
             scan.duration_microseconds_max,
         });
@@ -428,11 +429,13 @@ const Clone = struct {
     }
 };
 
-/// The shortest and longest time of one slow search, and what it found.
+/// The shortest and longest time of one slow search, what it found, and
+/// whether it stopped at the cap.
 const Scan = struct {
     duration_microseconds_min: u32,
     duration_microseconds_max: u32,
     result_count: u32,
+    capped: bool,
 };
 
 /// Runs `query` `scan_sample_count` times on `reader`, through `page`.
@@ -445,6 +448,7 @@ fn scan_run(
     std.debug.assert(query.len >= 1);
     const duration_microseconds_first = try scan_run_once(io, reader, query, page);
     const result_count = page.result_count;
+    const capped = page.capped;
     var duration_microseconds_min = duration_microseconds_first;
     var duration_microseconds_max = duration_microseconds_first;
     for (1..scan_sample_count) |_| {
@@ -453,11 +457,13 @@ fn scan_run(
         duration_microseconds_max = @max(duration_microseconds_max, duration_microseconds);
         // The same search on the same board finds the same.
         std.debug.assert(page.result_count == result_count);
+        std.debug.assert(page.capped == capped);
     }
     const scan: Scan = .{
         .duration_microseconds_min = duration_microseconds_min,
         .duration_microseconds_max = duration_microseconds_max,
         .result_count = result_count,
+        .capped = capped,
     };
     std.debug.assert(scan.duration_microseconds_min <= scan.duration_microseconds_max);
     return scan;
@@ -480,7 +486,8 @@ fn scan_run_once(
 
 // The probe's steps on two copies of a small board: each kind is timed once
 // a round on both, only the copy that keeps its triggers indexes the
-// rename's text, the slow searches find nothing, and the index has a size.
+// rename's text, the slow searches find nothing and are not capped, and the
+// index has a size.
 test "probe G's steps on a small board" {
     const shape = &load.test_shape;
 
@@ -522,9 +529,25 @@ test "probe G's steps on a small board" {
     try std.testing.expect(result_count_kept >= 1);
     const result_count_dropped = try write_probe.integer_read(database_dropped, found_sql);
     try std.testing.expectEqual(0, result_count_dropped);
+    // The cap counts the rows of both passes together, and the small
+    // board's index read once in each pass is fewer rows than the cap, so a
+    // scan below reads at most the whole index and a scan that finds nothing
+    // is not capped. In each pass a search reads at most one row a ticket for
+    // each field but the comment field, and at most one row a comment. The
+    // rounds above add and remove the same tickets and comments, so the
+    // seeded counts still hold.
+    comptime {
+        // Every field is read from the ticket rows but `.comment`, the one
+        // field read from the comment rows.
+        const ticket_field_count: u32 = std.enums.values(store.search.Field).len - 1;
+        const pass_count: u32 = std.enums.values(board.search.Kind).len;
+        std.debug.assert(pass_count * (ticket_field_count * shape.ticket_count +
+            shape.comment_count()) < board.limits.search_row_count_max);
+    }
     for (scan_queries) |query| {
         const scan = try scan_run(io, &clones.kept.board_store.readers[0], query, page);
         try std.testing.expectEqual(0, scan.result_count);
+        try std.testing.expect(!scan.capped);
     }
     const index_bytes = try write_probe.integer_read(database_kept, index_bytes_sql);
     try std.testing.expect(index_bytes >= 1);

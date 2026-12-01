@@ -44,13 +44,21 @@
 	let active = $state(0);
 
 	const results = $derived(shown.kind === 'results' ? shown.results : []);
+	// A search that stopped at its cap may miss older matches.
+	const cappedLine = 'Showing the newest matches only';
 	// What a screen reader hears of the search as it changes: how many were
-	// found, or nothing found. A failure is read out as an alert.
+	// found, or nothing found, and whether it stopped at its cap. A failure is
+	// read out as an alert.
 	const status = $derived.by(() => {
 		if (shown.kind === 'short' || shown.kind === 'failed') return '';
-		if (results.length === 0) return 'Nothing found';
-		return results.length === 1 ? '1 result' : `${results.length} results`;
+		const found = foundLine(results.length);
+		return shown.capped ? `${found}. ${cappedLine}` : found;
 	});
+
+	function foundLine(count: number): string {
+		if (count === 0) return 'Nothing found';
+		return count === 1 ? '1 result' : `${count} results`;
+	}
 	// It is where the press that ends in a click began: a click that began
 	// inside the panel and ended outside it (a text selection) is not a press
 	// outside.
@@ -215,7 +223,8 @@
 			<span class="close-on-phone"><CloseButton label="Close the search" onclick={onClose} /></span>
 		</div>
 		<!-- Mounted always, so a screen reader hears each change of it; it shows
-			only "Nothing found", and is for a screen reader only otherwise. A
+			only when nothing is found (with the cap's line if the search stopped
+			there), and is for a screen reader only otherwise. A
 			press on a result keeps focus in the box, so the keys still work
 			after it. -->
 		<p class="note" class:visually-hidden={status === '' || results.length > 0} role="status">
@@ -275,10 +284,10 @@
 				{/each}
 			</ul>
 		{/if}
-		<!-- A search that stopped at its cap may miss older matches, found or
-			not, so it says so under whatever it shows. -->
-		{#if shown.kind === 'results' && shown.capped}
-			<p class="note">Showing the newest matches only</p>
+		<!-- Under results, the cap's line is for the eye: the status above says
+			it to a screen reader. With nothing found, the status shows it. -->
+		{#if shown.kind === 'results' && shown.capped && results.length > 0}
+			<p class="note" aria-hidden="true">{cappedLine}</p>
 		{/if}
 		<p class="keys" aria-hidden="true">↑ ↓ to choose · Enter to open · Esc to close</p>
 	</div>

@@ -2,6 +2,7 @@
 //! `server/discover`, as a client sees it.
 
 const std = @import("std");
+const board = @import("board");
 const store = @import("store");
 const api = @import("api");
 const handle = @import("handle.zig").handle;
@@ -19,22 +20,23 @@ test "a running server answers server/discover over TCP" {
     var directory = store.testing.temporary_directory();
     defer directory.cleanup();
 
-    var board: store.Store = undefined;
-    try store.testing.store_open_readers(&board, &directory, 1);
-    defer board.close();
+    var board_store: store.Store = undefined;
+    try store.testing.store_open_readers(&board_store, &directory, 1);
+    defer board_store.close();
 
     const workers = try allocator.alloc(api.Worker, 1);
     defer allocator.free(workers);
 
     var server: api.Server = undefined;
     try server.start(&.{
-        .store = &board,
+        .store = &board_store,
         .port = 0,
         .web = null,
         .mcp = handle,
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
+        .search_row_count_max = board.limits.search_row_count_max,
     });
     defer server.stop();
 

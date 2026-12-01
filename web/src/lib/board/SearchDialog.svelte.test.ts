@@ -124,10 +124,14 @@ describe('the search dialog', () => {
 		calls[0]?.answer({ results: [byName], capped: true });
 		await settle();
 		expect(screen.getByText('Showing the newest matches only')).toBeTruthy();
+		expect(screen.getByRole('status').textContent?.trim()).toBe(
+			'1 result. Showing the newest matches only'
+		);
 		await type(box, 'backups');
 		calls[1]?.answer({ results: [byName], capped: false });
 		await settle();
 		expect(screen.queryByText('Showing the newest matches only')).toBeNull();
+		expect(screen.getByRole('status').textContent?.trim()).toBe('1 result');
 	});
 
 	it('says the search stopped at its cap when it found nothing', async () => {
@@ -136,8 +140,9 @@ describe('the search dialog', () => {
 		await type(box, 'zzz');
 		calls[0]?.answer({ results: [], capped: true });
 		await settle();
-		expect(screen.getByRole('status').textContent).toBe('Nothing found');
-		expect(screen.getByText('Showing the newest matches only')).toBeTruthy();
+		expect(screen.getByRole('status').textContent?.trim()).toBe(
+			'Nothing found. Showing the newest matches only'
+		);
 	});
 
 	it('reads one search at a time, and then only the last one typed', async () => {

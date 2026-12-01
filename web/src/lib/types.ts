@@ -108,8 +108,8 @@ export const searchQueryCharsMax = 100;
 export const searchResultsMax = 50;
 // A search reads at most this many rows of the index, over both its passes
 // (exact, then fuzzy), the newest first. A common part of a word could
-// otherwise make one search read most of a full board's rows, for up to a
-// minute; with the cap it takes under a second, and may miss older matches.
+// otherwise make one search read most of a full board's rows; with the cap
+// it reads fewer, and may miss older matches.
 export const searchRowsMax = 100_000;
 // A description or comment match shows this much of the text at most,
 // starting this many characters before its first mark where it can.

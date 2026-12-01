@@ -1431,6 +1431,36 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(await capped.searchTickets('comment q')).toEqual({ results: [], capped: true });
 		});
 
+		// The fuzzy pass's halves ("bac", "kup") propose rows that do not match,
+		// or whose ticket is already found, across names, a description and
+		// comments, and each counts: 9 rows.
+		it('counts the rows the fuzzy halves propose, in every field', async () => {
+			for (const [cap, capped] of [
+				[9, false],
+				[8, true]
+			] as const) {
+				const { api } = await target.start(cap);
+				const first = await api.createTicket('Bachelor', null, null);
+				await api.createTicket('Backup', null, null);
+				const third = await api.createTicket('Checkup', null, null);
+				await api.setDescription(third.id, 'a backpack');
+				await api.addComment(first.id, 'a bakup note');
+				const comment = await api.addComment(first.id, 'backup here');
+				await api.addComment(third.id, 'backu');
+				const page = await api.searchTickets('backup');
+				expect(page.capped).toBe(capped);
+				expect(
+					page.results.map((result) => [
+						result.ticketId,
+						result.match.in === 'comment' ? result.match.commentId : result.match.in
+					])
+				).toEqual([
+					['TL-2', 'name'],
+					['TL-1', comment.id]
+				]);
+			}
+		});
+
 		it('reads quotes and operators as text', async () => {
 			const { api } = await target.start();
 			await api.createTicket('Say "back*" OR', null, null);

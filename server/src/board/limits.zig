@@ -73,11 +73,14 @@ pub const search_result_count_max: u32 = 50;
 pub const search_snippet_chars_max: u32 = 160;
 /// The most index rows one search reads, over both passes (search rule 9).
 /// A common part of a word, or a short word beside a common one, lets the
-/// index propose most of the full board's 11 million rows: such a search
-/// took 28 to 63 s and held a request thread all that time. Rows are read at
-/// about 160,000 to 360,000 a second, so the cap keeps a search to about 0.3
-/// to 0.6 s; the newest rows come first, so a capped search misses only
-/// older matches (the operator, 01/12/2026).
+/// index propose most of the full board's 11 million rows, and the search
+/// read them all, holding a request thread for up to a minute or two. Rows
+/// are read at about 160,000 to 360,000 a second, so 100,000 rows cost about
+/// 0.3 to 0.6 s of reading. The cap bounds the rows read, not FTS5's own work
+/// inside a step, which merges the trigrams' lists before it gives a row: on
+/// the full board a capped "commentary" still took 11 to 14 s under load,
+/// against 72 s without the cap. The newest rows come first, so a capped
+/// search misses only older matches (the operator, 01/12/2026).
 pub const search_row_count_max: u32 = 100_000;
 
 /// UTF-8 takes at most 4 bytes for one code point, so each of these holds

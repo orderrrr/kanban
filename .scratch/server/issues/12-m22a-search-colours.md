@@ -174,8 +174,9 @@ word of 3 or more; the Unicode version of the lower-case table.
    results too. When the index has one more row to give past the cap, the
    search stops there and answers with the results it has, with `capped:
    true`; else `capped` is false. The index gives the newest rows first, so
-   a capped search can miss only older matches. At 160,000 to 360,000 rows
-   a second, the cap keeps a search to about 0.3 to 0.6 s at full size. The
+   a capped search can miss only older matches. The cap bounds the rows the
+   search reads, not FTS5's own work inside a step (measured in item 27:
+   the slowest searches still take 11 to 21 s under load). The
    page shows a capped answer as one quiet line under the results: "Showing
    the newest matches only".
 
@@ -920,7 +921,7 @@ and a `TIGER_STYLE.md` pass, each in its own subagent, over items 1 to 12
   0). Gate passed, with one real decision open (below). M22a and TL-179 stay
   open for the operator's sign-off.
 
-### Real decision for the operator (open)
+### Real decision for the operator (answered 01/12/2026: option 1, item 27; reopened by item 27's measurement)
 
 **A search that reads every row a common half or a common word finds.**
 Measured at full size above: "commentary" 27.9 to 62.3 s on the store, and
@@ -954,3 +955,102 @@ Options:
 Recommended: option 1. It is deterministic, testable at the edge, and
 bounds both causes the gate found. The cap's value is the operator's choice
 of how far back a search may look against how long it may take.
+
+Measured in item 27 ("Item 27: the search row cap", below): the cap bounds the rows read, not the time.
+FTS5 merges the lists of common trigrams inside a step, before it gives a
+row, and the cap cannot count that work. Capped, the slowest searches
+still take 11 to 21 s under load (a cap of 1 row: 10 to 17 s), against 72
+to 132 s before. So the reason for option 1 over option 2 (a time limit
+through the progress handler, which runs inside a step) no longer holds
+in full: an open question for the operator.
+
+## Item 27: the search row cap
+
+Done on 01/12/2026 in the worktree `m22a-cap` from main at `32b1894`
+(board TL-274). Commits `f344fb6` (`M22a.27: cap the rows a search reads`)
+and the reviews' commit after it.
+
+- **Decided.** The flag is `capped: boolean` on `SearchPage`, in the route,
+  the fake and `search_tickets`. The test seam is `--search-rows <1 to
+  100000>` on the binary (the same code path, a smaller value), carried on
+  `Site` and `McpCall`; `createFakeApi` and `ContractTarget.start` take the
+  cap too. A row counts once stepped, a row of a ticket already found too;
+  a row past the cap sets `capped`, so reading exactly the cap and then
+  nothing more is not capped. With results, the line "Showing the newest
+  matches only" shows under them (`aria-hidden`; the status says it to a
+  screen reader); with nothing found the status shows "Nothing found.
+  Showing the newest matches only". The MCP description prints "100000",
+  as the usage text does.
+- **Measured** (by hand, `curl` over HTTP on port 4209, ReleaseSafe, a
+  `cp -c` clone of `board-v11-t999680-l32-p50-c10.db`, each search twice;
+  other work ran on the machine, load averages in brackets):
+
+  | Search | Before (5.6 to 9.5) | Before, same window as after (13 to 21) | After (13 to 24) | Cap of 1 row (20) |
+  |---|---|---|---|---|
+  | "commentary" | 37.4, 41.1 s | 72.0 s | 14.2, 11.5 s (capped, 0 found) | 9.7, 10.3 s |
+  | "comment q" | 55.1, 50.2 s | 132.0 s | 21.4, 16.9 s (capped, 0 found) | 16.7, 16.8 s |
+  | "TL-100000" | 2.16, 1.84 s | 5.05 s | 5.80, 4.84 s (50 found, not capped) | 2.82, 2.70 s |
+  | "ticket 12" | 0.014, 0.004 s | | 0.020, 0.009 s (50, not capped) | |
+  | "ticket 123456" | 0.37, 0.05 s | | 0.61, 0.13 s (50, not capped) | |
+  | "TL-123456" | 0.038, 0.026 s | | 0.096, 0.058 s (50, not capped) | |
+
+  The cap cuts "commentary" and "comment q" by about 5 to 8 times under the
+  same load, but not to the 0.3 to 0.6 s the gate estimated: with a cap of
+  1 row they still take 10 to 17 s. That time is FTS5's own work inside a
+  step (it merges the lists of the common trigrams before it gives a row),
+  which the cap cannot count. "TL-100000" is not capped (it fills 50
+  results), and its time did not change. "ticket 12" was fast on this clone
+  before too (2.8 to 3.1 s at the gate was on probe G's changed clone). The
+  normal searches did not change beyond the load. So the cap bounds the
+  rows read, not the time: a real decision for the operator (above).
+- **Tests.** `zig build test` exits 0 (601 tests of 606 run, 5 skipped, as
+  round 1's reviewer counted). `npm run check` 0 errors, 0 warnings; `npm
+  test` 1,354 passed. `search.mjs` passes in Chromium and Zen (28 checks,
+  with the new step on a server started with `--search-rows 40`), on port
+  4209 with a private copy of `browser.mjs` (ports 9415 and 9416).
+- **Round 1** (`mr-review`, `STYLE.md` and `TIGER_STYLE.md` on the server;
+  `mr-review` and `WEB_STYLE.md` on the web). STYLE.md and WEB_STYLE:
+  nothing. TIGER_STYLE: the postcondition in `fill` was skipped on its early
+  returns (now in `search`, with `capped` implying the cap was read); the
+  cap's two fields were reset in two places (now both in `search`);
+  `Server.start` asserts the cap's range; `parse` lost its port assert
+  (back, with the cap's); the `Site` default (removed, with the
+  `Server.Options` one, so every builder names the value); `Read` renamed
+  `Flags`, `value_read` `parse_value`; a comment on a test. mr-review
+  (server): the cap's time claim was unproven (measured: it does not hold,
+  the comments now say it bounds rows, not time); the store test checks the
+  same results at both caps; probe G says when a search was capped and
+  design section 4 says so. mr-review (web): the status says the cap to a
+  screen reader; a contract case where fuzzy halves propose rows in names,
+  a description and comments (9 rows, the fake and the server agree);
+  `createFakeApi` refuses a cap outside 1 to 100,000. Raised for the
+  operator: "Nothing found" beside the cap line (now one status sentence).
+- **Round 2.** STYLE.md, WEB_STYLE: nothing. TIGER_STYLE: the rows-a-second
+  sketch back in the cap's comment; probe G asserts `capped` agrees across
+  runs. mr-review (server): this record says the measurement undoes the
+  reason for option 1 over option 2. mr-review (web): a contract comment,
+  the changelog line, `foundLine` in place of an inline function.
+- **Round 3.** STYLE.md, WEB_STYLE: nothing. TIGER_STYLE: probe G's test
+  checks `capped` is false. mr-review: this record's heading and pointer,
+  "11 to 14 s" (10 s was the cap of 1); a stale comment above the status.
+- **Round 4.** STYLE.md, WEB_STYLE and the web mr-review: nothing new.
+  TIGER_STYLE: probe G's test asserts at compile time that its board is
+  under the cap, and its description names the check. mr-review: "5 to 8
+  times", as the table gives.
+- **Round 5.** STYLE.md: nothing. TIGER_STYLE: the bound in probe G's
+  test built from the passes and fields, not literals, through `shape`,
+  above the loop. mr-review: nothing new.
+- **Round 6** (over round 5's fix). STYLE.md and mr-review: nothing new.
+  TIGER_STYLE: the bound in a `comptime` block with `u32` counts, the
+  comment field asserted last, and the comment says why the bound matters.
+- **Round 7** (over round 6's fix). STYLE.md and mr-review: nothing new
+  (mr-review's two nits applied with TIGER_STYLE's). TIGER_STYLE: the
+  comment says the cap counts both passes; the field count does not depend
+  on the comment field's place; the comment says the rounds keep the counts.
+- **Round 8** (over round 7's fix). STYLE.md and TIGER_STYLE: nothing new.
+  mr-review: the comment says "at most" (the scans read only the rows the
+  index gives); the field count back to `len - 1`, as the loop proved no
+  more (STYLE.md's pass and mr-review both noted it).
+- **Round 9** (over round 8's fix). mr-review, STYLE.md and TIGER_STYLE:
+  nothing new. The reviews end here.
+

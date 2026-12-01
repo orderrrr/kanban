@@ -2,7 +2,6 @@
 //! build's files, and how far a search reads.
 
 const std = @import("std");
-const board = @import("board");
 
 /// The port the server listens on, which Host and Origin must name.
 port: u16,
@@ -14,6 +13,6 @@ io: std.Io,
 mcp: ?McpCall.Handle,
 /// The most index rows one search reads (`--search-rows`): the cap, or fewer
 /// so a test can reach it on a small board.
-search_row_count_max: u32 = board.limits.search_row_count_max,
+search_row_count_max: u32,
 
 const McpCall = @import("McpCall.zig");

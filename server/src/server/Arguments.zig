@@ -66,36 +66,36 @@ comptime {
 /// neither `--port`, `--web` nor `--search-rows`, as a check serves nothing.
 pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
     if (arguments.len > argument_count_max) return error.Usage;
-    var read: Read = .{};
+    var flags: Flags = .{};
     var index: u8 = 0;
     while (index < arguments.len) {
         const flag = arguments[index];
         if (std.mem.eql(u8, flag, "--check")) {
-            if (read.check) return error.Usage;
-            read.check = true;
+            if (flags.check) return error.Usage;
+            flags.check = true;
             index += 1;
             continue;
         }
         if (index + 1 == arguments.len) return error.Usage; // A flag with no value.
         std.debug.assert(index + 1 < arguments.len);
-        try read.value_read(flag, arguments[index + 1]);
+        try flags.parse_value(flag, arguments[index + 1]);
         index += 2;
     }
     std.debug.assert(index == arguments.len);
-    const mode: Mode = if (read.check) mode: {
-        if (read.port != null) return error.Usage;
-        if (read.web != null) return error.Usage;
-        if (read.search_row_count_max != null) return error.Usage;
+    const mode: Mode = if (flags.check) mode: {
+        if (flags.port != null) return error.Usage;
+        if (flags.web != null) return error.Usage;
+        if (flags.search_row_count_max != null) return error.Usage;
         break :mode .check;
     } else .{ .serve = .{
-        .port = read.port orelse api.limits.port_default,
-        .web = read.web,
-        .search_row_count_max = read.search_row_count_max orelse
+        .port = flags.port orelse api.limits.port_default,
+        .web = flags.web,
+        .search_row_count_max = flags.search_row_count_max orelse
             board.limits.search_row_count_max,
     } };
     const given: Arguments = .{
-        .path = read.path orelse return error.Usage,
-        .reader_count = read.reader_count orelse reader_count_default,
+        .path = flags.path orelse return error.Usage,
+        .reader_count = flags.reader_count orelse reader_count_default,
         .mode = mode,
     };
     if (given.reader_count < 1) return error.Usage;
@@ -108,6 +108,9 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
             if (serve.search_row_count_max > board.limits.search_row_count_max) {
                 return error.Usage;
             }
+            std.debug.assert(serve.port >= api.limits.port_min);
+            std.debug.assert(serve.search_row_count_max >= 1);
+            std.debug.assert(serve.search_row_count_max <= board.limits.search_row_count_max);
         },
     }
     std.debug.assert(given.path.len > 0);
@@ -116,7 +119,7 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
 
 /// The flags `parse` has read so far, each null (or false) until it is
 /// given.
-const Read = struct {
+const Flags = struct {
     path: ?[:0]const u8 = null,
     reader_count: ?u8 = null,
     port: ?u16 = null,
@@ -127,25 +130,25 @@ const Read = struct {
     /// Reads `value` for `flag`, a flag that takes one. A flag given twice,
     /// an unknown one, or a value that looks like a flag (a value is missing
     /// before it) is `Usage`.
-    fn value_read(read: *Read, flag: []const u8, value: [:0]const u8) error{Usage}!void {
+    fn parse_value(flags: *Flags, flag: []const u8, value: [:0]const u8) error{Usage}!void {
         if (std.mem.startsWith(u8, value, "--")) return error.Usage;
         if (std.mem.eql(u8, flag, "--db")) {
-            if (read.path != null) return error.Usage;
+            if (flags.path != null) return error.Usage;
             if (value.len == 0) return error.Usage;
-            read.path = value;
+            flags.path = value;
         } else if (std.mem.eql(u8, flag, "--readers")) {
-            if (read.reader_count != null) return error.Usage;
-            read.reader_count = try api.arguments.number_parse(u8, value);
+            if (flags.reader_count != null) return error.Usage;
+            flags.reader_count = try api.arguments.number_parse(u8, value);
         } else if (std.mem.eql(u8, flag, "--port")) {
-            if (read.port != null) return error.Usage;
-            read.port = try api.arguments.number_parse(u16, value);
+            if (flags.port != null) return error.Usage;
+            flags.port = try api.arguments.number_parse(u16, value);
         } else if (std.mem.eql(u8, flag, "--web")) {
-            if (read.web != null) return error.Usage;
+            if (flags.web != null) return error.Usage;
             if (value.len == 0) return error.Usage;
-            read.web = value;
+            flags.web = value;
         } else if (std.mem.eql(u8, flag, "--search-rows")) {
-            if (read.search_row_count_max != null) return error.Usage;
-            read.search_row_count_max = try api.arguments.number_parse(u32, value);
+            if (flags.search_row_count_max != null) return error.Usage;
+            flags.search_row_count_max = try api.arguments.number_parse(u32, value);
         } else {
             return error.Usage;
         }

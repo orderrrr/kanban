@@ -491,6 +491,13 @@ describe('searchTickets on the fake', () => {
 			expect(page.capped).toBe(false);
 		});
 
+		it(`refuses a cap under 1 or over ${searchRowsMax} rows, as the server's flag does`, () => {
+			for (const cap of [0, searchRowsMax + 1, 1.5, Number.NaN]) {
+				expect(() => emptyApi(cap)).toThrow('out of range');
+			}
+			expect(() => emptyApi(1)).not.toThrow();
+		});
+
 		it('counts the rows a short word beside a common one does not match', async () => {
 			// Each pass reads all three comments, which "q" then fails.
 			const whole = emptyApi(6);

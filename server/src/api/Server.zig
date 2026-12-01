@@ -74,7 +74,7 @@ pub const Options = struct {
     stream_timings: Streams.Timings = .{},
     /// The most index rows one search reads: the cap, or fewer from
     /// `--search-rows`, so a test can reach it on a small board.
-    search_row_count_max: u32 = board.limits.search_row_count_max,
+    search_row_count_max: u32,
 };
 
 pub const ListenError = error{
@@ -117,6 +117,8 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
+    std.debug.assert(options.search_row_count_max >= 1);
+    std.debug.assert(options.search_row_count_max <= board.limits.search_row_count_max);
     server.listener = try listener_open(options.port);
     errdefer server.listener.deinit(options.io);
 
