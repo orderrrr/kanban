@@ -264,6 +264,10 @@
 	   scrolls ends clearly above the new-ticket line rather than seeming to
 	   go under it. */
 	ul {
+		/* The list is positioned, so the visually hidden text in its rows lies
+		   inside the list and scrolls with it. Without this, a row far down
+		   the list would make the board scroll up and down. */
+		position: relative;
 		flex: 0 1 auto;
 		min-height: 0;
 		overflow-y: auto;

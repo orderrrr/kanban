@@ -221,3 +221,6 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   The cards have no trash icon any more.
 - A card's pencil sits after its ID, in a room of its own kept while it is hidden, so it never
   covers the ID; the ID no longer fades while the card is hovered.
+- The board pane no longer scrolls up and down to blank space when a card with comments lies
+  far down a column's list: each column's list now holds the text in its cards that is only
+  for screen readers, so only the list scrolls.

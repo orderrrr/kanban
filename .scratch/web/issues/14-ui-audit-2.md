@@ -462,3 +462,19 @@ Reviews in separate subagents (`mr-review`, `code-style`, `docs/WEB_STYLE.md`), 
 - Round 4: holding Enter could arm and then remove (fixed). Not changed: a Firefox-on-macOS keyboard-then-mouse case where a blur may only re-arm the button (it fails safe).
 - Round 5: the repeat rule blocked every held key (fixed: Enter only); the boundary test.
 - Round 6: test names and the boundary case, and `ignoreRepeatedEnter` renamed. Test-only and a name, so no seventh round.
+
+## TL-291
+
+Fix: the board pane scrolls to blank. Commit "TL-291: the board pane does not scroll", on branch `tl291` from main (ce4251a).
+
+Cause: TL-270 (5b36692) took `position: relative` off the card (`.ticket`) when the card's trash went. The card's comment word for screen readers (`.visually-hidden`, `position: absolute`) then took the board (`.board`, positioned, `overflow-x: auto`) as its containing block. A card with comments far down a list that scrolls stretched the board's scroll height, so from 1000 px up the board scrolled up and down, its columns' tops went out of sight and the space below them was blank.
+
+Fix: the column's list (`ul` in `Column.svelte`), the box that scrolls the cards, is positioned. All hidden text in its rows (the card's comment word, and the gap's "Drop here" while a card is carried) now lies inside the list and scrolls with it. A row that fades out is clipped by the list too, as the cards are.
+
+Test first: the new `board-pane-fill.mjs` (its own server on port 4212 and its own board file, 40 tickets with a comment each on a ticket with a long description and at the top level, most in Backlog) failed on ce4251a in Chromium and Zen at 2470, 1440 and 1000 px, with a ticket open and on the view of all tickets (board scroll height 2002 against 1216 at 2470 px), and passes 30 of 30 after the fix. At 999, 750 and 390 px the page scrolls as a whole and the lists do not scroll on their own, as before. Also rerun in both browsers with a private `browser.mjs` (ports 9419, 9420): `stacked-details.mjs`, `page-scroll-paging.mjs`, `drag-clipping.mjs`, `drag-scroll.mjs` and `column-end.mjs` pass. `npm run check` clean, `npm test` 1355 pass.
+
+Reviews in separate subagents (`mr-review`, `code-style`, `docs/WEB_STYLE.md`):
+
+- Round 1: no bug. The comment and the check's measure comment made full sentences (Web 6.2); `subTicketCount` renamed `cardsPerLevel`; a needless `parentElement` dropped; the 1000 px boundary added (Web 7.1), measured above the board's sideways scroll bar. Kept: the comment on `.board`'s `position: relative`, still true for the column's hidden count. The check now waits for the board, as Chromium sometimes measured before it showed.
+- Round 2: no bug. The check's wait for the board now fails with a message after 10 s; the pause after it says what it waits for; the pane's top and bottom both come from its inside; `backlogCardCount` names the 25; a comment made a sentence; 999 px added, the stacked side of the boundary.
+- Round 3: `mr-review` found nothing new. `code-style` nits in the check only: the Backlog comment says the rest are spread over all four columns, `placed` renamed `addCard`, and the server start fails after 10 s as in `header-buttons.mjs`. A comment, a name and a copied guard, so no fourth round.
