@@ -250,18 +250,20 @@ const Clones = struct {
             const histogram_dropped = clones.dropped.times.histograms.getPtrConst(kind);
             std.debug.assert(histogram_kept.total_count == round_count);
             std.debug.assert(histogram_dropped.total_count == round_count);
-            const p50_kept: i64 = histogram_kept.percentile(50).?;
-            const p50_dropped: i64 = histogram_dropped.percentile(50).?;
-            const p99_kept: i64 = histogram_kept.percentile(99).?;
-            const p99_dropped: i64 = histogram_dropped.percentile(99).?;
+            // Unsigned, so a time prints with no sign; a difference is
+            // signed, so it prints with its sign.
+            const p50_kept: u32 = histogram_kept.percentile(50).?;
+            const p50_dropped: u32 = histogram_dropped.percentile(50).?;
+            const p99_kept: u32 = histogram_kept.percentile(99).?;
+            const p99_dropped: u32 = histogram_dropped.percentile(99).?;
             std.debug.print("  {t:<16} {d:>8} {d:>8} {d:>8} {d:>8} {d:>8} {d:>8}\n", .{
                 kind,
                 p50_kept,
                 p50_dropped,
-                p50_kept - p50_dropped,
+                @as(i64, p50_kept) - p50_dropped,
                 p99_kept,
                 p99_dropped,
-                p99_kept - p99_dropped,
+                @as(i64, p99_kept) - p99_dropped,
             });
         }
     }
