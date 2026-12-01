@@ -1,7 +1,7 @@
 //! The level reads: one ticket with its trail, a level's first pages, a
-//! column's next page, and a page of a ticket's comments. Each runs on a
-//! reader, in one read transaction, so it sees the board as one change left
-//! it.
+//! column's first page or its next page, and a page of a ticket's comments.
+//! Each runs on a reader, in one read transaction, so it sees the board as
+//! one change left it.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -92,7 +92,7 @@ fn cursor_after(card: *const TicketCard, rekey_count: u32) Cursor {
 /// One column: the tickets in `stage` under `parent` (null at the top).
 pub const Column = struct { parent: ?u32, stage: board.Stage };
 
-/// One page of a column after the first.
+/// One page of a column: its first, or the one after a cursor.
 pub const ColumnPage = Page(board.limits.column_page_card_count);
 
 /// Reads the page of `column` after `after`, a cursor from an earlier page,
@@ -101,7 +101,8 @@ pub const ColumnPage = Page(board.limits.column_page_card_count);
 /// starts after the cursor ticket's current key while that ticket is still in
 /// the column, else after the cursor's key. The one gap: a re-key between two
 /// pages after the cursor's ticket moved at all. A parent not on the board is
-/// `NotFound`. The first page of a column comes with its level.
+/// `NotFound`. A column's first page comes with its level, or from
+/// `list_column_first`.
 pub fn list_column(
     reader: *Connection,
     column: Column,
@@ -133,6 +134,38 @@ fn list_column_snapshot(
     try page.read_after(reader, column, after_key);
 }
 
+/// Reads the first page of `column` into `page`, on `reader`: its first
+/// `column_page_card_count` cards and the cursor past them when more follow,
+/// checked against the column's count as a level's first page is. It needs
+/// no cursor, so a client can send it beside the level read. A parent not on
+/// the board is `NotFound`.
+pub fn list_column_first(reader: *Connection, column: Column, page: *ColumnPage) ReadError!void {
+    if (column.parent) |number| std.debug.assert(number >= 1);
+    try reader.read(list_column_first_snapshot, .{ column, page });
+    std.debug.assert(page.card_count <= board.limits.column_page_card_count);
+    if (page.next) |*cursor| {
+        std.debug.assert(page.card_count == board.limits.column_page_card_count);
+        std.debug.assert(cursor.number == page.cards[page.card_count - 1].number);
+    }
+}
+
+/// The part of `list_column_first` inside its read transaction.
+fn list_column_first_snapshot(
+    reader: *Connection,
+    column: Column,
+    page: *ColumnPage,
+) ReadError!void {
+    std.debug.assert(reader.database.in_transaction());
+    if (column.parent) |number| {
+        if (try lookup.depth_of(reader, number) == null) return error.NotFound;
+    }
+    try page.read_first(reader, .{
+        .parent = column.parent,
+        .stage = column.stage,
+        .count = try column_count_of(reader, column),
+    });
+}
+
 /// Where the page after `cursor` starts: the key the cursor holds while the
 /// column has not been re-keyed since; after a re-key, its ticket's key as it
 /// is now while that ticket is still in `column`, else the key it holds. The
@@ -154,6 +187,18 @@ fn list_column_cursor_key(
         if (location.stage == column.stage) return location.rank;
     }
     return cursor.rank();
+}
+
+/// How many tickets `column` holds: 0 for one never counted. A count past
+/// the board's limit means a damaged file.
+fn column_count_of(reader: *Connection, column: Column) Connection.Error!u32 {
+    std.debug.assert(reader.database.in_transaction());
+    const count = try reader.count_or_null(.stage_count, &.{
+        .{ .integer = column.parent orelse Statements.parent_top },
+        .{ .integer = column.stage.number() },
+    }) orelse 0;
+    if (count > board.limits.ticket_count_max) return error.Corrupt;
+    return count;
 }
 
 /// How many times `column` was re-keyed: 0 for one never counted.
@@ -1205,6 +1250,107 @@ test "a column under a missing parent is NotFound, and an empty one gives no car
     try list_column(reader, empty, &cursor, &page);
     try std.testing.expectEqual(0, page.card_count);
     try std.testing.expectEqual(null, page.next);
+}
+
+// 150 tickets in Backlog: a column's first page is the level's first 50 and
+// the first 50 of the page after the level's cursor, with that page's cursor.
+test "a column's first page is the level's first page and the start of the next" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 150);
+    const reader = &store.readers[0];
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    var level: Level = undefined;
+    try get_level(reader, null, &level);
+    const level_page = &level.columns.getPtr(.backlog).page;
+    var after: ColumnPage = undefined;
+    try list_column(reader, column, &level_page.next.?, &after);
+    var first: ColumnPage = undefined;
+    try list_column_first(reader, column, &first);
+
+    const level_card_count = board.limits.level_page_card_count;
+    try std.testing.expectEqual(board.limits.column_page_card_count, first.card_count);
+    for (first.slice()[0..level_card_count], level_page.slice()) |*card, *expected| {
+        try std.testing.expectEqual(expected.number, card.number);
+    }
+    const after_cards = after.slice()[0..level_card_count];
+    for (first.slice()[level_card_count..], after_cards) |*card, *expected| {
+        try std.testing.expectEqual(expected.number, card.number);
+    }
+    const last = &after_cards[level_card_count - 1];
+    try std.testing.expectEqual(last.number, first.next.?.number);
+    try std.testing.expectEqualStrings(last.rank(), first.next.?.rank());
+    try std.testing.expectEqual(level_page.next.?.rekey_count, first.next.?.rekey_count);
+}
+
+// A column of exactly one page, of fewer cards, and an empty one, under a
+// ticket: each gives all its cards and no cursor. A parent not on the board
+// is `NotFound`.
+test "a column's first page holds a short column whole, and a missing parent is NotFound" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 1);
+    var made: Ticket = undefined;
+    const counts = [_]u32{ board.limits.column_page_card_count, 7, 0 };
+    const stages = [_]board.Stage{ .backlog, .todo, .done };
+    for (stages, counts) |stage, count| {
+        for (0..count) |index| {
+            const new: tickets.New = .{ .parent = 1, .name = "Card", .dates = null };
+            try tickets.create(&store, &new, &testing.now, &made);
+            if (stage == .backlog) continue;
+            const position: tickets.Position = .{
+                .stage = stage,
+                .index = .{ .at = @intCast(index) },
+            };
+            try tickets.move(&store, made.number, position, &testing.now, &made);
+        }
+    }
+    const reader = &store.readers[0];
+    var page: ColumnPage = undefined;
+    for (stages, counts) |stage, count| {
+        try list_column_first(reader, .{ .parent = 1, .stage = stage }, &page);
+        try std.testing.expectEqual(count, page.card_count);
+        try std.testing.expectEqual(null, page.next);
+    }
+    const missing: Column = .{ .parent = 999, .stage = .backlog };
+    try std.testing.expectError(error.NotFound, list_column_first(reader, missing, &page));
+}
+
+// A column count above its rows, below them, and past the board's limit,
+// written by SQL: each first page is `Corrupt`, and the reader is ready after.
+test "a column's first page whose count disagrees with its rows is Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 3);
+    const reader = &store.readers[0];
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    var page: ColumnPage = undefined;
+    const damaged = [_][:0]const u8{
+        "UPDATE stage_count SET count = 4",
+        "UPDATE stage_count SET count = 2",
+        std.fmt.comptimePrint("UPDATE stage_count SET count = {d}", .{
+            board.limits.ticket_count_max + 1,
+        }),
+    };
+    for (damaged) |sql| {
+        try store.writer.database.exec(sql);
+        try std.testing.expectError(error.Corrupt, list_column_first(reader, column, &page));
+    }
+    try store.writer.database.exec("UPDATE stage_count SET count = 3");
+    try list_column_first(reader, column, &page);
+    try std.testing.expectEqual(3, page.card_count);
 }
 
 // Changes a board, closes the store and opens the same file again: the order,

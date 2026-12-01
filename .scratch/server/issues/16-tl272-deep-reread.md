@@ -217,7 +217,7 @@ come first (the `tdd` skill). Real decisions 1 and 2 are answered as recommended
 
 Server:
 
-- [ ] 1. **Store: the first page of a column.** `store.levels.list_column_first(reader, column, page)`:
+- [x] 1. **Store: the first page of a column.** `store.levels.list_column_first(reader, column, page)`:
   the first 100 cards of one column and the cursor after them, in one read
   transaction, checked against the column's count as a level's first page
   is. Tests: the cards are the level's first 50 and the next page's first
@@ -285,6 +285,13 @@ Web:
 - [ ] 13. **The gate.** The Zig gate over items 1 to 5 and the web gate
   over items 6 to 10, until a round finds nothing new; `zig build test`,
   `npm run check` and `npm test` pass; item 11 again on the result.
+
+## Item reviews
+
+- **TL-272.1 Store: the first page of a column** (01/12/2026). `store.levels.list_column_first` reads a column's first 100 cards and the cursor past them in one read transaction: the parent checked (`NotFound`), the count read by a new `column_count_of` (0 for a column never counted, `Corrupt` past the board's limit), then `Page.read_first`, which checks the page against the count as a level's first page is. Three tests, red first (they did not compile): the first page equals the level's 50 and the first 50 of the page after the level's cursor, with the same cursor; a column of exactly 100, of 7, and an empty one under a ticket give all and no cursor, and a missing parent is `NotFound`; a count above the rows, below them, and past the limit is `Corrupt`, and the reader is ready after. Reviews (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent):
+  - Applied: a 101-column line wrapped (Tiger Style); the stale comments on `ColumnPage` ("after the first") and `list_column` ("comes with its level") now name the first page; the file comment re-wrapped; the count read moved into `column_count_of` beside `rekey_count_of`, so the snapshot reads as three steps, as `list_column_snapshot` does.
+  - STYLE.md: nothing found.
+  - `zig build test-store`: exit 0.
 
 ## Decided (the operator may change any of them)
 
