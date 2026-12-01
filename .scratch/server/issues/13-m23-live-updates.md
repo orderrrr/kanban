@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 26/11/2026, with the lean scope (items 1 to 5, web only) and the points under "Decided". Items 1 to 4 done; the gate (item 5) under way. Resolved only after the operator signs it off.
+Status: resolved. Plan approved by the operator on 26/11/2026, with the lean scope (items 1 to 5, web only) and the points under "Decided". Items 1 to 5 done. The operator signed it off on 01/12/2026, with the deep case of the 200 ms check under load carried by TL-272.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-210 (under TL-2), with items M23.1 to M23.5 as TL-211 to TL-215.
@@ -141,7 +141,7 @@ Tests come first (the `tdd` skill).
   left out and why (the table above), the 64-stream limit text. Section 10 and
   `server/MILESTONES.md`: M23's row. `server/BRIEF.md`: the line "Live updates
   with event kinds (M22) come later". `web/MILESTONES.md`: M23's row.
-- [ ] 5. **The gate.** The web gate until a round finds nothing new;
+- [x] 5. **The gate.** The web gate until a round finds nothing new;
   `npm run check`, `npm test` and `zig build test` pass; item 3 run again on
   the result.
 
@@ -236,3 +236,4 @@ Checks on the result:
   - Not a regression: the web build of fd16c33 (M23.3) and of the gate's commit before the second rebase gave the same deep times as this branch, run in turn under the same load.
   - Where the time goes: in the browser the 20 page reads took 90 to 537 ms under load, against 22 to 32 ms from a plain client at the same time; the render after them took about 90 to 130 ms more. So the page's main thread, sharing the CPU, is the cost, not the server.
 - Result: the reviews and the test suites pass. The 200 ms check passes on a quiet machine, but not reliably under the machine's other work, so the gate is not passed on that point. The decision is the operator's (the report to the main agent gives the options).
+- The operator's decision (01/12/2026): the gate counts as passed. The deep case under load is not a regression (M23.3's own build gives the same times); its cause, 20 page re-reads on the page's main thread, is TL-272 "Faster re-read of deep columns". M23 is resolved.
