@@ -353,11 +353,14 @@ Mod, TL-242 (record):
   send none; the board down or hung: the result is the tool's result,
   given back at most 2 s (mocked clock) after the answer, with the "not
   reached" context line; the "Board: …" context line names each decision.
-- [ ] 12. **Contract check.** `checks/contract.ts`: start a scratch kanban
-  server on its own port and a temporary file (keep its PID, stop only
-  that PID), create a ticket, send every ask and answer the fixtures give
-  through `boardFetch`'s request shape, and check `201` and `200` and the
-  decision's state. Never the live board.
+- [x] 12. **Contract check.** `checks/contract.mjs` (plain JavaScript run
+  by Node, which strips the types of the `.ts` modules it imports; tsc here
+  has no Node types): it refuses port 4180 and a port that already
+  answers, starts a scratch kanban server on its own port and a temporary
+  file (and stops only that process), creates a ticket and an Inbox,
+  sends every ask and answer the fixtures give through the plugin's own
+  `askOnBoard` and `recordAnswer`, texts cut to each limit, and an ask on a
+  missing ticket, and reads each decision back. Never the live board.
 - [ ] 13. **README.** What the mod does, the two options, how the
   operator installs it (real decision 1) and how to check it, and that
   answering from the board is TL-243.
@@ -538,6 +541,20 @@ Close:
   does not record a second decision the board may already hold.
   `claude plugin validate` warns (TS5097) on the `.ts` import extensions:
   kept, as the Node contract check needs them and tsc allows them.
+
+- **12. Contract check.** Passes against the server built from this
+  branch; a mutation (the cost limit raised to 201) makes it fail with
+  `too_long`. mr-review: two should-fix findings, applied: the answer goes
+  through the plugin's own `recordAnswer` and the decision is read back
+  with `GET /api/decisions/{id}`; a server that exits at start (port
+  taken) is an error, and a port that already answers is refused before
+  the start, so the check never writes to another board (tested with a
+  dummy listener). Nit: status codes are not checked exactly; `done` (any
+  2xx with the decision) is what the plugin relies on. WEB_STYLE.md and
+  code-style: three findings, the same two plus the cleanup (the exit and
+  error listeners set at the spawn); nits applied (no unused returns; full
+  sentences in comments; the server's errors shown; the port compared as a
+  number).
 
 ## Decided (the operator may change any of them)
 

@@ -1,0 +1,158 @@
+// The contract check: every ask and answer the plugin builds from the
+// recorded calls, sent to a real kanban server, is accepted, and the board
+// keeps what was sent. It starts its own server on its own port and file,
+// never the live board, and stops only the process it started.
+//
+// Run from the plugin folder (Node strips the types of the .ts modules):
+//   node checks/contract.mjs <path to the kanban server binary> [port]
+
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { boardFetch } from '../hooks/board.ts'
+import { toAnswer, toAsk } from '../hooks/decision.ts'
+import { allRecorded } from '../hooks/fixtures.ts'
+import { askOnBoard, recordAnswer } from '../hooks/mirror.ts'
+
+const [serverPath, portText = '4211'] = process.argv.slice(2)
+if (serverPath === undefined) {
+  console.error('usage: node checks/contract.mjs <server binary> [port]')
+  process.exit(2)
+}
+if (Number(portText) === 4180) {
+  console.error('4180 is the live board; give another port.')
+  process.exit(2)
+}
+const boardUrl = `http://127.0.0.1:${portText}`
+
+// Node's fetch in the shape of the engine's fetch, which the plugin's
+// modules take.
+async function fetchLikeEngine(url, init) {
+  const response = await fetch(url, init)
+  return { status: response.status, ok: response.ok, headers: {}, text: await response.text() }
+}
+
+const failures = []
+function check(isTrue, what) {
+  if (!isTrue) failures.push(what)
+}
+
+// Waits until the scratch server answers. A server that exited (its port
+// taken) is an error, so the check never writes to another board.
+async function boardReady(server) {
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (server.exitCode !== null || server.signalCode !== null)
+      throw new Error('the scratch server exited: is the port taken?')
+    try {
+      await fetch(`${boardUrl}/api/levels/top`)
+      return
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100)) // Not listening yet.
+    }
+  }
+  throw new Error('the scratch server did not start')
+}
+
+async function createTicket(name) {
+  const reply = await boardFetch(fetchLikeEngine, boardUrl, {
+    method: 'POST',
+    path: '/api/tickets',
+    body: { name, schedule: null, parent: null },
+  })
+  if (reply.kind !== 'done') throw new Error(`could not create a ticket: ${JSON.stringify(reply)}`)
+  return reply.body.id
+}
+
+// Asks the question and records its answer with the hook's own functions,
+// and checks what the board kept.
+async function askAndAnswer(ticket, inbox, question, answers) {
+  const ask = toAsk(question, 'claude-contract')
+  if (ask === null) return
+  const asked = await askOnBoard(fetchLikeEngine, boardUrl, ticket, inbox, ask)
+  check(
+    asked.kind === 'asked',
+    `ask refused: ${question.question.slice(0, 40)}: ${JSON.stringify(asked)}`,
+  )
+  if (asked.kind !== 'asked') return
+  const answer = answers === null ? null : toAnswer(question, answers)
+  if (answer === null) return
+  const outcome = await recordAnswer(fetchLikeEngine, boardUrl, asked, answer)
+  check(outcome.kind === 'answered', `answer refused: ${JSON.stringify(outcome)}`)
+  const decision = await (await fetch(`${boardUrl}/api/decisions/${asked.decision}`)).json()
+  check(decision.question === ask.question, `question kept: ${decision.question.slice(0, 40)}`)
+  check(JSON.stringify(decision.options) === JSON.stringify(ask.options), 'options kept')
+  check(decision.state.open === false, 'decided')
+  check(
+    JSON.stringify(decision.state.answer) === JSON.stringify(answer),
+    `answer kept: ${JSON.stringify(answer)}`,
+  )
+  check(decision.state.decidedBy?.operator === true, 'decided by the operator')
+}
+
+// A port that already answers belongs to another server: never write there.
+const isTaken = await fetch(`${boardUrl}/api/levels/top`).then(
+  () => true,
+  () => false, // Nothing listens: the port is free.
+)
+if (isTaken) {
+  console.error(`port ${portText} is taken by another server; give a free port.`)
+  process.exit(2)
+}
+
+const folder = mkdtempSync(join(tmpdir(), 'kanban-contract-'))
+const server = spawn(serverPath, ['--db', join(folder, 'board.db'), '--port', portText], {
+  stdio: ['ignore', 'ignore', 'inherit'],
+})
+const exited = new Promise((resolve) => {
+  server.once('exit', resolve)
+  server.once('error', resolve) // A wrong path: nothing to stop.
+})
+try {
+  await boardReady(server)
+  const ticket = await createTicket('Contract check')
+  const inbox = await createTicket('Inbox')
+
+  for (const recorded of allRecorded) {
+    const answered = recorded.result.isError === true ? null : recorded.result.result.answers
+    for (const question of recorded.input.questions) {
+      await askAndAnswer(ticket, inbox, question, answered)
+    }
+  }
+
+  // These texts are cut to each limit: a question of 500, a label of 100, a
+  // cost of 200 and an "other" answer of 2,000.
+  const atLimits = {
+    question: 'q'.repeat(600),
+    header: 'Limits',
+    multiSelect: false,
+    options: [
+      { label: 'l'.repeat(150), description: 'c'.repeat(300) },
+      { label: 'Short', description: 'Cost: ' + 'k'.repeat(250) },
+    ],
+  }
+  await askAndAnswer(ticket, inbox, atLimits, { [atLimits.question]: 'o'.repeat(2_500) })
+
+  // A removed ticket: the ask goes to the Inbox.
+  const asked = await askOnBoard(
+    fetchLikeEngine,
+    boardUrl,
+    'TL-999',
+    inbox,
+    toAsk(atLimits, 'claude-contract'),
+  )
+  check(
+    asked.kind === 'asked' && asked.ticket === inbox,
+    `ask on a missing ticket goes to the Inbox: ${JSON.stringify(asked)}`,
+  )
+} finally {
+  server.kill('SIGTERM')
+  await exited
+  rmSync(folder, { recursive: true, force: true })
+}
+
+if (failures.length > 0) {
+  console.error(`contract check failed:\n${failures.join('\n')}`)
+  process.exit(1)
+}
+console.log('contract check passed')
