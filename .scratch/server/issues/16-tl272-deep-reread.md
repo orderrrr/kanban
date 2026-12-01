@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 01/12/2026 as written: items 1 to 13 (the `first=n` column read, n up to 2,000, sent beside the level read; `content-visibility: auto` on card rows). The done-when is met under the bench's load; the 12 busy processes are a harder case, recorded but not required. Items 1 to 13 done; gate passed 01/12/2026, waiting for the operator's sign-off.
+Status: plan approved by the operator on 01/12/2026 as written: items 1 to 13 (the `first=n` column read, n up to 2,000, sent beside the level read; `content-visibility: auto` on card rows). The done-when is met under the bench's load; the 12 busy processes are a harder case, recorded but not required. Items 1 to 13 done; gate passed 01/12/2026. Resolved: the operator signed it off on 01/12/2026, keeping the 2,000-card cap.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-272 (under TL-2), In progress.
