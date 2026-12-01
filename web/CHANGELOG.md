@@ -64,6 +64,10 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   goes to all tickets.
   `Api.watch` listens to `/api/events`; when the browser closes the stream for good, the page
   opens a new one after 3 s.
+  Until a new stream opens, the page also reads again every 10 s (M23), so it still shows
+  changes when it has no stream: all 64 of the server's streams are taken, or a proxy answers
+  502 while the server restarts. In the 502 case each of those reads fails, and the page says
+  "Could not refresh the board; it may be out of date." until a read works.
 - An open tab loads a new build of the page when the server restarts with one, so it never keeps
   code the server no longer answers. When a field holds text, it says "A new version of the board
   is ready." with a Reload button instead.

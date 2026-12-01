@@ -345,7 +345,7 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
   - the `Ticket` without its description;
   - `progress`: the tickets below it at any depth, by stage, from `stage_total`;
   - `commentCount`;
-  - `rank`, the position key. Clients only compare it, so that a ticket from a live update can go in the right place among loaded cards.
+  - `rank`, the position key. Clients may only compare it. The page does not use it: placing a ticket by `rank` among loaded cards comes with the event kinds, which are outside M23 (section 5).
 - **The cursor** holds the number and the `rank` of the last ticket returned, and the column's re-key count (`stage_count.rekey_count`, migration 2) when the page was read.
   - While the count is the same, every key the page saw is still in place, so the next page starts after the cursor's key. Paging never skips or repeats a ticket that did not move, even when the cursor's own ticket moves.
   - After a re-key, the next page starts after the cursor ticket's new key while that ticket is still in the column, and after the cursor's key once it has moved away.
@@ -457,41 +457,43 @@ The table compares the 60 s run with the 10-client 20 s run, the 25-client run a
 - From M20 (item 12a), the page re-reads its open level and the pages it has loaded.
   - It calls `getLevel`, then reads each column's further pages as far as it had loaded them. A column loaded to its end is read to its end again.
   - Then it re-reads the open sidebar's comment pages the same way.
+  - From M21b it also re-reads the open decisions pane's loaded tabs.
   - This happens within the page's one-under-way, one-queued rule. So a change elsewhere never shortens a column the operator scrolled. The cost is one request per loaded page per change; event kinds could replace it, but they are outside M23.
 - The stream answers `200` with `Content-Type: text/event-stream`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and no length. Its first field is `retry: 1000` (`limits.stream_retry_ms`), so a browser reconnects 1 s after the stream drops, as at a server restart, not after its own default (15 s in Zen; a fix of 25/11/2026). Host and Origin are checked as on every route; a query is `400`; another method is `400`, as on every `/api` route.
-- The limits, the heartbeat and the hand-off below apply from M19. The event kinds, `rank` and the gaps below are outside M23 (its lean scope, decided 26/11/2026).
+- The limits, the heartbeat and the hand-off below apply from M19. The event kinds, `rank`, the event buffer and `reload` are outside M23 (its lean scope, decided 26/11/2026; see "M23" below).
 - Built in M19 (`api.Streams`, S1 to S13): a change counts when it commits (`Changes.end_committed`; a refused change ends with `end_refused` and counts nothing), from an HTTP route and from MCP alike, as both go through `api.operations`. The pool lives in the `Server`. Its thread starts first in `start`, as it is easy to end if a later spawn fails. It stops after the accept thread and before the request threads in `stop`, so a request that hands over a stream late gets `503`, not a slot that nobody writes.
 - Known limits, accepted by the operator for M19 (24/11/2026):
   - A browser opens about 6 connections to one host, shared by its tabs, and each open board tab holds one stream. With about 6 board tabs open in one browser, the page's requests can stall.
-  - Past 64 streams there is no fallback: the 65th page gets `503`, and `EventSource` does not try again after a `503`, so that page does not reload itself.
+  - Past 64 streams the 65th page gets `503`, and `EventSource` does not try again after a `503`. In M19 that page showed no change until a slot was free and its next new stream, tried every 3 s, opened. From M23 it also reads again every 10 s until a stream opens ("M23" below).
+
+**M23: live updates, lean (built 26/11/2026 to 01/12/2026; `.scratch/server/issues/13-m23-live-updates.md`):**
+- M21 measured SSE delivery at p99 0.06 ms and the re-read of a page after a change at p99 5.81 ms, under the load mix (section 4). So a change reached another page in about 6 ms plus the page's render, against the 200 ms target. On those numbers the operator chose the lean scope (26/11/2026): M19's `changed` and the re-read stay, and M23 builds only what the operator would see. It changes no server code.
+- Built: the polling fallback, in `watch` (`http-api.ts`). This is the one place that states it; the other docs point here.
+  - The browser gives a stream up for good after a `503` from a full pool, or a proxy's `502` while the server restarts. From the first give-up, `watch` calls back every 10 s (`pollIntervalMilliseconds`) until a stream opens or watching stops.
+  - Each call runs the same re-read as a `changed` event (the M20 bullet above; the `watch` callback in `+page.svelte`). There is no second read path.
+  - While the browser reconnects by itself after a lost connection, there is no call back: that stream is not given up.
+  - The new stream every 3 s stays as it was.
+  - During a proxy's `502` each of those reads fails, and the page shows its "Could not refresh the board; it may be out of date." message until a read works. Before M23 the board went out of date with no message. The operator chose to keep it (01/12/2026). In the `503` case the reads work and no message shows.
+  - Checked live: with all 64 slots held, a ticket made through the HTTP API showed on the 65th page after 5.6 s in Chromium and 6.6 s in Zen, within the 10 s interval.
+- Built: a test that a change through `/mcp` makes `watch` call back (`events.test.ts`), and the 200 ms check in real browsers (`.scratch/web/checks/live-real.mjs`). The check times a rename by the HTTP API and by MCP, from just before its request to the paint after the new name shows. It runs on a copy of the bench's one-level file, with no load. Worst times in Chromium and Zen: 24 ms at the top level, 26 ms on a ticket's own level, and 169 ms with a column scrolled 20 pages.
+  - The scrolled case is mostly the 20 page reads one after another: a plain client took 59 to 92 ms for them, about 3 to 4 ms a page that deep in the column. Its margin to 200 ms is 31 ms. A column scrolled further, or a change under the bench's load, could miss the target. One request for a column's loaded pages would be new scope (decided 26/11/2026).
+- Left out, as each buys nothing the operator would see: every case measured shows within 200 ms.
+  - The event kinds (`ticket`, `moved`, `ticketRemoved`, `comment`, `commentRemoved`), applied in the page. They would save the re-read's requests, one per loaded page per change, but the bench meets every read target with that load in it. They would cost:
+    - a JSON writer for each kind, and kinds for decisions (M21b) and colours (M22a);
+    - events for up to 32 ancestors, as progress and comment totals roll up;
+    - texts over the pool's 512-byte rule (a comment is up to 2,000 characters);
+    - a copy of the roll-up rules in the page, which can drift from the server's.
+  - `rank` placement, the event buffer (the last 1,024 events, up to about 8 MiB) with `Last-Event-ID`, and `reload` after a gap or a restart (a start-up number in each ID). Each is needed only with the event kinds: with `changed`, the page re-reads after each reconnect, so it misses no change and takes new cursors after a re-key.
+  - Their full design was in this section up to commit 474391b, under "Events", "How the page uses them" and "Gaps". A later milestone can start from it if the numbers ever ask for it.
 
 **Why SSE:**
 - Updates only go one way, from the server to the page. Changes already go through the normal routes.
 - `EventSource` comes with the browser and reconnects by itself.
-- Polling would cost a request per page every few seconds, and the page would see changes late.
+- Polling would cost a request per page every few seconds, and the page would see changes late. So polling is only the fallback (from M23).
 - WebSocket would add a protocol, for no gain here.
 
-**Events:** each event has an ID that goes up by one, and a JSON body:
-- `ticket`: the `TicketCard`, for a create or a change of name, dates or description;
-- `moved`: the `TicketCard`, with its new stage and `rank`;
-- `ticketRemoved`: the ticket ID;
-- `comment`: the comment;
-- `commentRemoved`: the comment ID.
-
-**How the page uses them:**
-- The page applies an event only when the ticket is on the level it shows.
-- It places a ticket by its `rank`, among the cards it has loaded.
-- If the `rank` falls after the last loaded card of a column, the page changes only that column's count. The ticket appears when the operator scrolls to it.
-- The page's own changes also come back as events. The page ignores an event when its state already matches.
-
-**Gaps:**
-- The server keeps the last 1,024 events in memory.
-- After a reconnect, if the `Last-Event-ID` is older than that, or from before a restart, the server sends `reload`. The page then reads its level again.
-- Each event ID carries the server's start-up number, so the server can tell a restart from a gap.
-- The server does not store events.
-
 **Limits:**
-- 64 open streams (`limits.stream_count_max`). The 65th gets `503`; from M23, that page reads its level again every 10 seconds instead (M19 has no such fallback).
+- 64 open streams (`limits.stream_count_max`). The 65th gets `503` (see "Known limits" and "M23" above).
 - The server sends a comment line (`:`) every 15 seconds (`limits.stream_heartbeat_ms`), so proxies keep the stream open.
 - Event streams have their own thread, so they cannot use up the request threads.
 - **How a stream leaves the request threads (the hand-off):**
@@ -704,7 +706,7 @@ Each milestone has its own ticket in `.scratch/server/issues/`, its own plan for
 | M21 | **Proof of scale.** The `bench` executable, both full-size files, the load mix and the one-level case; the WAL checkpoint off the commit path (M21.17c); the store closed on stop (M21.17d). | The bench measures every target in section 4, with the load mix at 10 clients on one 10-core machine (decision D-2 on TL-73, 26/11/2026). One change kind, `schedule`, missed its 5 ms target (p99 9.11 ms; section 4, "Measured (M21, 26/11/2026)"). The bench report records the move to the middle (index 499,999), the re-key time and the file sizes. The report and any fixes it needed are on the ticket. Gate passed. |
 | M22 | **Steady tail, smaller writes, a stop that ends.** The cause of the rare 10 to 58 ms stalls looked for, and the likely one (macOS delaying new connects at the bench's rate) kept out of the bench's times; 1 KiB pages, with a one-off rebuild of a file at another page size, so a change writes about a third of the bytes; `Server.stop` with no wake connection; after the gate's first bench runs, the search index's merges off the write (migration 11 and the checkpoint thread's merge steps) and the one-level case warmed before it is timed. | The stalls' cause named with its evidence; three default bench runs in a row meet every p99 target with no send over 20 ms; the write probe gives a change's bytes by table, before and after, and a change writes at most 61 KB on average on the full board, on the schema before M22a's search index; a stop ends within 1 s with no client; gate passed. |
 | M22a | **Search and ticket colours.** Server half: FTS5; migrations 7 (the colour), 9 (the search index) and 10 (its triggers); `store.search`; `PUT /api/tickets/{id}/colour` and `GET /api/search?q=`; `set_ticket_colour` and `search_tickets`; the bench's search case and probe G. Web half: see `web/MILESTONES.md`. | `zig build test` passes with the item tests; search reads its index with no full scan; the bench records search at full size, and probe G the write time the index adds to each change kind (results on the ticket); `npm run check` and `npm test` pass, the contract suite against the fake and the real binary; the browser check passes in Zen and Chromium; gate passed. |
-| M23 | **Live updates, lean (web only).** The polling fallback (a page with no event stream reads its level again every 10 s) and the proof of the 200 ms target in Chromium and Zen, a column scrolled deep included. The event kinds, `rank`, the event buffer and `reload` are outside it: M21's numbers show a change already reaches another page in about 6 ms (decided 26/11/2026; `.scratch/server/issues/13-m23-live-updates.md`). | See its ticket. Gate passed. |
+| M23 | **Live updates, lean (web only).** The polling fallback (a page whose stream the browser gave up reads again every 10 s until a stream opens; section 5) and the proof of the 200 ms target in Chromium and Zen, a column scrolled deep included. The event kinds, `rank`, the event buffer and `reload` are outside it: M21's numbers and M23's browser check show a change reaches another page within 200 ms (decided 26/11/2026; `.scratch/server/issues/13-m23-live-updates.md`). | Tests cover each case in its ticket's table of events and gaps. In Chromium and Zen, a change from the HTTP API and from MCP shows on an open page within 200 ms at the top level, on a ticket's own level and with a column scrolled 20 pages (worst 169 ms, scrolled; `live-real.mjs`). `npm run check`, `npm test` and `zig build test` pass. Gate passed. |
 
 Order:
 - **M13 to M17:** the server, the HTTP API and MCP come first, with level reads from the start. This answers the operator's main ask first: agents on the board.

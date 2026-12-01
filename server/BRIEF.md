@@ -28,7 +28,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - The reads run on a reader, each in one read transaction (`store.levels`):
   - `get_ticket`: a ticket with its trail (the tickets above it);
   - `get_level`: a parent with its comment total, or the top (no total), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
-  - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 5).
+  - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 4).
   - `list_comments`: a ticket's rolled-up comments, each with the name of the ticket it is on, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
 - The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
@@ -36,14 +36,15 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
   - `--web <dir>` serves the web build at `/`;
   - one accept thread and a queue of 64 (`503` when full); one request thread for each reader, one request each, then the connection closes; changes take turns at the writer under one lock (`Store.writer_lock`); every request socket read and write times out after 10 s, but a new connection's first byte has 1 s, so a spare connection that sends nothing frees its thread soon.
 - It serves live reload at `GET /api/events` (M19, `api.Streams`; the design's section 5):
-  - after the usual checks, the request thread hands the socket to the stream pool and goes back to its queue; a 65th stream gets `503`;
+  - after the usual checks, the request thread hands the socket to the stream pool and goes back to its queue; a 65th stream gets `503`, and from M23 that page reads again every 10 s until a stream opens (the page's side, no server code; the design's section 5);
+  - `changed` is the only event: event kinds, `rank`, the event buffer and `reload` were left out in M23, as a change reaches another page within 200 ms (M21's bench, M23's browser check; the design's section 5);
   - one stream thread writes every stream: the head, then `id: <n>`, `event: changed`, `data: {}` after each committed change (from a route or from MCP), and a `:` line every 15 s; each write waits 1 s at most, and a stuck or closed stream is dropped (one stuck stream holds the others back that long; with every stream stuck, one pass takes about 64 s, up to about three times that for slow readers).
 - It serves MCP at `POST /mcp` (M17, `mcp`), revision 2026-07-28 (the design's section 7):
   - after the API's checks, `api` gives the request to the hook `mcp.handle`, so `api` never imports `mcp`;
   - `server/discover`, `tools/list` and `tools/call`; a notification gets `202`; one JSON answer per request, no session, no streaming;
   - eighteen tools (M22a added `search_tickets` and `set_ticket_colour`), one per operation but `decide` and `reopen`, which only the operator does from the page (four of them for decisions since M21b), each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
   - the MCP headers are checked against the body (`-32020`, `-32022`).
-- `--check` only opens and migrates the file (and rebuilds it if its page size is not 1 KiB), then exits. Live updates (M23) are lean, from its ticket: the polling fallback and the 200 ms proof in browsers; the event kinds are outside it; see [MILESTONES.md](MILESTONES.md).
+- `--check` only opens and migrates the file (and rebuilds it if its page size is not 1 KiB), then exits.
 - The `bench` executable (M21, `src/bench/`) measures the design's section 4 targets on full-size files, through the real binary over HTTP:
   - It builds and keeps two files: a full board (999,680 tickets over 32 levels, 9,996,800 comments) and a one-level board (999,999 sub-tickets under one ticket).
   - On the full board it runs the load mix from `--clients` threads (default 10) for `--seconds` (default 60). During the load it also times SSE delivery and the re-read of a page after a change (`Rereader`, the input for M23's scope), so the load's times include the re-read's requests.
