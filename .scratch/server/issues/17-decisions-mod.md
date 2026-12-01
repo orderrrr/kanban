@@ -227,7 +227,7 @@ It is kept in `$.state` (`kanban.sessionTicket`, `{ id, parent } | null`).
 7. On any failure, one `$.ui.log` line to the debug log, never to the
    operator's transcript.
 
-**`toAsk(question)`** gives the ask body or "skip":
+**`toAsk(question, askedBy)`** gives the ask body, or null to skip:
 
 - skip a question with no options (`kind` "text" or "number");
 - `question`: the text, cut to 500 characters with "…" at the end;
@@ -307,7 +307,7 @@ Mod, TL-241 (mirror):
   `kind: "text"` question. Test: each file parses into the input and
   result types (tsc, through the `Recorded` type), and the answers and the
   long texts are what the tests after it need.
-- [ ] 3. **`toAsk`, question and options.** Tests from the fixtures: the
+- [x] 3. **`toAsk`, question and options.** Tests from the fixtures: the
   texts kept; a question cut at 500 with "…"; a label cut at 100; skip for
   no options.
 - [ ] 4. **`toAsk`, the recommended option.** Tests: the "(Recommended)"
@@ -412,6 +412,22 @@ Close:
   fixture guarantees the value; the second long description has no "Cost:"
   part, now tested. Also added `noUnusedLocals` and `noUnusedParameters`
   to the tsconfig, after an unused import passed tsc.
+
+- **3. `toAsk`, question and options.** mr-review: two should-fix
+  findings: the label test now checks the "…" and a label of exactly 100;
+  the first-option and cost rules stay untested here, as items 4 and 5
+  replace them with their own tests. Two design points, decided: two labels
+  over 100 characters that share their first 99 would both cut to the same
+  text and the board would refuse the ask (accepted: no recorded label is
+  over 100, and the failure is logged and named in the context line); a
+  blank description gives a blank cost, which the board refuses (item 5
+  gives it a fallback). Nit applied: the limits take the board's names
+  (`optionLabelCharsMax`, `optionCostCharsMax`, as in `web/src/lib/types.ts`).
+  The long label is built in the test, as no fixture has one. WEB_STYLE.md
+  and code-style: one finding (applied: a test that the text is trimmed
+  before it is counted) and three nits (applied: `Question` declared once,
+  in `decision.ts`; a label of exactly 100 kept; `!` in place of fallbacks
+  in tests).
 
 ## Decided (the operator may change any of them)
 

@@ -1,4 +1,5 @@
 import type { BuiltinToolInputs, ToolCallResult } from 'claude-code'
+import type { Question } from './decision.ts'
 
 // AskUserQuestion calls with the shapes recorded from real sessions (01/12/2026)
 // and every text the operator or the model wrote replaced by neutral text;
@@ -10,8 +11,6 @@ export type Recorded = {
   input: BuiltinToolInputs['AskUserQuestion']
   result: ToolCallResult<'AskUserQuestion'>
 }
-
-type Question = BuiltinToolInputs['AskUserQuestion']['questions'][number]
 
 function pairsOf(answers: Record<string, string>): string {
   return Object.entries(answers)
