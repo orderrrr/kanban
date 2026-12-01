@@ -174,7 +174,7 @@ pub fn text_function_create(
             }
             // `sqlite3_value_text` before `sqlite3_value_bytes`, as SQLite asks,
             // so the count is of the UTF-8 text.
-            const input_start = c.sqlite3_value_text(value);
+            const input_start: ?[*]const u8 = c.sqlite3_value_text(value);
             const input_bytes: u32 = @intCast(c.sqlite3_value_bytes(value));
             if (input_bytes > Function.input_bytes_max) {
                 c.sqlite3_result_error_toobig(context);
@@ -182,11 +182,10 @@ pub fn text_function_create(
             }
             // SQLite gives a null pointer when it runs out of memory reading
             // the text, and for empty text.
-            const input: []const u8 = if (input_start) |start| start[0..input_bytes] else "";
-            if (input.len != input_bytes) {
+            const input: []const u8 = if (input_bytes == 0) "" else (input_start orelse {
                 c.sqlite3_result_error_nomem(context);
                 return;
-            }
+            })[0..input_bytes];
             // At least one byte: SQLite gives null for an allocation of zero.
             const output_bytes = @max(1, Function.bytes_max(input_bytes));
             const output_start: ?[*]u8 = @ptrCast(c.sqlite3_malloc64(output_bytes));

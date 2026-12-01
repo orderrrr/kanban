@@ -93,6 +93,7 @@ comptime {
     // sent as `%XX`.
     const search_target_bytes_max =
         "/api/search?q=".len + board.limits.search_query_chars_max * 4 * "%XX".len;
+    std.debug.assert(search_target_bytes_max == 1_214);
     std.debug.assert(search_target_bytes_max <= target_bytes_max);
     // The spaces sent as `%20` that fit round it, as `target_bytes_max` says.
     std.debug.assert(@divFloor(target_bytes_max - search_target_bytes_max, "%20".len) == 278);

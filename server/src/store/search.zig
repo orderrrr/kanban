@@ -220,7 +220,8 @@ test "search_fold folds as the search does" {
     defer database.close();
 
     try functions_register(&database);
-    var rows = try database.prepare("SELECT search_fold('İstanbul ÉTÉ ᲐᲑᲒ'), search_fold(NULL)");
+    const sql = "SELECT search_fold('İstanbul ÉTÉ ᲐᲑᲒ'), search_fold(NULL)";
+    var rows = try database.prepare(sql);
     defer rows.finalize();
 
     try std.testing.expectEqual(.row, try rows.step());
@@ -286,14 +287,57 @@ pub const Result = struct {
     }
 };
 
-/// The code points `range` of `text`, as a snippet.
-fn snippet_text(text: []const u8, range: Mark) SnippetText {
-    std.debug.assert(range.start < range.end);
-    const bytes = code_points_bytes(text, range);
+/// A result's match in `field`, whose text is `text` of `chars` code points
+/// with `marks`, and the count of marks it keeps: a name or an ID keeps them
+/// all; a snippet keeps those inside it, moved to count from its start.
+fn match_make(
+    field: Field,
+    text: []const u8,
+    chars: usize,
+    marks: []Mark,
+    comment: *const Comment,
+) struct { match: Match, mark_count: u32 } {
+    std.debug.assert(marks.len >= 1);
+    const mark_count: u32 = @intCast(marks.len);
+    return switch (field) {
+        .name => .{ .match = .name, .mark_count = mark_count },
+        .id => .{ .match = .id, .mark_count = mark_count },
+        .description => description: {
+            const cut = snippet_cut(text, chars, marks);
+            break :description .{
+                .match = .{ .description = cut.text },
+                .mark_count = cut.mark_count,
+            };
+        },
+        .comment => comment: {
+            const cut = snippet_cut(text, chars, marks);
+            break :comment .{
+                .match = .{ .comment = .{
+                    .snippet = cut.text,
+                    .number = comment.number,
+                    .at = comment.at,
+                } },
+                .mark_count = cut.mark_count,
+            };
+        },
+    };
+}
+
+/// The snippet of `text`, of `chars` code points, with `marks` moved to
+/// count from its start (rule 8), and the count of marks it keeps.
+fn snippet_cut(
+    text: []const u8,
+    chars: usize,
+    marks: []Mark,
+) struct { text: SnippetText, mark_count: u32 } {
+    std.debug.assert(marks.len >= 1);
+    const cut = board.search.snippet(@intCast(chars), marks);
+    const bytes = code_points_bytes(text, cut.range);
     var snippet: SnippetText = .{ .buffer = undefined, .bytes = @intCast(bytes.len) };
     @memcpy(snippet.buffer[0..bytes.len], bytes);
     std.debug.assert(snippet.bytes >= 1);
-    return snippet;
+    std.debug.assert(cut.mark_count >= 1);
+    return .{ .text = snippet, .mark_count = cut.mark_count };
 }
 
 /// A search's results, best first (rule 7), and its working room. Large, so a
@@ -404,25 +448,10 @@ pub const Page = struct {
         @memcpy(result.name_buffer[0..work.ticket.name_bytes], work.ticket.name());
         result.name_bytes = work.ticket.name_bytes;
         result.exact = matched.exact;
-        result.mark_count = matched.mark_count;
-        switch (field) {
-            .name => result.match = .name,
-            .id => result.match = .id,
-            .description, .comment => {
-                // The marks move to count from the snippet's start.
-                const chars: u32 = @intCast(folded.len);
-                const cut = board.search.snippet(chars, result.marks[0..matched.mark_count]);
-                result.mark_count = cut.mark_count;
-                const snippet = snippet_text(field_text, cut.range);
-                result.match = if (field == .description) .{ .description = snippet } else .{
-                    .comment = .{
-                        .snippet = snippet,
-                        .number = work.comment.number,
-                        .at = work.comment.at,
-                    },
-                };
-            },
-        }
+        const marks = result.marks[0..matched.mark_count];
+        const placed = match_make(field, field_text, folded.len, marks, &work.comment);
+        result.mark_count = placed.mark_count;
+        result.match = placed.match;
         std.debug.assert(result.mark_count >= 1);
         return true;
     }
