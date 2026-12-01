@@ -20,6 +20,7 @@ import {
 	depthMax,
 	descriptionCharsMax,
 	generatedNumberMax,
+	columnFirstCardsMax,
 	columnPageCards,
 	commentPageComments,
 	isColumnPage,
@@ -621,15 +622,15 @@ describe('getLevel', () => {
 	});
 });
 
-describe('listColumn', () => {
-	// Gives an `Api` with `count` tickets in To do under TL-1, from TL-10 on.
-	function wide(count: number): Api {
-		const under = Array.from({ length: count }, (_unused, index) =>
-			ticket(`TL-${index + 10}`, 'TL-1')
-		);
-		return savedApi([ticket('TL-1', null, 'done'), ...under], count + 10);
-	}
+// Gives an `Api` with `count` tickets in To do under TL-1, from TL-10 on.
+function wide(count: number): Api {
+	const under = Array.from({ length: count }, (_unused, index) =>
+		ticket(`TL-${index + 10}`, 'TL-1')
+	);
+	return savedApi([ticket('TL-1', null, 'done'), ...under], count + 10);
+}
 
+describe('listColumn', () => {
 	it(`pages a column of 260 to its end, ${columnPageCards} cards at a time`, async () => {
 		const api = wide(260);
 		const first = (await api.getLevel('TL-1')).columns.todo;
@@ -686,6 +687,65 @@ describe('listColumn', () => {
 	it('refuses a malformed ID, then a ticket that is not there', async () => {
 		await expectRefused(wide(0).listColumn('TL-0', 'todo', '0'), 'invalid_id');
 		await expectRefused(wide(0).listColumn('TL-5555', 'todo', '0'), 'not_found');
+	});
+});
+
+describe('listColumnFirst', () => {
+	// The IDs of the first `count` tickets `wide` makes.
+	function firstIds(count: number): string[] {
+		return Array.from({ length: count }, (_unused, index) => `TL-${index + 10}`);
+	}
+
+	it.each([1, 30, levelPageCards, columnPageCards, 150, 259])(
+		'gives the first %i cards of a column of 260, with the cursor past them',
+		async (count) => {
+			const api = wide(260);
+			const page = await api.listColumnFirst('TL-1', 'todo', count);
+			expect(isColumnPage(page)).toBe(true);
+			expect(page.cards.map((card) => card.id)).toEqual(firstIds(count));
+			const after = await api.listColumn('TL-1', 'todo', page.next!);
+			expect(after.cards[0]?.id).toBe(`TL-${count + 10}`);
+		}
+	);
+
+	it.each([260, 261, columnFirstCardsMax])(
+		'gives all of a column of 260 for %i, with no cursor',
+		async (count) => {
+			const page = await wide(260).listColumnFirst('TL-1', 'todo', count);
+			expect(page.cards.map((card) => card.id)).toEqual(firstIds(260));
+			expect(page.next).toBeNull();
+		}
+	);
+
+	it('gives the same cards as the level and its pages read one by one', async () => {
+		const api = wide(260);
+		const first = (await api.getLevel('TL-1')).columns.todo;
+		const page = await api.listColumn('TL-1', 'todo', first.next!);
+		const read = await api.listColumnFirst('TL-1', 'todo', levelPageCards + columnPageCards);
+		expect(read).toEqual({ cards: [...first.cards, ...page.cards], next: page.next });
+	});
+
+	it('reads a column of the top level, and an empty column', async () => {
+		const api = savedApi([ticket('TL-1', null), ticket('TL-2', null)], 3);
+		const page = await api.listColumnFirst(null, 'todo', 5);
+		expect(page.cards.map((card) => card.id)).toEqual(['TL-1', 'TL-2']);
+		expect(await api.listColumnFirst(null, 'done', 5)).toEqual({ cards: [], next: null });
+	});
+
+	it.each([0, -1, 1.5, columnFirstCardsMax + 1, Number.NaN, Infinity])(
+		'refuses the count %d as malformed',
+		async (count) => {
+			await expectMalformed(wide(60).listColumnFirst('TL-1', 'todo', count));
+		}
+	);
+
+	it('refuses a malformed count before a malformed ID', async () => {
+		await expectMalformed(wide(0).listColumnFirst('TL-0', 'todo', 0));
+	});
+
+	it('refuses a malformed ID, then a ticket that is not there', async () => {
+		await expectRefused(wide(0).listColumnFirst('TL-0', 'todo', 1), 'invalid_id');
+		await expectRefused(wide(0).listColumnFirst('TL-5555', 'todo', 1), 'not_found');
 	});
 });
 

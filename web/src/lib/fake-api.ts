@@ -18,6 +18,7 @@ import type {
 import {
 	ApiError,
 	charCount,
+	columnFirstCardsMax,
 	columnPageCards,
 	columns,
 	commentPageComments,
@@ -193,6 +194,17 @@ export function createFakeApi(
 				Number(after),
 				columnPageCards
 			);
+		},
+
+		async listColumnFirst(parent, column, count) {
+			if (parent !== null) requireString(parent, 'parent');
+			requireColumn(column);
+			const counted = Number.isSafeInteger(count) && count >= 1 && count <= columnFirstCardsMax;
+			if (!counted) {
+				throw new MalformedRequest(`count is not a whole number from 1 to ${columnFirstCardsMax}`);
+			}
+			if (parent !== null) findTicket(board, parent);
+			return columnPage(board.tickets, board.comments, board.decisions, parent, column, 0, count);
 		},
 
 		async createTicket(name, schedule, parent) {

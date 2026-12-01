@@ -42,6 +42,12 @@ export interface Api {
 	// page after it, or null at the column's end. A cursor that is not in the
 	// form the API gives is a malformed request.
 	listColumn(parent: string | null, column: Column, after: string): Promise<ColumnPage>;
+	// Returns the first `count` cards of one column of a level, or all of
+	// them when it holds fewer, in board order, with the cursor after the last
+	// card given, or null at the column's end. It needs no cursor, so it can
+	// go beside `getLevel`. A count that is not a whole number from 1 to
+	// `columnFirstCardsMax` is a malformed request.
+	listColumnFirst(parent: string | null, column: Column, count: number): Promise<ColumnPage>;
 
 	// A new ticket goes to the end of Backlog under `parent` (null for the top
 	// level), with no sub-tickets and no description. It gets the next `TL-`
