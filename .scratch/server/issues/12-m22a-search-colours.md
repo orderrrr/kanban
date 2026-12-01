@@ -490,6 +490,34 @@ colour half of 17.
 - **M22a.16 follow-up** (`4fa0535`): a query word with U+0000 does not
   count as one the index can find (work-decisions, for item 7); reviewed at
   the gate.
+- **Taken over on 01/12/2026** by a new session, from item 24's uncommitted
+  start. Rebased onto main at `d579b15` (M22, M22a items 9 and 10, UI audit
+  2's V3, V5, V6, V7 and V11). Conflicts in item 21 only: V3's rename of
+  `sidebar-keys.ts` to `overlay-keys.ts` (imports moved, both comments
+  merged, `fieldSelector` kept), and V3's shared `closeOnPressOutside`, which
+  now holds item 21's "a press in an open dialog is the dialog's own" rule,
+  so the trail's hidden-steps list keeps it too (else a press on a search
+  result with that list open would drop the click). The branch commits are
+  now, by item: 13 `6b00861`, 14 `403b944`, 16 `a55ad93`, 20 `74c915c`, 21
+  `3411899`, 22 `388d0d3`, 23 `63ff4eb`, 15 `ca31f32`, 18 `110c3a5`, 16
+  follow-up `1044970`, 19 `daf7fcf`, 26 (docs) `be59f62`.
+- **M22a.24** (`d273166`). mr-review: the removed-ticket case could not
+  fail (now "walrus" and its comment's "narwhal", after a reload too); the
+  malformed `setColour` cases moved into "malformed requests" with an
+  unknown ID and an ID that is not text; the 50 results are the newest 50
+  (`TL-51` to `TL-2`); the query limit in code points ("🙂" × 100 taken, ×
+  101 `too_long`, through the URL) and after the trim; cases for rules 3 to
+  6 and 8 on both targets (every word in one field, joined and touching
+  marks, the fuzzy tie breaks, the newest comment, a sub-ticket's comment,
+  the best field, a name before an ID, the snippet's edges, a cut mark,
+  emoji in a snippet) and the NUL word; "É" folded to "é". Decided: no
+  contract case for a query that is not text: no typed caller can send one,
+  and `http-api.ts` fails on it before a request. Deferred to the gate
+  (server, unverified): the search target's budget in `limits.zig` does not
+  count spaces round a query, so 100 four-byte characters with about 270
+  spaces round them may be malformed on the server and not on the fake.
+  WEB_STYLE: the limits from their constants in names and values (2.1); the
+  snippet at exactly 160 and with a mark near the start (7.1).
 
 ## Server item reviews
 
