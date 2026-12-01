@@ -132,3 +132,19 @@ Each item is test first: the test fails before the code. Each item gets its revi
 Order: 1 first (the evidence), then 2, then 3 to 7 (each needs the one before), then 8 and 9.
 
 For the operator before code: approve the plan, and say whether the 700 ms flash after a drop (Pragmatic) is wanted.
+
+## Record
+
+Runs use the agent's own server on port 4207 with its own board file, and a private copy of `browser.mjs` on debugging ports 9411 and 9412. The committed checks keep the shared ports.
+
+### 1. drag-gaps check
+
+Commit "TL-271.1: drag-gaps check". Two changes from the plan's wording, both decided without asking: (a) asserts the stricter rule items 5 and 6 build (the carried card's leading edge passes the passed card's middle, within 5 px), not "within 40 px of the gap's middle"; and the check runs at 1440, 750 and 390 px, as item 9 asks, not at 1440 px only. On main 32b1894 in Chromium, (a), (c), (d) and (e) fail at every width and (b) passes, as the plan expected. The numbers before any fix (leading edge past the middle at each gap change): a short card grabbed near its top, 38 to 40 px going down and 8 to 9 px going up; grabbed near its bottom, 6 to 8 px down and 40 to 42 px up; a tall card, 91 px down (73 px at 390 px) and 11 px up. The passed card still glides after 1000 ms while the pointer moves. Lifting moves 18 cards by 2 px. In the space between columns no gap is open and the card goes back.
+
+Reviews in separate subagents, round 1:
+
+- `mr-review`: (1) (c) could pass with no glide at all. Fixed: it fails unless the first look after the jump shows the gap past the card and the card gliding. (2) The 300 ms limit was read in Node's time, rounded up by a look. Fixed: it reads the page's own time (`performance.now()`) from that first look; the limit stays 300 ms (a glide is 200 ms). (3) The jitter sat on the pointer's line, not the carried card's edge. Fixed: it jitters where the carried card's bottom meets a card's middle. (4) The plan's wording differs. Recorded above. (5) The header promised screenshots. Fixed. (6) The tall cards' dates were fixed and would turn overdue. Now relative to today. Deferred, older than this item: the shared debugging ports of `browser.mjs`.
+- `code-style`: (1) the jitter, as `mr-review` (3). (2) "No gap" was `-1`; now `null`, and a part that finds no gap stops with ERROR. (3) The quick sweep now needs a change both ways. (4) The check exits 1 on any FAIL or ERROR, as the newer checks do. (5) `lift` read the page twice; rows now carry `left`. (6) A comment said "says whether" of a list; fixed. (7) `copy` renamed `carried`. (8) `cards` is a `const` beside `made`. (9) The dense start of (c) is split into named steps. (10) Each part is its own function.
+- `docs/WEB_STYLE.md`: Web 6.1, the one-letter `r`, `x` and `y` are gone (`rect` dropped, `pointerX`, `pointerY`); Web 6.2, the parts' comments are sentences, and the fault comment is true; Web 1.4, the unused `left`, as above; Web 2.2, the grab is `{ from, by }`, not a signed number.
+
+The fixed check, run on item 2's build in Chromium: as before, except (d), which item 2 fixes.
