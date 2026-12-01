@@ -178,3 +178,7 @@ Round 2 (commit "TL-271.3: glideDown, review round 2"):
 ### 4. middlesOf reads resting middles
 
 Commit "TL-271.4: middlesOf reads where cards rest". `middlesOf` takes each row's glide (`glideDown` of its computed transform) off its drawn top and hands `seenMiddle` that resting box. Test first, in `Board.svelte.test.ts`: "lands a card by where the cards rest, not where a glide draws them" (Wide 2 rests at 100 to 200, drawn 100 px lower; a card carried to 200 lands after it, at 2) failed before (it landed at 1) and passes after. The test layout `useScrollingLayout` moved up a level, beside `useLayout`, and draws a row lower by its inline matrix. `npm run check` (0 errors, 0 warnings) and the board tests (342) pass.
+
+### 5. nextGap
+
+Commit "TL-271.5: nextGap". `nextGap(carried, middles, gap)` in `lift.ts` moves the gap down while the carried card's bottom is below the next resting middle, or else up while its top is above the one before. Test first: its seven tests in `lift.test.ts` (stays between, down at the bottom edge, up at the top edge, several places in one step, the 10 px band after a move, stops at the top and the end, never among rows out of sight) failed before the function and pass after. `npm run check` passes.

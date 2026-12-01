@@ -98,6 +98,26 @@ export function landingIndex(y: number, middles: number[]): number {
 	return below === -1 ? middles.length : below;
 }
 
+// Gives where the gap moves to from `gap`, among cards whose resting middles
+// are `middles` (top to bottom, the carried card left out, the gap open at
+// `gap`), for a carried card at `carried`. It moves down past each card
+// whose middle the carried card's bottom has passed, or else up past each
+// card whose middle its top has passed. A card the gap passes moves a whole
+// slot away, so going back needs the spacing between cards more: the gap
+// never flickers at a middle line, whatever the cards' heights. Rows out of
+// sight (middles of -Infinity or Infinity) are never passed.
+export function nextGap(
+	carried: { top: number; bottom: number },
+	middles: number[],
+	gap: number
+): number {
+	let at = gap;
+	while (at < middles.length && carried.bottom > (middles[at] ?? Infinity)) at++;
+	if (at !== gap) return at;
+	while (at > 0 && carried.top < (middles[at - 1] ?? -Infinity)) at--;
+	return at;
+}
+
 // Gives the vertical middles of the elements matching `selector` inside
 // `container`, in page order, each where it rests (without its glide) and as
 // `seenMiddle` gives it against the list that holds it.

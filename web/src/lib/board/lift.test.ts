@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, frameSeconds, glideDown, landingIndex, seenMiddle } from './lift';
+import { edgeSpeed, frameSeconds, glideDown, landingIndex, nextGap, seenMiddle } from './lift';
 
 describe('seenMiddle', () => {
 	const list = { top: 100, bottom: 400 };
@@ -59,6 +59,53 @@ describe('landingIndex', () => {
 
 	it('lands first in an empty list', () => {
 		expect(landingIndex(10, [])).toBe(0);
+	});
+});
+
+describe('nextGap', () => {
+	// Three cards resting around a gap at 1: the first above it, the other two
+	// below. A card's middle is where the carried card's edge must pass.
+	const middles = [100, 270, 370];
+
+	it('stays while the carried card is between the middles either side', () => {
+		expect(nextGap({ top: 110, bottom: 160 }, middles, 1)).toBe(1);
+		expect(nextGap({ top: 100, bottom: 270 }, middles, 1)).toBe(1);
+	});
+
+	it("moves down past a card once the carried card's bottom passes its middle", () => {
+		expect(nextGap({ top: 221, bottom: 271 }, middles, 1)).toBe(2);
+	});
+
+	it("moves up past a card once the carried card's top passes its middle", () => {
+		expect(nextGap({ top: 99, bottom: 149 }, middles, 1)).toBe(0);
+	});
+
+	it('moves several places in one step, as after a quick move or a scroll', () => {
+		expect(nextGap({ top: 400, bottom: 450 }, middles, 1)).toBe(3);
+		expect(nextGap({ top: 400, bottom: 450 }, middles, 0)).toBe(3);
+		expect(nextGap({ top: 0, bottom: 50 }, middles, 3)).toBe(0);
+	});
+
+	it('keeps a gap it just moved, inside the band between the two edges', () => {
+		// The gap moved down past a card resting at 100 to 140 (middle 120),
+		// with 10px between cards: that card now rests at 50 to 90 (middle
+		// 70) above the gap. A 40px carried card whose bottom passed 120 has
+		// its top at 81 or below, so it must go back up past 70, about 10px
+		// more, to move the gap up again.
+		expect(nextGap({ top: 81, bottom: 121 }, [70], 1)).toBe(1);
+		expect(nextGap({ top: 69, bottom: 109 }, [70], 1)).toBe(0);
+	});
+
+	it('stops at the top and at the end', () => {
+		expect(nextGap({ top: -500, bottom: -450 }, middles, 0)).toBe(0);
+		expect(nextGap({ top: 900, bottom: 950 }, middles, 3)).toBe(3);
+		expect(nextGap({ top: 10, bottom: 60 }, [], 0)).toBe(0);
+	});
+
+	it('never lands among rows scrolled out of sight', () => {
+		const inSight = [-Infinity, 150, 250, Infinity, Infinity];
+		expect(nextGap({ top: 400, bottom: 450 }, inSight, 1)).toBe(3);
+		expect(nextGap({ top: -400, bottom: -350 }, inSight, 3)).toBe(1);
 	});
 });
 
