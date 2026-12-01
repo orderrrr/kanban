@@ -378,7 +378,7 @@ Skill, TL-275 (the `skill-creator` steps):
   description).
 - [x] 15. **SKILL.md.** The draft from "The skill" above, with a "pushy"
   description that names the board, tickets, columns and decisions.
-- [ ] 16. **Runs.** Each case with and without the skill, through
+- [x] 16. **Runs.** Each case with and without the skill, through
   `claude -p --strict-mcp-config` with the kanban MCP pointed at a scratch
   server (never 4180), outputs and the scratch board's state saved in a
   workspace outside both repos; graded, benchmarked, and shown to the
@@ -595,6 +595,29 @@ Close:
   phrasal verbs, shorter sentences, lists for the `record_decision` fields
   and the "Board:" line cases, "trail" explained, and why a name pattern
   must not stop processes.
+
+- **16. Runs.** Each case with and without the skill, by `claude -p
+  --strict-mcp-config` with the kanban MCP on a fresh scratch server on
+  port 4211 for each run, the skill copied alone into the run's folder (no
+  hooks), never the live board. Graded by a script against the board after
+  each run and the run's tool calls; benchmark and viewer by the
+  skill-creator's scripts. The runner, grader and results are in the
+  session's scratchpad (`kanban-workspace/`), not in the repo.
+
+  | Iteration | With the skill | Without | What changed after it |
+  |---|---|---|---|
+  | 1 | 13/15 | 14/15 | "Do not write code yet" made the skilled run put its ticket in To do: the skill now says preparing counts as starting |
+  | 2 | 12/12 | 11/12 | Review of the cases: prompts no longer give the answer away; short grader names |
+  | 3 | 12/12 | 11/12 | A grader for the paused ticket in `decide-or-ask` (the skill's pause rule), so all cases can tell the two apart |
+  | 4 | 13/15 | 12/15 | "Next up" read as waiting work: the prompt says the work starts now, and the skill names preparing the board as starting |
+  | 5 | 13/13 | 11/13 | (final) |
+
+  In iteration 5 the skill decides `finish-an-item` (the parent goes back
+  to To do) and `decide-or-ask` (the paused ticket goes to To do with a
+  comment); `start-work-on-a-request` passes with and without it. One run
+  per configuration, so the numbers show direction, not a rate. The
+  viewer for the operator: `kanban-workspace/review-iteration-5.html` in
+  the session's scratchpad; the operator has not reviewed it yet.
 
 ## Gate
 

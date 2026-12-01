@@ -34,9 +34,10 @@ This includes fixes and side tasks. Before work starts:
 | In progress | Only what someone works on right now. |
 | Done | Committed work, or finished work with nothing to commit. |
 
-- **Move your ticket to In progress when you start it.** Reading, planning
-  and preparing the repo count as starting, not only the first edit. Work
-  on one ticket at a time. With the kanban plugin, this move also tells
+- **Move your ticket to In progress when you start it.** Reading, planning,
+  preparing the repo and preparing the board for the work you do next all
+  count as starting, not only the first edit. Work on one ticket at a
+  time. With the kanban plugin, this move also tells
   the plugin which ticket your questions go on, so move first, then ask.
 - A parent (a milestone, a feature) is In progress only while one of its
   sub-tickets is. When you start a sub-ticket, move its parent to In
