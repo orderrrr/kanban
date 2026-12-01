@@ -42,6 +42,7 @@
 	aria-label="{ticket.id} {ticket.name}{selected ? ', selected' : ''}"
 	style:--card-tint={shades?.tint}
 	style:--card-border={shades?.border}
+	style:--remove-shade={ticketTints.red.border}
 >
 	<!-- A press anywhere on the controls, gaps included, never lifts the card. -->
 	<div class="actions" data-no-lift>
@@ -335,7 +336,7 @@
 	/* The square behind the trash icon is the red tint's border shade, so it
 	   shows on a red card as on any other. */
 	.remove:is(:hover, :focus-visible)::before {
-		background: #ffcecb;
+		background: var(--remove-shade);
 	}
 
 	/* A touch screen has no hover, so the controls always show there, as 44px
