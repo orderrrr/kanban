@@ -10,7 +10,8 @@
 	import TicketEditor from './TicketEditor.svelte';
 
 	interface Props {
-		// The card, with its sub-tickets by stage and its own comment count.
+		// The card, with the tickets below it by stage and the comments on it and
+		// on every ticket below it.
 		ticket: ShownCard;
 		// Whether the card is selected, to move with the others.
 		selected: boolean;
