@@ -4,7 +4,8 @@ import type { Question } from './decision.ts'
 // AskUserQuestion calls with the shapes recorded from real sessions (01/12/2026)
 // and every text the operator or the model wrote replaced by neutral text;
 // core's own texts are as recorded. The last one is made from the
-// result's type, as no recorded call had a question without options.
+// result's type, as no recorded call had a question without options. The
+// file also holds the character count the tests use, apart from the code's.
 
 // The length of a text in characters (code points), as the board counts.
 export function chars(text: string): number {

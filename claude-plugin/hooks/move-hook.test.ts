@@ -18,11 +18,23 @@ type MoveResult = { text: string; isError?: true } | { deny: string }
 
 // The engine beneath the plugin: each `move_ticket` call takes the next
 // answer; `$.state` lives in memory with a version. `racing`, when given, is
-// written by another move right after the hook's first read.
-function host(on: On, answers: MoveResult[], racing?: unknown): { stored: () => unknown } {
+// written by another move right after the hook's first `races` reads. The
+// debug log is kept.
+function host(
+  on: On,
+  answers: MoveResult[],
+  racing?: unknown,
+  races = 1,
+): { stored: () => unknown; tries: () => number; logged: string[] } {
   let stored: unknown
   let version = 0
-  let race = racing
+  let racesLeft = racing === undefined ? 0 : races
+  let tries = 0
+  const logged: string[] = []
+  on('ui.log', (_, e) => {
+    logged.push(e.text)
+    return { value: undefined }
+  })
   on('tool.call', () => {
     const answer = answers.shift()!
     if ('deny' in answer) return answer
@@ -31,14 +43,15 @@ function host(on: On, answers: MoveResult[], racing?: unknown): { stored: () => 
   })
   on('state.get', () => {
     const read = { value: { value: stored, version } }
-    if (race !== undefined) {
-      stored = race
+    if (racesLeft > 0) {
+      stored = racing
       version += 1
-      race = undefined
+      racesLeft -= 1
     }
     return read
   })
   on('state.set', (_, e) => {
+    tries += 1
     if (e.ifVersion !== undefined && e.ifVersion !== version) {
       return { value: { isSet: false, version } }
     }
@@ -46,7 +59,7 @@ function host(on: On, answers: MoveResult[], racing?: unknown): { stored: () => 
     version += 1
     return { value: { isSet: true, version } }
   })
-  return { stored: () => stored }
+  return { stored: () => stored, tries: () => tries, logged }
 }
 
 function move(id: string, column: string, agentId?: string) {
@@ -96,6 +109,15 @@ describe('the move hook', () => {
     })
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.stored()).toEqual({ id: 'TL-13', parent: 'TL-10' })
+  })
+
+  test('a write that loses three times stops and logs it', async ($, on) => {
+    const racing = { id: 'TL-12', parent: 'TL-10' }
+    const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], racing, 3)
+    await $.tool.call(move('TL-13', 'in_progress'))
+    expect(engine.tries()).toBe(3)
+    expect(engine.stored()).toEqual(racing)
+    expect(engine.logged).toEqual(['kanban: the session ticket was not saved after 3 tries'])
   })
 
   test("gives the tool's result back unchanged", async ($, on) => {

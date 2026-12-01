@@ -64,7 +64,8 @@ export const register: Register = (on, options) => {
     if (ticket === null) {
       $.ui.log('kanban: no session ticket and no Inbox ticket', { to: 'debug' })
       const result = await next(e)
-      if (answersOf(result) === null || !e.questions.some(isDecision)) return result
+      if (answersOf(result) === null) return result
+      if (!e.questions.some(isDecision)) return result
       return withContext(result, noTicketLine)
     }
     const askedBy = `claude-${(await $.session.id()).slice(0, 8)}`

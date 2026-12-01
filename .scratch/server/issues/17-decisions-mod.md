@@ -643,6 +643,21 @@ until a round finds nothing new.
   Kept: one guard helper for "an object with a string field" (three small
   guards read more plainly than a shared helper; the reviewer agreed).
 
+- **Round 1, skill.** mr-review: two should-fix findings, applied: a
+  grader that the parent goes back to To do in `decide-or-ask`, and the
+  case's expected outcome names the pause; `Skill` in each case's
+  `allowed_tools`, so `claude plugin eval` can load the skill. Nits
+  applied: the parent rules cover each ticket in the trail, not one level;
+  the "is not on the board" form with nothing to record; `agent` in the
+  `record_decision` fields. Writing pass: three points, applied ("the
+  gate" explained; the third "Board:" case split; why the MCP tools and
+  not the HTTP API).
+- **Round 2, code** (on f851465). mr-review: one should-fix, applied (a
+  test that a write lost three times stops at 3 and logs it); one nit
+  applied (the `board.ts` header names who uses the parse). Style pass:
+  the same test gap and comment; nits applied (two guards, not one `||`;
+  the fixtures header names the character count).
+
 ## Decided (the operator may change any of them)
 
 - **One `tool.call` hook, not two events.** Code before and after

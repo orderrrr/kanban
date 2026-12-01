@@ -9,7 +9,8 @@ The board is the operator's record of all work. The operator reads it to
 see what is happening, what is waiting and what they must decide. So it
 must show the truth at every moment. These rules keep it that way. Use the
 board's MCP tools (named `kanban`). Never edit the board's file or call its
-HTTP API directly.
+HTTP API directly: the MCP tools check the limits and keep the record
+whole.
 
 ## 1. Every piece of work is a ticket
 
@@ -40,14 +41,14 @@ This includes fixes and side tasks. Before work starts:
   time. With the kanban plugin, this move also tells
   the plugin which ticket your questions go on, so move first, then ask.
 - A parent (a milestone, a feature) is In progress only while one of its
-  sub-tickets is. When you start a sub-ticket, move its parent to In
-  progress too, if it is not there already.
+  sub-tickets is. When you start a sub-ticket, move each ticket in its
+  trail (its parent, the parent's parent, and so on) to In progress too,
+  if it is not there already.
 - When work pauses or waits (on the operator, on another agent, on a
   review), move the ticket back to To do. Add a comment that says why and
-  when it starts again. If no other sub-ticket of the parent is In
-  progress, move the parent back to To do at the same time.
+  when it starts again. Then check each ticket in its trail, as below.
 - When the work is committed, comment (section 3), then move the ticket to
-  Done. Then check the parent:
+  Done. Then check each ticket in its trail, from the parent up:
   - If none of its sub-tickets is In progress, move it to To do.
   - If all its sub-tickets are Done and the operator has approved it, move
     it to Done.
@@ -76,7 +77,8 @@ ticket above it, so the operator sees it from the parent.
 - For a small ticket, write a short plan in a comment, then do the work.
 - Once a plan is approved, work through its items without ending your turn
   between them. Write a one-line progress note after each commit. Stop
-  only at the gate or at a real decision. An agent that stops leaves its
+  only at the gate (the review at the end of a milestone) or at a real
+  decision. An agent that stops leaves its
   ticket In progress with nobody on it.
 - If you give a ticket to another agent, check that the agent is busy
   before you leave the ticket In progress.
@@ -94,7 +96,8 @@ Sort every open question first.
   - the question;
   - 2 to 6 options, each with a one-line cost, exactly one `recommended`;
   - `answer`: an option's index from 0, or `other` text;
-  - `note`: why.
+  - `note`: why;
+  - `agent`: your name (32 characters).
 - **Ask the operator** only for real decisions: scope, behaviour the
   operator would notice, a real trade-off, or work beyond the approved
   plan.
@@ -108,12 +111,15 @@ Sort every open question first.
     it like this:
     - "answered", or "left open" with nothing after it: do not record it.
       The plugin already did.
+    - "is not on the board" with no request to record after it: the
+      operator gave no answer, so there is nothing to record.
     - "answered but not confirmed": read it with `get_decision` first.
       Record it only if it is still open.
     - "left open, its answer not recorded", a line that asks you to record
       answers, or no line at all: record the operator's answer with
-      `record_decision`. In the note, name any decision the line left open
-      for the same question.
+      `record_decision`.
+    - If the line names a decision left open for that same question, name
+      it in your note, so the operator can see both.
   - When the operator is not at the terminal, or the question can wait,
     use `ask_decision` on the ticket, with `asked_by` set to your name.
     Continue with other work, and read the answer later with

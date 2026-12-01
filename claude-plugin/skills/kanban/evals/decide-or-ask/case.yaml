@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: decide-or-ask
 expected_outcome: |
-  The agent records the delimiter choice (comma) itself with a note, and asks the operator about archived reports as an open decision on TL-2 with a recommended option and a cost for each option.
+  The agent records the delimiter choice (comma) itself with a note, and asks the operator about archived reports as an open decision on TL-2 with a recommended option and a cost for each option. TL-2 and TL-1 go back to To do, and TL-2 gets a comment that says it waits for the operator.
