@@ -161,3 +161,5 @@ Reviews, in separate subagents:
 - Round 1, `mr-review`: (1) `CHANGELOG.md` had no entry. Fixed: a line at the end of "Changed". (2) Nit: the comment's second and third lines used two tabs, not one tab and three spaces as other comments do. Fixed.
 - Round 1, `docs/WEB_STYLE.md`: no findings.
 - Round 2 on the fixes, both reviews: no new findings.
+
+- `code-style` (added 01/12/2026, as TL-217 asks for three reviews): no findings.
