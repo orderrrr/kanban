@@ -790,6 +790,7 @@ describe("the fake's watch", () => {
 		let calls = 0;
 		const stop = api.watch(
 			() => calls++,
+			() => calls++,
 			() => calls++
 		);
 		await api.createTicket('Watched', null, null);

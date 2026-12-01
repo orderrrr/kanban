@@ -31,18 +31,28 @@ async function goTo(to: string): Promise<void> {
 function renderWatched() {
 	const api = createFakeApi(localStorage, testToday, () => new Date());
 	let report = (): void => {};
+	let reportLive = (_live: boolean): void => {};
 	const stop = vi.fn();
 	const watched: Api = {
 		...api,
-		watch(onChange) {
+		watch(onChange, _onNewVersion, onLive) {
 			report = onChange;
+			reportLive = onLive;
 			return stop;
 		}
 	};
 	// Each read of the page reads the open level once, so this counts reads.
 	const reads = vi.spyOn(watched, 'getLevel');
 	const { unmount } = render(PageWithApi, { api: watched });
-	return { api, watched, reads, stop, unmount, changed: () => report() };
+	return {
+		api,
+		watched,
+		reads,
+		stop,
+		unmount,
+		changed: () => report(),
+		live: (live: boolean) => reportLive(live)
+	};
 }
 
 describe('the page, when the board changes elsewhere', () => {
@@ -1105,5 +1115,105 @@ describe('the open sidebar, reading again what it has loaded', () => {
 		await reads.mock.results[1]?.value.catch(() => {});
 		await tick();
 		expect(screen.queryByRole('alert')).toBeNull();
+	});
+});
+
+describe('the page, when the board is not live', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	const notLive = 'Not live: reconnecting…';
+	const notSaved = "Can't reach the server, and the change was not saved.";
+
+	// The page under a watched `Api`, loaded, with only its timeouts faked.
+	async function renderLoaded() {
+		const watched = renderWatched();
+		await screen.findByRole('button', { name: 'Disk space alert' });
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+		return watched;
+	}
+
+	// Renames TL-17 through its card editor.
+	async function renameDiskAlert(): Promise<void> {
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-17' }));
+		const form = within(screen.getByRole('form', { name: 'Edit TL-17' }));
+		await fireEvent.input(form.getByLabelText('Name'), { target: { value: 'Disk alerts' } });
+		await fireEvent.click(form.getByRole('button', { name: 'Save' }));
+	}
+
+	// Gives the text of the header's line on the stream.
+	function liveLine(): string {
+		return screen.getByRole('status').textContent ?? '';
+	}
+
+	it('says so once the stream has been down for 2 s', async () => {
+		const { live } = await renderLoaded();
+		live(false);
+		await vi.advanceTimersByTimeAsync(1_999);
+		expect(liveLine()).toBe('');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(liveLine()).toBe(notLive);
+	});
+
+	it('says nothing of a stream down for less than 2 s, through each error', async () => {
+		const { live } = await renderLoaded();
+		live(false);
+		await vi.advanceTimersByTimeAsync(1_000);
+		live(false);
+		await vi.advanceTimersByTimeAsync(999);
+		live(true);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(liveLine()).toBe('');
+	});
+
+	it('stops saying so when a stream opens', async () => {
+		const { live } = await renderLoaded();
+		live(false);
+		await vi.advanceTimersByTimeAsync(2_000);
+		live(true);
+		await tick();
+		expect(liveLine()).toBe('');
+	});
+
+	it("says so on a ticket's level too", async () => {
+		const { live } = await renderLoaded();
+		await goTo('#TL-1');
+		await screen.findByRole('region', { name: 'TL-1' });
+		live(false);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(liveLine()).toBe(notLive);
+	});
+
+	it('says the server cannot be reached when an edit fails while the board is not live, until a stream opens', async () => {
+		const { watched, live } = await renderLoaded();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'renameTicket').mockRejectedValue(new TypeError('Failed to fetch'));
+		live(false);
+		await vi.advanceTimersByTimeAsync(2_000);
+		await renameDiskAlert();
+		await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain(notSaved));
+		live(true);
+		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+	});
+
+	it('gives a refusal its own words while the board is not live', async () => {
+		const { watched, live } = await renderLoaded();
+		vi.spyOn(watched, 'renameTicket').mockRejectedValue(new ApiError('not_found'));
+		live(false);
+		await vi.advanceTimersByTimeAsync(2_000);
+		await renameDiskAlert();
+		await vi.waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+		expect(screen.getByRole('alert').textContent).not.toContain(notSaved);
+	});
+
+	it('says something went wrong when an edit fails while the board is live', async () => {
+		const { watched } = await renderLoaded();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'renameTicket').mockRejectedValue(new TypeError('Failed to fetch'));
+		await renameDiskAlert();
+		await vi.waitFor(() =>
+			expect(screen.getByRole('alert').textContent).toContain('Something went wrong')
+		);
 	});
 });

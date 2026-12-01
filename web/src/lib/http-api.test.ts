@@ -522,11 +522,13 @@ describe('watching the board', () => {
 		);
 		const calls: unknown[][] = [];
 		let newVersions = 0;
+		const lives: boolean[] = [];
 		const stop = api.watch(
 			(...received: unknown[]) => calls.push(received),
-			() => (newVersions += 1)
+			() => (newVersions += 1),
+			(live) => lives.push(live)
 		);
-		return { streams, stop, calls, asked, options, newVersions: () => newVersions };
+		return { streams, stop, calls, asked, options, lives, newVersions: () => newVersions };
 	}
 
 	it('asks for the served build each time the stream opens, never from a cache', async () => {
@@ -684,6 +686,40 @@ describe('watching the board', () => {
 		streams[0]?.send('changed');
 		vi.advanceTimersByTime(30_000);
 		expect(calls).toHaveLength(1);
+	});
+
+	it('says the board is not live on each stream error, whether the browser reconnects or gives up', () => {
+		const { streams, lives } = watched();
+		streams[0]?.send('error');
+		giveUp(streams[0]);
+		expect(lives).toEqual([false, false]);
+	});
+
+	it('says the board is live each time a stream opens', () => {
+		vi.useFakeTimers();
+		const { streams, lives } = watched();
+		streams[0]?.send('open');
+		giveUp(streams[0]);
+		vi.advanceTimersByTime(3_000);
+		streams[1]?.send('open');
+		expect(lives).toEqual([true, false, true]);
+	});
+
+	it('says the board is not live still while it polls, as a poll is not a stream', () => {
+		vi.useFakeTimers();
+		const { streams, calls, lives } = watched();
+		giveUp(streams[0]);
+		vi.advanceTimersByTime(30_000);
+		expect(calls).toHaveLength(3);
+		expect(lives).toEqual([false]);
+	});
+
+	it('says nothing of the stream once it has stopped watching', () => {
+		const { streams, stop, lives } = watched();
+		stop();
+		streams[0]?.send('open');
+		streams[0]?.send('error');
+		expect(lives).toEqual([]);
 	});
 
 	it('opens none once it has stopped, even when one was due', () => {

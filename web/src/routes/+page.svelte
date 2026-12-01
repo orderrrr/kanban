@@ -55,8 +55,11 @@
 
 	let load = $state<Load>({ status: 'loading' });
 	// It says where a message came from: a kind of read that failed, which a
-	// later read of the same kind takes away, or anything else, which stays.
-	type MessageSource = 'comments read' | 'column read' | 'decisions read' | 'other';
+	// later read of the same kind takes away; an edit that failed while the
+	// board was not live, which a stream that opens takes away; or anything
+	// else, which stays.
+	type MessageSource =
+		'comments read' | 'column read' | 'decisions read' | 'edit while not live' | 'other';
 	// It holds the last refusal, failure or notice. A change that works takes
 	// away an edit's refusal or a notice. A read that works takes away a failed
 	// read of its kind (see `clearReadFailure`), and a failed read of comments
@@ -393,13 +396,47 @@
 	// loaded, the open sidebar's comments and the decisions pane's loaded tabs.
 	// A new build of the page, served after the server restarted, is loaded
 	// (see `loadNewVersion`).
-	$effect(() =>
-		api.watch(() => {
-			commentsStale = true;
-			decisionsChanged();
-			void requestRead();
-		}, loadNewVersion)
-	);
+	$effect(() => {
+		const stop = api.watch(
+			() => {
+				commentsStale = true;
+				decisionsChanged();
+				void requestRead();
+			},
+			loadNewVersion,
+			hearLive
+		);
+		return () => {
+			stop();
+			clearTimeout(goingDown);
+		};
+	});
+
+	// How long the stream is down before the header says the board is not
+	// live, so a short drop, as when the server restarts, shows nothing.
+	const notLiveDelayMilliseconds = 2000;
+	// It is false once the stream has been down for `notLiveDelayMilliseconds`,
+	// until one opens.
+	let live = $state(true);
+	// It is the wait before `live` turns false, while one runs.
+	let goingDown: ReturnType<typeof setTimeout> | undefined;
+
+	// Follows what `watch` says of the stream. Each error while the stream is
+	// down says so again, which does not restart the wait.
+	function hearLive(streamUp: boolean): void {
+		if (streamUp) {
+			clearTimeout(goingDown);
+			goingDown = undefined;
+			live = true;
+			if (message?.from === 'edit while not live') message = null;
+			return;
+		}
+		if (!live || goingDown !== undefined) return;
+		goingDown = setTimeout(() => {
+			goingDown = undefined;
+			live = false;
+		}, notLiveDelayMilliseconds);
+	}
 
 	// It is true when a new build of the page is ready but a field held text,
 	// so the page offers to load it. It shows apart from the message, so no
@@ -737,6 +774,9 @@
 		}
 	}
 
+	// What an edit that fails while the board is not live says.
+	const notReachedText = "Can't reach the server, and the change was not saved.";
+
 	// The one place board changes are made: send the edit, then apply what the
 	// `Api` returned. Resolves to whether the change was saved.
 	async function edit(change: Edit): Promise<boolean> {
@@ -758,7 +798,12 @@
 			return true;
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
-			message = { text: editFailureMessage(error, change), from: 'other' };
+			// A failure with no refusal while the board is not live is most
+			// likely the server out of reach, so it says that.
+			message =
+				!live && !(error instanceof ApiError)
+					? { text: notReachedText, from: 'edit while not live' }
+					: { text: editFailureMessage(error, change), from: 'other' };
 			return false;
 		}
 	}
@@ -907,7 +952,7 @@
 		</div>
 		{#if openLevel === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
-				<PageHeader steps={[]} current={null}>
+				<PageHeader steps={[]} current={null} {live}>
 					{#snippet actions()}
 						{@render searchButton()}
 						<!-- The level is loaded here, but a snippet loses that narrowing, so
@@ -941,6 +986,7 @@
 				<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 					<TicketView
 						level={openLevel}
+						{live}
 						comments={sidebarPages}
 						{today}
 						onEdit={edit}

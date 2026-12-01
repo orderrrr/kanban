@@ -16,9 +16,12 @@
 		current: Step | null;
 		// The view's own controls at the bar's end, or null when it has none.
 		actions: Snippet | null;
+		// Whether the board is live: false while the page hears of no
+		// changes as they happen.
+		live: boolean;
 	}
 
-	let { steps, current, actions }: Props = $props();
+	let { steps, current, actions, live }: Props = $props();
 
 	const phone = new MediaQuery(phoneQuery);
 	const parts = $derived(trailParts(steps, phone.current));
@@ -66,6 +69,11 @@
 			>
 		{/if}
 	</nav>
+	<!-- Always in the page, so a screen reader hears the words when they come.
+		On a phone only "Not live" shows, so the trail keeps its room. -->
+	<span class="not-live" role="status"
+		>{#if !live}Not live<span class="visually-hidden-on-phone">: reconnecting…</span>{/if}</span
+	>
 	{#if actions !== null}
 		{@render actions()}
 	{/if}
@@ -126,6 +134,18 @@
 
 	.between {
 		color: #8c959f;
+	}
+
+	/* A quiet line, as the board still works; empty, it takes no room. */
+	.not-live {
+		flex: none;
+		font-size: 13px;
+		color: var(--text-muted);
+		white-space: nowrap;
+	}
+
+	.not-live:empty {
+		display: none;
 	}
 
 	.here {

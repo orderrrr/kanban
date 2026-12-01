@@ -49,7 +49,7 @@ const currentDeep = { id: 'TL-6', name: 'Develop with tests' };
 
 describe('PageHeader', () => {
 	it('at the top, shows all tickets as where you are, with nothing to follow', () => {
-		render(PageHeader, { steps: [], current: null, actions: null });
+		render(PageHeader, { steps: [], current: null, actions: null, live: true });
 		expect(trail().queryAllByRole('link')).toHaveLength(0);
 		expect(trail().getByText('All tickets').getAttribute('aria-current')).toBe('page');
 		expect(screen.getByRole('heading', { level: 1, name: 'All tickets' })).toBeTruthy();
@@ -62,7 +62,8 @@ describe('PageHeader', () => {
 				{ id: 'TL-3', name: 'Login page' }
 			],
 			current: { id: 'TL-6', name: 'Develop with tests' },
-			actions: null
+			actions: null,
+			live: true
 		});
 		expect(linksShown()).toEqual([
 			['All tickets', '#'],
@@ -75,7 +76,7 @@ describe('PageHeader', () => {
 	});
 
 	it('on a ticket with steps between all tickets and the parent, hides them behind "…"', async () => {
-		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 		const more = hiddenStepsButton();
 		expect(more.getAttribute('aria-expanded')).toBe('false');
 		expect(screen.queryByRole('list', { name: 'Hidden steps' })).toBeNull();
@@ -91,13 +92,14 @@ describe('PageHeader', () => {
 		render(PageHeader, {
 			steps: [{ id: 'TL-2', name: 'Kanban' }],
 			current: { id: 'TL-6', name: 'Develop with tests' },
-			actions: null
+			actions: null,
+			live: true
 		});
 		expect(trail().queryByRole('button')).toBeNull();
 	});
 
 	it('closes the hidden steps on Escape, and gives focus back to "…"', async () => {
-		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 		const more = hiddenStepsButton();
 		await fireEvent.click(more);
 		const link = within(screen.getByRole('list', { name: 'Hidden steps' })).getByRole('link', {
@@ -111,7 +113,7 @@ describe('PageHeader', () => {
 	});
 
 	it('takes the Escape that closes the hidden steps, so an open sidebar stays open', async () => {
-		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 		await fireEvent.click(hiddenStepsButton());
 		// A sidebar hears Escape on the window as it bubbles, and closes only
 		// on an Escape nothing else has taken.
@@ -125,7 +127,7 @@ describe('PageHeader', () => {
 	});
 
 	it('closes the hidden steps on a press outside, which does nothing else', async () => {
-		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 		await fireEvent.click(hiddenStepsButton());
 		const outside = await fireEvent.pointerDown(document.body, { button: 0, isPrimary: true });
 		expect(outside).toBe(false);
@@ -133,7 +135,7 @@ describe('PageHeader', () => {
 	});
 
 	it('keeps the hidden steps open on a press inside them', async () => {
-		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 		await fireEvent.click(hiddenStepsButton());
 		const list = screen.getByRole('list', { name: 'Hidden steps' });
 		await fireEvent.pointerDown(within(list).getAllByRole('link')[0]!, {
@@ -144,7 +146,7 @@ describe('PageHeader', () => {
 	});
 
 	it('closes the hidden steps when one is chosen', async () => {
-		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+		render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 		await fireEvent.click(hiddenStepsButton());
 		const list = screen.getByRole('list', { name: 'Hidden steps' });
 		await fireEvent.click(within(list).getByRole('link', { name: /Web/ }));
@@ -158,7 +160,7 @@ describe('PageHeader', () => {
 
 		it('shows only the parent and the ticket, with all tickets behind "…"', async () => {
 			window.innerWidth = 699;
-			render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null });
+			render(PageHeader, { steps: stepsDeep, current: currentDeep, actions: null, live: true });
 			expect(linksShown()).toEqual([['Login page TL-4', '#TL-4']]);
 			expect(currentStep()).toBe('Develop with tests TL-6');
 			await fireEvent.click(hiddenStepsButton());
@@ -171,14 +173,24 @@ describe('PageHeader', () => {
 
 		it('on a top-level ticket, shows all tickets and the ticket, with no "…"', () => {
 			window.innerWidth = 699;
-			render(PageHeader, { steps: [], current: { id: 'TL-2', name: 'Kanban' }, actions: null });
+			render(PageHeader, {
+				steps: [],
+				current: { id: 'TL-2', name: 'Kanban' },
+				actions: null,
+				live: true
+			});
 			expect(linksShown()).toEqual([['All tickets', '#']]);
 			expect(trail().queryByRole('button')).toBeNull();
 		});
 	});
 
 	it('on a top-level ticket, links only all tickets, and ends at the ticket', () => {
-		render(PageHeader, { steps: [], current: { id: 'TL-2', name: 'Kanban' }, actions: null });
+		render(PageHeader, {
+			steps: [],
+			current: { id: 'TL-2', name: 'Kanban' },
+			actions: null,
+			live: true
+		});
 		expect(linksShown()).toEqual([['All tickets', '#']]);
 		expect(currentStep()).toBe('Kanban TL-2');
 		expect(trail().queryByRole('link', { name: /Kanban/ })).toBeNull();
@@ -188,7 +200,7 @@ describe('PageHeader', () => {
 		const actions = createRawSnippet(() => ({
 			render: () => '<button type="button">Comments 3</button>'
 		}));
-		render(PageHeader, { steps: [], current: { id: 'TL-2', name: 'Kanban' }, actions });
+		render(PageHeader, { steps: [], current: { id: 'TL-2', name: 'Kanban' }, actions, live: true });
 		expect(screen.getByRole('button', { name: 'Comments 3' })).toBeTruthy();
 	});
 });

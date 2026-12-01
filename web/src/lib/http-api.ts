@@ -262,7 +262,11 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		// and the page would show no change until one does. So from the first
 		// give-up until a stream opens or watching stops, `watch` also calls
 		// back every `pollIntervalMilliseconds`.
-		watch(onChange, onNewVersion) {
+		//
+		// It tells `onLive` whether a stream is open: false on each error, as
+		// the browser then reconnects or gives up, and true when one opens. A
+		// poll is not a stream, so it does not change this.
+		watch(onChange, onNewVersion, onLive) {
 			let stopped = false;
 			let reopening: ReturnType<typeof setTimeout> | undefined;
 			let polling: ReturnType<typeof setInterval> | undefined;
@@ -270,6 +274,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 				const stream = openEvents('/api/events');
 				stream.addEventListener('changed', () => onChange());
 				stream.addEventListener('open', () => {
+					if (!stopped) onLive(true);
 					clearInterval(polling);
 					polling = undefined;
 					onChange();
@@ -278,7 +283,9 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 					});
 				});
 				stream.addEventListener('error', () => {
-					if (stopped || stream.readyState !== streamClosed) return;
+					if (stopped) return;
+					onLive(false);
+					if (stream.readyState !== streamClosed) return;
 					polling ??= setInterval(() => onChange(), pollIntervalMilliseconds);
 					reopening = setTimeout(() => {
 						current = open();

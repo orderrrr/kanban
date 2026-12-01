@@ -10,6 +10,7 @@ describe('watching the server', () => {
 		let calls = 0;
 		const stop = board.api.watch(
 			() => calls++,
+			() => {},
 			() => {}
 		);
 		try {
@@ -27,6 +28,7 @@ describe('watching the server', () => {
 		let calls = 0;
 		const stop = board.api.watch(
 			() => calls++,
+			() => {},
 			() => {}
 		);
 		try {
@@ -44,6 +46,7 @@ describe('watching the server', () => {
 		let calls = 0;
 		const stop = board.api.watch(
 			() => calls++,
+			() => {},
 			() => {}
 		);
 		try {

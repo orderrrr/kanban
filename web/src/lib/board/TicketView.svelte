@@ -28,6 +28,8 @@
 	interface Props {
 		// The level under the ticket: its trail, the ticket and its sub-tickets.
 		level: TicketLevelState;
+		// Whether the board is live, for the header.
+		live: boolean;
 		// The comment pages the open sidebar has loaded, or null while none are.
 		comments: CommentPages | null;
 		today: IsoDate;
@@ -61,6 +63,7 @@
 
 	let {
 		level,
+		live,
 		comments,
 		today,
 		onEdit,
@@ -126,7 +129,7 @@
 <svelte:window bind:innerWidth={windowWidth} />
 
 <section class="ticket-view" aria-label={ticket.id}>
-	<PageHeader steps={above} current={ticket}>
+	<PageHeader steps={above} current={ticket} {live}>
 		{#snippet actions()}
 			{#if !narrow && hasProgress}
 				<!-- Named for its ticket, as the cards' bars are named by their cards. -->
