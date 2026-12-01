@@ -288,6 +288,14 @@
 		min-width: 0;
 		/* Each row keeps its own height; only the list scrolls. */
 		flex: none;
+		/* A row out of sight is not laid out or painted, so a read of a deep
+		   column draws only the rows in sight. Until a row is first drawn it
+		   takes the height of a card with a one-line name (64px in Chromium,
+		   66px in Zen); after that, the height it last had. It also clips
+		   whatever a row draws past its edges, so a card's outlines, focus
+		   rings and shadows must stay inside the card. */
+		content-visibility: auto;
+		contain-intrinsic-block-size: auto 64px;
 	}
 
 	.gap {

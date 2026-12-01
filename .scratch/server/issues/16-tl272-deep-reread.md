@@ -267,7 +267,7 @@ Web:
   `Api`): a column at 20 pages re-reads with one column request; a column
   at its first page makes none; a column shown to its end and longer than
   the cap; a removed open ticket shows the top level with no fault.
-- [ ] 10. **Rows out of sight are not drawn.** `Column.svelte`: each row
+- [x] 10. **Rows out of sight are not drawn.** `Column.svelte`: each row
   gets `content-visibility: auto` and `contain-intrinsic-size: auto <h>`,
   with `<h>` the measured height of a card with a one-line name. In
   Chromium and Zen, with screenshots: the selection outline, a focus ring,
@@ -334,6 +334,11 @@ Web:
   - Applied: a comment that `readFirstCards` maps the address to a level as `readLevel` does; "one round trip for a column within the cap"; the import in order; a blank line between tests.
   - Deferred (as before this change, mr-review): when the open ticket is removed between the level read and a later page, "Could not refresh" shows until the removal's own change reads the top level.
   - `npm run check`: 0 errors, 0 warnings. `npm test`: 59 files, 1,404 tests pass (before the nits; the two changed files again after them).
+
+- **TL-272.10 Rows out of sight are not drawn** (01/12/2026). `Column.svelte`: each row has `content-visibility: auto` and `contain-intrinsic-block-size: auto 64px`. A one-line card's row measured 64 px in Chromium and 66 px in Zen on the one-level board's sub-tickets, every row the same. Checks in Chromium and Zen (this branch's build, private debugging ports 9417 and 9418): `page-scroll-paging.mjs` 6 of 6 in each (its own server on port 4211); `column-end.mjs` 4 of 4, `drag-scroll.mjs` 10 of 10, `drag-clipping.mjs` 8 of 8 and `tab-drop.mjs` 5 of 5 in each, on a board of their own on port 4212 (TL-1 with 150 sub-tickets: on the one-level board `column-end.mjs` never reaches the end of 999,999 cards). Screenshots, after scrolling TL-1's Backlog to 450 cards on the one-level copy: a selected card's outline draws whole in both; a card name's focus ring draws whole in Chromium. Zen shows no ring for a scripted focus, with the row's `content-visibility` on or off, so the rule does not cause it. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
+  - Applied, mr-review: the comment says the row now clips what draws past its edges, so a card's outlines, rings and shadows must stay inside it (and `TicketCard.svelte`'s outline comment names the row); `contain-intrinsic-block-size`, as only the height is meant.
+  - Kept, for the operator: a row never drawn takes 64 px until it is first drawn, so the scroll bar's thumb can shift a little as such rows show (real decision 1), and a move that brings a never-drawn row into sight can make the rows below it jump by the difference during their glide (rare: only for moves past the browser's margin around the rows in sight).
+  - WEB_STYLE.md: nothing found. `npm run check`: 0 errors, 0 warnings.
 
 ## Decided (the operator may change any of them)
 

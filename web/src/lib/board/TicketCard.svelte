@@ -175,9 +175,9 @@
 	}
 
 	/* A selected card is outlined, so it can be told apart from an overdue one.
-	   The outline is drawn inside the card, just within its border: the column
-	   scrolls on its own and clips what reaches past a card, and the next card
-	   would cover the outline's bottom. An overdue card's red border stays. */
+	   The outline is drawn inside the card, just within its border: the card's
+	   row and the column, which scrolls on its own, clip what reaches past a
+	   card, and the next card would cover the outline's bottom. An overdue card's red border stays. */
 	.ticket.selected {
 		outline: 2px solid var(--link);
 		outline-offset: -3px;
