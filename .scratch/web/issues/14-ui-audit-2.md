@@ -71,7 +71,7 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
   1. Test, then `edgeSpeed(pointer, start, end)` in `lift.ts`: 0 when the pointer is more than 40 px from both edges; it grows to its most (20 px a frame) at the edge; negative near the start, positive near the end.
   2. Test, then the scroll in `Board.svelte`: while a card is carried, each animation frame scrolls the column list under the pointer by `edgeSpeed` of its top and bottom, and the board by `edgeSpeed` of its left and right. After a scroll the landing place is found again, as after a move. The loop stops at drop, cancel and unmount. The test stubs the boxes and `requestAnimationFrame` and checks that `scrollTop` grows while the card is held at the bottom edge.
   3. Browser check: a card held at the To do column's bottom edge scrolls the column, and drops lower than the first screen (the audit's `desktop-drag-todo-edge`). Phone: the page scrolls, as the page is the scroller there.
-- [ ] 3. **V6 Say when a ticket is missing (TL-222).** Files: `routes/+page.svelte`, `routes/live-reload.svelte.test.ts` (or `routes/page.svelte.test.ts`).
+- [x] 3. **V6 Say when a ticket is missing (TL-222).** Files: `routes/+page.svelte`, `routes/live-reload.svelte.test.ts` (or `routes/page.svelte.test.ts`).
   1. Test, then: an address that names no ticket on the board (`#TL-99999`), on the first read or after the address changes, shows "TL-99999 is not on the board." in the message banner and replaces the address with the top level (`location.replace('#')`, so the back button never returns to it). `readLevel` gives whether it fell back to the top level, so `readPage` knows; no second read.
   2. Test: an address that is not a ticket ID (`#foo`) says the same, in the words decided below.
   3. The second half of the finding (the open ticket removed by another client) already works: since M19 the page says "TL-17 was removed elsewhere." (`live-reload.svelte.test.ts`, "says so, and goes to all tickets, when the open ticket is removed elsewhere"). The item checks it again in the browser and changes nothing there.
@@ -135,6 +135,21 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
 - **V2 and M23.1 together.** Both change `watch`. If M23.1 changes the stream states it reports, item 10's tests change with it.
 
 ## Item reviews
+
+### 3. V6 Say when a ticket is missing (TL-222)
+
+Commit "UI2.V6: say when a ticket is missing". Tests first: four new tests in `page.svelte.test.ts` and the rewritten live-reload test ("reads only all tickets again, once an address that names no ticket is replaced", which replaced "says nothing of an address that names no ticket") were seen to fail on main, then passed. The two tests added after round 1 were not run on main; each asserts what main lacks (a message, and a replaced address). `npm run check` (0 errors, 0 warnings) and `npm test` (1087 tests after the rebase) pass. `readLevel` gives `{ level, missing }`, with `missing` one of `'not a ticket ID'`, `'not on the board'` or null; `missingText` chooses the words, "was removed elsewhere" included. The address goes to all tickets with `location.replace('#')`.
+
+Browser check, on a fresh server of its own (port 4237, own debugging ports), Chromium and Zen at 390 and 1440 px: `#TL-99999` as the first address says "TL-99999 is not on the board." with Dismiss and no link, the address becomes all tickets, and Back goes to the page before, not to `#TL-99999`; `#notes` says "That address names no ticket."; changing the address to `#TL-88888` from all tickets says so; Dismiss takes it away. Step 3.3: a ticket open at 1440 px and removed through the API says "TL-2 was removed elsewhere." and goes to all tickets, unchanged. 36 of 36 pass. Not checked at 750 px; the banner has no rule of its own there.
+
+Reviews in separate subagents:
+
+- `mr-review`, round 1: (1) the test for `#notes` no longer checked how many reads it made. Fixed: it asserts `[null, null]`, and a new test asserts `['TL-99999', null, null]` for a missing ticket. (2) Web 2.1: the words were written in two functions, and `missing` carried text. Fixed: `missing` is a union with a meaning, and `missingText` holds all three texts. (3) A dense comment. Fixed. (4) No test for `#notes` after an address change. Added. Also: no CHANGELOG line. Added under "Changed". Deferred, as it was there before this item: `readPage` calls `location.replace('#')` after it waits for the comment and decision reads, so a ticket opened during that wait can be sent back to all tickets.
+- `mr-review`, round 2: no new fault. It noted that a missing-ticket message stays when the operator then opens a ticket, until Dismiss or an edit that works, as "removed elsewhere" and every refusal do. Kept as it is: decision 4 chose "with Dismiss, as other messages have". The operator may change it (the other option: `follow` takes away an `'other'` message when a ticket opens).
+- `docs/WEB_STYLE.md`, round 1: Web 6.2, the `LevelRead` comment was not a sentence. Fixed. Round 2: no findings.
+- `code-style`: (1) Style 8.4, the parameter `wasOpen` of `missingText` meant something else than `wasOpen` in `readPage`. Renamed `removedElsewhere`. (2) `location.replace('#')` costs one more read of the top level, through `hashchange`. Kept: the removed-elsewhere path already did this, and the tests state it.
+
+The round 2 fix was one rename, so no third round.
 
 ### 4. V7 Editor hint while editing (TL-223)
 
