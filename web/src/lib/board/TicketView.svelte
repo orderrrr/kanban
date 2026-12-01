@@ -134,7 +134,7 @@
 			{#if !narrow && hasProgress}
 				<!-- Named for its ticket, as the cards' bars are named by their cards. -->
 				<div class="header-progress" role="group" aria-label="Progress of {ticket.name}">
-					<ProgressBar {progress} allLevels />
+					<ProgressBar {progress} />
 				</div>
 			{/if}
 			{@render search()}
@@ -186,7 +186,7 @@
 					</button>
 				</div>
 				{#if narrow && hasProgress}
-					<div class="details-progress"><ProgressBar {progress} allLevels /></div>
+					<div class="details-progress"><ProgressBar {progress} /></div>
 				{/if}
 			{/if}
 			<!-- The colour sits under the name, as the mockup has it. -->

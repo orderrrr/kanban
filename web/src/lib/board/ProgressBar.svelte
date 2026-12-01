@@ -8,17 +8,12 @@
 		// How many tickets below the ticket, at any depth, are in each stage;
 		// the caller shows no bar when there are none.
 		progress: Progress;
-		// Whether the bar says it counts the tickets at every level below. The
-		// open ticket's bar does, as the line under its name counts only the
-		// direct sub-tickets, and a reader sees both numbers at once.
-		allLevels?: boolean;
 	}
 
-	let { progress, allLevels = false }: Props = $props();
+	let { progress }: Props = $props();
 
 	const counts = $derived(stageCounts(progress));
-	const levelsText = $derived(allLevels ? ', all levels' : '');
-	const countsLabel = $derived(countsText(counts) + levelsText);
+	const countsLabel = $derived(countsText(counts));
 	const total = $derived(stageTotal(progress));
 	const doneCount = $derived(progress.done);
 </script>
@@ -43,7 +38,7 @@
 		</div>
 	</div>
 	<!-- The bar's name already says this, so a screen reader skips it. -->
-	<span class="done" aria-hidden="true">{doneCount}/{total} done{levelsText}</span>
+	<span class="done" aria-hidden="true">{doneCount}/{total} done</span>
 </div>
 
 <style>

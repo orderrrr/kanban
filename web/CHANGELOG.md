@@ -188,10 +188,6 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   ticket", and on a phone "… › parent › ID". The "…" button opens the hidden steps as a list of
   links, which Escape, a press outside or a chosen step closes. A long name is cut with an
   ellipsis, the open ticket's last.
-- The open ticket's own progress bar says it counts every level below the ticket: "10/48 done,
-  all levels". The same words end the bar's name for screen readers and its hover text. The line
-  under the ticket's name still counts only the sub-tickets directly under it ("40 sub-tickets");
-  the cards' bars do not change.
 - The header says "Not live: reconnecting…" ("Not live" on a phone) once the event stream has
   been down for 2 s, until a stream opens. An edit that fails with no refusal while the board
   is not live says "Can't reach the server, and the change was not saved.", and goes when a
@@ -207,3 +203,6 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - Where the page scrolls as a whole (a phone, and a ticket's view below 1000px), a column loads
   its next page only when the window comes near its end. Before, a ticket's view loaded every
   page of every column as it opened.
+- The open ticket's own progress bar reads "10/48 done", with no ", all levels": a build on
+  01/12/2026 added the words and the operator took them out the same day. Its name for screen
+  readers and its hover text end at the last stage ("… 14 in backlog").
