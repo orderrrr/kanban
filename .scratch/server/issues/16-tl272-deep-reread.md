@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 01/12/2026 as written: items 1 to 13 (the `first=n` column read, n up to 2,000, sent beside the level read; `content-visibility: auto` on card rows). The done-when is met under the bench's load; the 12 busy processes are a harder case, recorded but not required.
+Status: plan approved by the operator on 01/12/2026 as written: items 1 to 13 (the `first=n` column read, n up to 2,000, sent beside the level read; `content-visibility: auto` on card rows). The done-when is met under the bench's load; the 12 busy processes are a harder case, recorded but not required. Items 1 to 13 done; gate passed 01/12/2026, waiting for the operator's sign-off.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-272 (under TL-2), In progress.
@@ -282,7 +282,7 @@ Web:
   read and its cap), section 5 (the M20 re-read bullet: one request per
   deep column, beside the level; the M23 block's deep-case times), section
   6 (the route table); `web/BRIEF.md`'s list of reads; the web changelog.
-- [ ] 13. **The gate.** The Zig gate over items 1 to 5 and the web gate
+- [x] 13. **The gate.** The Zig gate over items 1 to 5 and the web gate
   over items 6 to 10, until a round finds nothing new; `zig build test`,
   `npm run check` and `npm test` pass; item 11 again on the result.
 
@@ -378,6 +378,18 @@ The Zig gate over items 1 to 5 (`mr-review`, a `STYLE.md` pass and a `TIGER_STYL
 - Round 3 (on round 2's fixes and the rebase onto cee13cd, whose one conflict kept main's `search_row_count_max` beside the 512 KiB test buffer): server, nothing found in all three passes, so the Zig gate is passed. Web: WEB_STYLE.md found nothing; mr-review passed, with two nits.
   - Applied: the sidebar comment in three short sentences (both web passes named it).
   - Not applied: the fake's search cap checks its range with `Number.isInteger` and a negated condition, where this branch's count uses `Number.isSafeInteger` and a named check. The search cap is main's (M22a.27), outside this ticket.
+- Round 4 (web, on the comment alone): nothing found in either pass. The web gate is passed.
+- Checks on the result (rebased onto cee13cd, head e502776 less its comment): `zig build test` exit 0 (3 min 8 s); `npm run check` 0 errors, 0 warnings; `npm test` 59 files, 1,424 tests pass (33 s).
+- Item 11 again, on a clean build of 3868003 (round 1's fixes; rounds 2 to 4 changed only asserts, comments and a name), on a fresh copy of the one-level file, debugging ports 9417 and 9418, with fresh copies for the bench. The machine was quieter this time (load 4 to 19):
+
+  | Case | Chromium | Zen |
+  |---|---|---|
+  | No bench (load 4 to 12) | 38 to 66 ms, all pass | 48 to 121 ms, all pass |
+  | During a bench run (load 7 to 19) | runs 1 and 3 to 6 at 1,950 cards: 52 to 138 ms, all pass; run 2 scrolled to 2,050 cards: 191 ms and 355 ms (one over) | 62 to 84 ms, all pass |
+
+  - The other lines passed in every run.
+  - Run 2's scroll loaded one page more than the check asks (2,050 cards, then 2,100 kept). Past the cap, the re-read is the 2,000-card read and then a page after it, one after the other, and a render of 2,100 cards: the decided behaviour past the cap, at 21 pages, not the done-when's 20. The operator is asked about the cap (report at the gate).
+- Result: every round's findings applied or recorded, the last round of each half finding nothing new; the suites pass; the done-when is met in Chromium and Zen at 20 pages under the bench's load, in each of 3 runs (5 in Chromium), at load 7 to 19. In item 11, at load 50 to 63, Zen missed one line of 6 by 6 ms. Gate passed; TL-272 waits for the operator's sign-off.
 
 ## Decided (the operator may change any of them)
 
