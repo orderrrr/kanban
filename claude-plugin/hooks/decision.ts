@@ -9,11 +9,15 @@ export type Question = BuiltinToolInputs['AskUserQuestion']['questions'][number]
 export type Ask = { question: string; options: AskOption[]; askedBy: string }
 export type AskOption = { label: string; cost: string; recommended: boolean }
 
+// The body's `answer` in `PUT /api/decisions/{id}/answer`.
+export type Answer = { option: number } | { other: string }
+
 // The board's limits, in characters (code points) after a trim, as the
 // server's `board.limits` sets them; the contract check sends texts at them.
 const questionCharsMax = 500
 const optionLabelCharsMax = 100
 const optionCostCharsMax = 200
+const otherAnswerCharsMax = 2_000
 
 // The board's decision for one question, or null for a question it cannot
 // hold: one without options.
@@ -27,6 +31,21 @@ export function toAsk(question: Question, askedBy: string): Ask | null {
     recommended: index === recommendedAt,
   }))
   return { question: cut(question.question, questionCharsMax), options, askedBy }
+}
+
+// The board's answer to one question, from the tool's `answers` (question
+// text to answer text), or null when it has no answer, or no options and so
+// no decision. A label is its option; any other text (typed, or several
+// labels from a multi-select) is "other".
+export function toAnswer(question: Question, answers: object): Answer | null {
+  if (question.options.length === 0) return null
+  // The tool types `answers` as {}: this reads one value without a cast, and
+  // only the object's own keys, so a question such as "constructor" is safe.
+  const answer: unknown = Object.getOwnPropertyDescriptor(answers, question.question)?.value
+  if (typeof answer !== 'string' || answer.trim() === '') return null
+  const option = question.options.findIndex((each) => each.label.trim() === answer.trim())
+  if (option !== -1) return { option }
+  return { other: cut(answer, otherAnswerCharsMax) }
 }
 
 // The board takes exactly one recommended option. The tool asks the model to

@@ -1,6 +1,17 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { toAsk, type Question } from './decision.ts'
-import { cacheQuestion, longTexts, noRecommended, textAnswer } from './fixtures.ts'
+import { toAnswer, toAsk, type Question } from './decision.ts'
+import {
+  cacheQuestion,
+  labelAnswer,
+  longTexts,
+  multiSelectAnswer,
+  noRecommended,
+  otherAnswer,
+  recommendedAnswer,
+  textAnswer,
+  twoQuestions,
+  type Recorded,
+} from './fixtures.ts'
 
 function chars(text: string): number {
   return Array.from(text).length
@@ -146,5 +157,64 @@ describe('toAsk: the cost', () => {
       { label: 'B', description: 'Slow.' },
     ]
     expect(costs({ ...cacheQuestion, options })).toEqual(['Not given.', 'Slow.'])
+  })
+})
+
+describe('toAnswer', () => {
+  // The answer to the call's question at `index`, as the board takes it.
+  function answerOf(recorded: Recorded, index = 0) {
+    if (recorded.result.isError === true || recorded.result.deny !== undefined) {
+      throw new Error('the fixture is not answered')
+    }
+    return toAnswer(recorded.input.questions[index]!, recorded.result.result.answers)
+  }
+
+  test('a label gives its option', () => {
+    expect(answerOf(labelAnswer)).toEqual({ option: 1 })
+  })
+
+  test('the recommended label, with its ending, gives its option', () => {
+    expect(answerOf(recommendedAnswer)).toEqual({ option: 0 })
+  })
+
+  test('typed text gives "other"', () => {
+    expect(answerOf(otherAnswer)).toEqual({ other: 'show me the numbers first.' })
+  })
+
+  test('a multi-select answer gives "other" with the labels', () => {
+    expect(answerOf(multiSelectAnswer)).toEqual({ other: 'Unit tests (Recommended), Load test' })
+  })
+
+  test('each of two questions gets its own answer', () => {
+    expect(answerOf(twoQuestions, 0)).toEqual({ option: 2 })
+    expect(answerOf(twoQuestions, 1)).toEqual({ option: 0 })
+  })
+
+  test('a question with no answer gives none', () => {
+    expect(toAnswer(cacheQuestion, {})).toBeNull()
+    expect(toAnswer(cacheQuestion, { [cacheQuestion.question]: '  ' })).toBeNull()
+  })
+
+  test('an answer that is not text gives none', () => {
+    expect(toAnswer(cacheQuestion, { [cacheQuestion.question]: 3 })).toBeNull()
+  })
+
+  test('keeps "other" text of exactly 2,000 characters whole', () => {
+    const text = 'c'.repeat(2_000)
+    expect(toAnswer(cacheQuestion, { [cacheQuestion.question]: text })).toEqual({ other: text })
+  })
+
+  test('cuts "other" text over 2,000 characters to 2,000', () => {
+    const answer = toAnswer(cacheQuestion, { [cacheQuestion.question]: 'c'.repeat(2_100) })
+    expect(answer).toEqual({ other: 'c'.repeat(1_999) + '…' })
+  })
+
+  test('a multi-select answer of one label gives its option', () => {
+    const question = multiSelectAnswer.input.questions[0]!
+    expect(toAnswer(question, { [question.question]: 'Load test' })).toEqual({ option: 2 })
+  })
+
+  test('a question without options gives none, as it has no decision', () => {
+    expect(answerOf(textAnswer)).toBeNull()
   })
 })

@@ -330,7 +330,7 @@ Mod, TL-241 (mirror):
   clears it at the top level; `movedTicket` reads the ticket from the MCP
   result text and gives null for anything else. The refused and subagent
   moves are item 8's tests.
-- [ ] 8. **The move hook.** `tool.call` on `mcp__kanban__move_ticket`
+- [x] 8. **The move hook.** `tool.call` on `mcp__kanban__move_ticket`
   writes `$.state`. Test through `$.tool.call` with a recorded MCP
   result.
 - [ ] 9. **The ask half of the AskUserQuestion hook.** Tests: one `POST`
@@ -342,7 +342,7 @@ Mod, TL-241 (mirror):
 
 Mod, TL-242 (record):
 
-- [ ] 10. **`toAnswer`.** Tests from the fixtures: a label gives its
+- [x] 10. **`toAnswer`.** Tests from the fixtures: a label gives its
   index (a "(Recommended)" label too); "Other" text; a multi-select answer
   as `other`; a question with no answer gives none.
 - [ ] 11. **The record half.** Tests: one `PUT` for each answered question
@@ -479,6 +479,27 @@ Close:
   test's ticket named `sessionTicket`; tests for JSON that is not an object
   and for a ticket with no `parent`).
 
+- **8. The move hook.** mr-review: one should-fix finding, applied: a test
+  of two moves through the hook (the item done hands over to its parent),
+  so the hook is shown to read the value it holds. Nits applied: the
+  refused-move test gives a ticket's JSON as its text, so only the guard
+  stops the write; a denied call is tested; moves sent in one message may
+  run at once, so the write now uses `ifVersion` and reads again when
+  another move wrote first (up to 3 tries; tested); the subagent check
+  comes before `next(e)`. Validate lists the hook as "gating hook without
+  .catch": a fact, as it refuses nothing; a failed state write leaves the
+  tool's result as it was (checked by the reviewer). WEB_STYLE.md and
+  code-style: five nits, applied (one guard for each refusal; no `''` for a
+  missing text; the test's helper named `host`; the whole result compared).
+
+- **10. `toAnswer`** (committed before item 9, as it touches only
+  `decision.ts`). mr-review: pass, one nit applied: a multi-select answer of
+  one label is that option, now tested (the Decided line means answers of
+  several labels). WEB_STYLE.md and code-style: two findings applied (a
+  test at exactly 2,000 characters; the test helper's error says "not
+  answered"), three nits applied (the cut asserted with `toEqual`; why the
+  answer is read with `getOwnPropertyDescriptor`; a clearer doc comment).
+
 ## Decided (the operator may change any of them)
 
 - **One `tool.call` hook, not two events.** Code before and after
@@ -496,7 +517,8 @@ Close:
   needed (121 of 3,379 calls were rejected). The operator answers or
   removes them on the board.
 - **One decision for each question**, also when a call holds several.
-- **Multi-select and "Other" answers are `other` text**; the board has no
+- **Multi-select answers of several labels, and "Other" answers, are
+  `other` text**; the board has no
   multi-choice answer, and its text keeps the labels.
 - **Notes (`annotations`) are not sent**: the answer route has no note, and
   22 of 3,379 calls had one.
