@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, frameSeconds, glideDown, landingIndex, nextGap, seenMiddle } from './lift';
+import {
+	columnAt,
+	edgeSpeed,
+	frameSeconds,
+	glideDown,
+	landingIndex,
+	nextGap,
+	seenMiddle
+} from './lift';
 
 describe('seenMiddle', () => {
 	const list = { top: 100, bottom: 400 };
@@ -107,6 +115,34 @@ describe('nextGap', () => {
 		const inSight = [-Infinity, 150, 250, Infinity, Infinity];
 		expect(nextGap({ top: 400, bottom: 450 }, inSight, 1)).toBe(3);
 		expect(nextGap({ top: -400, bottom: -350 }, inSight, 3)).toBe(1);
+	});
+});
+
+describe('columnAt', () => {
+	// Three columns 290px wide with 10px between them.
+	const boxes = [
+		{ left: 0, right: 290 },
+		{ left: 300, right: 590 },
+		{ left: 600, right: 890 }
+	];
+
+	it('gives the column under the point, its edges included', () => {
+		expect(columnAt(100, boxes)).toBe(0);
+		expect(columnAt(290, boxes)).toBe(0);
+		expect(columnAt(300, boxes)).toBe(1);
+		expect(columnAt(890, boxes)).toBe(2);
+	});
+
+	it('gives the nearer column in the space between two, the left one when halfway', () => {
+		expect(columnAt(293, boxes)).toBe(0);
+		expect(columnAt(297, boxes)).toBe(1);
+		expect(columnAt(295, boxes)).toBe(0);
+	});
+
+	it('gives none beyond the first and the last column', () => {
+		expect(columnAt(-1, boxes)).toBeNull();
+		expect(columnAt(891, boxes)).toBeNull();
+		expect(columnAt(10, [])).toBeNull();
 	});
 });
 

@@ -813,6 +813,23 @@ describe('a level with more tickets than it has loaded', () => {
 		window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 	});
 
+	it('lands a card dropped in the space between two columns in the nearer one', async () => {
+		useScrollingLayout();
+		const onEdit = vi.fn(async () => true);
+		renderWideLevel({ onEdit });
+		// To do is 300 to 590 and In progress 600 to 890: 593 is nearer To
+		// do. The carried card is at 150 to 250, its middle past Wide 2's.
+		await carry('Moving', 593, 300);
+		await vi.waitFor(() =>
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-1',
+				column: 'todo',
+				index: 2
+			})
+		);
+	});
+
 	describe('held at an edge', () => {
 		afterEach(() => {
 			document.documentElement.scrollTop = 0;

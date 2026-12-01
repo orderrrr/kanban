@@ -196,6 +196,26 @@ export function frameSeconds(milliseconds: number): number {
 	return Math.min(milliseconds, frameMillisecondsMax) / 1000;
 }
 
+// Gives the index of the column, among `boxes` left to right, that takes a
+// carried card at `x`: the one under it, or, in the space between two, the
+// nearer one (the left one when halfway), so a card held there never goes
+// back. None beyond the first and the last.
+export function columnAt(x: number, boxes: { left: number; right: number }[]): number | null {
+	const first = boxes[0];
+	const last = boxes.at(-1);
+	if (first === undefined || last === undefined || x < first.left || x > last.right) return null;
+	let nearest = 0;
+	let nearestDistance = Infinity;
+	for (const [index, box] of boxes.entries()) {
+		const distance = Math.max(box.left - x, x - box.right, 0);
+		if (distance < nearestDistance) {
+			nearest = index;
+			nearestDistance = distance;
+		}
+	}
+	return nearest;
+}
+
 // Says whether the point lies inside `element`'s box.
 export function contains(element: Element, x: number, y: number): boolean {
 	const box = element.getBoundingClientRect();

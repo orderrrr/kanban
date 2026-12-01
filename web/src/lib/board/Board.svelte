@@ -12,6 +12,7 @@
 	import type { OnEdit } from './edits';
 	import type { Lifted } from './lift';
 	import {
+		columnAt,
 		contains,
 		edgeSpeed,
 		frameSeconds,
@@ -191,18 +192,33 @@
 			'[data-ticket]' + carry.group.map((member) => `:not([data-ticket="${member.id}"])`).join('');
 		const top = y - carry.lifted.offsetY;
 		const box = { top, bottom: top + carry.lifted.height };
-		const previous = carry.target;
-		for (const column of columns) {
-			const area = board.querySelector(`[data-column="${column}"]`);
-			if (area === null || !contains(area, x, y)) continue;
-			const middles = middlesOf(area, others);
-			const index =
-				previous !== null && !previous.onTab && previous.column === column
-					? nextGap(box, middles, previous.index)
-					: landingIndex((box.top + box.bottom) / 2, middles);
-			return { onTab: false, column, index };
-		}
-		return null;
+		// The column under the pointer takes the card, or, in the space
+		// between two, the nearer one.
+		const shown = columns.flatMap((column) => {
+			const area = board?.querySelector(`[data-column="${column}"]`);
+			return area === null || area === undefined ? [] : [{ column, area }];
+		});
+		const at = columnAt(
+			x,
+			shown.map(({ area }) => area.getBoundingClientRect())
+		);
+		const chosen = at === null ? undefined : shown[at];
+		if (chosen === undefined) return null;
+		const { column, area } = chosen;
+		const areaBox = area.getBoundingClientRect();
+		if (y < areaBox.top || y > areaBox.bottom) return null;
+		const middles = middlesOf(area, others);
+		const gap = gapIndexIn(column, carry.target);
+		const index =
+			gap === null ? landingIndex((box.top + box.bottom) / 2, middles) : nextGap(box, middles, gap);
+		return { onTab: false, column, index };
+	}
+
+	// The index of the gap `target` holds open among the cards of `column`,
+	// or null when it holds none there.
+	function gapIndexIn(column: ColumnName, target: Target | null): number | null {
+		if (target === null || target.onTab || target.column !== column) return null;
+		return target.index;
 	}
 
 	// Where the ticket sits now, in the same terms as a target.
