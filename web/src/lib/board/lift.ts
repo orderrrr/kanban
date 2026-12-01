@@ -120,7 +120,8 @@ export function glideDown(transform: string): number {
 		.slice(transform.indexOf('(') + 1, -1)
 		.split(',')
 		.map(Number);
-	return transform.startsWith('matrix3d') ? values[13] : values[5];
+	const down = transform.startsWith('matrix3d') ? values[13] : values[5];
+	return down ?? 0;
 }
 
 // Gives a row's vertical middle, or, for a row scrolled out of its list,
