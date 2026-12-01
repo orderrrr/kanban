@@ -11,7 +11,7 @@
 	import { phoneQuery } from './layout';
 	import type { OnEdit } from './edits';
 	import type { Lifted } from './lift';
-	import { contains, edgeSpeed, landingIndex, middlesOf, pressToLift } from './lift';
+	import { contains, edgeSpeed, frameSeconds, landingIndex, middlesOf, pressToLift } from './lift';
 	import type { Box } from './select';
 	import { overlaps, visiblePart, pressToSelect } from './select';
 	import NewTicketLine from './NewTicketLine.svelte';
@@ -185,11 +185,15 @@
 
 	// While a card is carried, what is under the pointer scrolls when the
 	// pointer is near its edge, so the card can land in a part not yet in
-	// sight. One frame of it is waiting at a time.
+	// sight. One frame of it is waiting at a time. Each frame scrolls by the
+	// time since the frame before, so the first frame of a carry, with none
+	// before it, only notes its time.
 	let edgeFrame = 0;
+	let edgeFrameTime: number | null = null;
 
 	function startEdgeScroll(): void {
 		cancelAnimationFrame(edgeFrame);
+		edgeFrameTime = null;
 		edgeFrame = requestAnimationFrame(scrollAtEdges);
 	}
 
@@ -205,9 +209,11 @@
 	// as after a pointer move. The carry changes only when that place does:
 	// each change draws the columns again and starts their cards' glides
 	// afresh, so a change on every frame would keep them gliding without end.
-	function scrollAtEdges(): void {
+	function scrollAtEdges(now: number): void {
 		if (carried === null) return;
-		if (scrollUnder(carried.x, carried.y)) {
+		const seconds = edgeFrameTime === null ? 0 : frameSeconds(now - edgeFrameTime);
+		edgeFrameTime = now;
+		if (scrollUnder(carried.x, carried.y, seconds)) {
 			const target = targetAt(carried.x, carried.y, carried.group);
 			if (!sameTarget(target, carried.target)) carried = { ...carried, target };
 		}
@@ -220,26 +226,31 @@
 		return one.column === other.column && one.index === other.index;
 	}
 
-	// Scrolls what is under the point by its `edgeSpeed`, and says whether
-	// anything moved. On a narrow screen the page is what scrolls up and down,
-	// as it holds the one column shown. Otherwise the column's list under the
-	// point scrolls up and down, and the board sideways.
-	function scrollUnder(x: number, y: number): boolean {
+	// Scrolls what is under the point by its `edgeSpeed` for `seconds`, and
+	// says whether anything moved. On a narrow screen the page is what
+	// scrolls up and down, as it holds the one column shown. Otherwise the
+	// column's list under the point scrolls up and down, and the board
+	// sideways.
+	function scrollUnder(x: number, y: number, seconds: number): boolean {
 		if (board === null) return false;
 		if (narrow) {
-			return scrollAlong(document.documentElement, 'scrollTop', edgeSpeed(y, 0, innerHeight));
+			return scrollAlong(
+				document.documentElement,
+				'scrollTop',
+				edgeSpeed(y, 0, innerHeight) * seconds
+			);
 		}
 		let sideways = false;
 		if (contains(board, x, y)) {
 			const area = board.getBoundingClientRect();
-			sideways = scrollAlong(board, 'scrollLeft', edgeSpeed(x, area.left, area.right));
+			sideways = scrollAlong(board, 'scrollLeft', edgeSpeed(x, area.left, area.right) * seconds);
 		}
 		const list = [...board.querySelectorAll('[data-column] > ul')].find((each) =>
 			contains(each, x, y)
 		);
 		if (list === undefined) return sideways;
 		const box = list.getBoundingClientRect();
-		const down = scrollAlong(list, 'scrollTop', edgeSpeed(y, box.top, box.bottom));
+		const down = scrollAlong(list, 'scrollTop', edgeSpeed(y, box.top, box.bottom) * seconds);
 		return sideways || down;
 	}
 

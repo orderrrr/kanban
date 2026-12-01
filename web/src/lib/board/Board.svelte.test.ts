@@ -608,10 +608,13 @@ describe('a level with more tickets than it has loaded', () => {
 			document.documentElement.scrollTop = 0;
 		});
 
-		// Animation frames run only when the test runs them.
-		function stubFrames(): { run: (count: number) => void } {
+		// Animation frames run only when the test runs them, each
+		// `milliseconds` after the one before: 60 a second unless a test says.
+		// The first frame of a carry only starts the clock, so it scrolls nothing.
+		function stubFrames(): { run: (count: number, milliseconds?: number) => void } {
 			const waiting = new Map<number, FrameRequestCallback>();
 			let made = 0;
+			let now = 0;
 			vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
 				made++;
 				waiting.set(made, callback);
@@ -619,11 +622,12 @@ describe('a level with more tickets than it has loaded', () => {
 			});
 			vi.stubGlobal('cancelAnimationFrame', (id: number) => waiting.delete(id));
 			return {
-				run(count) {
+				run(count, milliseconds = 1000 / 60) {
 					for (let frame = 0; frame < count; frame++) {
+						now += milliseconds;
 						const due = [...waiting.values()];
 						waiting.clear();
-						for (const callback of due) callback(frame * 16);
+						for (const callback of due) callback(now);
 					}
 				}
 			};
@@ -665,7 +669,8 @@ describe('a level with more tickets than it has loaded', () => {
 			return within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
 		}
 
-		// 10px above the To do list's bottom edge, where it scrolls 15px a frame.
+		// 10px above the To do list's bottom edge, where it scrolls 900px a
+		// second: 15px a frame at 60 frames a second.
 		const nearToDoBottom = [450, 1990] as const;
 
 		it('scrolls the column under the card each frame', async () => {
@@ -673,8 +678,33 @@ describe('a level with more tickets than it has loaded', () => {
 			const frames = stubFrames();
 			renderWideLevel();
 			await hold('Moving', ...nearToDoBottom);
-			frames.run(3);
-			expect(toDoList().scrollTop).toBe(45);
+			frames.run(4);
+			expect(toDoList().scrollTop).toBeCloseTo(45);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('scrolls as far in the same time at 60 and at 120 frames a second', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(1);
+			// 100 ms at 900px a second is 90px, in 6 frames or in 12.
+			frames.run(6, 1000 / 60);
+			expect(toDoList().scrollTop).toBeCloseTo(90);
+			frames.run(12, 1000 / 120);
+			expect(toDoList().scrollTop).toBeCloseTo(180);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('scrolls no further after a long frame, as after a switch to another tab, than after 50 ms', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(1);
+			frames.run(1, 5000);
+			expect(toDoList().scrollTop).toBeCloseTo(45);
 			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 		});
 
@@ -695,7 +725,7 @@ describe('a level with more tickets than it has loaded', () => {
 			renderWideLevel(onEdit);
 			// Before the scroll it would land 20th, after the last row in sight.
 			await hold('Moving', ...nearToDoBottom);
-			frames.run(12);
+			frames.run(13);
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 			await vi.waitFor(() =>
 				expect(onEdit).toHaveBeenCalledWith({
@@ -715,7 +745,7 @@ describe('a level with more tickets than it has loaded', () => {
 			const onEdit = vi.fn(async () => true);
 			renderWideLevel(onEdit);
 			await hold('Moving', 895, 1000);
-			frames.run(1);
+			frames.run(2);
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 			await vi.waitFor(() =>
 				expect(onEdit).toHaveBeenCalledWith({
@@ -733,8 +763,25 @@ describe('a level with more tickets than it has loaded', () => {
 			const frames = stubFrames();
 			renderWideLevel();
 			await hold('Moving', 700, window.innerHeight - 10);
-			frames.run(3);
-			expect(document.documentElement.scrollTop).toBe(45);
+			frames.run(4);
+			expect(document.documentElement.scrollTop).toBeCloseTo(45);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('starts each carry without a scroll, however long since the last one', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(2);
+			// Waits for the board to put the card back, so it can be lifted again.
+			await fireEvent(window, new PointerEvent('pointercancel', { isPrimary: true }));
+			frames.run(1, 30);
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(1);
+			expect(toDoList().scrollTop).toBeCloseTo(15);
+			frames.run(1);
+			expect(toDoList().scrollTop).toBeCloseTo(30);
 			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 		});
 
@@ -744,11 +791,11 @@ describe('a level with more tickets than it has loaded', () => {
 			const onEdit = vi.fn(async () => true);
 			renderWideLevel(onEdit);
 			await hold('Moving', ...nearToDoBottom);
-			frames.run(1);
+			frames.run(2);
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 			await vi.waitFor(() => expect(onEdit).toHaveBeenCalled());
 			frames.run(3);
-			expect(toDoList().scrollTop).toBe(15);
+			expect(toDoList().scrollTop).toBeCloseTo(15);
 		});
 
 		it('stops scrolling when the carry is given up', async () => {
@@ -756,10 +803,10 @@ describe('a level with more tickets than it has loaded', () => {
 			const frames = stubFrames();
 			renderWideLevel();
 			await hold('Moving', ...nearToDoBottom);
-			frames.run(1);
+			frames.run(2);
 			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 			frames.run(3);
-			expect(toDoList().scrollTop).toBe(15);
+			expect(toDoList().scrollTop).toBeCloseTo(15);
 		});
 
 		it('stops scrolling when the board is taken off the page', async () => {
@@ -768,10 +815,10 @@ describe('a level with more tickets than it has loaded', () => {
 			const { unmount } = renderWideLevel();
 			await hold('Moving', ...nearToDoBottom);
 			const list = toDoList();
-			frames.run(1);
+			frames.run(2);
 			unmount();
 			frames.run(3);
-			expect(list.scrollTop).toBe(15);
+			expect(list.scrollTop).toBeCloseTo(15);
 		});
 	});
 

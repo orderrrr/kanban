@@ -124,12 +124,17 @@ export function seenMiddle(
 
 // While a card is carried, what holds the cards scrolls when the pointer
 // comes within `edgeZone` pixels of its edge, faster nearer the edge, up to
-// `edgeSpeedMax` pixels a frame (about 1,200 a second at 60 frames a second).
+// `edgeSpeedMax` pixels a second. The speed is by time, not by frame, so a
+// screen that draws 120 frames a second scrolls no faster than one at 60.
 const edgeZone = 40;
-const edgeSpeedMax = 20;
+const edgeSpeedMax = 1200;
 
-// Gives how far to scroll this frame, along one axis, for a pointer at
-// `pointer` over a box from `start` to `end`: negative toward the start,
+// A frame longer than this, as when the browser stops drawing a tab that is
+// not shown, counts as this long, so the scroll never jumps.
+const frameMillisecondsMax = 50;
+
+// Gives how fast to scroll, in pixels a second along one axis, for a pointer
+// at `pointer` over a box from `start` to `end`: negative toward the start,
 // positive toward the end, 0 away from both edges. In a box too short for two
 // whole zones the two pulls offset each other, so its middle stays still.
 export function edgeSpeed(pointer: number, start: number, end: number): number {
@@ -141,6 +146,12 @@ export function edgeSpeed(pointer: number, start: number, end: number): number {
 function edgePull(distance: number): number {
 	if (distance >= edgeZone) return 0;
 	return (edgeSpeedMax * (edgeZone - Math.max(0, distance))) / edgeZone;
+}
+
+// Gives the seconds a frame `milliseconds` after the one before stands for,
+// at most `frameMillisecondsMax`.
+export function frameSeconds(milliseconds: number): number {
+	return Math.min(milliseconds, frameMillisecondsMax) / 1000;
 }
 
 // Says whether the point lies inside `element`'s box.

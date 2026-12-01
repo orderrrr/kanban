@@ -88,6 +88,7 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
   2. Test, then `TicketView`: under 1000 px the details sit above the board, with no resizer and no chosen width; from 1000 px nothing changes. The styles repeat the query, as they repeat `phoneQuery` today. The board keeps its four columns from 700 to 999 px; the stage tabs stay a phone's.
   3. What else follows the stacked layout (decision 3): the description's fold, the page scroll, and where the progress bar goes.
   4. Browser check at 750 px: the board shows all four columns at full width and the header is one line (the audit's `mid-fixture`, `mid-decisions`), with the M22a colour row in the details.
+  5. The drag auto-scroll (V5): where the page scrolls as a whole from 700 to 999 px, the column lists no longer scroll, so `scrollUnder` in `Board.svelte` must treat that width as it treats a phone (scroll the page, not the list under the pointer). Today it picks the page by `phoneQuery` alone. `drag-scroll.mjs` at 750 px checks it.
 - [ ] 8. **V8 Error banner: name, no shift (TL-224).** Waits for M22a on main. Files: `lib/board/edits.ts`, `lib/board/edits.test.ts`, `routes/+page.svelte`, a check in `.scratch/web/checks/` (`card-controls.mjs` extended).
   1. Test, then `editFailureMessage(error, edit)` in `edits.ts`: a refused `removeTicket` with `has_sub_tickets` says "TL-209 still has sub-tickets: remove or move them first."; every other case gives `failureMessage` as today. `edit` in `+page.svelte` calls it.
   2. The banner (both the message and "A new version of the board is ready") lies over the top of the board in one fixed layer, so nothing under it moves. Dismiss stays. A style change: the browser check is the test. It measures a card's top before and after a refused remove, and fails first on main (84 px) (the audit's `desktop-remove-parent`).
@@ -171,6 +172,18 @@ Reviews in separate subagents:
 - `code-style`, round 1: the same Web 7.2 finding and helpers; a side effect inside `&&` (Style 5.8, rewritten as an `if`); the `scrollBy` name; a test that threw away the list it had; a one-letter name and an empty `catch` with no reason in the check. All fixed. Round 2: nothing new; one optional nit on `sameTarget`'s compound condition, kept.
 
 Deferred: if item 7 (V4) makes the page scroll from 700 to 999 px, `scrollUnder` must treat that width as it treats a phone.
+
+**Speed by time (follow-up commit "UI2.V5: auto-scroll speed by time").** The operator decided on 01/12/2026 that the speed is by time, not by frame: up to 1,200 px a second at the edge, each frame moving by its own elapsed time, so the scroll feels the same at 60 and 120 Hz. `edgeSpeed` now gives pixels a second; `frameSeconds` turns a frame's milliseconds into seconds and counts a frame longer than 50 ms (as after a switch to another tab) as 50 ms, so the scroll never jumps. `Board.svelte` takes the time from the animation frame; the first frame of each carry only notes its time. Tests first: the `edgeSpeed` and `frameSeconds` tests and the Board tests (the same distance in 100 ms at 60 and at 120 frames a second; a 5 s frame scrolls as far as 50 ms) failed before the code. `npm run check` (0 errors, 0 warnings) and `npm test` (1124 tests) pass.
+
+Browser check `drag-scroll.mjs` again, on a fresh server of its own (port 4197) and private debugging ports (9373, 9374): 18 of 18 pass in Chromium and Zen. The check now measures the rate over 300 ms in the page's own time and expects about 960 px a second 8 px from the edge (800 to 1,250): Chromium 961, Zen 901. Per frame, Zen was slower than Chromium; by time the two agree.
+
+Reviews in separate subagents, one round:
+
+- `mr-review`: pass. (1) Steps under one pixel may be lost at 120 Hz. Checked in the browser: headless Chromium at a device pixel ratio of 1 drops a 0.25 px step (Zen keeps it). So at 120 Hz the outermost 2 px of the 40 px zone (under 60 px a second) do not scroll in Chromium, against 1 px at 60 Hz, and each frame's step is rounded. Not fixed: it is a small band at the zone's outer edge, and a fix keeps a remainder for each scroller; the operator can ask for it if it shows on the 120 Hz screen. (2) A comment wrapped unevenly. Fixed. (3) The check's lower bound was loose. Fixed: 800 to 1,250.
+- `docs/WEB_STYLE.md`: Web 7.1, no test that a new carry starts without a scroll. Added ("starts each carry without a scroll, however long since the last one"); it fails with the reset taken out.
+- `code-style`: the same comment wrap. Fixed.
+
+The fixes were a comment, a test and the check's bound, so no second round.
 
 ### 3. V6 Say when a ticket is missing (TL-222)
 

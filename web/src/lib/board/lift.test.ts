@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, landingIndex, seenMiddle } from './lift';
+import { edgeSpeed, frameSeconds, landingIndex, seenMiddle } from './lift';
 
 describe('seenMiddle', () => {
 	const list = { top: 100, bottom: 400 };
@@ -49,24 +49,37 @@ describe('edgeSpeed', () => {
 		expect(edgeSpeed(460, start, end)).toBe(0);
 	});
 
-	it('grows toward the edge, to 20 px a frame at it', () => {
-		expect(edgeSpeed(480, start, end)).toBe(10);
-		expect(edgeSpeed(490, start, end)).toBe(15);
-		expect(edgeSpeed(500, start, end)).toBe(20);
+	it('grows toward the edge, to 1,200 px a second at it', () => {
+		expect(edgeSpeed(480, start, end)).toBe(600);
+		expect(edgeSpeed(490, start, end)).toBe(900);
+		expect(edgeSpeed(500, start, end)).toBe(1200);
 	});
 
 	it('is negative near the start, positive near the end', () => {
-		expect(edgeSpeed(110, start, end)).toBe(-15);
-		expect(edgeSpeed(490, start, end)).toBe(15);
+		expect(edgeSpeed(110, start, end)).toBe(-900);
+		expect(edgeSpeed(490, start, end)).toBe(900);
 	});
 
-	it('goes no faster than 20 px a frame past an edge', () => {
-		expect(edgeSpeed(90, start, end)).toBe(-20);
-		expect(edgeSpeed(520, start, end)).toBe(20);
+	it('goes no faster than 1,200 px a second past an edge', () => {
+		expect(edgeSpeed(90, start, end)).toBe(-1200);
+		expect(edgeSpeed(520, start, end)).toBe(1200);
 	});
 
 	it('is 0 in the middle of a box too short for two whole zones', () => {
 		expect(edgeSpeed(130, 100, 160)).toBe(0);
 		expect(edgeSpeed(150, 100, 160)).toBeGreaterThan(0);
+	});
+});
+
+describe('frameSeconds', () => {
+	it('gives the time since the frame before, in seconds', () => {
+		expect(frameSeconds(16)).toBe(0.016);
+		expect(frameSeconds(8)).toBe(0.008);
+	});
+
+	it('counts a long frame, as after a switch to another tab, as 50 ms at most', () => {
+		expect(frameSeconds(50)).toBe(0.05);
+		expect(frameSeconds(51)).toBe(0.05);
+		expect(frameSeconds(5000)).toBe(0.05);
 	});
 });

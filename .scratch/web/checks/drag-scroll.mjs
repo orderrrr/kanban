@@ -100,13 +100,17 @@ try {
 	);
 	const atX = todo.left + 60;
 	await lift(first.left + 30, first.bottom - 6, atX, todo.bottom - 8);
-	// At most 20px a frame: in 300 ms, about 18 frames at 60 a second (as the
-	// headless browsers draw), under 400px. A browser that also scrolled a
-	// held list by itself would add to it. A screen drawing faster scrolls
-	// faster, as the speed is set per frame.
+	// The speed is by time, whatever the browser's frame rate: measured over
+	// 300 ms in the page's own time, with room for rounding. A browser that
+	// also scrolled a held list by itself would add to it.
+	const sample = `(() => ({ at: performance.now(), top: document.querySelector('${list}').scrollTop }))()`;
+	await pause(100);
+	const before = await page.evaluate(sample);
 	await pause(300);
-	const early = await page.evaluate(`document.querySelector('${list}').scrollTop`);
-	check('the To do list scrolls no faster than 20px a frame', early > 0 && early <= 400, `${early}px in 300 ms`);
+	const after = await page.evaluate(sample);
+	const rate = Math.round(((after.top - before.top) * 1000) / (after.at - before.at));
+	// 8px from the edge is 960px a second.
+	check('the To do list scrolls at about 960px a second, 8px from its edge', rate >= 800 && rate <= 1250, `${rate}px a second`);
 	await pause(400);
 	// Mid-scroll, the column the card left holds still: its cards are not
 	// gliding, so none leans or stretches.
