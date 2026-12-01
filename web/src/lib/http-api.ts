@@ -274,7 +274,8 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 				const stream = openEvents('/api/events');
 				stream.addEventListener('changed', () => onChange());
 				stream.addEventListener('open', () => {
-					if (!stopped) onLive(true);
+					if (stopped) return;
+					onLive(true);
 					clearInterval(polling);
 					polling = undefined;
 					onChange();

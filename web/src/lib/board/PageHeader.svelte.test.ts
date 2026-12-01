@@ -196,6 +196,16 @@ describe('PageHeader', () => {
 		expect(trail().queryByRole('link', { name: /Kanban/ })).toBeNull();
 	});
 
+	it('says when the board is not live', () => {
+		render(PageHeader, { steps: [], current: null, actions: null, live: false });
+		expect(screen.getByRole('status').textContent).toBe('Not live: reconnecting…');
+	});
+
+	it('says nothing of the board while it is live', () => {
+		render(PageHeader, { steps: [], current: null, actions: null, live: true });
+		expect(screen.getByRole('status').textContent).toBe('');
+	});
+
 	it("shows the view's own controls at its end", () => {
 		const actions = createRawSnippet(() => ({
 			render: () => '<button type="button">Comments 3</button>'

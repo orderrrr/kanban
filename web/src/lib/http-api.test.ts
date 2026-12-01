@@ -714,11 +714,14 @@ describe('watching the board', () => {
 		expect(lives).toEqual([false]);
 	});
 
-	it('says nothing of the stream once it has stopped watching', () => {
-		const { streams, stop, lives } = watched();
+	it('neither calls back, nor asks for the served build, nor speaks of the stream once it has stopped watching', async () => {
+		const { streams, stop, calls, asked, lives } = watched();
 		stop();
 		streams[0]?.send('open');
 		streams[0]?.send('error');
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(calls).toEqual([]);
+		expect(asked).toEqual([]);
 		expect(lives).toEqual([]);
 	});
 

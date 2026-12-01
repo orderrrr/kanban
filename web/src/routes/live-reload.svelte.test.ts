@@ -1126,7 +1126,8 @@ describe('the page, when the board is not live', () => {
 	const notLive = 'Not live: reconnecting…';
 	const notSaved = "Can't reach the server, and the change was not saved.";
 
-	// The page under a watched `Api`, loaded, with only its timeouts faked.
+	// It renders the page under a watched `Api`, waits until it loads, then
+	// fakes only its timeouts.
 	async function renderLoaded() {
 		const watched = renderWatched();
 		await screen.findByRole('button', { name: 'Disk space alert' });
@@ -1203,8 +1204,25 @@ describe('the page, when the board is not live', () => {
 		live(false);
 		await vi.advanceTimersByTimeAsync(2_000);
 		await renameDiskAlert();
-		await vi.waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
-		expect(screen.getByRole('alert').textContent).not.toContain(notSaved);
+		await vi.waitFor(() =>
+			expect(screen.getByRole('alert').textContent).toContain(
+				'That ticket, comment or decision is no longer on the board.'
+			)
+		);
+	});
+
+	it('takes away what a failed edit said while the board was not live, once an edit works', async () => {
+		const { watched, live } = await renderLoaded();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(watched, 'renameTicket').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		live(false);
+		await vi.advanceTimersByTimeAsync(2_000);
+		await renameDiskAlert();
+		await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain(notSaved));
+		await fireEvent.click(
+			within(screen.getByRole('form', { name: 'Edit TL-17' })).getByRole('button', { name: 'Save' })
+		);
+		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 	});
 
 	it('says something went wrong when an edit fails while the board is live', async () => {

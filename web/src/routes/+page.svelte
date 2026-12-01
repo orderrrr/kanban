@@ -56,15 +56,15 @@
 	let load = $state<Load>({ status: 'loading' });
 	// It says where a message came from: a kind of read that failed, which a
 	// later read of the same kind takes away; an edit that failed while the
-	// board was not live, which a stream that opens takes away; or anything
-	// else, which stays.
+	// board was not live, which a stream that opens, or an edit that works,
+	// takes away; or anything else, which stays.
 	type MessageSource =
 		'comments read' | 'column read' | 'decisions read' | 'edit while not live' | 'other';
 	// It holds the last refusal, failure or notice. A change that works takes
-	// away an edit's refusal or a notice. A read that works takes away a failed
-	// read of its kind (see `clearReadFailure`), and a failed read of comments
-	// also goes when the sidebar closes or its ticket changes. Dismiss takes
-	// away whatever shows.
+	// away an edit's refusal or failure, or a notice. A read that works takes
+	// away a failed read of its kind (see `clearMessageFrom`), and a failed
+	// read of comments also goes when the sidebar closes or its ticket
+	// changes. Dismiss takes away whatever shows.
 	let message = $state<{ text: string; from: MessageSource } | null>(null);
 	// It holds what a failed read of the level said, apart from the message, so
 	// no other message can take it away: only a level read that works, or
@@ -93,7 +93,7 @@
 	// Closes the decisions pane, and takes away what a failed read of it said.
 	function closeDecisions(): void {
 		decisionPane = null;
-		clearReadFailure('decisions read');
+		clearMessageFrom('decisions read');
 	}
 
 	// Opens the decisions pane on the open level, or closes it when it shows
@@ -133,7 +133,7 @@
 			// but the sidebar is marked, so it is read again if the address comes
 			// back to it.
 			if (message?.from === 'comments read') commentsStale = true;
-			clearReadFailure('comments read');
+			clearMessageFrom('comments read');
 		};
 		window.addEventListener('hashchange', follow);
 		return () => window.removeEventListener('hashchange', follow);
@@ -169,15 +169,16 @@
 		message = { text: failureText(error, otherwise), from };
 	}
 
-	// It takes away what a failed read of kind `from` said: when a read of that
-	// kind works, or, for comments, when the sidebar closes or its ticket
-	// changes.
-	function clearReadFailure(from: MessageSource): void {
+	// It takes away the message when it came from `from`, and leaves any other
+	// message in place.
+	function clearMessageFrom(from: MessageSource): void {
 		if (message?.from === from) message = null;
 	}
 
 	// This is what a later read that fails says. It goes once a read works again.
 	const refreshFailed = 'Could not refresh the board; it may be out of date.';
+	// This is what an edit that fails while the board is not live says.
+	const editNotReached = "Can't reach the server, and the change was not saved.";
 
 	// How many changes this page has applied. A read that sees the count move
 	// while it was under way may hold the board as it was before the change,
@@ -241,7 +242,7 @@
 			// The level replaces every column and its cursor, so a failed column
 			// page goes with a failed level read.
 			levelFailure = null;
-			clearReadFailure('column read');
+			clearMessageFrom('column read');
 			// The sidebar's pages are read again when they were marked (see
 			// `commentsStale`), within this queue, so a burst costs two reads of
 			// them too.
@@ -408,32 +409,32 @@
 		);
 		return () => {
 			stop();
-			clearTimeout(goingDown);
+			clearTimeout(notLiveWait);
 		};
 	});
 
-	// How long the stream is down before the header says the board is not
-	// live, so a short drop, as when the server restarts, shows nothing.
+	// It is how long the stream is down before the header says the board is
+	// not live, so a short drop, as when the server restarts, shows nothing.
 	const notLiveDelayMilliseconds = 2000;
 	// It is false once the stream has been down for `notLiveDelayMilliseconds`,
 	// until one opens.
 	let live = $state(true);
 	// It is the wait before `live` turns false, while one runs.
-	let goingDown: ReturnType<typeof setTimeout> | undefined;
+	let notLiveWait: ReturnType<typeof setTimeout> | undefined;
 
 	// Follows what `watch` says of the stream. Each error while the stream is
 	// down says so again, which does not restart the wait.
-	function hearLive(streamUp: boolean): void {
-		if (streamUp) {
-			clearTimeout(goingDown);
-			goingDown = undefined;
+	function hearLive(streamOpen: boolean): void {
+		if (streamOpen) {
+			clearTimeout(notLiveWait);
+			notLiveWait = undefined;
 			live = true;
-			if (message?.from === 'edit while not live') message = null;
+			clearMessageFrom('edit while not live');
 			return;
 		}
-		if (!live || goingDown !== undefined) return;
-		goingDown = setTimeout(() => {
-			goingDown = undefined;
+		if (!live) return;
+		notLiveWait ??= setTimeout(() => {
+			notLiveWait = undefined;
 			live = false;
 		}, notLiveDelayMilliseconds);
 	}
@@ -527,7 +528,7 @@
 			if (stuck(page, after)) throw new Error(noProgressFault);
 			if (!fits(decisionPane)) return;
 			decisionPane = withDecisionPage(decisionPane, tab, page);
-			clearReadFailure('decisions read');
+			clearMessageFrom('decisions read');
 		} catch (error) {
 			if (!fits(decisionPane)) return;
 			decisionsReadFailed(error, pane);
@@ -612,7 +613,7 @@
 				}
 				if (decisionPane?.scope !== pane.scope) return;
 				decisionPane = withTabRead(decisionPane, tab, pages);
-				clearReadFailure('decisions read');
+				clearMessageFrom('decisions read');
 			} catch (error) {
 				if (decisionPane?.scope !== pane.scope) return;
 				decisionsReadFailed(error, pane);
@@ -676,7 +677,7 @@
 				return readComments(ticketId, scrolled);
 			}
 			load = { status: 'loaded', data: { ...load.data, comments: pages } };
-			clearReadFailure('comments read');
+			clearMessageFrom('comments read');
 		} catch (error) {
 			if (stale()) return;
 			if (openId !== ticketId) {
@@ -716,7 +717,7 @@
 			// TypeScript knows it.
 			if (load.status !== 'loaded' || pages === null || stale()) return;
 			load = { status: 'loaded', data: { ...load.data, comments: withOlderPage(pages, page) } };
-			clearReadFailure('comments read');
+			clearMessageFrom('comments read');
 		} catch (error) {
 			if (stale()) return;
 			// While only the address names another ticket, a failure says nothing
@@ -764,7 +765,7 @@
 			const levelNow = load.data.level;
 			if (levelNow.columns[column].next !== after) return;
 			load = { status: 'loaded', data: { ...load.data, level: withPage(levelNow, column, page) } };
-			clearReadFailure('column read');
+			clearMessageFrom('column read');
 		} catch (error) {
 			if (stale()) return;
 			// A read saves nothing, so only a refusal has words of its own.
@@ -773,9 +774,6 @@
 			pagesUnderWay.delete(key);
 		}
 	}
-
-	// What an edit that fails while the board is not live says.
-	const notReachedText = "Can't reach the server, and the change was not saved.";
 
 	// The one place board changes are made: send the edit, then apply what the
 	// `Api` returned. Resolves to whether the change was saved.
@@ -787,7 +785,8 @@
 			}
 			changesApplied++;
 			// A failed read stays, unless the change reads it again (below).
-			if (message?.from === 'other') message = null;
+			clearMessageFrom('other');
+			clearMessageFrom('edit while not live');
 			// Comments, and their counts on the level, are read again rather than
 			// changed here (Web 4.1); the sidebar's pages before this resolves, so
 			// a comment just added is in place.
@@ -798,12 +797,13 @@
 			return true;
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
+			if (live || error instanceof ApiError) {
+				message = { text: editFailureMessage(error, change), from: 'other' };
+				return false;
+			}
 			// A failure with no refusal while the board is not live is most
 			// likely the server out of reach, so it says that.
-			message =
-				!live && !(error instanceof ApiError)
-					? { text: notReachedText, from: 'edit while not live' }
-					: { text: editFailureMessage(error, change), from: 'other' };
+			message = { text: editNotReached, from: 'edit while not live' };
 			return false;
 		}
 	}
@@ -866,7 +866,7 @@
 		commentsOpen = true;
 		soughtComment = sought;
 		closeDecisions();
-		clearReadFailure('comments read');
+		clearMessageFrom('comments read');
 	}
 
 	// Opens a search result's ticket, once it is still there (a gone ticket
@@ -999,7 +999,7 @@
 							}
 							commentsOpen = false;
 							soughtComment = null;
-							clearReadFailure('comments read');
+							clearMessageFrom('comments read');
 						}}
 						decisionsOpen={levelDecisionsOpen}
 						onDecisions={toggleDecisions}

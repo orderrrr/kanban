@@ -136,7 +136,9 @@
 		color: #8c959f;
 	}
 
-	/* A quiet line, as the board still works; empty, it takes no room. */
+	/* The line is quiet, as the board still works. When it is empty, it is
+	   out of the row, so it takes no room, but stays a status for a screen
+	   reader. */
 	.not-live {
 		flex: none;
 		font-size: 13px;
@@ -145,7 +147,7 @@
 	}
 
 	.not-live:empty {
-		display: none;
+		position: absolute;
 	}
 
 	.here {
