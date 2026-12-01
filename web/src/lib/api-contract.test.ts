@@ -624,7 +624,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			// TL-1, with TL-2 under it and TL-3 under that.
 			await chain(api, 3);
 			const comment = await api.addComment('TL-3', 'On the deepest');
-			// The one card at the top (TL-1) and under TL-1 (TL-2).
+			// Each level has one card: TL-1 at the top, and TL-2 under TL-1.
 			const cardCount = async (parent: string | null) =>
 				(await api.getLevel(parent)).columns.backlog.cards[0]?.commentCount;
 			expect([await cardCount(null), await cardCount('TL-1')]).toEqual([1, 1]);

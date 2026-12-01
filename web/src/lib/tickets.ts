@@ -140,8 +140,7 @@ function progressBelow(tickets: Ticket[], id: string, family: Set<string>): Prog
 	return progress;
 }
 
-// Gives how many `comments` are on the tickets of `family`: a ticket's count
-// on its card, and a level's parent's.
+// Gives how many `comments` are on the tickets of `family`.
 function commentCountIn(comments: TicketComment[], family: Set<string>): number {
 	return comments.filter((comment) => family.has(comment.ticketId)).length;
 }

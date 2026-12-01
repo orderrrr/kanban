@@ -5,7 +5,7 @@ The front end of the MVP0 ticket board: a SvelteKit static site. In the [module 
 ## What it shows
 
 - One board with four columns: Backlog, To do, In progress, Done. Changed on 03/11/2026 from three columns.
-- Each **ticket** is one card in one column: its name with its ID beside it (generated, `TL-` and a number; there are no typed IDs), start and due dates, overdue mark, progress (a bar split by its sub-tickets' stages, "3 done, 1 in progress, 2 to do", with "3/6 done" beside it) and how many comments are on it and on every ticket below it; its sub-tickets show when it is opened. The whole ticket moves between columns.
+- Each **ticket** is one card in one column: its name with its ID beside it (generated, `TL-` and a number; there are no typed IDs), start and due dates, overdue mark, progress (a bar split by the stages of the tickets below it, at any depth, "3 done, 1 in progress, 2 to do", with "3/6 done" beside it) and how many comments are on it and on every ticket below it; its sub-tickets show when it is opened. The whole ticket moves between columns.
 - An open ticket shows its details in a panel beside its board. The operator sets the panel's width. The description shows as a small, safe subset of Markdown, the comments open in a sidebar, and a trail of names leads back to all tickets.
 - Below 700px wide the page is laid out for a phone: the details above, and the board one stage at a time, chosen by tabs.
 - Changed in [M19](../.scratch/server/issues/08-m19-ui.md) (the UI pass), from the operator's [approved mockup](https://claude.ai/artifact/GqEw5T3kMDta7cMytzVj7q).
