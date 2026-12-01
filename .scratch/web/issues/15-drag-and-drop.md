@@ -1,0 +1,132 @@
+# TL-271 Better drag and drop placing
+
+The operator asked on 01/12/2026 for better drag and drop, "specifically the moving stuff around when I drag into spots in between cards". This file has three parts: what is wrong with ours (measured), what four open-source projects do at a gap, and a plan of small test-first items. It is research and a plan; no code changed. The operator approves the plan before code.
+
+Branch `tl271` from main eae0801.
+
+## 1. Ours today
+
+### How it works
+
+- `lift.ts` `pressToLift` turns a press into a carry after 5 px. `Board.svelte` keeps `carried` (the ticket, the pointer, the grab offset, the `target`).
+- On every pointer move, `targetAt(x, y)` finds the column whose box holds the pointer and calls `landingIndex(y, middlesOf(column))`: the gap goes before the first card whose middle is below the **pointer**. `middlesOf` reads `getBoundingClientRect`, so it reads each card where it is drawn, glide included.
+- `Column.svelte` builds `rows` (the cards with a gap row spliced in at `gap.index`) and draws them in one keyed `{#each}` with `animate:flip` (200 ms, `cubicOut`). The gap row is a `li` with `height: <card height>px` and a 1 px dashed border.
+- The carried copy is a fixed `div` at the pointer minus the grab offset, tilted with sideways speed. On release it glides `left`/`top` to the live gap for 200 ms, then the move is saved and the row appears at once.
+- V5 scrolls the list (or the page, where `pageScrolls`) near an edge, and finds the target again after each scroll.
+
+### How it was watched
+
+A server of its own on port 4207 with its own board file; a probe ticket with 20 sub-tickets in To do (every fifth one taller: a two-line name, dates and a progress bar, 101 px against 46 px) and In progress empty. Headless Chromium at 1440 x 900 through a private copy of `browser.mjs` on debugging ports 9411 and 9412. Two scripts (`observe.mjs`, `observe2.mjs`, kept in the agent's scratch folder, not committed) moved a real mouse in 2 px and 12 px steps and read, after each step, the gap's index and box, the carried copy's box, and how many rows were animating. Each scenario reset the cards' order through the API first.
+
+### What is wrong (evidence)
+
+1. **The gap trails the card by a whole slot going down, and depends on where the card was grabbed.** The decision uses the pointer, not the card the operator sees. Distance from the copy's middle to the gap's middle at the moment the gap moves:
+
+   | Carry | Down | Up |
+   |---|---|---|
+   | short card grabbed 8 px below its top | 57 to 72 px | 27 to 40 px |
+   | short card grabbed 6 px above its bottom | 25 to 40 px | (not run) |
+   | tall card (101 px) grabbed 10 px below its top | 110 px | 31 px |
+   | short card, quick 12 px steps | 56 to 75 px | 39 to 62 px |
+
+   A slot is 56 px (46 px card and 10 px spacing). So a card grabbed near its top must be carried more than one whole card past the gap before the gap moves down; a tall card more than its own height. The screenshot after the slow sweep down shows the copy over the top half of Card 9 while the gap is still above Card 9, and Card 8 still gliding. Going up the gap moves sooner, so the same gap opens at different places for the two directions.
+
+2. **The cards that move aside never finish gliding while the pointer moves.** Every pointer move gives `Column` a new `gap` object (`gapIn` returns a new one), so `rows` is a new array and Svelte's keyed `{#each}` reconciles. With `animate:flip`, Svelte measures every row before and after each reconcile, and `apply()` aborts any running animation and starts a new one from where the row is drawn now (svelte 5.57.3, `src/internal/client/dom/blocks/each.js` lines 468 to 480 and 652 to 658; `src/internal/client/dom/elements/transitions.js`, `animation()`, `apply()`). The same card after the gap passed it:
+
+   - pointer still: the glide ends at +273 ms;
+   - pointer moving 1 px a look (about every 33 ms): still 0.2 px off at +701 ms, its offset falling slowly (34.8, 20.8, 12.4, 7.3, 4.3, 2.6, 1.5, 0.9 px at about 67 ms steps).
+
+   Each restart begins a new 200 ms ease-out from the current spot, so the glide becomes a long, slow tail. The count of rows animating grows through a sweep (2, 3, ... 9 in the quick sweep), so several cards drift at once. This is the "sluggish, rubbery" feel. V5 found the same cause for the edge scroll and fixed it there with `carriedGroup`; the pointer move path still has it.
+
+3. **The hit test reads cards in mid-glide.** `middlesOf` uses `getBoundingClientRect`, which includes the flip transform. In the quick sweep the gap's own box was read at 181..229 while it was gliding to 222..270. With fault 2 the glides are long, so the hit test often reads positions the cards are only passing through. No back-and-forth was seen in any sweep (0 in each), so today this makes the decision late and uneven rather than flickering.
+
+4. **Lifting shifts every card below by 2 px, and the save shifts them back.** The gap row's height is the card's height, and its 1 px border adds 2 px (gap box 166..214 for a card at 166..212). On every drop, 17 rows began a glide at the moment of the save (`J` in the notes); the 2 px difference is the likely cause (inference: the row heights were not compared at that moment).
+
+5. **The 12 px gutter between columns is a dead zone.** With the pointer in the gutter both columns report no gap (`target` is null), so a drop there sends the card back. Crossing from To do to In progress closes To do's gap (13 rows glide up) and opens In progress's; crossing back reopens it (13 rows glide for about 290 ms). The gutter makes both happen even on a short sideways move.
+
+6. **What works and stays.** No oscillation: because the gap is in the flow, a card that the gap passes moves away from the pointer by a whole slot, so a 1 px jitter at a middle line gave `2 3 3 3 ...` and never flipped back, also with tall over short and short over tall. An empty column opens the gap at its top wherever the pointer is in the column (the copy can be 700 px below it; every library below does the same for an empty list). Below the last card the gap goes last among the cards in sight; V5's scroll carries it further. The drop glide is clean: the copy reaches the gap in about 165 ms, the row appears in the same frame.
+
+## 2. What four projects do at a gap
+
+Read from each project's source at a fixed commit (by `gh api`), and from its own docs. Short links are `repo@sha:path#lines`. "Inference" marks a reading of the code that the source does not state.
+
+| Project | Commit read | Licence |
+|---|---|---|
+| dnd-kit (`@dnd-kit/core` 6.3.1, sortable 10) | `clauderic/dnd-kit@e9215e8` (`master`); new `main` at `ccaf3d5` | MIT |
+| SortableJS 1.15.7 | `SortableJS/Sortable@48b626b` | MIT |
+| Pragmatic drag and drop (Atlassian) | `atlassian/pragmatic-drag-and-drop@2e0514a` | Apache-2.0 |
+| svelte-dnd-action 0.9.81 | `isaacHagoel/svelte-dnd-action@063f2c5` | MIT |
+
+### dnd-kit
+
+- **At a gap:** it does not test gaps. A collision function picks one "over" item; the new index is `arrayMove(active, over)`, so moving down lands after the over item and moving up before it (`sortable/src/hooks/defaults.ts#L11-L16`). `closestCenter` compares the centre of the **dragged card's box** with each item's centre (`core/src/utilities/algorithms/closestCenter.ts#L10-L49`); `closestCorners` averages the four corner distances (`closestCorners.ts#L10-L37`). Its docs (dndkit.com, "Collision detection algorithms") recommend closest corners for a kanban board, as closest centre can return the whole column.
+- **Rects at rest:** droppables are measured without transforms (`getTransformAgnosticClientRect`, `core/src/components/DndContext/defaults.ts#L20-L32`), so the hit test never reads a card in mid-glide and cannot feed back into itself.
+- **Across columns:** the MultipleContainers story caches `lastOverId` and returns it when nothing is hit, and holds it for one frame after a card changes column, because the layout shift "can cause items to incorrectly shift positions" (`stories/2 - Presets/Sortable/MultipleContainers.tsx#L188-L257`, `#L297-L301`). Its `isBelowOverItem` compares the dragged box's top with the over item's bottom (`#L339-L352`).
+- **The others:** each item gets a `transform` of the dragged card's height plus the spacing, with a 200 ms `transform` transition (`strategies/verticalListSorting.ts#L10-L93`, `hooks/useSortable.ts#L214-L243`). After the list changes, `useDerivedTransform` plays a FLIP glide (`hooks/utilities/useDerivedTransform.ts#L16-L56`). The new `main` cancels running transitions before it measures, so it never measures mid-flight (`packages/dom/src/sortable/sortable.ts#L271-L343`), and has a `@dnd-kit/svelte` package at 0.5.3.
+
+### SortableJS
+
+- **At a gap:** the target is the card under the pointer; the dragged DOM node takes its place when the pointer is in the target's swap zone (`swapThreshold`, default 1: the whole target; `src/Sortable.js#L361-L400`, `#L1877-L1883`). `_getSwapDirection` gives the hysteresis: after a swap it remembers `lastTarget`, `lastDirection` and how far the target moved, and swaps back only when the pointer enters the strip the target left (`#L1832-L1901`, `#L1250-L1320`). `invertSwap` moves the swap zones to the target's ends, "for the effect of sorting 'in between' items" (`README.md#L290-L337`). It also ignores a target while it animates, and all events for 30 ms after each insert (`#L1140-L1146`, `#L1299-L1300`).
+- **Ends:** `_ghostIsLast` appends when the pointer is below the last child or 10 px outside the list (`#L1822-L1830`, `#L1188-L1219`); an empty list takes the card from `emptyInsertThreshold` (5 px) outside it (`#L224-L245`).
+- **The others:** classic FLIP in `src/Animation.js`: capture every rect with any running transform subtracted, move the node, translate each child back, then transition to zero; a reversal mid-glide is shortened to the distance left (`#L9-L33`, `#L43-L175`).
+
+### Pragmatic drag and drop
+
+- **At a gap:** the element under the pointer is the target; `attachClosestEdge` gives the nearer of its top and bottom edges, a midline split (`packages/hitbox/src/attach-closest-edge.ts#L6-L52`); `getReorderDestinationIndex` turns target and edge into an index (`hitbox/src/get-reorder-destination-index.ts#L3-L39`). "Sticky" targets keep the last card and edge while the pointer crosses the space between cards (`documentation/constellation/05-core-package/03-drop-targets/index.mdx#L225-L290`).
+- **The others do not move.** The board example draws a 2 px line in the middle of the gap (`examples/pieces/board/card.tsx#L228`); its design guidance says to use a background colour, not a line, for an empty list, and to flash the moved card for 700 ms after the drop (`constellation/08-design-guidelines/index.mdx#L347-L476`). A drop on the column below the last card appends; on an empty other column it inserts first (`examples/board.vr.ap.tsx#L357-L388`). The docs give no reason for not moving cards; inference: nothing moves, so the hit test needs no hysteresis.
+
+### svelte-dnd-action
+
+- **At a gap:** it tests the **centre of the dragged clone** (or the cursor, with `useCursorForDetection`, for large items over small targets; `src/pointerAction.js#L126-L132`, `README.md#L121`). The test runs on a timer no faster than the flip duration and at least 100 ms, because a faster one "can cause elements to jump back and forth", and only after a 10 px move (`pointerAction.js#L39-L40`, `#L122-L133`; `helpers/observer.js#L13-L14`, `#L46-L55`). `findWouldBeIndex` takes the index of the card holding the point unless the point is still outside the cached rect of where the shadow sat at that index (the hysteresis); in a space between cards it takes the nearest centre; a hidden clone of the last card decides "after the last" (`helpers/listUtil.js#L44-L112`). An empty zone gives index 0.
+- **The others:** it splices a shadow item into the data, as our gap row does, and the app's `animate:flip` glides the cards (`README.md#L96-L109`). This is our model; the timer is how it keeps `animate:flip` from restarting on every move.
+
+### Boards built on them
+
+Planka and Focalboard use `react-beautiful-dnd` (Focalboard also `react-dnd`); Wekan uses `jquery-ui` (inference: jQuery UI Sortable). From each `package.json`: `plankanban/planka@2cf4238:client/package.json#L144`, `mattermost-community/focalboard@a84bbb6:webapp/package.json#L56-L61`, `wekan/wekan@94f3665:package.json#L70`.
+
+### Side by side
+
+| | dnd-kit | SortableJS | Pragmatic | svelte-dnd-action | ours |
+|---|---|---|---|---|---|
+| Tests | dragged card's box | pointer | pointer | dragged clone's centre | pointer |
+| Reads cards | at rest (no transform) | at rest (transform subtracted) | as drawn | at rest | as drawn, mid-glide |
+| Hysteresis | none in a list | the "shadow" strip | sticky targets | cached shadow rect, 10 px, 100 ms timer | the gap in the flow |
+| Between columns | last target kept | nearest empty list within 5 px | sticky target | none | none: card goes back |
+| Others during drag | transform, 200 ms | DOM move and FLIP | do not move; a line | shadow and `animate:flip` | gap row and `animate:flip`, restarted on every move |
+
+## 3. Recommendation
+
+**Keep our model and our code; copy four ideas.** Ours is svelte-dnd-action's model (a gap row in the data, `animate:flip`). Measured, it already has the hard part: no back-and-forth at any middle line, with any mix of heights, because the card the gap passes moves a whole slot away. Each fault in part 1 has a small, local cause. A library would not remove them for free:
+
+- svelte-dnd-action has our model and our `animate:flip`, and hides the restart with a 100 ms timer, which makes the gap late on purpose.
+- dnd-kit's Svelte package is at 0.5.3. Adopting it means moving every card by transforms, and rebuilding V5's scroll, the phone's page scroll, the tab drop and the group carry on its sensors.
+- Pragmatic moves nothing during a drag. That is a different look (a line, not a gap), and the operator asked for the cards that move aside to move better, not to stop.
+
+So no dependency. What follows copies ideas, not code: nothing is copied from any of the four, so no licence notice is needed (Apache-2.0 and MIT ask for one only with copied code). Each idea names where it comes from.
+
+1. **Test the carried card, not the pointer** (dnd-kit's dragged box, svelte-dnd-action's clone centre). The gap moves down past the next card when the carried card's bottom passes that card's middle, and up past the card above when the carried card's top passes that card's middle (Pragmatic's midline split of `attachClosestEdge`, applied to the edge that leads). With the gap in the flow this needs no direction and has a built-in band of 10 px (the list's spacing): just after the gap moves down past card X, X's middle is 10 px above the carried card's top, so a 10 px move back is needed to undo it, whatever the two heights. The gap then moves after 10 px plus half the passed card's height (33 px past a short card) either way and from any grab point, against 25 to 110 px today.
+2. **Read cards where they rest** (dnd-kit's transform-agnostic rects; SortableJS subtracts the running transform in `captureAnimationState`). Middles come from each row's box minus its flip translate, so a glide never changes a decision.
+3. **Do not restart glides on pointer moves** (svelte-dnd-action's comment on why its timer is no faster than the flip; dnd-kit `main` cancels a running transition before it measures). `Column` gets new `rows` only when the gap's index or height changes, so a glide runs its 200 ms once.
+4. **Keep a column while the pointer is between columns** (Pragmatic's sticky targets, dnd-kit's `lastOverId`). Inside the board, the column under the pointer, or else the nearest one by x, takes the card.
+
+And one fault of our own: the gap row's border makes it 2 px taller than the card.
+
+Not in the plan (the operator may want them later): Pragmatic's 700 ms flash on the moved card; a live-region message on drop (keyboard moves already keep focus); a line instead of a gap.
+
+### Plan
+
+Each item is test first: the test fails before the code. Each item gets its reviews and its own commit, as the project's way of working says. Files: `web/src/lib/board/lift.ts`, `lift.test.ts`, `Board.svelte`, `Board.svelte.test.ts`, `Column.svelte`, and a new check `.scratch/web/checks/drag-gaps.mjs`.
+
+1. **Check first: `drag-gaps.mjs`** (new browser check, from `observe.mjs` and `observe2.mjs`; its own server and board file, private debugging ports). At 1440 px, with 20 cards (every fifth tall) and an empty column, it asserts: (a) at each gap change, the carried card's middle is within 40 px of the gap's middle, down and up, for a top grab, a bottom grab and a tall card; (b) no back-and-forth in slow and quick sweeps; (c) a card the gap passes ends its glide within 300 ms while the pointer keeps moving; (d) lifting moves no card below; (e) the pointer in the gutter between two columns keeps a gap. On main eae0801, (a), (c), (d) and (e) fail and (b) passes.
+2. **Test, then the gap row's border inside its height** (`Column.svelte`: `.gap { box-sizing: border-box; }`). The test is `drag-gaps.mjs` (d); the 17-row glide at the save also goes.
+3. **Test, then `restingMiddle(box, transform)`** in `lift.ts`: a row's vertical middle without the translate of its running glide (`transform` as `getComputedStyle` gives it: `none`, `matrix(...)` or `matrix3d(...)`). Unit tests for each form.
+4. **Test, then `middlesOf` reads resting middles** (uses item 3, still through `seenMiddle`). Board test: with a row's transform set as if mid-glide, the card lands by where the row rests.
+5. **Test, then `nextGap(carried, middles, gap)`** in `lift.ts`: from the gap's index and the carried card's `{ top, bottom }`, it moves the gap down while the bottom is below the next middle, else up while the top is above the middle before it. Unit tests: moves down at the bottom edge, up at the top edge, stays inside the 10 px band, moves several places in one step (a quick move or a scroll), stops at 0 and at the end, and with `-Infinity` and `Infinity` middles (rows out of sight) never lands among hidden rows.
+6. **Test, then `targetAt` uses the carried card's box** (`Board.svelte`). The box is the pointer minus the grab offset, with the lifted height. In the column that holds the gap, `nextGap` from the current index; in a column just entered, `landingIndex` of the carried card's middle. Board tests: the same carried position lands in the same place whether the card was grabbed at its top or its bottom; the gap moves down once the card's bottom passes the next middle. V5's "lands the card where the scroll brought it" still passes.
+7. **Test, then a stable gap for `Column`.** `Board.svelte` derives the gap's index and height as plain values, so `Column`'s `rows` changes only when they change. Tests: `drag-gaps.mjs` (c), and a Board test that a move within one slot keeps the list's row elements.
+8. **Test, then `columnAt(x, columns)`** in `lift.ts`: the column whose box holds `x`, or else the nearest by horizontal distance; null outside the board. Unit tests: inside, in a gutter (nearer side), at the board's edges. Then `targetAt` uses it; Board test: a drop with the pointer in the gutter lands in the nearer column, not back.
+9. **Close:** `drag-gaps.mjs` passes in Chromium and Zen at 1440 px, and at 750 px and 390 px where the page scrolls; `drag-scroll.mjs`, `drag-clipping.mjs`, `drag-and-live.mjs`, `tab-drop.mjs` and `card-controls.mjs` still pass; `npm run check` and `npm test` pass. Keyboard moves do not change. The record goes on TL-271 and at the end of this file.
+
+Order: 1 first (the evidence), then 2, then 3 to 7 (each needs the one before), then 8 and 9.
+
+For the operator before code: approve the plan, and say whether the 700 ms flash after a drop (Pragmatic) is wanted.
