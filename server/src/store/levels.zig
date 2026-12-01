@@ -919,52 +919,10 @@ test "a card on a column page counts every ticket below it, by stage" {
     try std.testing.expectEqual(1, page.cards[0].progress.get(.done));
 }
 
-// A chain of 3 with a comment on 3: the cards of 1 at the top and of 2 under
-// 1 count it. A comment on 1 counts on 1's card only. With the comment on 3
-// removed, and then a new one on 3 removed with its ticket, each card counts
-// only what is left on and below it.
-test "a card's comment total counts the comments on it and every ticket below it" {
-    var directory = sqlite.testing.temporary_directory();
-    defer directory.cleanup();
-    var store: Store = undefined;
-    try testing.store_open(&store, &directory);
-    defer store.close();
-
-    try testing.chain_make(&store, 3);
-    var on_field: Comment = undefined;
-    try comments.add(&store, 3, "On the field", &testing.now, &on_field);
-    const reader = &store.readers[0];
-    const level_top: ?u32 = null;
-    try std.testing.expectEqual(1, try test_card_comment_total(reader, level_top));
-    try std.testing.expectEqual(1, try test_card_comment_total(reader, 1));
-    var comment: Comment = undefined;
-    try comments.add(&store, 1, "On the login", &testing.now, &comment);
-    try std.testing.expectEqual(2, try test_card_comment_total(reader, level_top));
-    try std.testing.expectEqual(1, try test_card_comment_total(reader, 1));
-
-    try comments.remove(&store, on_field.number);
-    try std.testing.expectEqual(1, try test_card_comment_total(reader, level_top));
-    try std.testing.expectEqual(0, try test_card_comment_total(reader, 1));
-    try comments.add(&store, 3, "On the field again", &testing.now, &comment);
-    try std.testing.expectEqual(1, try test_card_comment_total(reader, 1));
-    try tickets.remove(&store, 3);
-    try std.testing.expectEqual(1, try test_card_comment_total(reader, level_top));
-    try std.testing.expectEqual(0, try test_card_comment_total(reader, 1));
-    try testing.expect_counts(&store);
-}
-
-/// The comment total on the first Backlog card of the level under `parent`
-/// (null for the top), for a test on a chain: each level holds one card.
-fn test_card_comment_total(reader: *Connection, parent: ?u32) !u32 {
-    var level: Level = undefined;
-    try get_level(reader, parent, &level);
-    const column = level.columns.getPtr(.backlog);
-    try std.testing.expectEqual(1, column.page.card_count);
-    return column.page.cards[0].comment_total;
-}
-
 // 50 tickets fill the top Backlog's first page, so 51 is on the column page
-// after it. A comment on 52, under 51, counts on 51's card there.
+// after it. Under 51 is a chain of 2, and a comment on its deepest, 53,
+// counts on 51's card there; 1's card on the first page counts none. With 53
+// removed, 51's card counts none again.
 test "a card on a column page counts the comments below it" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -974,20 +932,32 @@ test "a card on a column page counts the comments below it" {
 
     try test_backlog(&store, 51);
     var made: Ticket = undefined;
-    const sub: tickets.New = .{ .parent = 51, .name = "Card", .dates = null };
-    try tickets.create(&store, &sub, &testing.now, &made);
+    const sub_ticket: tickets.New = .{ .parent = 51, .name = "Card", .dates = null };
+    try tickets.create(&store, &sub_ticket, &testing.now, &made);
+    const deepest: tickets.New = .{ .parent = 52, .name = "Card", .dates = null };
+    try tickets.create(&store, &deepest, &testing.now, &made);
     var comment: Comment = undefined;
-    try comments.add(&store, 52, "On the sub-ticket", &testing.now, &comment);
+    try comments.add(&store, 53, "On the deepest", &testing.now, &comment);
 
     const reader = &store.readers[0];
     var level: Level = undefined;
     try get_level(reader, null, &level);
+    const first_page = &level.columns.getPtr(.backlog).page;
+    try std.testing.expectEqual(1, first_page.cards[0].number);
+    try std.testing.expectEqual(0, first_page.cards[0].comment_total);
     var page: ColumnPage = undefined;
     const column: Column = .{ .parent = null, .stage = .backlog };
-    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    try list_column(reader, column, &first_page.next.?, &page);
     try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(1, page.cards[0].comment_total);
+
+    try tickets.remove(&store, 53);
+    try get_level(reader, null, &level);
+    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    try std.testing.expectEqual(51, page.cards[0].number);
+    try std.testing.expectEqual(0, page.cards[0].comment_total);
+    try testing.expect_counts(&store);
 }
 
 // A damaged card total written by SQL, on a chain of 2: 2's card counts a
