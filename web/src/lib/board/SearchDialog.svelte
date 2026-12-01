@@ -192,7 +192,8 @@
 			the limit (in characters), never after it. -->
 			<!-- A text box, not `type="search"`: the browser's own clear button
 			would sit beside the Close button and look like it. `enterkeyhint`
-			keeps the phone keyboard's Search key. -->
+			keeps the phone keyboard's Search key, and `autocomplete` is off, so
+			the browser's list of past entries does not cover the results. -->
 			<input
 				id="search-box"
 				type="text"

@@ -176,9 +176,10 @@
 		color: inherit;
 		/* The outline is dashed at rest, and solid and darker where you are
 		   typing. On a card it sits just clear of the text, so neighbouring
-		   outlines touch rather than cross. The dashed grey is 3:1 on a card but
-		   a little under that on the page background. It is kept light by
-		   choice, because the text itself shows the field. */
+		   outlines touch rather than cross. The dashed grey is 3:1 on a white
+		   card but a little under that on a tinted card and on the page
+		   background. It is kept light by choice, because the text itself
+		   shows the field. */
 		outline: 1px dashed #8c959f;
 		outline-offset: 2px;
 	}
