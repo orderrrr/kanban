@@ -553,6 +553,14 @@ colour half of 17.
   characters" in place of "from 3 characters". WEB_STYLE: nothing (its
   rules cover code, not docs). The web gate is the caller's, once server
   items 11 and 12 are on main.
+- **Rebased again onto main at `5892659`** (UI2.V10 and V5): one
+  conflict, `Board.svelte`'s imports (both kept); `npm run check`, `npm
+  test` and `search.mjs` in both browsers pass again. On main by
+  fast-forward; the commits are now, by item: 13 `de40adb`, 14
+  `40524b3`, 16 `78b0b83`, 20 `d5e3087`, 21 `44889ef`, 22
+  `e5b927b`, 23 `f281672`, 15 `557dae7`, 18 `308ddc1`, 16 follow-up
+  `ab81049`, 19 `b52abf0`, 26 (docs) `9f42e8d`, 24 `f5aabc3` (was
+  `d273166`), 25 `9337709` (was `db39dac`), 26 `47a7fb8`.
 
 ## Server item reviews
 
