@@ -123,6 +123,7 @@ test "a ticket row reads back into a TicketCard" {
 
 // Each row breaks one thing only cards read: the key and the comment total.
 // The columns cards share with tickets are tested in `Ticket.zig`.
+// Migration 4's CHECK refuses a negative total, so that row turns the CHECK off.
 test "a card row the store could not have written is Corrupt" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
@@ -134,6 +135,7 @@ test "a card row the store could not have written is Corrupt" {
         "(1, NULL, 1, 0, printf('%.65c', 'V'), 'Name', NULL, NULL, '', 0, 't', 't')",
         "(1, NULL, 1, 0, 'V-1', 'Name', NULL, NULL, '', 0, 't', 't')",
         sound ++ "UPDATE ticket SET comment_total = 'x'",
+        sound ++ "PRAGMA ignore_check_constraints = 1; UPDATE ticket SET comment_total = -1",
         sound ++ std.fmt.comptimePrint(
             "UPDATE ticket SET comment_total = {d}",
             .{board.limits.comment_count_max + 1},

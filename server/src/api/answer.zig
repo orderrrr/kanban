@@ -480,6 +480,7 @@ fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     try json.objectField("progress");
     try progress(json, &given.progress);
     try json.objectField("commentCount");
+    std.debug.assert(given.comment_total <= board.limits.comment_count_max);
     try json.write(given.comment_total);
     try json.objectField("openDecisions");
     std.debug.assert(given.decision_open_count <= board.limits.decision_count_max);
