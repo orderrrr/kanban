@@ -4,6 +4,7 @@ import {
 	levelFrom,
 	withChanged,
 	withCreated,
+	withFirstCards,
 	withMoved,
 	withPage,
 	withRemoved,
@@ -249,5 +250,24 @@ describe('withPage', () => {
 		});
 		expect(ids(state, 'todo')).toEqual(['TL-2', 'TL-3', 'TL-7']);
 		expect(state.columns.todo.next).toBeNull();
+	});
+});
+
+describe('withFirstCards', () => {
+	it("puts a column's first cards read again in place of the level's, with their cursor", () => {
+		const state = withFirstCards(levelFrom(level), 'todo', {
+			cards: [card('TL-2'), card('TL-3'), card('TL-5')],
+			next: '3'
+		});
+		expect(ids(state, 'todo')).toEqual(['TL-2', 'TL-3', 'TL-5']);
+		expect(state.columns.todo.next).toBe('3');
+		expect(state.columns.todo.count).toBe(5);
+	});
+
+	it('shows a column read again to its end with no cursor, and shows no rank', () => {
+		const state = withFirstCards(levelFrom(level), 'todo', { cards: [card('TL-6')], next: null });
+		expect(ids(state, 'todo')).toEqual(['TL-6']);
+		expect(state.columns.todo.next).toBeNull();
+		expect(state.columns.todo.cards[0]).not.toHaveProperty('rank');
 	});
 });

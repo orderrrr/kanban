@@ -5,7 +5,7 @@
 	import type { CommentPages } from '../lib/board/comment-pages';
 	import { commentPagesFrom, withOlderPage } from '../lib/board/comment-pages';
 	import type { LevelState, ShownCard } from '../lib/board/level';
-	import { levelFrom, parentOf, withPage } from '../lib/board/level';
+	import { levelFrom, parentOf, withFirstCards, withPage } from '../lib/board/level';
 	import { reloadPage } from '../lib/board/reload';
 	import DecisionsButton from '../lib/board/DecisionsButton.svelte';
 	import type { DecisionPaneState } from '../lib/board/decisions';
@@ -40,7 +40,7 @@
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
 	import type { Column, ColumnPage, Level, SearchResult, Ticket } from '../lib/types';
-	import { columns } from '../lib/types';
+	import { columnFirstCardsMax, columns, levelPageCards } from '../lib/types';
 	import { ApiError, commentNumber, isTicketId } from '../lib/types';
 
 	const api = getApi();
@@ -226,8 +226,9 @@
 		const id = openId;
 		try {
 			const shown = load.status === 'loaded' ? load.data.level : null;
+			const firstCards = readFirstCards(shown, id);
 			const read = await readLevel(id);
-			const level = await readLoadedPages(levelFrom(read.level), shown);
+			const level = await readLoadedPages(levelFrom(read.level), shown, firstCards);
 			// A change made, another ticket opened, or a page loaded by scrolling
 			// meanwhile makes this read stale.
 			if (changesApplied !== changesBefore || openId !== id) return true;
@@ -294,20 +295,65 @@
 		await readDecisionsAgain();
 	}
 
-	// Reads the further pages of `level`'s columns as far as `shown` had loaded
-	// them, when it is the same level read again, so a change never shortens
-	// a column the operator scrolled; a column shown to its end is read to its
-	// end, so a card added there shows. The columns are read side by side.
-	async function readLoadedPages(level: LevelState, shown: LevelState | null): Promise<LevelState> {
+	// What `readFirstCards` gives: for each column, in the order of `columns`,
+	// its first cards read again, or null for a column the level read covers;
+	// or the failure of one of those reads.
+	type FirstCards = { pages: (ColumnPage | null)[] } | { failure: unknown };
+
+	// Reads again, in one request each, the first cards of each column of
+	// `shown` that holds more than the level's first page: as many as it
+	// loaded, or up to `columnFirstCardsMax` when it was loaded to its end. The
+	// reads need no cursor, so they go side by side with the level read of
+	// address `id`, which makes a re-read one round trip for a column within
+	// the cap. Null when `id` names
+	// another level than `shown`. The promise never rejects: a failure is kept,
+	// so that a read whose level read gives another level, as when the open
+	// ticket was removed, drops it with the reads.
+	function readFirstCards(shown: LevelState | null, id: string): Promise<FirstCards> | null {
+		// The level `readLevel` reads for `id`, unless the ticket is not there.
+		const parent = isTicketId(id) ? id : null;
+		if (shown === null || parentOf(shown) !== parent) return null;
+		const reads = columns.map((column) => {
+			const loaded = shown.columns[column];
+			if (loaded.cards.length <= levelPageCards) return null;
+			const wanted = wantedAgain(loaded.cards.length, loaded.next);
+			return api.listColumnFirst(parent, column, Math.min(wanted, columnFirstCardsMax));
+		});
+		return Promise.all(reads).then(
+			(pages) => ({ pages }),
+			(failure: unknown) => ({ failure })
+		);
+	}
+
+	// Reads `level`'s columns again as far as `shown` had loaded them, when it
+	// is the same level read again, so a change never shortens a column the
+	// operator scrolled; a column shown to its end is read to its end, so a
+	// card added there shows. A column's first cards come from `firstCards`;
+	// a column loaded further than they reach goes on a page at a time. The
+	// columns are read side by side.
+	async function readLoadedPages(
+		level: LevelState,
+		shown: LevelState | null,
+		firstCards: Promise<FirstCards> | null
+	): Promise<LevelState> {
 		if (shown === null || parentOf(shown) !== parentOf(level)) return level;
+		let firstRead = level;
+		const first = firstCards === null ? null : await firstCards;
+		if (first !== null && 'failure' in first) throw first.failure;
+		for (const [index, column] of columns.entries()) {
+			const page = first?.pages[index] ?? null;
+			if (page === null) continue;
+			if (page.next !== null && page.cards.length === 0) throw new Error(noProgressFault);
+			firstRead = withFirstCards(firstRead, column, page);
+		}
 		const pages = await Promise.all(
 			columns.map((column) => {
 				const loaded = shown.columns[column];
 				const wanted = wantedAgain(loaded.cards.length, loaded.next);
-				return readColumnPages(level, column, wanted);
+				return readColumnPages(firstRead, column, wanted);
 			})
 		);
-		let state = level;
+		let state = firstRead;
 		for (const [index, column] of columns.entries()) {
 			for (const page of pages[index] ?? []) state = withPage(state, column, page);
 		}

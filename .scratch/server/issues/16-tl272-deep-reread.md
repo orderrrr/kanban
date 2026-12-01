@@ -257,7 +257,7 @@ Web:
 - [x] 8. **Contract cases.** In `api-contract.test.ts`, run against the
   fake and the real server: the first `n` cards equal the level and pages;
   `n` past the end; each malformed form; `invalid_id`; `not_found`.
-- [ ] 9. **The page's re-read.** `readPage` sends one `listColumnFirst`
+- [x] 9. **The page's re-read.** `readPage` sends one `listColumnFirst`
   for each column that showed more than its first page, side by side with
   the level read, and takes that column's cards and `next` from it (the
   count from the level). A column shown past 2,000 cards goes on with
@@ -329,6 +329,11 @@ Web:
 - **TL-272.8 Contract cases** (01/12/2026). In `api-contract.test.ts`, run against the fake and the real server: on 260 top-level tickets, `first=150` equals the level and its next page joined, cards and cursor; `first=1` and `first=200` (cut inside the second page) give the first cards, and the page after their cursor starts at the next ticket; 260, 261 and the cap give all with no cursor; an empty column at the top and under a ticket, and a short one whole; 0, -1, 1.5, the cap plus one, NaN and Infinity malformed, before a malformed ID; `invalid_id`, then `not_found`. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
   - Applied: a cut inside a later page (mr-review 1), the hardest part of the route; an empty column under a ticket, and a name that says the short column too (Web 7.1); "at or past the end"; Infinity among the malformed counts; `topLevelIds` beside `topLevelTickets`, one source for the IDs.
   - `api-contract.test.ts`: 192 tests pass, both targets.
+
+- **TL-272.9 The page's re-read** (01/12/2026). `readPage` starts `readFirstCards` before it awaits the level read: one `listColumnFirst` for each column of the shown level that holds more than the level's first page, as many cards as it loaded, or up to the cap when it was loaded to its end. Its promise never rejects; a failure is kept. `readLoadedPages` drops the reads when the level read gave another level (the open ticket removed, so no `not_found` shows and nothing is logged); otherwise it throws a kept failure, faults a read that gives a cursor and no cards (as a page does), puts each column's first cards and cursor in place with `withFirstCards` (new in `level.ts`; the count stays the level's), then goes on with `listColumn` from that cursor while the column was loaded further. Tests, red first on the old page (5 failed): a column at its third page is read again with one `listColumnFirst` (sent while the level read is held), no `listColumn`; a column shown to its end asks for the cap, and a first read that stops short goes on a page at a time to the card added at the end; a column at its first page sends neither; the open ticket removed shows the top level with "removed elsewhere", no fault and nothing logged (it passes on the old page too, and guards the new path against an unhandled rejection); `withFirstCards` in `level.test.ts`. Four tests that failed a re-read's `listColumn` now fail its `listColumnFirst`. Decided: the test reads a column at 3 pages (250 cards), not 20: the path is the same at any depth under the cap (mr-review agreed), and 1,950 cards in jsdom only add time. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
+  - Applied: a comment that `readFirstCards` maps the address to a level as `readLevel` does; "one round trip for a column within the cap"; the import in order; a blank line between tests.
+  - Deferred (as before this change, mr-review): when the open ticket is removed between the level read and a later page, "Could not refresh" shows until the removal's own change reads the top level.
+  - `npm run check`: 0 errors, 0 warnings. `npm test`: 59 files, 1,404 tests pass (before the nits; the two changed files again after them).
 
 ## Decided (the operator may change any of them)
 

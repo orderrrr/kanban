@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../lib/api';
 import { createFakeApi, storageKey } from '../lib/fake-api';
 import { stubObservers } from '../lib/stub-observer';
-import { ApiError, columnPageCards, commentPageComments, levelPageCards } from '../lib/types';
+import {
+	ApiError,
+	columnFirstCardsMax,
+	columnPageCards,
+	commentPageComments,
+	levelPageCards
+} from '../lib/types';
 import PageWithApi from './PageWithApi.test.svelte';
 import { testToday } from './test-today';
 
@@ -260,17 +266,19 @@ describe('the page, reading again what it has loaded', () => {
 		await vi.waitFor(() => expect(sidebar.getByText('2')).toBeTruthy());
 	});
 
-	it('reads no further page of a column with only its first page loaded', async () => {
+	it('reads no further cards of a column with only its first page loaded', async () => {
 		saveWideBoard();
 		vi.stubGlobal('IntersectionObserver', stubObservers().Observer);
 		location.hash = '#TL-1';
 		const { api, changed, watched } = renderWatched();
 		const pages = vi.spyOn(watched, 'listColumn');
+		const firsts = vi.spyOn(watched, 'listColumnFirst');
 		await screen.findByRole('heading', { level: 1, name: 'Wide' });
 		await api.renameTicket('TL-2', 'Renamed elsewhere');
 		changed();
 		await screen.findByRole('button', { name: 'Renamed elsewhere' });
 		expect(pages).not.toHaveBeenCalled();
+		expect(firsts).not.toHaveBeenCalled();
 		expect(todoCards()).toHaveLength(levelPageCards);
 	});
 
@@ -302,7 +310,7 @@ describe('the page, reading again what it has loaded', () => {
 		const watchedCard = observers.watching()!;
 		watchedCard.observer.show(watchedCard.element);
 		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
-		vi.spyOn(watched, 'listColumn').mockRejectedValueOnce(new Error('server down'));
+		vi.spyOn(watched, 'listColumnFirst').mockRejectedValueOnce(new Error('server down'));
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		changed();
 		expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh');
@@ -382,12 +390,12 @@ describe('the page, reading again what it has loaded', () => {
 		const watchedCard = observers.watching()!;
 		watchedCard.observer.show(watchedCard.element);
 		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
-		const pages = vi.spyOn(watched, 'listColumn');
+		const pages = vi.spyOn(watched, 'listColumnFirst');
 		let release = () => {};
 		const working = createFakeApi(localStorage, testToday, () => new Date());
-		pages.mockImplementationOnce(async (parent, column, after) => {
-			// The page as it was before the rename below.
-			const page = await working.listColumn(parent, column, after);
+		pages.mockImplementationOnce(async (parent, column, count) => {
+			// The cards as they were before the rename below.
+			const page = await working.listColumnFirst(parent, column, count);
 			await new Promise<void>((resolve) => (release = resolve));
 			return page;
 		});
@@ -415,7 +423,7 @@ describe('the page, reading again what it has loaded', () => {
 		watchedCard.observer.show(watchedCard.element);
 		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-		vi.spyOn(watched, 'listColumn').mockResolvedValue({ cards: [], next: 'again' });
+		vi.spyOn(watched, 'listColumnFirst').mockResolvedValue({ cards: [], next: 'again' });
 		changed();
 		expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh');
 		expect(logged).toHaveBeenCalled();
@@ -482,6 +490,11 @@ describe('the page, reading again what it has loaded', () => {
 		}
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const working = createFakeApi(localStorage, testToday, () => new Date());
+		// The first cards stop short of the end, as for a column longer than
+		// the cap, so the read goes on a page at a time.
+		vi.spyOn(watched, 'listColumnFirst').mockImplementation((parent, column) =>
+			working.listColumnFirst(parent, column, levelPageCards + columnPageCards)
+		);
 		// A page with cards, but the same cursor it was asked with.
 		vi.spyOn(watched, 'listColumn').mockImplementation(async (parent, column, after) => ({
 			...(await working.listColumn(parent, column, after)),
@@ -533,6 +546,95 @@ describe('the page, reading again what it has loaded', () => {
 		await pages.mock.results[0]?.value.catch(() => {});
 		await tick();
 		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('reads a column loaded to its third page again in one request, beside the level', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { api, changed, watched, reads } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		const loaded = levelPageCards + 2 * columnPageCards;
+		for (const total of [levelPageCards + columnPageCards, loaded]) {
+			const watchedCard = observers.watching()!;
+			watchedCard.observer.show(watchedCard.element);
+			await vi.waitFor(() => expect(todoCards()).toHaveLength(total));
+		}
+		const pages = vi.spyOn(watched, 'listColumn');
+		const firsts = vi.spyOn(watched, 'listColumnFirst');
+		let release = () => {};
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		reads.mockImplementationOnce(async (parent) => {
+			await new Promise<void>((resolve) => (release = resolve));
+			return working.getLevel(parent);
+		});
+		await api.renameTicket(`TL-${loaded}`, 'Renamed elsewhere');
+		changed();
+		// The column's read is sent while the level read is still under way.
+		await vi.waitFor(() => expect(firsts).toHaveBeenCalledTimes(1));
+		release();
+		await screen.findByRole('button', { name: 'Renamed elsewhere' });
+		expect(firsts).toHaveBeenCalledWith('TL-1', 'todo', loaded);
+		expect(pages).not.toHaveBeenCalled();
+		expect(todoCards()).toHaveLength(loaded);
+	});
+
+	it('reads a column shown to its end again up to the cap, then on a page at a time', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { api, changed, watched } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		for (const total of [
+			levelPageCards + columnPageCards,
+			levelPageCards + 2 * columnPageCards,
+			wide
+		]) {
+			const watchedCard = observers.watching()!;
+			watchedCard.observer.show(watchedCard.element);
+			await vi.waitFor(() => expect(todoCards()).toHaveLength(total));
+		}
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		// The column stands for one longer than the cap: its first cards stop
+		// short of the end, with a cursor.
+		const short = levelPageCards + columnPageCards;
+		const firsts = vi
+			.spyOn(watched, 'listColumnFirst')
+			.mockImplementation((parent, column) => working.listColumnFirst(parent, column, short));
+		const pages = vi.spyOn(watched, 'listColumn');
+		const added = await api.createTicket('Added at the end', null, 'TL-1');
+		await api.moveTicket(added.id, 'todo', wide);
+		changed();
+		await screen.findByRole('button', { name: 'Added at the end' });
+		expect(firsts).toHaveBeenCalledWith('TL-1', 'todo', columnFirstCardsMax);
+		expect(pages).toHaveBeenCalledTimes(2);
+		expect(todoCards()).toHaveLength(wide + 1);
+	});
+
+	it('drops the column reads, and their refusal, when the open ticket was removed elsewhere', async () => {
+		saveWideBoard();
+		const observers = stubObservers();
+		vi.stubGlobal('IntersectionObserver', observers.Observer);
+		location.hash = '#TL-1';
+		const { changed, watched, reads } = renderWatched();
+		await screen.findByRole('heading', { level: 1, name: 'Wide' });
+		const watchedCard = observers.watching()!;
+		watchedCard.observer.show(watchedCard.element);
+		await vi.waitFor(() => expect(todoCards()).toHaveLength(levelPageCards + columnPageCards));
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const working = createFakeApi(localStorage, testToday, () => new Date());
+		const removed = new ApiError('not_found');
+		reads.mockImplementation((parent) =>
+			parent === 'TL-1' ? Promise.reject(removed) : working.getLevel(parent)
+		);
+		vi.spyOn(watched, 'listColumnFirst').mockRejectedValue(removed);
+		changed();
+		await screen.findByText('TL-1 was removed elsewhere.');
+		expect(screen.getByRole('button', { name: 'Wide' })).toBeTruthy();
+		expect(screen.queryByText(/Could not refresh/)).toBeNull();
+		expect(logged).not.toHaveBeenCalled();
 	});
 });
 

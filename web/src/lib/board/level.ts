@@ -140,6 +140,18 @@ export function withPage(state: LevelState, column: Column, page: ColumnPage): L
 	});
 }
 
+// A column's first cards read again beside its level: they take the place of
+// the cards the level gave, with the cursor after them. The count stays the
+// level's.
+export function withFirstCards(state: LevelState, column: Column, page: ColumnPage): LevelState {
+	const loaded = state.columns[column];
+	return withColumn(state, column, {
+		...loaded,
+		cards: page.cards.map(withoutRank),
+		next: page.next
+	});
+}
+
 // The level with `column` replaced. The parent's progress and the decision
 // counts stay as read: the server's change event after every change starts
 // the read that corrects them.
