@@ -712,3 +712,199 @@ uncommitted item 9 work, rebased onto main at `903d9cc` (M22 in).
   worker size (626 KB since M21b), the `bad_colour` sentence, the missing
   section 10 row, section 3 and BRIEF; all applied. Sections 3 and 10 and
   BRIEF were outside the plan's named sections; updated as they were stale.
+
+## Server gate
+
+Run on 01/12/2026 in a worktree from main at `897c667` (server items 1 to
+12), branch `m22a-gate-server`. Other work ran on the machine the whole time
+(web test runs, browser checks, other servers); nothing was paused, so all
+times below may hold noise from it. zig is judged by its exit code only.
+
+### Measurements at full size
+
+The board file is `board-v11-t999680-l32-p50-c10.db` (999,680 tickets,
+9,996,800 comments, schema 11, 8,800.5 MiB). Files in
+`~/wrk/devex/kanban-bench`: `m22a-gate-run{1,2}.{out,log}`,
+`report-m22a-gate-run{1,2}.txt`, `slow-sends-m22a-gate-run{1,2}.txt`,
+`m22a-gate-run2.load` (the load average before and after run 2),
+`m22a-gate-probe-g.{out,log}` (probe G ran on `897c667`'s code).
+
+- **Bench, run 1** (`zig build bench -- --dir ~/wrk/devex/kanban-bench`,
+  60 s, 10 clients, then the search case). Missed. The load run missed every
+  change and board read target (p99 6.4 to 83.6 ms; 1,208 sends over 5 ms;
+  226 connects over 5 ms; 238 sends held by their own previous answer; 74
+  slow checkpoints, 2 slow merge steps). The M22 gate's runs, on the same
+  file and the same server code for every change, gave p99s of 1.0 to 6.5
+  ms, so this run's load times are the machine's load, not M22a's, and are
+  not a result (inferred). The one-level case stopped on `AnswerTimeout` in
+  its re-key (6.35 s in M22's run; the client waits 10 s); the re-key writes
+  no index (the update trigger is on `name` and `description` only), so this
+  is inferred to be the load too.
+- **Bench, run 2** (the same, after round 1's fixes, at 12:38; load
+  average 26 to 40 on 10 cores during it). Missed: 8 of the 10 change kinds
+  missed 5 ms at p99 (4.3 to 9.7 ms), the board reads met 10 ms (p99 5.4 to
+  6.3 ms); 453 sends over 5 ms, 125 slow connects, 61 slow checkpoints. The
+  one-level case met every target (re-key 5.82 s). Again inferred to be the
+  machine's load.
+- **Search over HTTP** (the bench's case, one client, warm, after the load):
+
+  | Run | `search_found` p50 | p99 | failures | `search_fuzzy` p50 | p99 | longest |
+  |---|---|---|---|---|---|---|
+  | 1 | 92.30 ms | 8,174.27 ms | 1 | 0.74 ms | 2.79 ms | 4.80 ms |
+  | 2 | 56.60 ms | 9,195.46 ms | 0 | 0.54 ms | 4.14 ms | 4.85 ms |
+
+  - The histogram's buckets stop at 1 s, so each found p99 is the longest
+    time: at least 3 found searches a run took over 1 s. Run 1's failure had
+    no answer within the client's 10 s. Run 1's case took about 11 minutes
+    for its 1,200 searches (two passes).
+- **Which searches are slow** (by hand, `curl` on a server over the probe's
+  first clone after probe G, each twice; the second time in brackets):
+  - Fast: "ticket 123456" 0.09 s (0.04), "TL-123456" 0.12 s (0.07),
+    "number 0001234567" 0.08 s (0.05), "tickt" 9 ms, "tocket" 3 ms, "zebra"
+    6 ms. 45 random name, ID and comment searches: all 0.18 s or less.
+  - Slow: a number whose half is common. "ticket 100000" 2.7 s (2.4),
+    "TL-100000" 4.6 s (4.9), "number 0000000042" 3.9 s (4.0), "number
+    0000012345" 1.1 s (0.5). Each finds fewer than 50 exact matches, so the
+    fuzzy pass runs and reads every row with a half such as "100" or
+    "00000".
+  - Slow: a short word beside a common one (round 1's mr-review finding,
+    below). "ticket 12" 3.1 s (2.8), "ticket q" 3.8 s (3.4), "comment q"
+    63.3 s (31.4): a word under 3 characters is not in the index query, so
+    every row with "ticket" or "comment" is read in each pass.
+- **Probe G** (`KANBAN_PROBE_SEARCH_DIR`, two APFS clones, ReleaseSafe, 1,000
+  rounds each, µs; "added" is the difference of two percentiles):
+
+  | Kind | p50 with | p50 without | added | p99 with | p99 without | added |
+  |---|---|---|---|---|---|---|
+  | rename | 580 | 250 | 330 | 5,560 | 5,230 | 330 |
+  | description | 130 | 20 | 110 | 1,660 | 1,440 | 220 |
+  | comment_add | 2,410 | 1,820 | 590 | 13,490 | 8,440 | 5,050 |
+  | comment_remove | 380 | 320 | 60 | 1,410 | 1,240 | 170 |
+  | ticket_create | 450 | 320 | 130 | 1,530 | 990 | 540 |
+  | ticket_remove | 440 | 380 | 60 | 1,450 | 1,250 | 200 |
+  | move_first (control) | 90 | 80 | 10 | 1,970 | 1,670 | 300 |
+
+  The control's 300 µs at p99 is the noise floor. The index adds at most 0.6
+  ms at p50 to any change; at p99 it adds about 5 ms to `comment_add` and at
+  most 0.5 ms to the others.
+  - The slowest searches, on the store (5 runs each): "ticketing" 1.59 to
+    2.36 s; "commentary" 27.9 to 62.3 s. Both find nothing.
+  - The index: 3,375,415,296 bytes (3.1 GiB) from `dbstat`, about 37% of
+    the file.
+
+### Review rounds
+
+Each round: `mr-review` (the skill, invoked each round), a `STYLE.md` pass
+and a `TIGER_STYLE.md` pass, each in its own subagent, over items 1 to 12
+(round 1) and then over the gate's fixes. `zig build test` after each chunk.
+
+- **Round 1.** STYLE.md: `Query.parse` left the last query's words when it
+  gave no results (3.1): it clears `word_count` first; `colour_words` nested
+  an `if` in an `else` (5.4). TIGER_STYLE: `Refused.format` went to 71 lines
+  with the gate's longer `too_long` sentence (70-line limit): the sentence is
+  built at compile time, its size asserted at compile time; the test's list
+  named `phrases` and checks "an option's label"; `snippet_make` changed the
+  result's marks while it gave the snippet ("keep leaf functions pure"): now
+  a pure `snippet_text`; `/ 2` as `@divFloor` with why in fold.zig; a test
+  name (`four`, not `five`); a compound condition in `Database.zig`'s
+  function callback. mr-review: the `search_tickets` description said a
+  query over 100 gives no results (it is refused as `too_long`); "an answer
+  in words" in the `too_long` sentence, as the tool schema says; design.md's
+  grammar; design.md now says a ticket created, renamed or described, or a
+  comment added, by another program fails on `search_fold`; and a short word
+  beside a common word reads every row the common word finds (a real
+  decision, below). Found while reading the probe's output: probe G printed
+  each time with a "+" (Zig's width on a signed number): times now unsigned.
+  Commits `7e99813`, `ab65bef`, `348dad1`, `e79d2e3`, `fb43809`.
+- **Round 2** (over round 1's fixes). STYLE.md and TIGER_STYLE: the new
+  `result_read` built an unused range for a name or ID and switched on the
+  field twice (5.1, 5.2; "centralize control flow"): one switch sets the
+  marks and the match; STYLE.md 5.4: round 1's nested `if` put the callback's
+  return inside an expression: the input now comes from the optional, with a
+  flat length check. mr-review: no test proved `Query.parse` clears its
+  words (tests after no results and after `TooLong` now); the comments on
+  `fold.bytes_max` and `sentence_bytes_max`. TIGER_STYLE: a comment above
+  the `too_long` test; the 278 spaces in `target_bytes_max`'s comment
+  asserted at compile time; a blank line. Decided: migration 10's SQL
+  comment ("a write of a ticket or comment from any other program fails")
+  stays: each migration's SQL is checksummed in a file's history, so an edit
+  would refuse every board at schema 10 or later; design.md has the exact
+  words. Kept: the `too_long` test builds its phrases from the same limits
+  (one source). Commits `9ced303`, `5ca4728`.
+- **Round 3** (over round 2's fixes). STYLE.md 3.5: the callback folded a
+  null pointer into `""` and found it again by length: now `orelse` on the
+  optional, as the output is read. STYLE.md 3.4, TIGER_STYLE and mr-review:
+  the snippet arm switched on the field and then tested it again with an
+  `if`, and set the mark count twice; `result_read` was at 69 of 70 lines:
+  the match and its mark count now come from `match_make`, one exhaustive
+  switch, with `snippet_cut` for a description or comment (`result_read` is
+  49 lines). TIGER_STYLE and mr-review: the 1,214 bytes asserted as well as
+  the 278. TIGER_STYLE: a test line of 106 bytes (97 columns) moved into a
+  `sql` constant. Commit `08f9d5f`.
+- **Round 4** (over round 3's fixes). TIGER_STYLE: `chars` passed as
+  `usize` through two functions (now `u32`, cast once); the helpers'
+  results had no upper bound asserted (now `mark_count <= marks.len` in
+  `snippet_cut` and in `result_read`); `placed` named as a participle (now
+  `result_match`). mr-review: `match_make`'s comment now says it moves the
+  marks in place. Kept: the callback's `(input_start orelse {...})[0..n]`,
+  the same shape as the output line below it (TIGER_STYLE asked for a
+  labelled block, which round 2's STYLE.md pass had asked to remove); a
+  `SnippetText` returned by value through two helpers (TIGER_STYLE marked
+  it accepted: bounded copies, and an out pointer would put the state change
+  back in a helper); `match_make` as a pure function, not a `Result` method
+  (STYLE.md marked it optional; round 3 chose pure helpers by TIGER_STYLE).
+  mr-review, deferred and unverified: SQLite may give a null pointer with 0
+  bytes when converting a number or a blob to text runs out of memory; the
+  callback then gives `""`. The board only folds UTF-8 text, which needs no
+  conversion. Commit `1b381cc`.
+- **Round 5** (over round 4's fix). STYLE.md and mr-review: nothing new.
+  TIGER_STYLE: `snippet_cut` did not assert its `chars` against its text
+  (now `chars <= text.len`). Commit `39b5932`.
+- **Round 6** (over round 5's fix). mr-review, STYLE.md and TIGER_STYLE:
+  nothing new (mr-review checked that the fold gives one code point for each
+  code point, so the new assertion holds). The gate's rounds end here.
+- **Points left for the gate.** The MCP `too_long` sentence now names a
+  decision's question, an option's label and cost, an answer in words and a
+  note, with a test (`7e99813`). The 2 KiB target limit counts the target as
+  sent, before the trim: documented in `api/limits.zig` and design.md section
+  6 (`348dad1`), with the 278 spaces asserted at compile time (round 2); no
+  rule asks for the trim first, and the page cannot send such a target.
+
+- **Result.** `zig build test` passes after every chunk (zig's exit code
+  0). Gate passed, with one real decision open (below). M22a and TL-179 stay
+  open for the operator's sign-off.
+
+### Real decision for the operator (open)
+
+**A search that reads every row a common half or a common word finds.**
+Measured at full size above: "commentary" 27.9 to 62.3 s on the store, and
+"comment q" 31.4 to 63.3 s over HTTP; "ticketing" 1.6 to 2.4 s; ordinary
+searches such as "TL-100000", "ticket 100000", "ticket 12" and "number
+0000000042" 2.4 to 4.9 s. The client waits 10 s, and the search holds one of
+the 8 request threads (and a reader) for its whole time, so a few such
+searches at once hold up every page's reads. The page sends a search at each
+keystroke, so typing "comment" and then " q" sends one. The cause: the index
+proposes candidates, and the rules check each one; a fuzzy half ("comme",
+"100", "00000") or a word left out of the index query (under 3 characters)
+lets the index propose a large part of 10,000,000 rows.
+
+Options:
+1. **A cap on the index rows one search reads (recommended),** for example
+   100,000 over both passes, with the results found by then. Reading runs at
+   about 160,000 to 360,000 comment rows a second here ("commentary": 10
+   million rows in 28 to 62 s), so 100,000 rows is about 0.3 to 0.6 s, and
+   the cap is the same on every machine, so a test can prove it. It covers
+   both causes. Cost: such a search can miss an older match past the cap
+   (the newest are read first, by rule 7's order); the answer does not say
+   it stopped unless a flag is added to `SearchPage` (a contract change for
+   the page and the fake). A rule 9 in the plan.
+2. **A time limit,** for example 1 s, through SQLite's progress handler or a
+   clock check in the read loop, with the results found by then. It bounds
+   the time directly, but the results then depend on the machine's load, and
+   a test cannot prove the edge without a fake clock.
+3. **Leave it, and record it.** No change; such searches stay slow and hold
+   a thread, and the client gives up at 10 s.
+
+Recommended: option 1. It is deterministic, testable at the edge, and
+bounds both causes the gate found. The cap's value is the operator's choice
+of how far back a search may look against how long it may take.
