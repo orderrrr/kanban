@@ -33,8 +33,10 @@
 	let sending = false;
 	let waiting: { colour: TicketColour | null } | null = null;
 
-	// Sends the choice; a refused one puts the check back on the ticket's own
-	// colour (the page says why).
+	// Sends the choice. While a later choice waits, the check stays on it,
+	// not on the colour an earlier answer gave. After the last answer the
+	// check is the ticket's own colour, so a refused one is put back (the
+	// page says why).
 	async function choose(colour: TicketColour | null): Promise<void> {
 		if (sending) {
 			waiting = { colour };
@@ -43,11 +45,12 @@
 		sending = true;
 		let next: { colour: TicketColour | null } | null = { colour };
 		while (next !== null) {
-			const made = await onEdit({ kind: 'setColour', ticketId: ticket.id, colour: next.colour });
+			await onEdit({ kind: 'setColour', ticketId: ticket.id, colour: next.colour });
 			next = waiting;
 			waiting = null;
-			if (!made && next === null) chosen = ticket.colour;
+			if (next !== null) chosen = next.colour;
 		}
+		chosen = ticket.colour;
 		sending = false;
 	}
 </script>

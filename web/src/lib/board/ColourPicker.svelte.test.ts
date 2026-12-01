@@ -72,6 +72,19 @@ describe('the colour row', () => {
 		});
 	});
 
+	it('keeps the check on the choice still to send when an earlier answer lands', async () => {
+		const answers: ((made: boolean) => void)[] = [];
+		const onEdit = vi.fn((_edit: Edit) => new Promise<boolean>((answer) => answers.push(answer)));
+		const view = render(ColourPicker, { ticket: { id: 'TL-7', colour: null }, onEdit });
+		for (const name of ['Red', 'Orange', 'Yellow']) {
+			await fireEvent.click(screen.getByRole('radio', { name }));
+		}
+		await view.rerender({ ticket: { id: 'TL-7', colour: 'red' } });
+		answers[0]?.(true);
+		await vi.waitFor(() => expect(onEdit).toHaveBeenCalledTimes(2));
+		expect(checked()).toEqual(['Yellow']);
+	});
+
 	it('follows the ticket when its colour changes', async () => {
 		const { view } = renderPicker('green');
 		await view.rerender({ ticket: { id: 'TL-7', colour: 'purple' } });
