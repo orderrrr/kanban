@@ -142,8 +142,8 @@
 </article>
 
 <style>
-	/* The pill's border is the orange of the header's open count, so the two
-	   read as the same signal; the tint tests check it on every tint. */
+	/* The decision line's border is the orange of the header's open count, so
+	   the two read as the same signal; the tint tests check it on every tint. */
 	.waiting {
 		display: inline-flex;
 		align-items: center;
