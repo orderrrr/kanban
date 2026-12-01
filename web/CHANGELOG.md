@@ -144,6 +144,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - The drop gap is exactly as tall as the card, so nothing below it moves when a card is lifted;
   a card held or dropped in the space between two columns goes to the nearer one instead of
   going back (TL-271).
+- A card's comment count counts the comments on its ticket and on every ticket below it, at any
+  depth, as its progress bar counts the tickets below it, and as the open ticket's Comments
+  button does.
 - The square behind the trash icon under the pointer is a shade darker (the red tint's border),
   so it shows on a red card too (M22a).
 - The description editor's hint shows only under the open box, which points to it: "Cmd+Enter
