@@ -3,6 +3,8 @@ import type {
 	Answer,
 	ApiErrorBody,
 	ApiErrorCode,
+	Column,
+	ColumnPage,
 	Decision,
 	DecisionOption,
 	Schedule,
@@ -130,6 +132,22 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		return answerOf(await send(method, path, body), isTicket, `${method} ${path}`);
 	}
 
+	// Reads the column page at `path`. It must hold at most `cardsMax` cards,
+	// each of `column` under `parent`, as `getLevel` checks a level's columns.
+	async function columnPageAt(
+		path: string,
+		parent: string | null,
+		column: Column,
+		cardsMax: number
+	): Promise<ColumnPage> {
+		const page = answerOf(await send('GET', path), isColumnPage, `GET ${path}`);
+		const fits = (card: TicketCard) => cardFits(card, column, parent);
+		if (page.cards.length > cardsMax || !page.cards.every(fits)) {
+			throw notTheShape(`GET ${path}`);
+		}
+		return page;
+	}
+
 	return {
 		async getLevel(parent) {
 			const path = levelPath(parent);
@@ -146,13 +164,11 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		},
 		async listColumn(parent, column, after) {
 			const path = `${levelPath(parent)}/columns/${column}?after=${encodeURIComponent(after)}`;
-			const page = answerOf(await send('GET', path), isColumnPage, `GET ${path}`);
-			// The page must be of the column asked for, as a level's columns are.
-			const fits = (card: TicketCard) => cardFits(card, column, parent);
-			if (page.cards.length > columnPageCards || !page.cards.every(fits)) {
-				throw notTheShape(`GET ${path}`);
-			}
-			return page;
+			return columnPageAt(path, parent, column, columnPageCards);
+		},
+		async listColumnFirst(parent, column, count) {
+			const path = `${levelPath(parent)}/columns/${column}?first=${count}`;
+			return columnPageAt(path, parent, column, count);
 		},
 		async createTicket(name, schedule, parent) {
 			return change('POST', '/api/tickets', { name, schedule: datesOnly(schedule), parent });

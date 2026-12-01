@@ -3,7 +3,13 @@ import type { EventStream, HttpFetch } from './http-api';
 import { noEvents } from './contract-targets';
 import { createHttpApi, streamClosed, streamConnecting } from './http-api';
 import type { Ticket, TicketComment } from './types';
-import { ApiError, commentPageComments, decisionPageDecisions, levelPageCards } from './types';
+import {
+	ApiError,
+	columnPageCards,
+	commentPageComments,
+	decisionPageDecisions,
+	levelPageCards
+} from './types';
 
 // The build the page runs in these tests.
 const builtVersion = '100';
@@ -350,6 +356,20 @@ describe('the level request', () => {
 	});
 });
 
+// A card of TL-7's Done column, for the column requests.
+const columnCard = {
+	id: 'TL-8',
+	name: 'Card',
+	column: 'done',
+	schedule: null,
+	parent: 'TL-7',
+	progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
+	commentCount: 0,
+	openDecisions: 0,
+	rank: 'V',
+	colour: null
+};
+
 describe('the column request', () => {
 	const last = { cards: [], next: null };
 
@@ -375,18 +395,7 @@ describe('the column request', () => {
 	});
 
 	it('fails a page with a card of another column or level as a fault', async () => {
-		const card = {
-			id: 'TL-8',
-			name: 'Card',
-			column: 'done',
-			schedule: null,
-			parent: 'TL-7',
-			progress: { backlog: 0, todo: 0, in_progress: 0, done: 0 },
-			commentCount: 0,
-			openDecisions: 0,
-			rank: 'V',
-			colour: null
-		};
+		const card = columnCard;
 		const { api } = stubFetch(json(200, { cards: [card], next: null }));
 		expect((await api.listColumn('TL-7', 'done', '50')).cards).toEqual([card]);
 		await expectFault(api.listColumn('TL-7', 'todo', '50'), 'the answer is not the shape');
@@ -396,6 +405,62 @@ describe('the column request', () => {
 	it('fails an answer that is not a page of cards as a fault', async () => {
 		const { api } = stubFetch(json(200, { cards: [] }));
 		await expectFault(api.listColumn(null, 'done', '50'), 'the answer is not the shape');
+	});
+
+	it(`takes a page of ${columnPageCards} cards, and fails one more as a fault`, async () => {
+		const full = Array.from({ length: columnPageCards }, () => columnCard);
+		const asked = stubFetch(json(200, { cards: full, next: 'x' }));
+		expect((await asked.api.listColumn('TL-7', 'done', '50')).cards).toHaveLength(columnPageCards);
+		const more = stubFetch(json(200, { cards: [...full, columnCard], next: 'x' }));
+		await expectFault(more.api.listColumn('TL-7', 'done', '50'), 'the answer is not the shape');
+	});
+});
+
+describe("the request for a column's first cards", () => {
+	const last = { cards: [], next: null };
+	const card = columnCard;
+
+	it('asks for the count in the query', async () => {
+		const { api, sent } = stubFetch(json(200, last));
+		expect(await api.listColumnFirst('TL-7', 'in_progress', 1950)).toEqual(last);
+		const path = '/api/levels/TL-7/columns/in_progress?first=1950';
+		expect(sent).toEqual([{ path, options: { method: 'GET' } }]);
+	});
+
+	it('reads a column of the top level', async () => {
+		const { api, sent } = stubFetch(json(200, last));
+		await api.listColumnFirst(null, 'done', 1);
+		expect(sent[0]?.path).toBe('/api/levels/top/columns/done?first=1');
+	});
+
+	it('refuses the ID top, which the server reads as the top level, without sending it', async () => {
+		const { api, sent } = stubFetch(json(200, last));
+		const error = await rejection(api.listColumnFirst('top', 'done', 5));
+		expect(error).toBeInstanceOf(ApiError);
+		if (error instanceof ApiError) expect(error.code).toBe('invalid_id');
+		expect(sent).toEqual([]);
+	});
+
+	it('takes as many cards as asked, and fails one more as a fault', async () => {
+		const asked = stubFetch(json(200, { cards: [card, card], next: 'x' }));
+		expect((await asked.api.listColumnFirst('TL-7', 'done', 2)).cards).toHaveLength(2);
+		const more = stubFetch(json(200, { cards: [card, card], next: 'x' }));
+		await expectFault(
+			more.api.listColumnFirst('TL-7', 'done', 1),
+			'GET /api/levels/TL-7/columns/done?first=1: the answer is not the shape'
+		);
+	});
+
+	it('fails a card of another column or level as a fault', async () => {
+		const { api } = stubFetch(json(200, { cards: [card], next: null }));
+		expect((await api.listColumnFirst('TL-7', 'done', 5)).cards).toEqual([card]);
+		await expectFault(api.listColumnFirst('TL-7', 'todo', 5), 'the answer is not the shape');
+		await expectFault(api.listColumnFirst('TL-9', 'done', 5), 'the answer is not the shape');
+	});
+
+	it('fails an answer that is not a page of cards as a fault', async () => {
+		const { api } = stubFetch(json(200, { cards: [] }));
+		await expectFault(api.listColumnFirst(null, 'done', 5), 'the answer is not the shape');
 	});
 });
 

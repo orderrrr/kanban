@@ -246,11 +246,11 @@ Server:
 
 Web:
 
-- [ ] 6. **The `Api` and the fake.** `columnFirstCardsMax` in `types.ts`;
+- [x] 6. **The `Api` and the fake.** `columnFirstCardsMax` in `types.ts`;
   `listColumnFirst` in `api.ts` with its contract comment, and in
   `fake-api.ts` (the fake's `columnPage` from index 0). Tests in
   `fake-api.test.ts`.
-- [ ] 7. **`http-api.ts`.** `listColumnFirst` sends `?first=`, and refuses
+- [x] 7. **`http-api.ts`.** `listColumnFirst` sends `?first=`, and refuses
   an answer with more cards than asked or a card from another column or
   parent (`notTheShape`), as `listColumn` does. Tests in
   `http-api.test.ts`.
@@ -318,6 +318,13 @@ Web:
   - Applied, TIGER_STYLE.md: asserts on the limit in both operations, and `>= 1` in `assert_limited` and `read_first_end`; asserts after the loop (a cursor only after exactly n cards); `@divExact` for the page count, declared next to its use; `card_count_limit`, not `limit`; the new test helper takes its three counts in a struct. The older `expect_column_paged` keeps its form (outside this item).
   - Applied, mr-review: the joined test above (finding 2); a limit past a short column's end (finding 3); `assert_limited`, not `expect_limited`, as `expect_` names test checks here (finding 4); a doc comment re-wrapped (finding 5). `assert_limited` stays `pub`, as the operations call it.
   - `zig build test` (before the review fixes): exit 0. `zig build test-store test-api test-mcp` after them: exit 0.
+
+- **TL-272.6 The `Api` and the fake** (01/12/2026). `columnFirstCardsMax` (`20 * columnPageCards`) in `types.ts`; `listColumnFirst(parent, column, count)` in `api.ts`, with its contract comment (the first `count` cards, or all when fewer, the cursor after the last given or null; a count that is not a whole number from 1 to the cap is malformed); the fake reads its `columnPage` from index 0, after the same checks as `listColumn`. Tests in `fake-api.test.ts`, red first (19 failed): the first 1, 30, 50, 100, 150 and 259 of 260 with the page after the cursor starting at the next; 260, 261 and the cap give all with no cursor; equal to the level and a page joined; the top level and an empty column; 0, -1, 1.5, the cap plus one, NaN and Infinity malformed, before a malformed ID; `invalid_id`, then `not_found`. `npm run check` passes from item 7, which gives `http-api.ts` the method. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
+  - Applied: the range check in one named value; the cap written as `20 * columnPageCards`, and "the board page" in its comment; one `wide` helper for the two `describe` blocks.
+  - mr-review: nothing else.
+- **TL-272.7 `http-api.ts`** (01/12/2026). `listColumnFirst` sends `?first=<count>` through `levelPath` (so `top` is refused unsent); it and `listColumn` share `columnPageAt`, which refuses more cards than asked, or a card of another column or parent, as not the shape. Tests, red first (6 failed): the path, the top level, `top` refused unsent, as many cards as asked and one more, another column or parent, not a page. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
+  - Applied: a test that `listColumn` takes a page of `columnPageCards` and fails one more (its cap is now an argument); one card fixture for the column tests; the `columnPageAt` comment says what it compares with.
+  - `npm run check`: 0 errors, 0 warnings. `http-api.test.ts` and `fake-api.test.ts`: 211 tests pass.
 
 ## Decided (the operator may change any of them)
 
