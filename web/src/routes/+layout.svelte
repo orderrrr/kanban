@@ -4,6 +4,7 @@
 	import { localToday } from '../lib/board/dates';
 	import { setApi, setToday } from '../lib/context';
 	import { createHttpApi } from '../lib/http-api';
+	import { stageColours } from '../lib/board/stages';
 	import { pageColours } from '../lib/colours';
 	import { durationLong, durationShort, easingCss } from '../lib/motion';
 
@@ -29,7 +30,8 @@
 </script>
 
 <!-- Gives every component's CSS transitions the same timing as `motion.ts`,
-	and the shared colours of `colours.ts`. -->
+	the shared colours of `colours.ts`, and the In progress orange of
+	`stages.ts` as `--waiting`, the colour of what waits on the operator. -->
 <div
 	class="app"
 	style:--duration-short="{durationShort}ms"
@@ -41,6 +43,7 @@
 	style:--danger={pageColours.danger}
 	style:--link={pageColours.link}
 	style:--mark={pageColours.mark}
+	style:--waiting={stageColours.in_progress}
 >
 	{@render children()}
 </div>

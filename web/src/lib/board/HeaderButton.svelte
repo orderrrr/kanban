@@ -65,7 +65,7 @@
 	}
 
 	.header-button.waiting {
-		border-color: #c25100;
+		border-color: var(--waiting);
 		background: #fff8f2;
 	}
 

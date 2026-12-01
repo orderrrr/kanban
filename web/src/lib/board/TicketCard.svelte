@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { IsoDate } from '../types';
 	import { isOverdue } from '../types';
-	import { stageColours, stageTotal, ticketTints } from './stages';
+	import { stageTotal, ticketTints } from './stages';
 	import type { ShownCard } from './level';
 	import DateRange from './DateRange.svelte';
 	import type { OnEdit } from './edits';
@@ -43,7 +43,6 @@
 	style:--card-tint={shades?.tint}
 	style:--card-border={shades?.border}
 	style:--remove-shade={ticketTints.red.border}
-	style:--decision-line={stageColours.in_progress}
 >
 	<!-- A press anywhere on the controls, gaps included, never lifts the card. -->
 	<div class="actions" data-no-lift>
@@ -143,15 +142,14 @@
 </article>
 
 <style>
-	/* The pill uses the orange of the header's open count, so the two read as
-	   the same signal. Its border is the In progress orange, which the tint
-	   tests check. */
+	/* The pill's border is the orange of the header's open count, so the two
+	   read as the same signal; the tint tests check it on every tint. */
 	.waiting {
 		display: inline-flex;
 		align-items: center;
 		margin-top: 6px;
 		padding: 2px 8px;
-		border: 1px solid var(--decision-line);
+		border: 1px solid var(--waiting);
 		border-radius: 10px;
 		background: #fff1e5;
 		font: inherit;

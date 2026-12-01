@@ -43,7 +43,7 @@
 		padding: 0 6px;
 		box-sizing: border-box;
 		border-radius: 10px;
-		background: #c25100;
+		background: var(--waiting);
 		color: #ffffff;
 		font-size: 12px;
 		font-weight: 600;
