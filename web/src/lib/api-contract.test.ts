@@ -30,7 +30,14 @@ import {
 	optionsMin,
 	optionsSentMax,
 	questionCharsMax,
-	textCharsMax
+	missingCharWordCharsMin,
+	searchQueryCharsMax,
+	searchQueryCharsMin,
+	searchResultsMax,
+	snippetCharsMax,
+	snippetLeadChars,
+	textCharsMax,
+	wrongCharWordCharsMin
 } from './types';
 
 const backwards: Schedule = { start: '2026-11-05', due: '2026-11-04' };
@@ -1070,6 +1077,351 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 		});
 	});
 
+	describe('setColour', () => {
+		it('sets, changes and clears a colour, kept after a reload and on the card', async () => {
+			const board = await target.start();
+			await topLevelTickets(board.api, 1);
+			expect((await board.api.setColour('TL-1', 'blue')).colour).toBe('blue');
+			expect((await board.api.setColour('TL-1', 'purple')).colour).toBe('purple');
+			const again = await board.reload();
+			expect((await ticketOf(again, 'TL-1')).colour).toBe('purple');
+			const level = await again.getLevel(null);
+			expect(level.columns.backlog.cards[0]?.colour).toBe('purple');
+			expect((await again.setColour('TL-1', null)).colour).toBeNull();
+		});
+
+		it('refuses a malformed ID, then an unknown one, then an unknown colour, and keeps the colour', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			await api.setColour('TL-1', 'green');
+			// @ts-expect-error A colour the board does not offer.
+			await expectRefused(api.setColour('TL-0', 'pink'), 'invalid_id');
+			// @ts-expect-error A colour the board does not offer.
+			await expectRefused(api.setColour('TL-5555', 'pink'), 'not_found');
+			// @ts-expect-error A colour the board does not offer.
+			await expectRefused(api.setColour('TL-1', 'pink'), 'bad_colour');
+			// @ts-expect-error A colour name in the wrong case.
+			await expectRefused(api.setColour('TL-1', 'Red'), 'bad_colour');
+			expect((await ticketOf(api, 'TL-1')).colour).toBe('green');
+		});
+	});
+
+	describe('searchTickets', () => {
+		it('finds a part word in a name, in any case, marked', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Nightly Backup script', null, null);
+			expect((await api.searchTickets('BACK')).results).toEqual([
+				{
+					ticketId: 'TL-1',
+					ticketName: 'Nightly Backup script',
+					column: 'backlog',
+					match: { in: 'name', marks: [[8, 12]] }
+				}
+			]);
+		});
+
+		it('marks in characters after an accent and an emoji, in a name, a description and a comment', async () => {
+			const { api } = await target.start();
+			await api.createTicket('é 🙂 zebra', null, null);
+			const described = await api.createTicket('Notes', null, null);
+			await api.setDescription(described.id, 'É🙂 walrus');
+			const commented = await api.createTicket('Talk', null, null);
+			const comment = await api.addComment(commented.id, 'İ🙂 narwhal');
+			expect((await api.searchTickets('zebra')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [[4, 9]]
+			});
+			expect((await api.searchTickets('walrus')).results[0]?.match).toEqual({
+				in: 'description',
+				text: 'É🙂 walrus',
+				marks: [[3, 9]]
+			});
+			expect((await api.searchTickets('narwhal')).results[0]?.match).toEqual({
+				in: 'comment',
+				text: 'İ🙂 narwhal',
+				marks: [[3, 10]],
+				commentId: comment.id,
+				at: comment.at
+			});
+			// "É" and "İ" lower to "é" and "i", each in one character.
+			expect((await api.searchTickets('é🙂 wal')).results.map((result) => result.ticketId)).toEqual(
+				[described.id]
+			);
+			expect((await api.searchTickets('i🙂 nar')).results.map((result) => result.ticketId)).toEqual(
+				[commented.id]
+			);
+		});
+
+		it('finds a ticket by its ID, after a name that holds the ID', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 12);
+			expect((await api.searchTickets('TL-12')).results).toEqual([
+				{
+					ticketId: 'TL-12',
+					ticketName: 'Ticket 12',
+					column: 'backlog',
+					match: { in: 'id', marks: [[0, 5]] }
+				}
+			]);
+			const named = await api.createTicket('See TL-12', null, null);
+			const order = (await api.searchTickets('TL-12')).results.map((result) => result.ticketId);
+			expect(order).toEqual([named.id, 'TL-12']);
+		});
+
+		it('needs every word in one field, joins overlapping marks and keeps touching ones apart', async () => {
+			const { api } = await target.start();
+			const ticket = await api.createTicket('Nightly backup script', null, null);
+			await api.setDescription(ticket.id, 'Runs at night');
+			expect((await api.searchTickets('script nightly')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [
+					[0, 7],
+					[15, 21]
+				]
+			});
+			expect((await api.searchTickets('runs script')).results).toEqual([]);
+			expect((await api.searchTickets('back kup')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [[8, 14]]
+			});
+			expect((await api.searchTickets('back up')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [
+					[8, 12],
+					[12, 14]
+				]
+			});
+		});
+
+		it(`forgives one wrong character from ${wrongCharWordCharsMin} characters and one missing from ${missingCharWordCharsMin}`, async () => {
+			const { api } = await target.start();
+			await api.createTicket('Paper and backup', null, null);
+			expect((await api.searchTickets('bakkup')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [[10, 16]]
+			});
+			expect((await api.searchTickets('backp')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [[10, 16]]
+			});
+			expect((await api.searchTickets('papar')).results).toEqual([]);
+			expect((await api.searchTickets('papr')).results).toEqual([]);
+			expect((await api.searchTickets('bakkop')).results).toEqual([]);
+		});
+
+		it('takes an exact match anywhere, else the earliest fuzzy one, a wrong character before a missing one', async () => {
+			const { api } = await target.start();
+			await api.createTicket('bakkup and backup', null, null);
+			await api.createTicket('bakkup and backap', null, null);
+			await api.createTicket('abcdeXf', null, null);
+			expect((await api.searchTickets('backup')).results.map((result) => result.match)).toEqual([
+				{ in: 'name', marks: [[11, 17]] },
+				{ in: 'name', marks: [[0, 6]] }
+			]);
+			// "abcdeX" has one wrong character, and "abcdeXf" one more.
+			expect((await api.searchTickets('abcdef')).results[0]?.match).toEqual({
+				in: 'name',
+				marks: [[0, 6]]
+			});
+		});
+
+		it("gives the ticket's newest matching comment, and a sub-ticket's comment to the sub-ticket", async () => {
+			const { api } = await target.start();
+			const parent = await api.createTicket('Report', null, null);
+			await api.addComment(parent.id, 'The backup failed');
+			const newer = await api.addComment(parent.id, 'The backup ran');
+			await api.addComment(parent.id, 'Nothing to say');
+			const child = await api.createTicket('Child', null, parent.id);
+			await api.addComment(child.id, 'A walrus backup');
+			expect((await api.searchTickets('backup')).results).toEqual([
+				{
+					ticketId: child.id,
+					ticketName: 'Child',
+					column: 'backlog',
+					match: expect.objectContaining({ in: 'comment', text: 'A walrus backup' })
+				},
+				{
+					ticketId: parent.id,
+					ticketName: 'Report',
+					column: 'backlog',
+					match: {
+						in: 'comment',
+						text: 'The backup ran',
+						marks: [[4, 10]],
+						commentId: newer.id,
+						at: newer.at
+					}
+				}
+			]);
+			const walrus = await api.searchTickets('walrus');
+			expect(walrus.results.map((result) => result.ticketId)).toEqual([child.id]);
+		});
+
+		it('gives each ticket once, by its best field, an exact match in a later field over a fuzzy one in its name', async () => {
+			const { api } = await target.start();
+			const all = await api.createTicket('Backup', null, null);
+			await api.setDescription(all.id, 'The backup');
+			await api.addComment(all.id, 'Backup again');
+			const exact = await api.createTicket('Backop', null, null);
+			await api.setDescription(exact.id, 'backup');
+			expect((await api.searchTickets('backup')).results).toEqual([
+				expect.objectContaining({ ticketId: all.id, match: { in: 'name', marks: [[0, 6]] } }),
+				expect.objectContaining({
+					ticketId: exact.id,
+					match: { in: 'description', text: 'backup', marks: [[0, 6]] }
+				})
+			]);
+		});
+
+		it('puts exact matches first, then name, description, comment, then the newest ticket', async () => {
+			const { api } = await target.start();
+			const fuzzy = await api.createTicket('Backop', null, null);
+			const oldComment = await api.createTicket('Old', null, null);
+			await api.addComment(oldComment.id, 'backup');
+			const described = await api.createTicket('Notes', null, null);
+			await api.setDescription(described.id, 'backup');
+			const newComment = await api.createTicket('New', null, null);
+			await api.addComment(newComment.id, 'backup');
+			const named = await api.createTicket('Backup', null, null);
+			const order = (await api.searchTickets('backup')).results.map((result) => result.ticketId);
+			expect(order).toEqual([named.id, described.id, newComment.id, oldComment.id, fuzzy.id]);
+		});
+
+		it(`gives the whole text up to ${snippetCharsMax} characters, and ${snippetCharsMax} from ${snippetLeadChars} before the first mark of a longer one`, async () => {
+			const { api } = await target.start();
+			const atLimit = `backup${'y'.repeat(snippetCharsMax - 'backup'.length)}`;
+			const whole = await api.createTicket('Whole', null, null);
+			await api.setDescription(whole.id, atLimit);
+			const middle = await api.createTicket('Middle', null, null);
+			await api.setDescription(
+				middle.id,
+				`${'x'.repeat(snippetLeadChars * 2)}backup${'y'.repeat(snippetCharsMax)}`
+			);
+			const results = await api.searchTickets('backup');
+			const matchOf = (id: string) =>
+				results.results.find((result) => result.ticketId === id)?.match;
+			expect(matchOf(whole.id)).toEqual({ in: 'description', text: atLimit, marks: [[0, 6]] });
+			expect(matchOf(middle.id)).toEqual({
+				in: 'description',
+				text: `${'x'.repeat(snippetLeadChars)}backup${'y'.repeat(snippetCharsMax - snippetLeadChars - 'backup'.length)}`,
+				marks: [[snippetLeadChars, snippetLeadChars + 'backup'.length]]
+			});
+		});
+
+		it('starts the snippet at the start, or ends it at the end, when the mark is near one', async () => {
+			const { api } = await target.start();
+			const early = await api.createTicket('Early', null, null);
+			await api.setDescription(early.id, `ab backup${'y'.repeat(snippetCharsMax * 2)}`);
+			const late = await api.createTicket('Late', null, null);
+			await api.setDescription(late.id, `${'x'.repeat(snippetCharsMax * 2)}backup zz`);
+			const results = (await api.searchTickets('backup')).results;
+			const matchOf = (id: string) => results.find((result) => result.ticketId === id)?.match;
+			expect(matchOf(early.id)).toEqual({
+				in: 'description',
+				text: `ab backup${'y'.repeat(snippetCharsMax - 9)}`,
+				marks: [[3, 9]]
+			});
+			expect(matchOf(late.id)).toEqual({
+				in: 'description',
+				text: `${'x'.repeat(snippetCharsMax - 9)}backup zz`,
+				marks: [[snippetCharsMax - 9, snippetCharsMax - 3]]
+			});
+		});
+
+		it('cuts a mark that runs past the snippet, and drops one after it', async () => {
+			const { api } = await target.start();
+			const ticket = await api.createTicket('Report', null, null);
+			const gap = 'y'.repeat(snippetCharsMax - snippetLeadChars - 6 - 4);
+			await api.setDescription(
+				ticket.id,
+				`${'x'.repeat(snippetLeadChars)}alpha ${gap}betagamma ${'z'.repeat(50)}delta`
+			);
+			expect((await api.searchTickets('alpha betagamma delta')).results[0]?.match).toEqual({
+				in: 'description',
+				text: expect.any(String),
+				marks: [
+					[snippetLeadChars, snippetLeadChars + 5],
+					[snippetCharsMax - 4, snippetCharsMax]
+				]
+			});
+		});
+
+		it('counts a snippet in characters, with accents and emoji around the mark', async () => {
+			const { api } = await target.start();
+			const ticket = await api.createTicket('Report', null, null);
+			// 100 characters before the mark, and 100 after: 206 in all.
+			await api.setDescription(ticket.id, `${'é🙂'.repeat(50)}backup${'🙂'.repeat(100)}`);
+			// The snippet ends at the text's end, so it starts 206 - 160 = 46 in.
+			expect((await api.searchTickets('backup')).results[0]?.match).toEqual({
+				in: 'description',
+				text: `${'é🙂'.repeat(27)}backup${'🙂'.repeat(100)}`,
+				marks: [[54, 60]]
+			});
+		});
+
+		it(`finds nothing under ${searchQueryCharsMin} characters or with no word of ${searchQueryCharsMin}, after the trim`, async () => {
+			const { api } = await target.start();
+			await api.createTicket('ab a b c abc', null, null);
+			expect((await api.searchTickets('ab')).results).toEqual([]);
+			expect((await api.searchTickets('  ab  ')).results).toEqual([]);
+			expect((await api.searchTickets('a b c')).results).toEqual([]);
+			expect((await api.searchTickets('b\tabc')).results).toHaveLength(1);
+		});
+
+		it(`takes ${searchQueryCharsMax} characters, counted in characters and after the trim, and refuses one more`, async () => {
+			const { api } = await target.start();
+			const most = 'x'.repeat(searchQueryCharsMax);
+			expect((await api.searchTickets(most)).results).toEqual([]);
+			expect((await api.searchTickets(` ${most} `)).results).toEqual([]);
+			expect((await api.searchTickets('🙂'.repeat(searchQueryCharsMax))).results).toEqual([]);
+			await expectRefused(api.searchTickets(`${most}x`), 'too_long');
+			await expectRefused(api.searchTickets('🙂'.repeat(searchQueryCharsMax + 1)), 'too_long');
+		});
+
+		it('does not count a word with a NUL as one the index can find, but still matches it', async () => {
+			const { api } = await target.start();
+			const ticket = await api.createTicket('ab\0cde form', null, null);
+			expect((await api.searchTickets('ab\0cde')).results).toEqual([]);
+			expect(
+				(await api.searchTickets('ab\0cde form')).results.map((result) => result.ticketId)
+			).toEqual([ticket.id]);
+		});
+
+		it('reads quotes and operators as text', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Say "back*" OR', null, null);
+			await api.createTicket('Backup NOT here', null, null);
+			expect(
+				(await api.searchTickets('"back*" OR')).results.map((result) => result.ticketId)
+			).toEqual(['TL-1']);
+			expect(
+				(await api.searchTickets('NOT here')).results.map((result) => result.ticketId)
+			).toEqual(['TL-2']);
+		});
+
+		it('leaves out a removed ticket and its comments, after a reload too', async () => {
+			const board = await target.start();
+			const gone = await board.api.createTicket('Walrus gone', null, null);
+			await board.api.addComment(gone.id, 'A narwhal note');
+			await board.api.removeTicket(gone.id);
+			expect((await board.api.searchTickets('walrus')).results).toEqual([]);
+			expect((await board.api.searchTickets('narwhal')).results).toEqual([]);
+			const again = await board.reload();
+			expect((await again.searchTickets('walrus')).results).toEqual([]);
+		});
+
+		it(`gives the ${searchResultsMax} newest of equal matches`, async () => {
+			const { api } = await target.start();
+			for (let number = 1; number <= searchResultsMax + 1; number += 1) {
+				await api.createTicket('Backup', null, null);
+			}
+			const results = (await api.searchTickets('backup')).results;
+			expect(results).toHaveLength(searchResultsMax);
+			expect(results[0]?.ticketId).toBe(`TL-${searchResultsMax + 1}`);
+			expect(results.at(-1)?.ticketId).toBe('TL-2');
+		});
+	});
+
 	// A typed page can't send these; the API must still refuse each one as a
 	// fault before any rule, so each also breaks a rule (a bad or unknown ID, a
 	// blank name, a bad schedule) that would otherwise be refused.
@@ -1099,6 +1451,10 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			await expectMalformed(target, api.setSchedule(1, null));
 			// @ts-expect-error A description that is not text.
 			await expectMalformed(target, api.setDescription('nope', 7));
+			// @ts-expect-error A colour that is not text or null.
+			await expectMalformed(target, api.setColour('nope', 7));
+			// @ts-expect-error An ID that is not text.
+			await expectMalformed(target, api.setColour(1, 'red'));
 			// @ts-expect-error An ID that is not text.
 			await expectMalformed(target, api.removeTicket(1));
 			// The board is still there, and none of these changed it.
