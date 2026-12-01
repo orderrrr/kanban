@@ -92,7 +92,7 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
 - [ ] 8. **V8 Error banner: name, no shift (TL-224).** Waits for M22a on main. Files: `lib/board/edits.ts`, `lib/board/edits.test.ts`, `routes/+page.svelte`, a check in `.scratch/web/checks/` (`card-controls.mjs` extended).
   1. Test, then `editFailureMessage(error, edit)` in `edits.ts`: a refused `removeTicket` with `has_sub_tickets` says "TL-209 still has sub-tickets: remove or move them first."; every other case gives `failureMessage` as today. `edit` in `+page.svelte` calls it.
   2. The banner (both the message and "A new version of the board is ready") lies over the top of the board in one fixed layer, so nothing under it moves. Dismiss stays. A style change: the browser check is the test. It measures a card's top before and after a refused remove, and fails first on main (84 px) (the audit's `desktop-remove-parent`).
-- [ ] 9. **V9 Say what each count counts (TL-225).** Waits for M22a on main. Files: `lib/board/ProgressBar.svelte`, `lib/board/TicketView.svelte`, `routes/ticket-view.svelte.test.ts`.
+- [x] 9. **V9 Say what each count counts (TL-225).** Waits for M22a on main. Files: `lib/board/ProgressBar.svelte`, `lib/board/TicketView.svelte`, `routes/ticket-view.svelte.test.ts`.
   1. Test, then a prop on `ProgressBar` that says its counts are of all levels. The ticket's own bars (in the header, and under the name on a phone) use it and read "10/48 done, all levels"; the cards' bars do not change. "40 sub-tickets" stays. Where the words go is decision 6.
 - [ ] 10. **V2 Show when the board is not live (TL-218).** Waits for M22a and M23.1 on main, and for items 1 and 8. Files: `lib/api.ts`, `lib/http-api.ts`, `lib/http-api.test.ts`, `lib/fake-api.ts`, `routes/+page.svelte`, `lib/board/PageHeader.svelte`, `lib/board/TicketView.svelte`, the page tests (`routes/live-reload.svelte.test.ts`).
   1. Test, then `watch(onChange, onNewVersion, onLive)`: `onLive(false)` on a stream error, whether the browser reconnects or gives up; `onLive(true)` when a stream opens. M23.1's polling does not change it: a poll is not a stream. The fake never calls it, so a test page is always live.
@@ -241,3 +241,19 @@ Reviews, in separate subagents:
 - Round 2 on the fixes, both reviews: no new findings.
 
 - `code-style` (added 01/12/2026, as TL-217 asks for three reviews): no findings.
+
+### 9. V9 Say what each count counts (TL-225)
+
+Commit "UI2.V9: say what each count counts" (6612207), on branch `ui2-v9` from `m22a-web` (d273166), not yet rebased on main. `ProgressBar` has an `allLevels` prop; the open ticket's two bars (in the header, and under the name on a phone) pass it, and read "3/7 done, all levels". The bar's accessible name and its `title` end with ", all levels" too, as the visible words are hidden from a screen reader. The cards' bars and "5 sub-tickets" do not change. Tests first: the header, single sub-ticket and phone tests in `ticket-view.svelte.test.ts` failed before the code (3 failed), then passed. The card test was written with them and passes on both, as it guards what must not change. `npm run check` (0 errors, 0 warnings) and `npm test` (1288 tests) pass.
+
+Browser check, Chromium only, on a fresh server of its own (port 4195, its own board file) and a private copy of `browser.mjs` (debugging ports 9385 and 9386). The board has a ticket with five sub-tickets, one of them with three of its own. At 1440 and 750 px, the header bar reads "2/8 done, all levels", its name and title end ", all levels", the words are not cut, the bar keeps 127 px, the header is one row (52 px), the line under the name says "5 sub-tickets", and a card's bar still reads "1/3 done". At 390 px the bar sits under the name with the same words, and the header is one row (67 px). At 750 px with a three-level trail of long names, the bar keeps 128 px and the trail is cut first. At 700 px (the narrowest width with the bar in the header), with a total of "100/120 done, all levels", the box keeps 240 px, the bar 100 px, and the words end inside the box. 33 of 33 pass. Not checked: Zen, and the audit's `desktop-fixture` screenshot taken again on the audit's board.
+
+Reviews in separate subagents:
+
+- Round 1, `mr-review`: (1) the header box's `min-width: 120px` is less than the new words, so at that floor the bar would vanish. Checked in the browser at 700 px with a long trail and a three-digit total: the trail gives way first and the box keeps its 240 px, so the floor is not reached; the CSS is not changed. (2) The header test proved two things. Its old name is back, and a new test proves the "all levels" words show with "5 sub-tickets". (3) The phone test did not check the title. Added.
+- Round 1, `code-style`: (1) Style 9.5 and 8.4: the card test's name gave a wrong reason ("a card counts only what is below it"; a card's bar counts every level too). Renamed: "which show no count of direct sub-tickets beside the bar". (2) The prop comment was hard to read. Rewritten.
+- Round 1, `docs/WEB_STYLE.md`: Web 7.1, the same card test name. Fixed as above.
+- Round 2, `mr-review`: (1) the CHANGELOG's "its name" could be read as the ticket's name. Reworded. (2) Two header tests both check "3/7 done, all levels". Kept: the new test's point is the pair of counts.
+- Round 2, `code-style` and `docs/WEB_STYLE.md` (Style 9.5, Web 7.1): the new test's name said "beside", but on a wide screen the bar is in the header and the line in the details. Renamed: "shows the all-levels count and the count of direct sub-tickets at once".
+
+The round 2 fixes were a test name and a CHANGELOG sentence, so no third round.
