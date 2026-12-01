@@ -315,11 +315,15 @@ Mod, TL-241 (mirror):
 - [x] 5. **`toAsk`, the cost** (as real decision 2 settles). Tests: a
   short description whole; a long one with a "Cost:" part; a long one
   without.
-- [ ] 6. **`boardFetch`.** One request with the JSON headers and a time
-  limit, raced with `$.clock.sleep`: gives the parsed body, `{ refused:
-  code }` or `{ failed: reason }`. Tests (fake `http.fetch`, mocked clock):
-  `201`; `422` with a code; a thrown fetch (board down); a fetch that never
-  answers gives `failed` at the limit.
+- [x] 6. **`boardFetch` and `withinTime`.** One request with the JSON
+  headers: gives `done` with the parsed body, `refused` with the code, or
+  `failed` with a reason. The time limit is its own function,
+  `withinTime`, as the hook waits once for several requests (item 11), not
+  once for each. Tests (fake fetch and sleep): `201`; `404`, `409` and
+  `422` with a code; `404` and `422` without one; `400`; a `2xx` answer
+  that is not JSON; a thrown fetch (board down); the work or the time,
+  whichever ends first. The hung board at 2 s is tested with the hook
+  (item 11).
 - [ ] 7. **`ticketFromMove`.** Tests: a move to `in_progress` sets it; the
   current ticket's parent does not replace it; the current ticket moved
   to Done clears it; a refused move and a subagent's move change nothing.
@@ -446,6 +450,19 @@ Close:
   the operator's rules; the cut test checks the text's start). WEB_STYLE.md
   and code-style: two nits applied ("Not given." is a named constant; both
   returns trimmed).
+
+- **6. `boardFetch` and `withinTime`.** mr-review: two should-fix findings,
+  applied: tests for a refusal status without a code and for a `409`; the
+  plan now says the limit is `withinTime` and the hung-board test is item
+  11's. Nits applied: `JSON.stringify` outside the `try`, so a body that
+  cannot be encoded is not reported as "not reached"; one wording for
+  failed answers ("answered 200 with a body that is not JSON").
+  WEB_STYLE.md and code-style: one finding, the same deviation (kept, as
+  above: one limit for several requests cannot live inside one request);
+  one test gap, applied (a `404` without a code); nits applied (`body` is a
+  `JsonValue`; no design section number in a comment; `withinTime` after
+  `boardFetch`; a comment that a `400` is the plugin's fault and is
+  `failed` on purpose). Also exports `parsedJson`, which item 7 reuses.
 
 ## Decided (the operator may change any of them)
 
