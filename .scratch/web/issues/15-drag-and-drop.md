@@ -148,3 +148,7 @@ Reviews in separate subagents, round 1:
 - `docs/WEB_STYLE.md`: Web 6.1, the one-letter `r`, `x` and `y` are gone (`rect` dropped, `pointerX`, `pointerY`); Web 6.2, the parts' comments are sentences, and the fault comment is true; Web 1.4, the unused `left`, as above; Web 2.2, the grab is `{ from, by }`, not a signed number.
 
 The fixed check, run on item 2's build in Chromium: as before, except (d), which item 2 fixes.
+
+### 2. The gap's border inside its height
+
+Commit "TL-271.2: the gap as tall as the card". `.gap` in `Column.svelte` takes `box-sizing: border-box`, so its 1 px border is inside the carried card's height. Test first: `drag-gaps.mjs` (d) failed before (18 cards moved by 2 px) and passes after at 1440, 750 and 390 px in Chromium.

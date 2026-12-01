@@ -298,7 +298,10 @@
 		contain-intrinsic-block-size: auto 64px;
 	}
 
+	/* The border is inside the carried card's height, so the gap is exactly
+	   as tall as the card and nothing below moves when it opens. */
 	.gap {
+		box-sizing: border-box;
 		border: 1px dashed #59636e;
 		border-radius: 6px;
 	}
