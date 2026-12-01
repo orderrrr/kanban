@@ -135,7 +135,8 @@ test "a card row the store could not have written is Corrupt" {
         "(1, NULL, 1, 0, printf('%.65c', 'V'), 'Name', NULL, NULL, '', 0, 't', 't')",
         "(1, NULL, 1, 0, 'V-1', 'Name', NULL, NULL, '', 0, 't', 't')",
         sound ++ "UPDATE ticket SET comment_total = 'x'",
-        sound ++ "PRAGMA ignore_check_constraints = 1; UPDATE ticket SET comment_total = -1",
+        sound ++ "PRAGMA ignore_check_constraints = 1; UPDATE ticket SET comment_total = -1;" ++
+            "PRAGMA ignore_check_constraints = 0",
         sound ++ std.fmt.comptimePrint(
             "UPDATE ticket SET comment_total = {d}",
             .{board.limits.comment_count_max + 1},

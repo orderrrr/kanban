@@ -386,11 +386,12 @@ pub const Level = struct {
     /// or at the top the board's limit, as a card counts only comments on
     /// and below its own ticket.
     fn card_comment_total_max(level: *const Level) u32 {
-        if (level.parent) |*level_parent| {
-            std.debug.assert(level_parent.comment_total <= board.limits.comment_count_max);
-            return level_parent.comment_total;
-        }
-        return board.limits.comment_count_max;
+        const total_max = if (level.parent) |*level_parent|
+            level_parent.comment_total
+        else
+            board.limits.comment_count_max;
+        std.debug.assert(total_max <= board.limits.comment_count_max);
+        return total_max;
     }
 };
 
@@ -424,8 +425,8 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
     for (&level.columns.values) |*column| {
         std.debug.assert(column.page.card_count <= column.count);
         // Every card is in the level's scope, so it counts no more open
-        // decisions than the level, and no more comments than the parent; the
-        // read refused any other as `Corrupt`.
+        // decisions than the level, and no more comments than the parent (at
+        // the top, the board's limit); the read refused any other as `Corrupt`.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             std.debug.assert(card.decision_open_count <= level.decisions.open);
             std.debug.assert(card.comment_total <= comment_total_max);
@@ -468,7 +469,8 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
         }, board.limits.level_page_card_count);
         // A card's open decisions and comments are on the level's ticket or
         // below it, so a sound file never counts more open decisions on a card
-        // than on the level, nor more comments than on the parent.
+        // than on the level, nor more comments than on the parent (at the top,
+        // the board's limit).
         for (column.page.cards[0..column.page.card_count]) |*card| {
             if (card.decision_open_count > level.decisions.open) return error.Corrupt;
             if (card.comment_total > comment_total_max) return error.Corrupt;
@@ -951,12 +953,11 @@ test "a card on a column page counts the comments below it" {
     const reader = &store.readers[0];
     var level: Level = undefined;
     try get_level(reader, null, &level);
-    const first_page = &level.columns.getPtr(.backlog).page;
-    try std.testing.expectEqual(1, first_page.cards[0].number);
-    try std.testing.expectEqual(0, first_page.cards[0].comment_total);
+    try std.testing.expectEqual(1, level.columns.getPtr(.backlog).page.cards[0].number);
+    try std.testing.expectEqual(0, level.columns.getPtr(.backlog).page.cards[0].comment_total);
     var page: ColumnPage = undefined;
     const column: Column = .{ .parent = null, .stage = .backlog };
-    try list_column(reader, column, &first_page.next.?, &page);
+    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
     try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(1, page.cards[0].comment_total);
@@ -964,6 +965,7 @@ test "a card on a column page counts the comments below it" {
     try tickets.remove(&store, 53);
     try get_level(reader, null, &level);
     try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(0, page.cards[0].comment_total);
     try testing.expect_counts(&store);
