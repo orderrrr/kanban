@@ -548,6 +548,7 @@
 				{onCardDecisions}
 				headingHidden={narrow}
 				newTicketLine={column === 'backlog' && !narrow}
+				{pageScrolls}
 			/>
 		{/each}
 	</div>

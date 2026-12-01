@@ -47,6 +47,9 @@
 		headingHidden: boolean;
 		// Whether the column ends with the line that adds a ticket to Backlog.
 		newTicketLine: boolean;
+		// Whether the page scrolls as a whole, so the list does not scroll on
+		// its own and a card shows only when the window reaches it.
+		pageScrolls: boolean;
 	}
 
 	let {
@@ -68,7 +71,8 @@
 		onOpen,
 		onCardDecisions,
 		headingHidden,
-		newTicketLine
+		newTicketLine,
+		pageScrolls
 	}: Props = $props();
 
 	// The gap where the carried card would land, as a row of the list. Its key
@@ -91,9 +95,10 @@
 
 	let list = $state<HTMLUListElement | null>(null);
 
-	// When the tenth card from the end scrolls into view within the column's
-	// own list, the column asks for its next page; with each new page it
-	// watches the new tenth from the end.
+	// When the tenth card from the end scrolls into view, the column asks for
+	// its next page; with each new page it watches the new tenth from the end.
+	// Into view means within the column's own list, or within the window
+	// where the page scrolls, as the list then shows every card.
 	$effect(() => {
 		if (!more || list === null) return;
 		// Found by ID, so a card still fading out of the list never counts.
@@ -101,7 +106,7 @@
 		if (card === undefined) return;
 		const watched = list.querySelector(`:scope > [data-ticket="${card.id}"]:not([inert])`);
 		if (watched === null) return;
-		return whenShown(watched, list, onMore);
+		return whenShown(watched, pageScrolls ? null : list, onMore);
 	});
 
 	// When a card or the gap leaves the list, the list takes its new, shorter

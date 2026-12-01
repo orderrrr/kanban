@@ -200,3 +200,6 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   to the window over the header. From 700px the board keeps its four columns and the progress
   bar stays in the header. A card carried to the window's top or bottom edge scrolls the page
   there. The view of all tickets does not change.
+- Where the page scrolls as a whole (a phone, and a ticket's view below 1000px), a column loads
+  its next page only when the window comes near its end. Before, a ticket's view loaded every
+  page of every column as it opened.

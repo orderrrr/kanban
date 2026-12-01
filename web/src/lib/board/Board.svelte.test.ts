@@ -965,7 +965,7 @@ describe('loading a column on scroll', () => {
 
 	let observers = stubObservers();
 
-	function renderWide(onMore: (column: string) => void, level = wideLevel()) {
+	function renderWide(onMore: (column: string) => void, level = wideLevel(), pageScrolls = false) {
 		observers = stubObservers();
 		vi.stubGlobal('IntersectionObserver', observers.Observer);
 		render(Board, {
@@ -975,7 +975,7 @@ describe('loading a column on scroll', () => {
 			onOpen: () => {},
 			onCardDecisions: () => {},
 			onMore,
-			pageScrolls: false
+			pageScrolls
 		});
 	}
 
@@ -988,6 +988,20 @@ describe('loading a column on scroll', () => {
 		expect(found?.element.contains(cards.at(-10)!)).toBe(true);
 		const list = within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
 		expect(found?.observer.root).toBe(list);
+		found?.observer.show(found.element);
+		expect(onMore).toHaveBeenCalledExactlyOnceWith('todo');
+	});
+
+	// Where the page scrolls, the lists do not clip, so a watch within a list
+	// would see every card at once and load every page on open.
+	it('watches the tenth card from the end within the window where the page scrolls', () => {
+		const onMore = vi.fn();
+		renderWide(onMore, wideLevel(), true);
+		const found = observers.watching();
+		const cards = within(screen.getByRole('region', { name: 'To do' })).getAllByRole('article');
+		expect(found?.element.contains(cards.at(-10)!)).toBe(true);
+		expect(found?.observer.root).toBeNull();
+		expect(onMore).not.toHaveBeenCalled();
 		found?.observer.show(found.element);
 		expect(onMore).toHaveBeenCalledExactlyOnceWith('todo');
 	});

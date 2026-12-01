@@ -302,3 +302,13 @@ Reviews in separate subagents:
 The round 2 fixes were two comments, so no third round.
 
 After the rebase on main (V5's speed by time, M23.1, V9, V8), the join was mechanical: the page path scales by the frame's seconds as V5's phone path did, and the new Board tests count V5's first frame; Board tests that main added pass `pageScrolls`. The browser checks ran again on a fresh server (port 4193) from a private folder of checks on ports 9381 and 9382: `stacked-details.mjs` 34 of 34 and `drag-scroll.mjs` 10 of 10 in Chromium and Zen; V8's `error-banner.mjs` passes at 1440, 990, 750 and 390 px in both, so the banner layer sits under the header over the stacked details at 750 px, and the fixed comments sidebar's Close button takes the pointer. Under a load average near 37, V5's own 1440 px speed case once read 705 px a second in Zen; it read 874 and 895 on later runs.
+
+### TL-265 Page columns by window scroll
+
+Found by V4's round 2 review; the operator approved it as the next item on 01/12/2026. Branch `ui2-paging` from 814bd8c (V4 on main f8c8540).
+
+Plan: `Column` takes Board's `pageScrolls`, the one source of truth for which way the page scrolls; where the page scrolls, its "load more" watch uses the window (`IntersectionObserver` root null) in place of the list, as the list no longer clips. `whenShown` takes a null root for the window. One Board test first: where the page scrolls, the watch is on the tenth card from the end within the window, nothing loads on open, and it asks for the next page when the card shows. A browser check, `page-scroll-paging.mjs`.
+
+Commit "UI2: page columns by window scroll". Tests first: the new Board test failed before the code (the root was the list), then passed. `npm run check` (0 errors, 0 warnings) and `npm test` (1309 tests) pass.
+
+Browser check, `page-scroll-paging.mjs` (new), on its own server (port 4201, its own board file) and a private copy of `browser.mjs` (debugging ports 9399 and 9400). A ticket with 150 sub-tickets in Backlog and 150 in In progress (three pages each). At 1440 px the view opens with 50 in each column and scrolling a list loads all 150; at 750 and 390 px the view opens with 50 in each column shown and scrolling the window to the end loads all 150. 6 of 6 pass in Chromium and in Zen; on the old build, Chromium fails both "opens with one page" checks (150 loaded on open).
