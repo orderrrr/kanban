@@ -667,6 +667,11 @@ until a round finds nothing new.
   check: all pass. The skill's last eval run (iteration 6, after round 2's
   skill changes): 14/14 with the skill, 11/14 without.
 
+- **Round 4** (on cce0e64). mr-review: pass, no findings. Style and
+  writing pass: two nits. Applied: the skill's note sentence shortened
+  ("If the line also names…"). Kept: the test's `race !== undefined &&`
+  guard, whose first half is there only so TypeScript narrows `race`.
+
 ## Decided (the operator may change any of them)
 
 - **One `tool.call` hook, not two events.** Code before and after

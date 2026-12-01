@@ -117,9 +117,9 @@ Sort every open question first.
       Record it only if it is still open.
     - "left open, its answer not recorded", a line that asks you to record
       answers, or no line at all: record the operator's answer with
-      `record_decision`. When you record, and the line names a decision
-      left open for that same question, name it in your note, so the
-      operator can see both.
+      `record_decision`. If the line also names a decision left open for
+      that same question, name it in your note, so the operator can see
+      both.
   - When the operator is not at the terminal, or the question can wait,
     use `ask_decision` on the ticket, with `asked_by` set to your name.
     Continue with other work, and read the answer later with
