@@ -216,12 +216,12 @@ async function checkLeadingEdge(probe, cards, size, at) {
 async function checkNoBackAndForth(probe, cards, size, at) {
 	await reset(probe, cards, size);
 	const pressed = await lift(cards[1], { from: 'top', by: 20 });
-	const quickDown = await sweep(pressed.pointerX, pressed.pointerY, pressed.pointerY + 420, 12);
-	const quickUp = await sweep(pressed.pointerX, pressed.pointerY + 420, pressed.pointerY, 12);
+	const downQuick = await sweep(pressed.pointerX, pressed.pointerY, pressed.pointerY + 420, 12);
+	const upQuick = await sweep(pressed.pointerX, pressed.pointerY + 420, pressed.pointerY, 12);
 	check(
 		`${at}: carried quickly, the gap never goes back while the card keeps going`,
-		quickDown.length > 0 && quickUp.length > 0 && backAndForth(quickDown, 1) + backAndForth(quickUp, -1) === 0,
-		`${quickDown.length} down, ${quickUp.length} up`
+		downQuick.length > 0 && upQuick.length > 0 && backAndForth(downQuick, 1) + backAndForth(upQuick, -1) === 0,
+		`${downQuick.length} down, ${upQuick.length} up`
 	);
 	const seen = await look();
 	const target = seen.columns[column].rows[gapOf(seen) + 3];
@@ -249,19 +249,19 @@ async function checkGlide(probe, cards, size, at) {
 	// Far enough down that the carried card's bottom and the pointer are both
 	// past the next card's middle, however the gap is decided.
 	const grabOffset = pressed.pointerY - start.carried.top;
-	const carriedHeight = start.carried.bottom - start.carried.top;
-	const bottomPastMiddle = next.middle - carriedHeight + grabOffset + 20;
+	const heightCarried = start.carried.bottom - start.carried.top;
+	const bottomPastMiddle = next.middle - heightCarried + grabOffset + 20;
 	const pointerPastMiddle = next.middle + 6;
 	let pointerY = Math.round(Math.max(bottomPastMiddle, pointerPastMiddle));
 	await page.quickPointerTo(pressed.pointerX, pointerY);
 	const passed = await look();
-	const passedRow = passed.columns[column].rows.find((each) => each.id === next.id);
-	const passedIndex = passed.columns[column].rows.indexOf(passedRow);
+	const rowPassed = passed.columns[column].rows.find((each) => each.id === next.id);
+	const indexPassed = passed.columns[column].rows.indexOf(rowPassed);
 	// The outcome is a failure's cause, or how long the glide took.
 	let outcome = null;
-	if (passed.columns[column].gap === null || passed.columns[column].gap < passedIndex) {
+	if (passed.columns[column].gap === null || passed.columns[column].gap < indexPassed) {
 		outcome = { failure: 'the gap did not pass the card' };
-	} else if (!passedRow.gliding) {
+	} else if (!rowPassed.gliding) {
 		outcome = { failure: 'the card did not glide' };
 	}
 	while (outcome === null) {
@@ -301,16 +301,16 @@ async function checkLift(probe, cards, size, at) {
 async function checkBetweenColumns(probe, cards, size, at) {
 	await reset(probe, cards, size);
 	const pressed = await lift(cards[1], { from: 'top', by: 20 });
-	const betweenX = Math.round((await look()).columns[columnEmpty].right + 3);
+	const xBetween = Math.round((await look()).columns[columnEmpty].right + 3);
 	for (let move = 1; move <= 10; move++) {
-		await page.quickPointerTo(pressed.pointerX + ((betweenX - pressed.pointerX) * move) / 10, pressed.pointerY);
+		await page.quickPointerTo(pressed.pointerX + ((xBetween - pressed.pointerX) * move) / 10, pressed.pointerY);
 	}
 	await pause(300);
 	const open = Object.entries((await look()).columns)
 		.filter(([, each]) => each.gap !== null)
 		.map(([name]) => name);
 	check(`${at}: between two columns a gap stays open, in the nearer one`, open.length === 1 && open[0] === columnEmpty, open.length === 0 ? 'none' : open.join(' '));
-	await page.release(betweenX, pressed.pointerY);
+	await page.release(xBetween, pressed.pointerY);
 	await pause(1200);
 	const dropped = await call('GET', `/api/tickets/${cards[1]}`);
 	check(`${at}: a drop between two columns lands in the nearer one`, dropped.column === columnEmpty, dropped.column);

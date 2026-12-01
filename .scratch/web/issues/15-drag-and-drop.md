@@ -272,3 +272,23 @@ Three passes in separate subagents over `git diff main...tl271`.
 - `docs/WEB_STYLE.md`: (1) Web 1.4, `glideDown` read `matrix3d`, which nothing in the app makes (`animate:flip` is 2D). Now 2D only; a `matrix3d` counts as a transform it cannot read, tested. The check's copy matches. (2) Web 6.1, `slowStep` and `emptyColumn` in the check are `stepSlow` and `columnEmpty`. (3) Web 6.2, the check's widths line is a sentence.
 
 Commit "TL-271 gate round 1". The board tests (376) and `npm run check` pass.
+
+### Round 2
+
+- `mr-review`: (1) the close table pointed Zen's `drag-scroll.mjs` to the gate with nothing there. Recorded under "Zen's edge scroll" below. (2) The browser checks and the full `npm test` had not run again after round 1. Run again on round 1's build: `drag-gaps.mjs` 34 of 34 in Chromium and in Zen, `npm test` 1380 of 1380. (3) Web 6.1 names, as below.
+- `code-style`: three Board test comments still gave the middle rule after round 1, and two tests passed on a tie (the carried card's top exactly on a middle). The two now carry to 320 (top 170, clear of the middle at 150), and the comments give the top.
+- `docs/WEB_STYLE.md` (Web 6.1, qualifiers last): in the check `quickDown`, `quickUp`, `carriedHeight`, `passedRow`, `passedIndex` and `betweenX` are now `downQuick`, `upQuick`, `heightCarried`, `rowPassed`, `indexPassed` and `xBetween`. In `Board.svelte`, `carriedTarget` and `carriedLifted` are `targetCarried` and `liftedCarried`, and main's `carriedGroup` became `groupCarried` with them, so the three stay alike; the test's `carriedTop` is `topCarried`.
+
+Commit "TL-271 gate round 2". The board tests (376) and `npm run check` pass.
+
+### Zen's edge scroll
+
+`drag-scroll.mjs`'s first part (the To do list scrolls at about 960 px a second, 8 px from its edge) passes in Chromium (923 px a second) but reads lower in Zen on this branch than on main. A second server on port 4208 served main ce4251a's build from a git worktree, with its own board file, to compare in turns. The machine's load average ran from 6 to 180 through the evening, and some Zen runs hung and were stopped.
+
+| Load | This branch | main |
+|---|---|---|
+| 7 to 8 | 792, 793 | 901 |
+| 14 to 21 | 735 | 898 |
+| 30 to 60 | 627, 848, 413, 156, 0 | 838, 1055, 893 |
+
+At low load this branch reads about 12% slower in Zen. The likely cause, not proven: each frame of the edge scroll now reads every row's computed transform (`middlesOf` through `glideDown`), and Gecko is slower at this than Chromium. A run with that read taken out could not be measured cleanly under the load at the time. The other nine parts of `drag-scroll.mjs` pass in Zen, and so does every other check.

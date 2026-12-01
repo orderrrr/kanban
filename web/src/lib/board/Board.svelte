@@ -140,10 +140,10 @@
 	// `carried`, so a column is drawn again only when what it holds changes:
 	// each drawing starts its cards' glides afresh, and a glide started afresh
 	// on every move drifts out of place.
-	const carriedGroup = $derived(carried === null ? null : carried.group);
+	const groupCarried = $derived(carried === null ? null : carried.group);
 
 	function isCarried(ticket: ShownCard): boolean {
-		return carriedGroup?.some((member) => member.id === ticket.id) ?? false;
+		return groupCarried?.some((member) => member.id === ticket.id) ?? false;
 	}
 
 	function shownIn(column: ColumnName): ShownCard[] {
@@ -151,19 +151,19 @@
 	}
 
 	// These hold where the carried cards would land and how they were
-	// lifted. For the same reason as `carriedGroup`, a column's gap follows
+	// lifted. For the same reason as `groupCarried`, a column's gap follows
 	// these, not `carried`: `targetAt` keeps the target as the same object
 	// while it stays the same place, so a column is drawn again, and its
 	// cards' glides start afresh, only when its gap moves.
-	const carriedTarget = $derived(carried === null ? null : carried.target);
-	const carriedLifted = $derived(carried === null ? null : carried.lifted);
+	const targetCarried = $derived(carried === null ? null : carried.target);
+	const liftedCarried = $derived(carried === null ? null : carried.lifted);
 
 	function gapIn(column: ColumnName): { index: number; height: number } | null {
-		if (carriedTarget === null || carriedLifted === null) return null;
-		if (carriedTarget.column !== column) return null;
+		if (targetCarried === null || liftedCarried === null) return null;
+		if (targetCarried.column !== column) return null;
 		// Over a tab the gap opens last, where the drop goes.
-		const index = carriedTarget.onTab ? shownIn(column).length : carriedTarget.index;
-		return { index, height: carriedLifted.height };
+		const index = targetCarried.onTab ? shownIn(column).length : targetCarried.index;
+		return { index, height: liftedCarried.height };
 	}
 
 	// The tabs and the board together; on a narrow screen its stage tabs take
@@ -177,7 +177,7 @@
 	// Gives where the carried cards in `carry` would land, with the pointer
 	// at (x, y), as `findTarget` finds it. While the place stays the same it
 	// gives the carry's own target object, which a column's gap follows (see
-	// `carriedTarget`).
+	// `targetCarried`).
 	function targetAt(x: number, y: number, carry: Carry): Target | null {
 		const found = findTarget(x, y, carry);
 		return sameTarget(found, carry.target) ? carry.target : found;

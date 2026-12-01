@@ -693,12 +693,13 @@ describe('a level with more tickets than it has loaded', () => {
 		const onEdit = vi.fn(async () => true);
 		renderWideLevel({ onEdit });
 		// Wide 2 rests at 100 to 200, but its glide draws it 100px lower. The
-		// carried card, pressed 150px below its top, is at 150 to 250: its
-		// middle is past where Wide 2 rests, short of where it is drawn.
+		// carried card, pressed 150px below its top, is at 170 to 270: its
+		// top, 170, is past where Wide 2 rests (middle 150), short of where it
+		// is drawn (middle 250).
 		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
 		if (wideTwo === undefined) throw new Error('To do has no second card');
 		wideTwo.style.transform = 'matrix(1, 0, 0, 1, 0, 100)';
-		await carry('Moving', 450, 300);
+		await carry('Moving', 450, 320);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
 				kind: 'moveTicket',
@@ -716,7 +717,8 @@ describe('a level with more tickets than it has loaded', () => {
 		// Wide 2 is leaving: inert, and held where it was drawn by a translate
 		// of 100px. Without it, Wide 3 is the second card, resting at 200 to
 		// 300; the carried card, pressed 150px below its top, is at 150 to
-		// 250, and its middle, 200, lands it before Wide 3, at 1.
+		// 250, and its top, 150, is short of Wide 3's middle (250), so it
+		// lands at 1.
 		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
 		if (wideTwo === undefined) throw new Error('To do has no second card');
 		wideTwo.setAttribute('inert', '');
@@ -793,7 +795,7 @@ describe('a level with more tickets than it has loaded', () => {
 		['moves below it once its bottom passes that middle', 151, 2]
 	])(
 		"moves the gap by the carried card's leading edge against the next card's middle: it %s",
-		async (_what, carriedTop, index) => {
+		async (_what, topCarried, index) => {
 			useScrollingLayout();
 			const onEdit = vi.fn(async () => true);
 			renderWideLevel({ onEdit });
@@ -802,7 +804,7 @@ describe('a level with more tickets than it has loaded', () => {
 			await carryGrabbed('Moving', 10, [
 				[700, 30],
 				[450, 100],
-				[450, carriedTop + 10]
+				[450, topCarried + 10]
 			]);
 			await vi.waitFor(() =>
 				expect(onEdit).toHaveBeenCalledWith({
@@ -840,8 +842,9 @@ describe('a level with more tickets than it has loaded', () => {
 		const onEdit = vi.fn(async () => true);
 		renderWideLevel({ onEdit });
 		// To do is 300 to 590 and In progress 600 to 890: 593 is nearer To
-		// do. The carried card is at 150 to 250, its middle past Wide 2's.
-		await carry('Moving', 593, 300);
+		// do. The carried card is at 170 to 270, its top past Wide 2's middle
+		// (150).
+		await carry('Moving', 593, 320);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
 				kind: 'moveTicket',
