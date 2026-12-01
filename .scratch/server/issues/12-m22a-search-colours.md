@@ -612,6 +612,29 @@ Chromium and Zen on its own server (port 4198) with a private copy of
   under a loaded machine and passed on rerun, on main's code too.
 - `search.mjs` passes in Chromium and Zen at 390 and 1440 px after the last
   fix; `npm run check` 0 errors, 0 warnings; `npm test` 1,296 passed.
+- **After the gate: two fixes the operator saw on the live board**
+  (01/12/2026, a worktree from main at `0d7b9a7`). Each had `mr-review`
+  and a `WEB_STYLE.md` pass in separate subagents.
+  - **TL-263, the 3-character hint** (`be0d362`, was `1a871ef` before a rebase onto `e329055`). The operator: the hint
+    does not need to be in the UI. Under 3 characters the search now shows
+    nothing under its box; the 3-character rule stays. The status line is
+    hidden while it is empty, which also removes an empty padded line above
+    a failure message. Test first: the dialog test failed on main.
+    mr-review: nothing new. WEB_STYLE: nothing.
+  - **TL-262, the focus ring cut at the top** (`bc9dbb4`, was `2ef911a`). The dialog's
+    `border-radius` with its `overflow: auto` clipped the box's square ring
+    at the two top corners. The box now takes the dialog's radius at its
+    top corners, from one `--corner` value (0 on a phone). Test first: a
+    new `search.mjs` step measures the focused box's ring against each box
+    that clips it; it failed on main at 1440 px in Chromium and Zen. A
+    headless Zen draws no focus ring, so there it measures the box's edge.
+    mr-review: nothing new. WEB_STYLE: nothing (an aside on one-letter
+    names in the check's helper, outside WEB_STYLE's scope, was applied).
+  - `npm run check` 0 errors, 0 warnings; `npm test` 1,308 passed;
+    `search.mjs` 26 checks pass in Chromium and Zen at 390 and 1440 px,
+    on its own server (port 4202) with a private copy of `browser.mjs`
+    (ports 9401 and 9402). After the rebase onto `e329055`: `npm test`
+    1,314 passed, and `search.mjs` passes again in both browsers.
 
 ## Server item reviews
 
