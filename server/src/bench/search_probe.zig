@@ -342,8 +342,6 @@ const Clone = struct {
         }
 
         try clone.merger.open(path);
-        errdefer clone.merger.close();
-
         clone.times = .{};
         clone.prng = .init(rounds_seed);
     }

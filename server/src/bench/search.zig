@@ -151,7 +151,7 @@ fn searches_run(
         for (kinds) |kind| {
             const target = query_target(kind, shape, random, &target_buffer);
             const request: Client.Request = .{ .method = .GET, .target = target };
-            const sent = client.send_now_connected(io, &request);
+            const sent = client.send_now_connect_untimed(io, &request);
             switch (timing) {
                 .timed => searches_run_record(records, io, kind.operation(), sent),
                 // A warm-up failure is not counted: the timed pass sends the

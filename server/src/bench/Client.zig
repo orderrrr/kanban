@@ -193,7 +193,7 @@ pub fn send_now(client: *Client, io: std.Io, request: *const Request) !Answer {
 /// Connects, then sends `request`, timed from when it is sent, so the
 /// connect is left out, as the load's sends are; an answer that is not 2xx
 /// is `AnswerStatus`.
-pub fn send_now_connected(client: *Client, io: std.Io, request: *const Request) !Answer {
+pub fn send_now_connect_untimed(client: *Client, io: std.Io, request: *const Request) !Answer {
     const stream = try client.connect(io);
     defer stream.close(io);
 
