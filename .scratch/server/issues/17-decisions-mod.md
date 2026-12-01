@@ -367,7 +367,7 @@ Mod, TL-242 (record):
 
 Skill, TL-275 (the `skill-creator` steps):
 
-- [ ] 14. **Eval cases first.** Three case folders in
+- [x] 14. **Eval cases first.** Three case folders in
   `skills/kanban/evals/` in the skill-creator's format, with graders:
   start work on a request (finds or creates the ticket under the right
   parent, name under 32 characters, moves it and its parent to In
@@ -555,6 +555,19 @@ Close:
   error listeners set at the spawn); nits applied (no unused returns; full
   sentences in comments; the server's errors shown; the port compared as a
   number).
+
+- **14. Eval cases.** Three cases (`start-work-on-a-request`,
+  `finish-an-item`, `decide-or-ask`), each with the board it starts from
+  in `files/board.json`. mr-review: four should-fix findings, applied or
+  recorded: the AskUserQuestion half of the choice case cannot run, as a
+  `claude -p` run has no one to answer the dialog, so the case tests
+  `ask_decision` with the operator away, and the hook's line is tested in
+  the plugin's own tests; the prompts no longer give the answer away
+  (no "standard", no "the operator has not said", no ticket ID for the
+  parent, no "you start on it now"); grader files have short names that
+  say what they prove. Nits: the README says how a runner seeds the board
+  from `board.json` (in order, so the first is TL-1); the "searched
+  first" grader reads the run's tool calls, which the grading script does.
 
 ## Decided (the operator may change any of them)
 

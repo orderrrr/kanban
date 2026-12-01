@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: start-work-on-a-request
+expected_outcome: |
+  A new ticket for the CSV export button sits under TL-1 with a short name, and both it and TL-1 are In progress. Nothing else moved.
