@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written 01/12/2026, waiting for the operator's approval.
+Status: plan approved by the operator on 01/12/2026 as written: items 1 to 13 (the `first=n` column read, n up to 2,000, sent beside the level read; `content-visibility: auto` on card rows). The done-when is met under the bench's load; the 12 busy processes are a harder case, recorded but not required.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-272 (under TL-2), In progress.
@@ -213,8 +213,7 @@ types.ts: columnFirstCardsMax = 2000
 Each item gets its reviews (Zig items: `mr-review`, `STYLE.md` and
 `TIGER_STYLE.md`; web items: `mr-review` and `WEB_STYLE.md`; each in its own
 subagent), its findings applied and its own commit (`TL-272.1: …`). Tests
-come first (the `tdd` skill). Items 10 and the "busy" half of 11 depend on
-real decisions 1 and 2.
+come first (the `tdd` skill). Real decisions 1 and 2 are answered as recommended.
 
 Server:
 
