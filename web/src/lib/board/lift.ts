@@ -120,9 +120,10 @@ export function nextGap(
 
 // Gives the vertical middles of the elements matching `selector` inside
 // `container`, in page order, each where it rests (without its glide) and as
-// `seenMiddle` gives it against the list that holds it.
+// `seenMiddle` gives it against the list that holds it. A row leaving its
+// list is inert and has no place to rest, so it is left out.
 export function middlesOf(container: Element, selector: string): number[] {
-	return [...container.querySelectorAll(selector)].map((item) => {
+	return [...container.querySelectorAll(`${selector}:not([inert])`)].map((item) => {
 		const list = item.parentElement ?? container;
 		const drawn = item.getBoundingClientRect();
 		const resting = {

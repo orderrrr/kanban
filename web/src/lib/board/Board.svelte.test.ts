@@ -621,7 +621,8 @@ describe('a level with more tickets than it has loaded', () => {
 	}
 
 	// Gives how far down a row's inline `transform`, a 2D matrix as a browser
-	// computes it, draws the row.
+	// computes it, draws the row. It reads the matrix itself, not with `glideDown`,
+	// so a test never depends on the code it checks.
 	function drawnLower(row: HTMLElement): number {
 		const transform = row.style.transform;
 		if (transform === '') return 0;
@@ -684,6 +685,28 @@ describe('a level with more tickets than it has loaded', () => {
 				ticketId: 'TL-1',
 				column: 'todo',
 				index: 2
+			})
+		);
+	});
+
+	it('lands a card as if a card leaving its list were not there', async () => {
+		useScrollingLayout();
+		const onEdit = vi.fn(async () => true);
+		renderWideLevel({ onEdit });
+		// Wide 2 is leaving: inert, and held where it was drawn by a translate
+		// of 100px. Without it, Wide 3 is the second card, and a card carried
+		// to 200 lands before it, at 1.
+		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
+		if (wideTwo === undefined) throw new Error('To do has no second card');
+		wideTwo.setAttribute('inert', '');
+		wideTwo.style.transform = 'matrix(1, 0, 0, 1, 0, 100)';
+		await carry('Moving', 450, 200);
+		await vi.waitFor(() =>
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-1',
+				column: 'todo',
+				index: 1
 			})
 		);
 	});

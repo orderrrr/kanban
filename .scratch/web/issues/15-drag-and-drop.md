@@ -157,6 +157,8 @@ Round 2 (commit "TL-271.1: drag-gaps check, review round 2"):
 
 Run again on item 2's build at 1440 px in Chromium: (a), (c) and (e) fail as before, (b) and (d) pass.
 
+Round 3 (commit "TL-271.1: drag-gaps check, review round 3"): all three found that the page's matrix reading no longer matched `glideDown` after item 3's round 2 (it lacked the guard and `?? 0`). It is now the same code, named `glideDown`. `code-style`: `backAndForth` skipped a gap that closed or opened again; now counted as going back. `code-style` and `docs/WEB_STYLE.md` (Web 2.2): (c) kept two nullable values that had to agree; now one `outcome`, a failure or a time.
+
 ### 2. The gap's border inside its height
 
 Commit "TL-271.2: the gap as tall as the card". `.gap` in `Column.svelte` takes `box-sizing: border-box`, so its 1 px border is inside the carried card's height. Test first: `drag-gaps.mjs` (d) failed before (18 cards moved by 2 px) and passes after at 1440, 750 and 390 px in Chromium.
@@ -173,11 +175,21 @@ Round 2 (commit "TL-271.3: glideDown, review round 2"):
 - `docs/WEB_STYLE.md`: (1) Web 7.1 and 4.5, a transform it cannot read (`''`, as jsdom gives, or `translateY(...)`) gave `NaN`, which would land a card last. Now a guard clause gives 0, with a test. (2) Web 6.2, the comment named a use not yet made. It now says what the offset is for.
 - `mr-review`: no findings.
 
+Round 3: `docs/WEB_STYLE.md` (Web 7.1) and `code-style`: the `?? 0` path had no test. `glideDown('matrix(1, 0)')` is 0 now, tested (commit "TL-271.3: glideDown, review round 3"). `mr-review`: no findings.
+
 `npm run check` found that the committed `glideDown` read a possibly missing array value; commit "TL-271.3: glideDown passes the type check" gives 0 for it.
 
 ### 4. middlesOf reads resting middles
 
 Commit "TL-271.4: middlesOf reads where cards rest". `middlesOf` takes each row's glide (`glideDown` of its computed transform) off its drawn top and hands `seenMiddle` that resting box. Test first, in `Board.svelte.test.ts`: "lands a card by where the cards rest, not where a glide draws them" (Wide 2 rests at 100 to 200, drawn 100 px lower; a card carried to 200 lands after it, at 2) failed before (it landed at 1) and passes after. The test layout `useScrollingLayout` moved up a level, beside `useLayout`, and draws a row lower by its inline matrix. `npm run check` (0 errors, 0 warnings) and the board tests (342) pass.
+
+Round 1:
+
+- `mr-review`: a row leaving its list (Svelte makes it inert, `position: absolute`, and holds it with an inline translate) would now be read at a made-up resting place. Fixed: `middlesOf` leaves out inert rows. Test first: "lands a card as if a card leaving its list were not there" failed before (it landed at 2) and passes after.
+- `code-style`: the test layout's `drawnLower` reads the matrix itself; its comment now says why (so a test never depends on the code it checks).
+- `docs/WEB_STYLE.md`: no findings.
+
+Commit "TL-271.4: middlesOf, review round 1". The board tests (350) and `npm run check` pass.
 
 ### 5. nextGap
 
