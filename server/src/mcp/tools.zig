@@ -85,8 +85,8 @@ const colour_words = words: {
     for (colours, 0..) |colour, index| {
         if (index == colours.len - 1) {
             text = text ++ " or ";
-        } else {
-            if (index > 0) text = text ++ ", ";
+        } else if (index > 0) {
+            text = text ++ ", ";
         }
         text = text ++ colour.name();
     }
@@ -178,13 +178,14 @@ pub const table = [_]Tool{
             "characters with one character missing, or of {d} or more with one wrong, " ++
             "still matches. Gives at most {d} tickets, best first, each with its column " ++
             "and where it matched (name, ID, description or comment, with the matched " ++
-            "parts marked by code point). A query of {d} to {d} characters, trimmed, " ++
-            "with at least one word of {d} or more; otherwise it gives no results.", .{
+            "parts marked by code point). The query is trimmed. Over {d} characters it " ++
+            "is refused as too long. Under {d} characters, or with no word of {d} or " ++
+            "more, it gives no results.", .{
             board.search.word_chars_missing_min,
             board.search.word_chars_wrong_min,
             board.limits.search_result_count_max,
-            board.limits.search_query_chars_min,
             board.limits.search_query_chars_max,
+            board.limits.search_query_chars_min,
             board.search.word_chars_indexed_min,
         }),
         .input_schema = object("\"query\":{\"type\":\"string\"}", "\"query\""),
