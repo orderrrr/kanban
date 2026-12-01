@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const api = @import("api");
+const board = @import("board");
 const tools = @import("tools.zig");
 const test_mcp = @import("test_mcp.zig");
 
@@ -271,6 +272,28 @@ const success_cases = [_]Case{
         .arguments = "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":0}",
     },
     .{
+        .method = .PUT,
+        .target = "/api/tickets/TL-2/colour",
+        .body = "{\"colour\":\"blue\"}",
+        .tool = "set_ticket_colour",
+        .arguments = "{\"id\":\"TL-2\",\"colour\":\"blue\"}",
+    },
+    .{
+        .method = .GET,
+        .target = "/api/search?q=login",
+        .body = null,
+        .tool = "search_tickets",
+        .arguments = "{\"query\":\"login\"}",
+    },
+    // A comment match, with its text, comment ID and time.
+    .{
+        .method = .GET,
+        .target = "/api/search?q=first",
+        .body = null,
+        .tool = "search_tickets",
+        .arguments = "{\"query\":\"first\"}",
+    },
+    .{
         .method = .DELETE,
         .target = "/api/tickets/TL-2",
         .body = null,
@@ -299,6 +322,10 @@ const success_cases = [_]Case{
         .arguments = "{\"id\":\"C-1\"}",
     },
 };
+
+/// A search one character too long, plain ASCII, so the route's target needs
+/// no encoding.
+const query_long = board.text.repeated("q", board.limits.search_query_chars_max + 1);
 
 /// One refusal per tool but `list_column`.
 const refusal_cases = [_]Case{
@@ -381,6 +408,20 @@ const refusal_cases = [_]Case{
         .body = "{\"column\":\"done\",\"index\":5}",
         .tool = "move_ticket",
         .arguments = "{\"id\":\"TL-1\",\"column\":\"done\",\"index\":5}",
+    },
+    .{
+        .method = .PUT,
+        .target = "/api/tickets/TL-2/colour",
+        .body = "{\"colour\":\"grey\"}",
+        .tool = "set_ticket_colour",
+        .arguments = "{\"id\":\"TL-2\",\"colour\":\"grey\"}",
+    },
+    .{
+        .method = .GET,
+        .target = "/api/search?q=" ++ query_long,
+        .body = null,
+        .tool = "search_tickets",
+        .arguments = "{\"query\":\"" ++ query_long ++ "\"}",
     },
     .{
         .method = .DELETE,

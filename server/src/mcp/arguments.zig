@@ -17,6 +17,8 @@ pub const GetLevel = struct { parent: ?Text = null };
 pub const ListColumn = struct { parent: ?Text = null, column: api.body.Column, after: Text };
 /// `get_ticket`.
 pub const GetTicket = struct { id: Text };
+/// `search_tickets`: the text to search for.
+pub const SearchTickets = struct { query: Text };
 /// `create_ticket`: its dates are both given or neither.
 pub const CreateTicket = struct {
     name: Text,
@@ -84,6 +86,9 @@ const DatesGiven = union(enum) {
 pub const SetDescription = struct { id: Text, description: Text };
 /// `move_ticket`: to `index`, or to the bottom when it is left out.
 pub const MoveTicket = struct { id: Text, column: api.body.Column, index: ?api.body.Index = null };
+/// `set_ticket_colour`: a colour's name, or null to clear it; it is never
+/// left out.
+pub const SetTicketColour = struct { id: Text, colour: ?Text };
 /// `remove_ticket`.
 pub const RemoveTicket = struct { id: Text };
 /// `list_comments`: before the comment `before`, or from the newest.
@@ -403,11 +408,13 @@ const test_tools = .{
     .{ "get_level", GetLevel },
     .{ "list_column", ListColumn },
     .{ "get_ticket", GetTicket },
+    .{ "search_tickets", SearchTickets },
     .{ "create_ticket", CreateTicket },
     .{ "rename_ticket", RenameTicket },
     .{ "set_schedule", SetSchedule },
     .{ "set_description", SetDescription },
     .{ "move_ticket", MoveTicket },
+    .{ "set_ticket_colour", SetTicketColour },
     .{ "remove_ticket", RemoveTicket },
     .{ "list_comments", ListComments },
     .{ "add_comment", AddComment },

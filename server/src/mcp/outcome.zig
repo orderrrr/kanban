@@ -35,6 +35,7 @@ pub const Outcome = union(enum) {
         comment: *const store.Comment,
         decision: *const store.Decision,
         decision_page: *const store.decisions.Page,
+        search_page: *const store.search.Page,
 
         /// Writes the value as its route answers it, through the same writers.
         fn write(value: *const Value, json: *Json) Json.Error!void {
@@ -50,6 +51,7 @@ pub const Outcome = union(enum) {
                 .comment => |comment| try api.answer.comment(json, comment),
                 .decision => |decision| try api.answer.decision(json, decision),
                 .decision_page => |page| try api.answer.decision_page(json, page),
+                .search_page => |page| try api.answer.search_page(json, page),
             }
             std.debug.assert(json.indent_level == indent_level);
         }
@@ -156,11 +158,12 @@ pub const Outcome = union(enum) {
                 error.Blank => try writer.writeAll("The name or text is blank."),
                 error.TooLong => try writer.print(
                     "The text is too long: a name takes {d} characters, a description " ++
-                        "{d} and a comment {d}.",
+                        "{d}, a comment {d} and a search {d}.",
                     .{
                         board.limits.name_chars_max,
                         board.limits.description_chars_max,
                         board.limits.comment_chars_max,
+                        board.limits.search_query_chars_max,
                     },
                 ),
                 error.BadSchedule => try writer.writeAll(

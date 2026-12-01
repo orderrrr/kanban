@@ -81,6 +81,25 @@ pub fn get_ticket(
     return .{ .value = .{ .ticket_trail = trail } };
 }
 
+/// `search_tickets`: the best tickets for the query, best first. As the
+/// route's `q`, the query is trimmed, and under 3 characters gives none.
+pub fn search_tickets(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.SearchTickets;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "search_tickets");
+    const page = api.operations.search(
+        call.reader,
+        &call.worker.result,
+        given.query.value,
+    ) catch |cause| return refused_or_fault(cause, null);
+    std.debug.assert(page.result_count <= board.limits.search_result_count_max);
+    return .{ .value = .{ .search_page = page } };
+}
+
 /// `list_comments`: a page of a ticket's comments, newest first. As in the
 /// route, `before` is read before the ticket's ID, and one that is not a
 /// comment's ID is malformed, not a refused ID.
@@ -215,6 +234,29 @@ pub fn move_ticket(
         position,
     ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
     std.debug.assert(ticket.number == number);
+    return .{ .value = .{ .ticket = ticket } };
+}
+
+/// `set_ticket_colour`: a colour's name, or null to clear it. As in the
+/// route, a name that is no colour is refused as `bad_colour` after
+/// `not_found`.
+pub fn set_ticket_colour(
+    call: *const api.McpCall,
+    parse_arena: *std.heap.FixedBufferAllocator,
+) Fault!Outcome {
+    std.debug.assert(call.body.len <= api.limits.body_bytes_max);
+    const Arguments = arguments.SetTicketColour;
+    const given = arguments.parse(Arguments, call.body, parse_arena) orelse
+        return bad_arguments(Arguments, "set_ticket_colour");
+    const number = ticket_required(given.id) catch return invalid_id;
+    const ticket = api.operations.set_colour(
+        call.changes,
+        &call.worker.result,
+        number,
+        if (given.colour) |colour| colour.value else null,
+    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
+    std.debug.assert(ticket.number == number);
+    if (given.colour == null) std.debug.assert(ticket.colour == null);
     return .{ .value = .{ .ticket = ticket } };
 }
 
@@ -1094,4 +1136,103 @@ test "the decision read tools refuse as their routes do" {
         },
     };
     try expect_refusal_cases(board_test, &cases);
+}
+
+// A colour set, then cleared with null, as the route does; the ticket after
+// the change gives it.
+test "set_ticket_colour sets and clears a ticket's colour" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const red = "{\"id\":\"TL-1\",\"colour\":\"red\"}";
+    try expect_ticket_field(board_test, "set_ticket_colour", red, "colour", "red");
+    var cleared = try board_test.call("set_ticket_colour", "{\"id\":\"TL-1\",\"colour\":null}");
+    defer cleared.deinit();
+    const colour = (try cleared.structured()).object.get("colour").?;
+    try std.testing.expectEqual(.null, std.meta.activeTag(colour));
+}
+
+// A colour in the route's error order: a malformed argument (a number, or no
+// colour at all), then an ID that is not one, then a ticket not on the
+// board, then a name that is no colour.
+test "set_ticket_colour refuses as its route does" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const cases = [_]RefusalCase{
+        .{
+            .tool = "set_ticket_colour",
+            .arguments = "{\"id\":\"tl-1\",\"colour\":3}",
+            .code = null,
+        },
+        .{
+            .tool = "set_ticket_colour",
+            .arguments = "{\"id\":\"tl-1\"}",
+            .code = null,
+        },
+        .{
+            .tool = "set_ticket_colour",
+            .arguments = "{\"id\":\"tl-1\",\"colour\":\"grey\"}",
+            .code = "invalid_id",
+        },
+        .{
+            .tool = "set_ticket_colour",
+            .arguments = "{\"id\":\"TL-9\",\"colour\":\"grey\"}",
+            .code = "not_found",
+        },
+        .{
+            .tool = "set_ticket_colour",
+            .arguments = "{\"id\":\"TL-1\",\"colour\":\"grey\"}",
+            .code = "bad_colour",
+        },
+        .{
+            .tool = "set_ticket_colour",
+            .arguments = "{\"id\":\"TL-1\",\"colour\":\"Red\"}",
+            .code = "bad_colour",
+        },
+    };
+    try expect_refusal_cases(board_test, &cases);
+}
+
+// A search gives its results, best first, as the route does; under 3
+// characters it gives none; a query that is not a string is bad arguments,
+// and one over 100 characters is too long, with a sentence that names the
+// search's limit.
+test "search_tickets finds tickets and refuses as its route does" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(null, "Form");
+    try board_test.add_comment(2, "The login fails.");
+    var found = try board_test.call("search_tickets", "{\"query\":\"login\"}");
+    defer found.deinit();
+    const results = (try found.structured()).object.get("results").?.array.items;
+    try std.testing.expectEqual(2, results.len);
+    try std.testing.expectEqualStrings("TL-1", results[0].object.get("ticketId").?.string);
+    const comment_match = results[1].object.get("match").?.object;
+    try std.testing.expectEqualStrings("comment", comment_match.get("in").?.string);
+    try std.testing.expectEqualStrings("C-1", comment_match.get("commentId").?.string);
+    var short = try board_test.call("search_tickets", "{\"query\":\"lo\"}");
+    defer short.deinit();
+    const none = (try short.structured()).object.get("results").?.array.items;
+    try std.testing.expectEqual(0, none.len);
+
+    const query_long = "{\"query\":\"" ++
+        store.testing.repeated("q", board.limits.search_query_chars_max + 1).* ++ "\"}";
+    const cases = [_]RefusalCase{
+        .{ .tool = "search_tickets", .arguments = "{}", .code = null },
+        .{ .tool = "search_tickets", .arguments = "{\"query\":5}", .code = null },
+        .{ .tool = "search_tickets", .arguments = query_long, .code = "too_long" },
+    };
+    try expect_refusal_cases(board_test, &cases);
+    var long = try board_test.call("search_tickets", query_long);
+    defer long.deinit();
+    const sentence = try long.first_text();
+    const search_limit = std.fmt.comptimePrint("a search {d}", .{
+        board.limits.search_query_chars_max,
+    });
+    try std.testing.expect(std.mem.indexOf(u8, sentence, search_limit) != null);
 }

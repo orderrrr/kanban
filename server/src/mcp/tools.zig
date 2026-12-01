@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const api = @import("api");
+const board = @import("board");
 const snapshot = @import("snapshot");
 const protocol = @import("protocol.zig");
 const calls = @import("calls.zig");
@@ -69,6 +70,28 @@ const comment_id = "{\"type\":\"string\",\"description\":\"A comment's ID, such 
 const decision_id = "{\"type\":\"string\",\"description\":\"A decision's ID, such as D-3.\"}";
 /// A column of a level, in a schema.
 const column = "{\"type\":\"string\",\"enum\":[\"backlog\",\"todo\",\"in_progress\",\"done\"]}";
+/// A ticket's colour or null, in a schema: the names built from
+/// `board.Colour`, so the schema offers every colour the board takes.
+const colour_or_null = names: {
+    var text: []const u8 = "{\"type\":[\"string\",\"null\"],\"enum\":[";
+    for (std.enums.values(board.Colour)) |colour| text = text ++ "\"" ++ colour.name() ++ "\",";
+    break :names text ++ "null]}";
+};
+/// The colours' names as words, "red, orange, ... or purple", from
+/// `board.Colour`.
+const colour_words = words: {
+    const colours = std.enums.values(board.Colour);
+    var text: []const u8 = "";
+    for (colours, 0..) |colour, index| {
+        if (index == colours.len - 1) {
+            text = text ++ " or ";
+        } else {
+            if (index > 0) text = text ++ ", ";
+        }
+        text = text ++ colour.name();
+    }
+    break :words text;
+};
 /// A date, in a schema.
 const date = "{\"type\":\"string\",\"description\":\"A date, YYYY-MM-DD.\"}";
 /// A date or null, in a schema.
@@ -148,6 +171,28 @@ pub const table = [_]Tool{
         .call = calls.get_ticket,
     },
     .{
+        .name = "search_tickets",
+        .title = "Search the board",
+        .description = std.fmt.comptimePrint("Finds tickets by text in their names, IDs, " ++
+            "descriptions and comments: part words match, and a word of {d} or more " ++
+            "characters with one character missing, or of {d} or more with one wrong, " ++
+            "still matches. Gives at most {d} tickets, best first, each with its column " ++
+            "and where it matched (name, ID, description or comment, with the matched " ++
+            "parts marked by code point). A query of {d} to {d} characters, trimmed, " ++
+            "with at least one word of {d} or more; otherwise it gives no results.", .{
+            board.search.word_chars_missing_min,
+            board.search.word_chars_wrong_min,
+            board.limits.search_result_count_max,
+            board.limits.search_query_chars_min,
+            board.limits.search_query_chars_max,
+            board.search.word_chars_indexed_min,
+        }),
+        .input_schema = object("\"query\":{\"type\":\"string\"}", "\"query\""),
+        .effect = .read,
+        .idempotent = true,
+        .call = calls.search_tickets,
+    },
+    .{
         .name = "create_ticket",
         .title = "Make a ticket",
         .description = "Makes a ticket at the bottom of Backlog: at the top level, or as a " ++
@@ -214,6 +259,19 @@ pub const table = [_]Tool{
         .effect = .change,
         .idempotent = true,
         .call = calls.move_ticket,
+    },
+    .{
+        .name = "set_ticket_colour",
+        .title = "Set a ticket's colour",
+        .description = "Gives a ticket's card a colour (" ++ colour_words ++ "), or " ++
+            "clears it when `colour` is null." ++ gives_ticket,
+        .input_schema = object(
+            "\"id\":" ++ ticket_id ++ ",\"colour\":" ++ colour_or_null,
+            "\"id\",\"colour\"",
+        ),
+        .effect = .change,
+        .idempotent = true,
+        .call = calls.set_ticket_colour,
     },
     .{
         .name = "remove_ticket",
@@ -328,9 +386,9 @@ pub const table = [_]Tool{
 };
 
 comptime {
-    // Sixteen tools, as in the design; each name unique and of `a-z` and `_`
+    // Eighteen tools, as in the design; each name unique and of `a-z` and `_`
     // only, as clients match them.
-    std.debug.assert(table.len == 16);
+    std.debug.assert(table.len == 18);
     @setEvalBranchQuota(10_000);
     for (table, 0..) |tool, index| {
         std.debug.assert(tool.name.len >= 1);
@@ -392,10 +450,10 @@ test "the tool list gives every tool in the table's order" {
     try list_snapshot.snap(writer.buffered());
 }
 
-// Sixteen tools, as in the design; each name unique and of `a-z` and `_`
+// Eighteen tools, as in the design; each name unique and of `a-z` and `_`
 // only, as clients match them.
 test "each tool has a unique plain name" {
-    try std.testing.expectEqual(16, table.len);
+    try std.testing.expectEqual(18, table.len);
     for (&table, 0..) |*tool, index| {
         try std.testing.expect(tool.name.len >= 1);
         for (tool.name) |character| {
