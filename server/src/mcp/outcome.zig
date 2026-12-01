@@ -156,16 +156,7 @@ pub const Outcome = union(enum) {
                 ),
                 error.NotFound => try writer.print("{f} is not on the board.", .{named}),
                 error.Blank => try writer.writeAll("The name or text is blank."),
-                error.TooLong => try writer.print(
-                    "The text is too long: a name takes {d} characters, a description " ++
-                        "{d}, a comment {d} and a search {d}.",
-                    .{
-                        board.limits.name_chars_max,
-                        board.limits.description_chars_max,
-                        board.limits.comment_chars_max,
-                        board.limits.search_query_chars_max,
-                    },
-                ),
+                error.TooLong => try writer.writeAll(too_long_sentence),
                 error.BadSchedule => try writer.writeAll(
                     "The dates are not real dates, or the start is after the due date.",
                 ),
@@ -303,7 +294,29 @@ pub const Outcome = union(enum) {
 };
 
 /// The longest sentence written, with the longest ID.
-const sentence_bytes_max: u32 = 128;
+const sentence_bytes_max: u32 = 256;
+/// The `TooLong` sentence: every text's limit, as a caller cannot tell from
+/// the code which of its texts was too long.
+const too_long_sentence = std.fmt.comptimePrint(
+    "The text is too long: a name takes {d} characters, a description {d}, " ++
+        "a comment {d}, a search {d}, a question {d}, an option's label {d} " ++
+        "and its cost {d}, an answer in words {d} and a note {d}.",
+    .{
+        board.limits.name_chars_max,
+        board.limits.description_chars_max,
+        board.limits.comment_chars_max,
+        board.limits.search_query_chars_max,
+        board.limits.question_chars_max,
+        board.limits.option_label_chars_max,
+        board.limits.option_cost_chars_max,
+        board.limits.other_answer_chars_max,
+        board.limits.decision_note_chars_max,
+    },
+);
+
+comptime {
+    std.debug.assert(too_long_sentence.len <= sentence_bytes_max);
+}
 /// The colours' API names, as "red, orange, ..., purple", built from
 /// `board.Colour` so the `BadColour` sentence names every one.
 const colour_names = names: {
@@ -535,5 +548,25 @@ test "each refusal has a plain sentence that names its ID" {
             if (std.mem.indexOfScalar(board.refusal.Refusal, &named, refusal) == null) continue;
             try std.testing.expect(std.mem.indexOf(u8, sentence, "99999999") != null);
         }
+    }
+}
+
+test "the too_long sentence names every text's limit" {
+    var buffer: [sentence_bytes_max]u8 = undefined;
+    const refused: Outcome.Refused = .{ .refusal = error.TooLong, .id = null };
+    const sentence = refused.sentence(&buffer);
+    const phrases = [_][]const u8{
+        std.fmt.comptimePrint("a name takes {d} characters", .{board.limits.name_chars_max}),
+        std.fmt.comptimePrint("a description {d}", .{board.limits.description_chars_max}),
+        std.fmt.comptimePrint("a comment {d}", .{board.limits.comment_chars_max}),
+        std.fmt.comptimePrint("a search {d}", .{board.limits.search_query_chars_max}),
+        std.fmt.comptimePrint("a question {d}", .{board.limits.question_chars_max}),
+        std.fmt.comptimePrint("an option's label {d}", .{board.limits.option_label_chars_max}),
+        std.fmt.comptimePrint("its cost {d}", .{board.limits.option_cost_chars_max}),
+        std.fmt.comptimePrint("an answer in words {d}", .{board.limits.other_answer_chars_max}),
+        std.fmt.comptimePrint("a note {d}", .{board.limits.decision_note_chars_max}),
+    };
+    for (phrases) |phrase| {
+        try std.testing.expect(std.mem.indexOf(u8, sentence, phrase) != null);
     }
 }
