@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 01/12/2026, with all eight recommended choices under "Real decisions for the operator".
+Status: resolved. Plan approved by the operator on 01/12/2026, with all eight recommended choices under "Real decisions for the operator". All items done and the closing check passed; the operator signed it off on 01/12/2026, keeping four full-width columns with a sideways scroll at 750 px.
 Assignee: nmcintosh
 Parent: [web](../map.md)
 Board: TL-217 (under TL-2), with the findings V2 to V11 as TL-218 to TL-227 in To do. V1 (one-press remove) is TL-216 in Backlog, not in this plan.
