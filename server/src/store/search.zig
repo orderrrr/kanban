@@ -332,6 +332,8 @@ fn snippet_cut(
     marks: []Mark,
 ) struct { text: SnippetText, mark_count: u32 } {
     std.debug.assert(marks.len >= 1);
+    // Each code point is at least a byte.
+    std.debug.assert(chars <= text.len);
     const cut = board.search.snippet(chars, marks);
     const bytes = code_points_bytes(text, cut.range);
     var snippet: SnippetText = .{ .buffer = undefined, .bytes = @intCast(bytes.len) };
