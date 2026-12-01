@@ -3,6 +3,7 @@
 	import { isOverdue } from '../types';
 	import { stageTotal, ticketTints } from './stages';
 	import type { ShownCard } from './level';
+	import ColourPicker from './ColourPicker.svelte';
 	import DateRange from './DateRange.svelte';
 	import type { OnEdit } from './edits';
 	import ProgressBar from './ProgressBar.svelte';
@@ -94,7 +95,14 @@
 		>
 	</div>
 	{#if editing}
-		<TicketEditor {ticket} {onEdit} size="card" onClose={() => (editing = false)} />
+		<!-- A card has no details to hold the colour row, so its edit has it. A
+		     colour is sent as it is picked, so Escape undoes only the name and
+		     dates. -->
+		<TicketEditor {ticket} {onEdit} size="card" onClose={() => (editing = false)}>
+			{#snippet belowDates()}
+				<ColourPicker {ticket} {onEdit} />
+			{/snippet}
+		</TicketEditor>
 	{:else}
 		<!-- A card shows only what it has: dates once scheduled, progress once it
 		     has sub-tickets. -->

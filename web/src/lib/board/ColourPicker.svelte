@@ -1,4 +1,4 @@
-<!-- The ticket's colour, chosen in its details: None or one of the six, each
+<!-- The ticket's colour, chosen in its details or a card's edit: None or one of the six, each
 	a swatch in its tint. A choice is sent at once; once no later choice
 	waits, the ticket the board answers with says which is checked, so a
 	refused change shows the colour it still has. -->
@@ -83,7 +83,7 @@
 <style>
 	.colours {
 		margin: 0 0 8px;
-		padding: 2px 8px;
+		padding: 2px 0;
 		border: 0;
 	}
 

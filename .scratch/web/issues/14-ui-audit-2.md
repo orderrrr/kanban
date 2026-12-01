@@ -414,3 +414,25 @@ Plan:
 5. Layout: the row lines up with the card's text (no inset), the swatches wrap on a phone, where they are 44px targets.
 6. Tests first, in `colour-row.svelte.test.ts`: a card's edit has the row; a pick tints the card and the editor stays open; None clears it; a refusal says why; Escape from a swatch closes; a press on a swatch keeps focus.
 7. Browser check in Chromium and Zen at 1440 and 390 px; reviews: `mr-review`, `code-style`, `docs/WEB_STYLE.md`.
+
+Commit "TL-264: set a colour from a card's edit". Tests first: the card edit's row test failed (no Colour group), then the swatch press and Escape tests failed, then all passed. `npm run check` (0 errors, 0 warnings) and `npm test` (1335 tests) pass.
+
+Found in the browser and fixed in the item: a press in the middle of None hit its crossed line, a part of the label, and in the card's edit did not pick None; the line now lets a press through to the radio (`pointer-events: none`).
+
+Browser check (a private script and a private copy of `browser.mjs`, not kept), on a server of its own (port 4204, its own board file), debugging ports 9405 and 9406, Chromium and Zen at 1440 and 390 px: the pencil opens the edit with the Colour row; no sideways scroll; a click on Purple tints the card and the server has purple, the edit stays open and focus stays in the name; None clears it; Tab from the name reaches the row on its checked choice; Right picks Red, Left goes back to None; Escape on a swatch closes the edit. The open ticket's own row still sets and clears. 22 of 22 pass in Chromium; 20 of 22 in Zen, where the two misses are the focus ring: headless Zen's window never has focus (`document.hasFocus()` is false), so `:focus-visible` does not match. For the same reason Zen's "focus stays" passes without the guard being tested there; the jsdom test covers the guard. Not checked: 44px touch swatches (the headless browsers report a hover pointer), a screen reader.
+
+Reviews in separate subagents:
+
+- Round 1, `mr-review`: (1) no CHANGELOG line. Added, under Added. (2) The colour row's header comment named only the details. Fixed. (3) `size` chose content as well as layout (Web 3.5). Fixed: `TicketEditor` takes an optional `belowDates` snippet, and `TicketCard` passes the colour row; the editor no longer imports `ColourPicker`. (4) The Escape test did not prove the undo. Fixed: it types a name first and checks it was not saved; it fails with the form's Escape handler taken out. (5) No test that a press on a typed field goes through. Added; it fails with the check inverted. (6) `.editor :global(.colours)` reached into the child. Fixed: the 8px inset moved out of `ColourPicker` into a wrapper in `TicketView`, the one place that lines up with boxes. Deferred, older than this item: in the open ticket, the colour row is outside the edit form, so a swatch pressed while the name is being edited saves and closes that edit.
+- Round 1, `code-style`: (1) as mr-review 3. (2) as mr-review 6. (3) as mr-review 2. (4) The card tests repeated the group lookup. `colours()` takes an optional container. (5) The swatch test's name said more than it proved. Renamed "stops a press on a swatch from moving focus". (6) The condition is named: `typedField`.
+- Round 1, `docs/WEB_STYLE.md`: Web 7.1, as mr-review 5.
+
+After the fixes, `npm run check` (0 errors, 0 warnings) and `npm test` (1336 tests) pass, and the browser check passes again as above.
+- Round 2, `mr-review`: the "None" and refusal tests found the row on the whole page, not in the edit. Both use `colours(editor)` now. `code-style`: the same, and the card lookup copied in two tests is one `savedCard` helper (Style 1.4). `docs/WEB_STYLE.md`: Web 6.2, the helper's comment was a phrase; now a sentence.
+- Round 3, `mr-review`, `code-style` and `docs/WEB_STYLE.md`: no new findings.
+
+After round 2's fixes, `npm run check` (0 errors, 0 warnings) and `npm test` (1336 tests) pass.
+
+For the operator: a colour is sent as it is picked, while the name and dates still wait for Enter or leaving, so Escape in a card's edit undoes the name and dates but not a colour already picked (as in the ticket's details, where a pick is sent at once). The pencil's hover text is now "Edit name, dates and colour". On a touch phone the swatches are 44 px, so the row wraps to two lines on a narrow card.
+
+Rebased onto main 48a4823 (M23 and the UI2 closing check landed); this file's two appended sections were joined by hand. After the rebase, `npm run check` (0 errors, 0 warnings) and `npm test` (1334 tests; main dropped two) pass, and the browser check passes again as above (Chromium 22 of 22, Zen 20 of 22 with the same two focus ring misses).

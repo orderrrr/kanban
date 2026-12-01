@@ -20,8 +20,17 @@ async function openLoginPage(api: Api): Promise<void> {
 	await screen.findByRole('heading', { level: 1, name: 'Login page' });
 }
 
-function colours() {
-	return within(screen.getByRole('group', { name: 'Colour' }));
+// Finds the Colour group in `container`, by default the whole page.
+function colours(container: HTMLElement = document.body) {
+	return within(within(container).getByRole('group', { name: 'Colour' }));
+}
+
+// Reads the card `id` from the top level as the board has saved it.
+async function savedCard(api: Api, id: string) {
+	const level = await api.getLevel(null);
+	return Object.values(level.columns)
+		.flatMap((column) => column.cards)
+		.find((each) => each.id === id);
 }
 
 describe("a ticket's colour row", () => {
@@ -32,10 +41,7 @@ describe("a ticket's colour row", () => {
 		chosen.focus();
 		await fireEvent.click(chosen);
 		await screen.findByRole('heading', { level: 1, name: 'Login page' });
-		const level = await api.getLevel(null);
-		const card = Object.values(level.columns)
-			.flatMap((column) => column.cards)
-			.find((each) => each.id === 'TL-1');
+		const card = await savedCard(api, 'TL-1');
 		expect(card?.colour).toBe('purple');
 		const purple = colours().getByRole('radio', { name: 'Purple' });
 		await vi.waitFor(() => expect(purple instanceof HTMLInputElement && purple.checked).toBe(true));
@@ -84,7 +90,7 @@ describe("a card's edit", () => {
 	it('sets the colour, tints the card, and stays open', async () => {
 		const api = createFakeApi(localStorage, testToday, () => new Date());
 		const editor = await openCardEdit(api);
-		const colourRow = within(within(editor).getByRole('group', { name: 'Colour' }));
+		const colourRow = colours(editor);
 		await fireEvent.click(colourRow.getByRole('radio', { name: 'Purple' }));
 		await vi.waitFor(() => expect(cardTint()).toBe(ticketTints.purple.tint));
 		expect(screen.getByRole('form', { name: 'Edit TL-1' })).toBe(editor);
@@ -93,7 +99,7 @@ describe("a card's edit", () => {
 	it('clears the colour with None', async () => {
 		const api = createFakeApi(localStorage, testToday, () => new Date());
 		const editor = await openCardEdit(api);
-		const colourRow = within(within(editor).getByRole('group', { name: 'Colour' }));
+		const colourRow = colours(editor);
 		await fireEvent.click(colourRow.getByRole('radio', { name: 'Purple' }));
 		await vi.waitFor(() => expect(cardTint()).toBe(ticketTints.purple.tint));
 		await fireEvent.click(colourRow.getByRole('radio', { name: 'None' }));
@@ -109,7 +115,7 @@ describe("a card's edit", () => {
 			}
 		};
 		const editor = await openCardEdit(refusing);
-		const colourRow = within(within(editor).getByRole('group', { name: 'Colour' }));
+		const colourRow = colours(editor);
 		await fireEvent.click(colourRow.getByRole('radio', { name: 'Red' }));
 		expect((await screen.findByRole('alert')).textContent).toContain('not one the board offers');
 		const none = colourRow.getByRole('radio', { name: 'None' });
@@ -119,7 +125,7 @@ describe("a card's edit", () => {
 
 	// Firefox and Safari on macOS do not focus a pressed radio, so focus would
 	// leave the fields and the edit would save and close under the press.
-	it('keeps focus where it is when a swatch is pressed', async () => {
+	it('stops a press on a swatch from moving focus', async () => {
 		const api = createFakeApi(localStorage, testToday, () => new Date());
 		const editor = await openCardEdit(api);
 		const red = within(editor).getByRole('radio', { name: 'Red' });
@@ -127,11 +133,25 @@ describe("a card's edit", () => {
 		expect(pressed).toBe(false);
 	});
 
-	it('undoes and closes on Escape from a swatch', async () => {
+	it('lets a press on the name through, so it can take the caret', async () => {
 		const api = createFakeApi(localStorage, testToday, () => new Date());
 		const editor = await openCardEdit(api);
+		const name = within(editor).getByLabelText('Name');
+		const pressed = await fireEvent.pointerDown(name, { button: 0, isPrimary: true });
+		expect(pressed).toBe(true);
+	});
+
+	it('undoes the name and closes on Escape from a swatch', async () => {
+		const api = createFakeApi(localStorage, testToday, () => new Date());
+		const editor = await openCardEdit(api);
+		await fireEvent.input(within(editor).getByLabelText('Name'), {
+			target: { value: 'Thrown away' }
+		});
 		await fireEvent.keyDown(within(editor).getByRole('radio', { name: 'Red' }), { key: 'Escape' });
 		expect(screen.queryByRole('form', { name: 'Edit TL-1' })).toBeNull();
+		expect(screen.getByRole('article', { name: /^TL-1 Login page/ })).toBeTruthy();
+		const card = await savedCard(api, 'TL-1');
+		expect(card?.name).toBe('Login page');
 	});
 
 	it("is not in the open ticket's edit, whose details have the row", async () => {

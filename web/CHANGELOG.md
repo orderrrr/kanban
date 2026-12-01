@@ -121,6 +121,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   keep their contrast on every tint. Colours are light only; the board has no dark mode.
   - `setColour` is new in the `Api`, `colour` is on `Ticket` and `TicketCard`, and `bad_colour`
     refuses a colour that is not one of the six.
+- A card's edit (its pencil) has the Colour row too, under the dates, so a colour is set
+  without opening the ticket. A colour is sent as it is picked, so Escape undoes only the name
+  and dates.
 
 ### Changed
 

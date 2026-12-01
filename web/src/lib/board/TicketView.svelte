@@ -189,8 +189,9 @@
 					<div class="details-progress"><ProgressBar {progress} /></div>
 				{/if}
 			{/if}
-			<!-- The colour sits under the name, as the mockup has it. -->
-			<ColourPicker {ticket} {onEdit} />
+			<!-- The colour sits under the name, as the mockup has it, inset to line
+			     up with the boxes of the description and the open editor. -->
+			<div class="colour-row"><ColourPicker {ticket} {onEdit} /></div>
 			{#if !editing}
 				{#if hasMeta}
 					<!-- The heading points here with aria-describedby, so a screen reader reads this line with the name. -->
@@ -247,6 +248,10 @@
 </section>
 
 <style>
+	.colour-row {
+		padding: 0 8px;
+	}
+
 	/* From 1000px the view fills the window: the header, then the ticket's
 	   details in a panel of their own on the left and the board in the rest.
 	   Each scrolls on its own, so a long description never pushes the board

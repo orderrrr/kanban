@@ -1,6 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
-	import ColourPicker from './ColourPicker.svelte';
 	import Problem from './Problem.svelte';
 	import type { Ticket } from '../types';
 	import { textCharsMax } from '../types';
@@ -8,15 +8,18 @@
 	import type { OnEdit } from './edits';
 
 	interface Props {
-		ticket: Pick<Ticket, 'id' | 'name' | 'schedule' | 'colour'>;
+		ticket: Pick<Ticket, 'id' | 'name' | 'schedule'>;
 		onEdit: OnEdit;
 		onClose: () => void;
 		// The name field takes the size of the heading it stands in for: a
 		// card's, or the open ticket's larger one.
 		size: 'card' | 'view';
+		// More of the ticket to edit under the dates, inside the form, so
+		// moving focus to it does not save and close the editor.
+		belowDates?: Snippet;
 	}
 
-	let { ticket, onEdit, onClose, size }: Props = $props();
+	let { ticket, onEdit, onClose, size, belowDates }: Props = $props();
 
 	// The fields start from the ticket as it was when the editor opened, and
 	// then belong to the user until they save or undo.
@@ -78,7 +81,8 @@
 	// the press did anything. The press still clicks.
 	function keepFocus(event: PointerEvent): void {
 		const target = event.target;
-		if (target instanceof HTMLInputElement && target.type !== 'radio') return;
+		const typedField = target instanceof HTMLInputElement && target.type !== 'radio';
+		if (typedField) return;
 		event.preventDefault();
 	}
 
@@ -99,9 +103,7 @@
      the fields take the place, font and look of the text, so a one-line name
      and its line of dates stay where they were. Two things change the height:
      a long name that wraps is one line in its field, and a card with no dates
-     gets a dates row. A dashed outline shows the fields are being edited. On a
-     card the colour row is in the form too; a colour is sent as it is picked,
-     so Escape does not undo it. -->
+     gets a dates row. A dashed outline shows the fields are being edited. -->
 <!-- The form hears Escape from every field in it, as a key press bubbles up;
      the fields themselves are the controls. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -140,10 +142,7 @@
 			}}>×</button
 		>
 	</div>
-	<!-- A card has no details to hold the colour row, so its edit has it. -->
-	{#if size === 'card'}
-		<ColourPicker {ticket} {onEdit} />
-	{/if}
+	{@render belowDates?.()}
 	{#if halfDated}
 		<div class="problem"><Problem>Give both dates, or neither.</Problem></div>
 	{/if}
@@ -152,12 +151,6 @@
 </form>
 
 <style>
-	/* On a card the colour row lines up with the name and dates, which have
-	   no inset; the open ticket's row is inset to line up with its boxes. */
-	.editor :global(.colours) {
-		padding-inline: 0;
-	}
-
 	/* The problem line keeps a little room under it, wherever the editor opens. */
 	.problem {
 		margin-bottom: 6px;
