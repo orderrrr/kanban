@@ -958,14 +958,26 @@ test "a card on a column page counts the comments below it" {
     try std.testing.expectEqual(0, level.columns.getPtr(.backlog).page.cards[0].comment_total);
     var page: ColumnPage = undefined;
     const column: Column = .{ .parent = null, .stage = .backlog };
-    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    try list_column(
+        reader,
+        column,
+        &level.columns.getPtr(.backlog).page.next.?,
+        test_page_cards,
+        &page,
+    );
     try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(1, page.cards[0].comment_total);
 
     try tickets.remove(&store, 53);
     try get_level(reader, null, &level);
-    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    try list_column(
+        reader,
+        column,
+        &level.columns.getPtr(.backlog).page.next.?,
+        test_page_cards,
+        &page,
+    );
     try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(0, page.cards[0].comment_total);
