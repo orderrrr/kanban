@@ -305,10 +305,10 @@
 	// loaded, or up to `columnFirstCardsMax` when it was loaded to its end. The
 	// reads need no cursor, so they go side by side with the level read of
 	// address `id`, which makes a re-read one round trip for a column within
-	// the cap. Null when `id` names
-	// another level than `shown`. The promise never rejects: a failure is kept,
-	// so that a read whose level read gives another level, as when the open
-	// ticket was removed, drops it with the reads.
+	// the cap. Null when nothing is shown, or `id` names another level than
+	// `shown`. The promise never rejects: a failure is kept, so that a read
+	// whose level read gives another level, as when the open ticket was
+	// removed, drops it with the reads.
 	function readFirstCards(shown: LevelState | null, id: string): Promise<FirstCards> | null {
 		// The level `readLevel` reads for `id`, unless the ticket is not there.
 		const parent = isTicketId(id) ? id : null;
@@ -343,7 +343,7 @@
 		for (const [index, column] of columns.entries()) {
 			const page = first?.pages[index] ?? null;
 			if (page === null) continue;
-			if (page.next !== null && page.cards.length === 0) throw new Error(noProgressFault);
+			if (stuck(page.cards.length, page.next, null)) throw new Error(noProgressFault);
 			firstRead = withFirstCards(firstRead, column, page);
 		}
 		const pages = await Promise.all(
@@ -371,6 +371,12 @@
 	// fault in the server, which would otherwise make the page read without end.
 	const noProgressFault = 'a page added nothing, or gave back its own cursor';
 
+	// Says whether a page of `count` items and cursor `next`, asked for after
+	// cursor `after` (null for a first page), is such a page.
+	function stuck(count: number, next: string | null, after: string | null): boolean {
+		return next !== null && (count === 0 || next === after);
+	}
+
 	// Reads the pages of `column` after those `level` holds, until at least
 	// `wanted` cards are loaded or the column ends.
 	async function readColumnPages(
@@ -383,8 +389,7 @@
 		let after = level.columns[column].next;
 		while (after !== null && loaded < wanted) {
 			const page = await api.listColumn(parentOf(level), column, after);
-			const stuck = page.next !== null && (page.cards.length === 0 || page.next === after);
-			if (stuck) throw new Error(noProgressFault);
+			if (stuck(page.cards.length, page.next, after)) throw new Error(noProgressFault);
 			pages.push(page);
 			loaded += page.cards.length;
 			after = page.next;
@@ -571,7 +576,7 @@
 		};
 		try {
 			const page = await api.listDecisions(pane.scope.ticketId, tab, after);
-			if (stuck(page, after)) throw new Error(noProgressFault);
+			if (stuck(page.decisions.length, page.next, after)) throw new Error(noProgressFault);
 			if (!fits(decisionPane)) return;
 			decisionPane = withDecisionPage(decisionPane, tab, page);
 			clearMessageFrom('decisions read');
@@ -581,13 +586,6 @@
 		} finally {
 			underWay.keys.delete(key);
 		}
-	}
-
-	// A page of decisions that adds nothing but names a next page, or gives
-	// back the cursor it was asked with, is a fault in the server, as for a
-	// column page.
-	function stuck(page: DecisionPage, after: string | null): boolean {
-		return page.next !== null && (page.decisions.length === 0 || page.next === after);
 	}
 
 	// Says why a read of the pane failed, and closes a card's pane whose ticket
@@ -648,12 +646,12 @@
 			if (loaded === null && tab !== pane.tab) continue;
 			try {
 				const first = await api.listDecisions(pane.scope.ticketId, tab, null);
-				if (stuck(first, null)) throw new Error(noProgressFault);
+				if (stuck(first.decisions.length, first.next, null)) throw new Error(noProgressFault);
 				const pages: [DecisionPage, ...DecisionPage[]] = [first];
 				let after = loaded === null ? null : first.next;
 				while (after !== null && !reachesCursor(after, loaded?.next ?? null, tab)) {
 					const page = await api.listDecisions(pane.scope.ticketId, tab, after);
-					if (stuck(page, after)) throw new Error(noProgressFault);
+					if (stuck(page.decisions.length, page.next, after)) throw new Error(noProgressFault);
 					pages.push(page);
 					after = page.next;
 				}

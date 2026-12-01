@@ -370,7 +370,7 @@ The Zig gate over items 1 to 5 (`mr-review`, a `STYLE.md` pass and a `TIGER_STYL
   - mr-review: one `stuck` rule for every page read (the column re-read's first cards and pages, and the decisions pane's), in place of three copies; the `readFirstCards` comment re-wrapped and says it is null when nothing is shown; the TicketCard comment within 100 columns; `web/BRIEF.md` gives the cap.
   - WEB_STYLE.md: no rule broken; its two layout points are the two comments above.
   - Not applied: computing `wantedAgain` once for both functions, and keying `FirstCards.pages` by column (mr-review's spec pass, optional): each is a second shape for one value the two functions already share through `columns` and `shown`.
-- Checks: `zig build test` exit 0 before the round's fixes (7 min 45 s); `zig build test-store test-api` exit 0 after them. `npm run check`: 0 errors, 0 warnings. `npm test` before the fixes: 52 files, 1,094 tests pass; 7 files never started, as vitest's workers timed out at a load average near 180.
+- Checks: `zig build test` exit 0 before the round's fixes (7 min 45 s); `zig build test-store test-api` exit 0 after them. `npm run check`: 0 errors, 0 warnings. `npm test` before the fixes: 52 files, 1,094 tests pass; 7 files never started, as vitest's workers timed out at a load average near 180. After the fixes: `zig build test-mcp` exit 0; `npm test` 59 files, 1,404 tests pass (69 s).
 
 ## Decided (the operator may change any of them)
 
