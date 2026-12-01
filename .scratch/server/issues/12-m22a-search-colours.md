@@ -490,3 +490,26 @@ colour half of 17.
 - **M22a.16 follow-up** (`4fa0535`): a query word with U+0000 does not
   count as one the index can find (work-decisions, for item 7); reviewed at
   the gate.
+
+## Server item reviews
+
+Items 9 to 12 were taken over by a new session on 01/12/2026, from the
+uncommitted item 9 work, rebased onto main at `903d9cc` (M22 in).
+
+- **M22a.9** (`d2e32b1`). Decided: the request target rises from 1 KiB to
+  2 KiB, and a query value may be as long as the target, so a search of 100
+  characters of 4 bytes, percent-encoded (1,214 bytes), is read, and any
+  longer search that fits a target is `too_long` (422); a target over 2 KiB
+  is malformed (400). The page alone sends at most 914 bytes (its box stops
+  at 100 UTF-16 units), but the contract is 100 code points, for every
+  client. The bench client's write buffer grows to 4 KiB to hold the head.
+  mr-review: the colour test's malformed cases now use `tl-1`, so they prove
+  400 comes before `invalid_id`; route cases for `POST /api/search`,
+  `/api/search/x` and `GET .../colour`; search cases for an empty `q`, a
+  padded query, and bad encoding past 100 characters (400 before
+  `too_long`); the limit comments say what holds past 2 KiB; the result
+  limit named, not "50". Not changed: `search_result` switches on the match
+  twice, as the JSON's key order puts `marks` between the two kinds' fields.
+  STYLE.md: nothing. TIGER_STYLE: assertions in the answer writers (the
+  ticket number, the mark count and each mark's end) and a postcondition in
+  each new route; a comment as a sentence; a test comment made exact.
