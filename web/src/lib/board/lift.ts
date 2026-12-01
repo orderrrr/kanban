@@ -104,16 +104,19 @@ export function landingIndex(y: number, middles: number[]): number {
 // whose middle the carried card's bottom has passed, or else up past each
 // card whose middle its top has passed. A card the gap passes moves a whole
 // slot away, so going back needs the spacing between cards more: the gap
-// never flickers at a middle line, whatever the cards' heights. Rows out of
-// sight (middles of -Infinity or Infinity) are never passed.
+// never flickers at a middle line, whatever the cards' heights. The gap
+// never moves into rows out of sight (middles of -Infinity above the list,
+// Infinity below it), and a gap among them moves out past them. A gap past
+// the end, as when a card was taken away meanwhile, starts from the end.
 export function nextGap(
 	carried: { top: number; bottom: number },
 	middles: number[],
 	gap: number
 ): number {
-	let at = gap;
+	const start = Math.min(gap, middles.length);
+	let at = start;
 	while (at < middles.length && carried.bottom > (middles[at] ?? Infinity)) at++;
-	if (at !== gap) return at;
+	if (at !== start) return at;
 	while (at > 0 && carried.top < (middles[at - 1] ?? -Infinity)) at--;
 	return at;
 }

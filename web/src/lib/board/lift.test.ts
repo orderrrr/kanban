@@ -111,10 +111,17 @@ describe('nextGap', () => {
 		expect(nextGap({ top: 10, bottom: 60 }, [], 0)).toBe(0);
 	});
 
-	it('never lands among rows scrolled out of sight', () => {
+	it('never lands among rows scrolled out of sight, and leaves them for the rows in sight', () => {
 		const inSight = [-Infinity, 150, 250, Infinity, Infinity];
 		expect(nextGap({ top: 400, bottom: 450 }, inSight, 1)).toBe(3);
 		expect(nextGap({ top: -400, bottom: -350 }, inSight, 3)).toBe(1);
+		// The gap's own place scrolled out above: it moves down into sight.
+		expect(nextGap({ top: 60, bottom: 110 }, [-Infinity, -Infinity, 150], 0)).toBe(2);
+	});
+
+	it('moves from the end when the cards are fewer than its place, as when one was taken away meanwhile', () => {
+		expect(nextGap({ top: 0, bottom: 50 }, [100, 200], 3)).toBe(0);
+		expect(nextGap({ top: 300, bottom: 350 }, [100, 200], 3)).toBe(2);
 	});
 });
 
