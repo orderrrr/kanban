@@ -620,6 +620,74 @@ describe('a level with more tickets than it has loaded', () => {
 		});
 	}
 
+	// Gives how far down a row's inline `transform`, a 2D matrix as a browser
+	// computes it, draws the row.
+	function drawnLower(row: HTMLElement): number {
+		const transform = row.style.transform;
+		if (transform === '') return 0;
+		return Number(transform.slice(transform.indexOf('(') + 1, -1).split(',')[5]);
+	}
+
+	// jsdom has no layout: as `useLayout`, but the board is `boardWidth`
+	// wide and 2000px high, its columns moved left by how far it is
+	// scrolled, and each row of a list is 100px high, one under the other,
+	// moved up by how far its list is scrolled, and drawn lower by the glide
+	// its inline `transform` matrix gives it.
+	function useScrollingLayout(boardWidth = 1200): void {
+		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+			this: Element
+		) {
+			const tab = this.closest('[role="tab"]');
+			if (tab !== null) {
+				const at = columns.findIndex((column) =>
+					tab.textContent?.trim().startsWith(columnTitles[column])
+				);
+				return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
+			}
+			// The board is the element whose children are the columns. Only
+			// the children are checked: `middlesOf` measures each row and its
+			// list on every frame, and a search of all under each list made
+			// the frame tests take seconds.
+			if ([...this.children].some((child) => child.hasAttribute('data-column'))) {
+				return DOMRect.fromRect({ x: 0, y: 0, width: boardWidth, height: 2000 });
+			}
+			const area = this.closest('[data-column]');
+			const at = columns.findIndex((column) => area?.getAttribute('data-column') === column);
+			const left = at * 300 - (area?.parentElement?.scrollLeft ?? 0);
+			const row = this.closest('li');
+			const list = row?.parentElement;
+			if (row !== null && list !== null && list !== undefined) {
+				const top = [...list.children].indexOf(row) * 100 - list.scrollTop + drawnLower(row);
+				return DOMRect.fromRect({ x: left + 10, y: top, width: 270, height: 100 });
+			}
+			if (area !== null) return DOMRect.fromRect({ x: left, y: 0, width: 290, height: 2000 });
+			return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+		});
+	}
+
+	function toDoList(): HTMLElement {
+		return within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
+	}
+
+	it('lands a card by where the cards rest, not where a glide draws them', async () => {
+		useScrollingLayout();
+		const onEdit = vi.fn(async () => true);
+		renderWideLevel({ onEdit });
+		// Wide 2 rests at 100 to 200, but its glide draws it 100px lower.
+		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
+		if (wideTwo === undefined) throw new Error('To do has no second card');
+		wideTwo.style.transform = 'matrix(1, 0, 0, 1, 0, 100)';
+		await carry('Moving', 450, 200);
+		await vi.waitFor(() =>
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-1',
+				column: 'todo',
+				index: 2
+			})
+		);
+	});
+
 	describe('held at an edge', () => {
 		afterEach(() => {
 			document.documentElement.scrollTop = 0;
@@ -648,46 +716,6 @@ describe('a level with more tickets than it has loaded', () => {
 					}
 				}
 			};
-		}
-
-		// jsdom has no layout: as `useLayout`, but the board is `boardWidth`
-		// wide and 2000px high, its columns moved left by how far it is
-		// scrolled, and each row of a list is 100px high, one under the other,
-		// moved up by how far its list is scrolled.
-		function useScrollingLayout(boardWidth = 1200): void {
-			vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-				this: Element
-			) {
-				const tab = this.closest('[role="tab"]');
-				if (tab !== null) {
-					const at = columns.findIndex((column) =>
-						tab.textContent?.trim().startsWith(columnTitles[column])
-					);
-					return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
-				}
-				// The board is the element whose children are the columns. Only
-				// the children are checked: `middlesOf` measures each row and its
-				// list on every frame, and a search of all under each list made
-				// the frame tests take seconds.
-				if ([...this.children].some((child) => child.hasAttribute('data-column'))) {
-					return DOMRect.fromRect({ x: 0, y: 0, width: boardWidth, height: 2000 });
-				}
-				const area = this.closest('[data-column]');
-				const at = columns.findIndex((column) => area?.getAttribute('data-column') === column);
-				const left = at * 300 - (area?.parentElement?.scrollLeft ?? 0);
-				const row = this.closest('li');
-				const list = row?.parentElement;
-				if (row !== null && list !== null && list !== undefined) {
-					const top = [...list.children].indexOf(row) * 100 - list.scrollTop;
-					return DOMRect.fromRect({ x: left + 10, y: top, width: 270, height: 100 });
-				}
-				if (area !== null) return DOMRect.fromRect({ x: left, y: 0, width: 290, height: 2000 });
-				return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
-			});
-		}
-
-		function toDoList(): HTMLElement {
-			return within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
 		}
 
 		// 10px above the To do list's bottom edge, where it scrolls 900px a

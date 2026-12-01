@@ -99,12 +99,17 @@ export function landingIndex(y: number, middles: number[]): number {
 }
 
 // Gives the vertical middles of the elements matching `selector` inside
-// `container`, in page order, each as `seenMiddle` gives it against the list
-// that holds it.
+// `container`, in page order, each where it rests (without its glide) and as
+// `seenMiddle` gives it against the list that holds it.
 export function middlesOf(container: Element, selector: string): number[] {
 	return [...container.querySelectorAll(selector)].map((item) => {
 		const list = item.parentElement ?? container;
-		return seenMiddle(item.getBoundingClientRect(), list.getBoundingClientRect());
+		const drawn = item.getBoundingClientRect();
+		const resting = {
+			top: drawn.top - glideDown(getComputedStyle(item).transform),
+			height: drawn.height
+		};
+		return seenMiddle(resting, list.getBoundingClientRect());
 	});
 }
 

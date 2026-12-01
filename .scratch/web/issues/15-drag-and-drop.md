@@ -172,3 +172,9 @@ Round 2 (commit "TL-271.3: glideDown, review round 2"):
 - `code-style`: (1) `restingMiddle` and `seenMiddle` both worked out a middle, and item 4 could not pass one to the other. Fixed: the function is now `glideDown(transform)`, the offset down alone; `middlesOf` takes it from the drawn top and hands `seenMiddle` the resting box. (2) A test that a sideways glide leaves the offset 0. Added.
 - `docs/WEB_STYLE.md`: (1) Web 7.1 and 4.5, a transform it cannot read (`''`, as jsdom gives, or `translateY(...)`) gave `NaN`, which would land a card last. Now a guard clause gives 0, with a test. (2) Web 6.2, the comment named a use not yet made. It now says what the offset is for.
 - `mr-review`: no findings.
+
+`npm run check` found that the committed `glideDown` read a possibly missing array value; commit "TL-271.3: glideDown passes the type check" gives 0 for it.
+
+### 4. middlesOf reads resting middles
+
+Commit "TL-271.4: middlesOf reads where cards rest". `middlesOf` takes each row's glide (`glideDown` of its computed transform) off its drawn top and hands `seenMiddle` that resting box. Test first, in `Board.svelte.test.ts`: "lands a card by where the cards rest, not where a glide draws them" (Wide 2 rests at 100 to 200, drawn 100 px lower; a card carried to 200 lands after it, at 2) failed before (it landed at 1) and passes after. The test layout `useScrollingLayout` moved up a level, beside `useLayout`, and draws a row lower by its inline matrix. `npm run check` (0 errors, 0 warnings) and the board tests (342) pass.
