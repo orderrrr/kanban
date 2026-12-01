@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written 01/12/2026, waiting for the operator's approval.
+Status: plan approved by the operator on 01/12/2026 (all 17 items; real decisions 1, 2 and 3 as recommended); in progress.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-240 (under TL-2), In progress. Sub-tickets: TL-241 "Mirror
