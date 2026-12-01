@@ -170,6 +170,10 @@
 	// a carried card.
 	let stages = $state<HTMLElement | null>(null);
 
+	// A carry, as far as `targetAt` and `findTarget` need it: its cards, its
+	// lift and its target so far.
+	type Carry = { group: ShownCard[]; lifted: Lifted; target: Target | null };
+
 	// Gives where the carried cards in `carry` would land, with the pointer
 	// at (x, y). In a column they land by the carried card's box, not the
 	// pointer, so where the card was grabbed makes no difference. In the
@@ -181,9 +185,6 @@
 		const found = findTarget(x, y, carry);
 		return sameTarget(found, carry.target) ? carry.target : found;
 	}
-
-	// What `targetAt` needs of a carry.
-	type Carry = { group: ShownCard[]; lifted: Lifted; target: Target | null };
 
 	// Gives where the carried cards in `carry` would land, as a new target.
 	function findTarget(x: number, y: number, carry: Carry): Target | null {
@@ -229,7 +230,14 @@
 		return target.index;
 	}
 
-	// Where the ticket sits now, in the same terms as a target.
+	// Says whether two targets are the same place.
+	function sameTarget(one: Target | null, other: Target | null): boolean {
+		if (one === null || other === null) return one === other;
+		if (one.onTab || other.onTab) return one.onTab === other.onTab && one.column === other.column;
+		return one.column === other.column && one.index === other.index;
+	}
+
+	// Gives where the ticket sits now, in the same terms as a target.
 	function placeOf(ticket: ShownCard): { column: ColumnName; index: number } {
 		const index = loaded(ticket.column).findIndex((other) => other.id === ticket.id);
 		return { column: ticket.column, index };
@@ -281,12 +289,6 @@
 			if (target !== carried.target) carried = { ...carried, target };
 		}
 		edgeFrame = requestAnimationFrame(scrollAtEdges);
-	}
-
-	function sameTarget(one: Target | null, other: Target | null): boolean {
-		if (one === null || other === null) return one === other;
-		if (one.onTab || other.onTab) return one.onTab === other.onTab && one.column === other.column;
-		return one.column === other.column && one.index === other.index;
 	}
 
 	// Scrolls what is under the point by its `edgeSpeed` for `seconds`, and
