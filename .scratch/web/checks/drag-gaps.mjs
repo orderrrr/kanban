@@ -69,17 +69,17 @@ const look = () =>
 	page.evaluate(`(() => {
 		// The same reading as \`glideDown\` in lift.ts, which the page cannot
 		// import here: change both together.
-		const translateY = (element) => {
-			const transform = getComputedStyle(element).transform;
-			if (transform === 'none') return 0;
+		const glideDown = (transform) => {
+			if (!transform.startsWith('matrix')) return 0;
 			const values = transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number);
-			return transform.startsWith('matrix3d') ? values[13] : values[5];
+			const down = transform.startsWith('matrix3d') ? values[13] : values[5];
+			return down ?? 0;
 		};
 		const columns = {};
 		for (const section of document.querySelectorAll('[data-column]')) {
 			const rows = [...section.querySelectorAll(':scope > ul > li')].filter((row) => !row.inert).map((row) => {
 				const box = row.getBoundingClientRect();
-				const top = box.top - translateY(row);
+				const top = box.top - glideDown(getComputedStyle(row).transform);
 				return {
 					id: row.dataset.ticket ?? null,
 					left: box.left,
@@ -177,12 +177,13 @@ function leadingEdgeFaults(changes, slack) {
 }
 
 // Counts the changes in a sweep that move the gap against the sweep's
-// `direction` (1 down, -1 up): each is the gap going back.
+// `direction` (1 down, -1 up), or close it or open it again: each is the gap
+// going back.
 function backAndForth(changes, direction) {
 	return changes.filter(({ before, after }) => {
 		const from = before.columns[column].gap;
 		const to = after.columns[column].gap;
-		return from !== null && to !== null && Math.sign(to - from) !== direction;
+		return from === null || to === null || Math.sign(to - from) !== direction;
 	}).length;
 }
 
@@ -256,26 +257,26 @@ async function checkGlide(probe, cards, size, at) {
 	const passed = await look();
 	const passedRow = passed.columns[column].rows.find((each) => each.id === next.id);
 	const passedIndex = passed.columns[column].rows.indexOf(passedRow);
-	let failure = null;
+	// The outcome is a failure's cause, or how long the glide took.
+	let outcome = null;
 	if (passed.columns[column].gap === null || passed.columns[column].gap < passedIndex) {
-		failure = 'the gap did not pass the card';
+		outcome = { failure: 'the gap did not pass the card' };
 	} else if (!passedRow.gliding) {
-		failure = 'the card did not glide';
+		outcome = { failure: 'the card did not glide' };
 	}
-	let settledAfter = null;
-	let seen = passed;
-	while (failure === null && settledAfter === null) {
+	while (outcome === null) {
 		pointerY += 1;
 		await page.quickPointerTo(pressed.pointerX, pointerY);
-		seen = await look();
+		const seen = await look();
 		const row = seen.columns[column].rows.find((each) => each.id === next.id);
-		if (!row.gliding) settledAfter = Math.round(seen.at - passed.at);
-		else if (seen.at - passed.at >= 1000) failure = 'still gliding after 1000 ms';
+		const since = seen.at - passed.at;
+		if (!row.gliding) outcome = { settledAfter: Math.round(since) };
+		else if (since >= 1000) outcome = { failure: 'still gliding after 1000 ms' };
 	}
 	check(
 		`${at}: the card the gap passes ends its glide within 300 ms while the pointer moves`,
-		failure === null && settledAfter <= 300,
-		failure ?? `${settledAfter} ms`
+		'settledAfter' in outcome && outcome.settledAfter <= 300,
+		outcome.failure ?? `${outcome.settledAfter} ms`
 	);
 	await page.release(pressed.pointerX, pointerY);
 	await pause(600);
