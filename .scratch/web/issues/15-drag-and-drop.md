@@ -152,3 +152,7 @@ The fixed check, run on item 2's build in Chromium: as before, except (d), which
 ### 2. The gap's border inside its height
 
 Commit "TL-271.2: the gap as tall as the card". `.gap` in `Column.svelte` takes `box-sizing: border-box`, so its 1 px border is inside the carried card's height. Test first: `drag-gaps.mjs` (d) failed before (18 cards moved by 2 px) and passes after at 1440, 750 and 390 px in Chromium.
+
+### 3. restingMiddle
+
+Commit "TL-271.3: restingMiddle". `restingMiddle(box, transform)` in `lift.ts` gives a row's middle without the up and down part of its running glide, from `none`, a `matrix(...)` or a `matrix3d(...)`. Test first: its three tests in `lift.test.ts` failed before the function (not exported) and pass after.

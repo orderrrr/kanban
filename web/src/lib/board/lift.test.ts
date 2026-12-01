@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, frameSeconds, landingIndex, seenMiddle } from './lift';
+import { edgeSpeed, frameSeconds, landingIndex, restingMiddle, seenMiddle } from './lift';
 
 describe('seenMiddle', () => {
 	const list = { top: 100, bottom: 400 };
@@ -16,6 +16,25 @@ describe('seenMiddle', () => {
 	it('lands a pointer below the rows in view after the last one seen, not among hidden rows', () => {
 		const middles = [175, 275, Infinity, Infinity];
 		expect(landingIndex(390, middles)).toBe(2);
+	});
+});
+
+describe('restingMiddle', () => {
+	const row = { top: 130, height: 40 };
+
+	it('gives the middle of a row that is not gliding', () => {
+		expect(restingMiddle(row, 'none')).toBe(150);
+	});
+
+	it('takes away the up and down part of a glide, as a 2D matrix gives it', () => {
+		expect(restingMiddle(row, 'matrix(1, 0, 0, 1, 0, 30)')).toBe(120);
+		expect(restingMiddle(row, 'matrix(1, 0, 0, 1, 12, -20)')).toBe(170);
+	});
+
+	it('takes away the up and down part of a glide, as a 3D matrix gives it', () => {
+		expect(
+			restingMiddle(row, 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 30, 0, 1)')
+		).toBe(120);
 	});
 });
 
