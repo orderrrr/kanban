@@ -536,6 +536,36 @@ test "get_level gives the parent's progress and each card's over every ticket be
     try expect_json(expected, under_level.object.get("parentProgress").?);
 }
 
+// A chain 3 deep with one comment on TL-3: get_level gives TL-1's card at the
+// top and TL-2's card under TL-1 a comment count of 1, as each counts the
+// comments on every ticket below it.
+test "get_level gives each card's comment count over every ticket below" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(1, "Form");
+    try board_test.add_ticket(2, "Field");
+    try board_test.add_comment(3, "On the field");
+
+    const LevelCase = struct { arguments: []const u8, card_id: []const u8 };
+    const cases = [_]LevelCase{
+        .{ .arguments = "{}", .card_id = "TL-1" },
+        .{ .arguments = "{\"parent\":\"TL-1\"}", .card_id = "TL-2" },
+    };
+    for (cases) |case| {
+        var level = try board_test.call("get_level", case.arguments);
+        defer level.deinit();
+        const structured = try level.structured();
+        const backlog = structured.object.get("columns").?.object.get("backlog").?;
+        const cards = backlog.object.get("cards").?.array.items;
+        try std.testing.expectEqual(1, cards.len);
+        try std.testing.expectEqualStrings(case.card_id, cards[0].object.get("id").?.string);
+        const count = cards[0].object.get("commentCount").?;
+        try std.testing.expect(count == .integer);
+        try std.testing.expectEqual(1, count.integer);
+    }
+}
+
 /// Checks that `value` writes as the JSON text `expected`.
 fn expect_json(expected: []const u8, value: std.json.Value) !void {
     var buffer: [256]u8 = undefined;

@@ -137,8 +137,8 @@ pub const table = [_]Tool{
             "comment count (its comments and those on every ticket below it; null at the " ++
             "top), the parent's progress (the tickets below it at any depth, by column; " ++
             "null at the top), and each column's first page of cards, top first, with the " ++
-            "`next` cursor that `list_column` takes for more. A card's progress counts the " ++
-            "same way.",
+            "`next` cursor that `list_column` takes for more. A card's progress and " ++
+            "comment count take in every ticket below it the same way.",
         .input_schema = object("\"parent\":" ++ ticket_id, ""),
         .effect = .read,
         .idempotent = true,
@@ -149,8 +149,8 @@ pub const table = [_]Tool{
         .title = "Read more of a column",
         .description = "Reads the next page of one column of a level (the top level, or " ++
             "the sub-tickets of `parent`), after the cursor `after`: the `next` that " ++
-            "`get_level` or the page before gave. Gives the cards and the next cursor, " ++
-            "or null at the column's end.",
+            "`get_level` or the page before gave. Gives the cards, counted as `get_level` " ++
+            "counts them, and the next cursor, or null at the column's end.",
         .input_schema = object(
             "\"parent\":" ++ ticket_id ++ ",\"column\":" ++ column ++
                 ",\"after\":{\"type\":\"string\",\"description\":\"A page's next cursor.\"}",
