@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openBrowser, page, pause } from './browser.mjs';
+import { callTool } from './mcp.mjs';
 
 const [browserName, binary, build, out] = process.argv.slice(2);
 const scratch = process.env.CHECK_SCRATCH ?? join(tmpdir(), 'kanban-decisions');
@@ -43,37 +44,7 @@ async function call(method, path, body) {
 }
 
 // Calls the MCP tool `name`, as an agent would, and gives its JSON result.
-async function tool(name, args) {
-	const version = '2026-07-28';
-	const answer = await fetch(`${origin}/mcp`, {
-		method: 'POST',
-		headers: {
-			'content-type': 'application/json',
-			accept: 'application/json, text/event-stream',
-			'mcp-protocol-version': version,
-			'mcp-method': 'tools/call',
-			'mcp-name': name
-		},
-		body: JSON.stringify({
-			jsonrpc: '2.0',
-			id: 1,
-			method: 'tools/call',
-			params: {
-				name,
-				arguments: args,
-				_meta: {
-					'io.modelcontextprotocol/protocolVersion': version,
-					'io.modelcontextprotocol/clientCapabilities': {}
-				}
-			}
-		})
-	});
-	const text = await answer.text();
-	if (!answer.ok || text.includes('"isError":true') || text.includes('"error"')) {
-		throw new Error(`MCP ${name}: ${answer.status} ${text.slice(0, 300)}`);
-	}
-	return JSON.parse(JSON.parse(text).result.content[0].text);
-}
+const tool = (name, args) => callTool(origin, name, args);
 
 // Makes a ticket under `parent` at the end of `column`.
 async function make(name, parent, column) {

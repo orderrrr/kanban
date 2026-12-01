@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cardsIn, openBrowser, page, pause, scrollColumnTo } from './browser.mjs';
 import { refuseOperatorBoard } from './guard.mjs';
+import { callTool } from './mcp.mjs';
 
 const [browserName, origin, parent] = process.argv.slice(2);
 refuseOperatorBoard(origin);
@@ -37,34 +38,7 @@ async function renameByApi(id, name) {
 
 // Renames a ticket through MCP, as an agent would.
 async function renameByMcp(id, name) {
-	const version = '2026-07-28';
-	const answer = await fetch(`${origin}/mcp`, {
-		method: 'POST',
-		headers: {
-			'content-type': 'application/json',
-			accept: 'application/json, text/event-stream',
-			'mcp-protocol-version': version,
-			'mcp-method': 'tools/call',
-			'mcp-name': 'rename_ticket'
-		},
-		body: JSON.stringify({
-			jsonrpc: '2.0',
-			id: 1,
-			method: 'tools/call',
-			params: {
-				name: 'rename_ticket',
-				arguments: { id, name },
-				_meta: {
-					'io.modelcontextprotocol/protocolVersion': version,
-					'io.modelcontextprotocol/clientCapabilities': {}
-				}
-			}
-		})
-	});
-	const text = await answer.text();
-	if (!answer.ok || text.includes('"isError":true') || text.includes('"error"')) {
-		throw new Error(`MCP rename_ticket: ${answer.status} ${text.slice(0, 200)}`);
-	}
+	await callTool(origin, 'rename_ticket', { id, name });
 }
 
 const report = [];
