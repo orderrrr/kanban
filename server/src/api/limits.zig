@@ -19,9 +19,12 @@ pub const parse_bytes_max: u32 = 2 * body_bytes_max;
 pub const answer_buffer_bytes: u32 = 16 * 1024;
 /// The longest request target (path and query) a route takes: it holds the
 /// longest search, 100 characters of 4 bytes each, percent-encoded, which is
-/// 1,214 bytes (checked below), rounded up to 2 KiB. The target is copied out of the head before the body is read, as
-/// reading the body reuses the head's buffer. A longer target is a malformed
-/// request.
+/// 1,214 bytes (checked below), rounded up to 2 KiB. The target is copied
+/// out of the head before the body is read, as reading the body reuses the
+/// head's buffer. A longer target is a malformed request. The limit counts the
+/// target as sent, before the query is decoded and trimmed, so spaces round a
+/// query count too: a search of 100 four-byte characters with more than 278
+/// spaces sent as `%20` round it is malformed, though its trimmed query fits.
 pub const target_bytes_max: u32 = 2 * 1024;
 /// The stack of one request thread, and of the accept thread and the stream
 /// thread. A request thread's large memory is in its worker, not on
