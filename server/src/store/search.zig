@@ -404,30 +404,25 @@ pub const Page = struct {
         @memcpy(result.name_buffer[0..work.ticket.name_bytes], work.ticket.name());
         result.name_bytes = work.ticket.name_bytes;
         result.exact = matched.exact;
-        const chars: u32 = @intCast(folded.len);
-        const cut: board.search.Snippet = switch (field) {
-            // A name or an ID is given whole, its marks as they are.
-            .name, .id => .{
-                .range = .{ .start = 0, .end = chars },
-                .mark_count = matched.mark_count,
+        result.mark_count = matched.mark_count;
+        switch (field) {
+            .name => result.match = .name,
+            .id => result.match = .id,
+            .description, .comment => {
+                // The marks move to count from the snippet's start.
+                const chars: u32 = @intCast(folded.len);
+                const cut = board.search.snippet(chars, result.marks[0..matched.mark_count]);
+                result.mark_count = cut.mark_count;
+                const snippet = snippet_text(field_text, cut.range);
+                result.match = if (field == .description) .{ .description = snippet } else .{
+                    .comment = .{
+                        .snippet = snippet,
+                        .number = work.comment.number,
+                        .at = work.comment.at,
+                    },
+                };
             },
-            // The marks move to count from the snippet's start.
-            .description, .comment => board.search.snippet(
-                chars,
-                result.marks[0..matched.mark_count],
-            ),
-        };
-        result.mark_count = cut.mark_count;
-        result.match = switch (field) {
-            .name => .name,
-            .id => .id,
-            .description => .{ .description = snippet_text(field_text, cut.range) },
-            .comment => .{ .comment = .{
-                .snippet = snippet_text(field_text, cut.range),
-                .number = work.comment.number,
-                .at = work.comment.at,
-            } },
-        };
+        }
         std.debug.assert(result.mark_count >= 1);
         return true;
     }
