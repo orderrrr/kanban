@@ -12,8 +12,8 @@
 // - (e) with the pointer in the space between two columns a gap stays open,
 //   and a drop there lands in the nearer column.
 // Usage: node drag-gaps.mjs chromium|zen <origin> [width]
-// Widths: 1440 (the lists scroll), 750 (the page scrolls, four columns) and
-// 390 (a phone, one column); all three without a width.
+// It runs at 1440 px (the lists scroll), 750 px (the page scrolls, four
+// columns) and 390 px (a phone, one column), or only at the width given.
 // It makes a probe ticket with sub-tickets at the top level and removes them,
 // so run it against a copy of the board, never the operator's. Profiles go
 // in $CHECK_SCRATCH. It exits 1 when any part fails.
@@ -35,12 +35,12 @@ const sizes = [
 // The cards are in In progress, which a phone shows first; To do, to its
 // left, is the empty column.
 const column = 'in_progress';
-const emptyColumn = 'todo';
+const columnEmpty = 'todo';
 
 // The slow sweeps move 2 px a step; a gap change may come up to a step late,
 // plus rounding, and up to 1 px early, as boxes are rounded to the pixel.
-const slowStep = 2;
-const edgeSlack = slowStep + 3;
+const stepSlow = 2;
+const edgeSlack = stepSlow + 3;
 const edgeEarlyMax = 1;
 
 async function call(method, path, body) {
@@ -70,10 +70,9 @@ const look = () =>
 		// The same reading as \`glideDown\` in lift.ts, which the page cannot
 		// import here: change both together.
 		const glideDown = (transform) => {
-			if (!transform.startsWith('matrix')) return 0;
+			if (!transform.startsWith('matrix(')) return 0;
 			const values = transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number);
-			const down = transform.startsWith('matrix3d') ? values[13] : values[5];
-			return down ?? 0;
+			return values[5] ?? 0;
 		};
 		const columns = {};
 		for (const section of document.querySelectorAll('[data-column]')) {
@@ -198,8 +197,8 @@ async function checkLeadingEdge(probe, cards, size, at) {
 	]) {
 		await reset(probe, cards, size);
 		const pressed = await lift(cards[index], grip);
-		const down = await sweep(pressed.pointerX, pressed.pointerY, pressed.pointerY + 260, slowStep);
-		const up = await sweep(pressed.pointerX, pressed.pointerY + 260, pressed.pointerY - 60, slowStep);
+		const down = await sweep(pressed.pointerX, pressed.pointerY, pressed.pointerY + 260, stepSlow);
+		const up = await sweep(pressed.pointerX, pressed.pointerY + 260, pressed.pointerY - 60, stepSlow);
 		const faults = leadingEdgeFaults([...down, ...up], edgeSlack);
 		check(
 			`${at}, ${what}: the gap moves as the card's leading edge passes a middle`,
@@ -302,7 +301,7 @@ async function checkLift(probe, cards, size, at) {
 async function checkBetweenColumns(probe, cards, size, at) {
 	await reset(probe, cards, size);
 	const pressed = await lift(cards[1], { from: 'top', by: 20 });
-	const betweenX = Math.round((await look()).columns[emptyColumn].right + 3);
+	const betweenX = Math.round((await look()).columns[columnEmpty].right + 3);
 	for (let move = 1; move <= 10; move++) {
 		await page.quickPointerTo(pressed.pointerX + ((betweenX - pressed.pointerX) * move) / 10, pressed.pointerY);
 	}
@@ -310,11 +309,11 @@ async function checkBetweenColumns(probe, cards, size, at) {
 	const open = Object.entries((await look()).columns)
 		.filter(([, each]) => each.gap !== null)
 		.map(([name]) => name);
-	check(`${at}: between two columns a gap stays open, in the nearer one`, open.length === 1 && open[0] === emptyColumn, open.length === 0 ? 'none' : open.join(' '));
+	check(`${at}: between two columns a gap stays open, in the nearer one`, open.length === 1 && open[0] === columnEmpty, open.length === 0 ? 'none' : open.join(' '));
 	await page.release(betweenX, pressed.pointerY);
 	await pause(1200);
 	const dropped = await call('GET', `/api/tickets/${cards[1]}`);
-	check(`${at}: a drop between two columns lands in the nearer one`, dropped.column === emptyColumn, dropped.column);
+	check(`${at}: a drop between two columns lands in the nearer one`, dropped.column === columnEmpty, dropped.column);
 }
 
 // Gives the local date `days` from today as an `IsoDate`, so the tall cards'

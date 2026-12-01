@@ -140,19 +140,19 @@ export function middlesOf(container: Element, selector: string): number[] {
 }
 
 // Gives how far down a row's running glide draws it, from the row's
-// transform as `getComputedStyle` gives it: `none`, or a 2D or 3D matrix,
-// whose sixth or fourteenth value is the offset down. Taking it from the
-// drawn box gives where the row rests, so a glide in flight never changes
-// where a carried card would land. A transform it cannot read, as where no
-// style is computed, counts as no glide, so a middle is never lost.
+// transform as `getComputedStyle` gives it: `none`, or the 2D matrix of a
+// glide (`animate:flip` translates and scales in 2D), whose sixth value is
+// the offset down. Taking it from the drawn box gives where the row rests,
+// so a glide in flight never changes where a carried card would land. A
+// transform it cannot read, as where no style is computed, counts as no
+// glide, so a middle is never lost.
 export function glideDown(transform: string): number {
-	if (!transform.startsWith('matrix')) return 0;
+	if (!transform.startsWith('matrix(')) return 0;
 	const values = transform
 		.slice(transform.indexOf('(') + 1, -1)
 		.split(',')
 		.map(Number);
-	const down = transform.startsWith('matrix3d') ? values[13] : values[5];
-	return down ?? 0;
+	return values[5] ?? 0;
 }
 
 // Gives a row's vertical middle, or, for a row scrolled out of its list,
@@ -208,7 +208,8 @@ export function frameSeconds(milliseconds: number): number {
 export function columnAt(x: number, boxes: { left: number; right: number }[]): number | null {
 	const first = boxes[0];
 	const last = boxes.at(-1);
-	if (first === undefined || last === undefined || x < first.left || x > last.right) return null;
+	if (first === undefined || last === undefined) return null;
+	if (x < first.left || x > last.right) return null;
 	let nearest = 0;
 	let distanceNearest = Infinity;
 	for (const [index, box] of boxes.entries()) {

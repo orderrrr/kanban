@@ -752,7 +752,7 @@ describe('a level with more tickets than it has loaded', () => {
 			const onEdit = vi.fn(async () => true);
 			renderWideLevel({ onEdit });
 			// Moving rests at 0 to 100 in In progress. Carried to 120 to 220, its
-			// middle, 170, is past Wide 2's (150) and short of Wide 3's (250).
+			// top, 120, is past Wide 1's middle (50) and short of Wide 2's (150).
 			await carryGrabbed('Moving', grabY, [
 				[700, grabY + 20],
 				[450, 120 + grabY]
@@ -762,11 +762,31 @@ describe('a level with more tickets than it has loaded', () => {
 					kind: 'moveTicket',
 					ticketId: 'TL-1',
 					column: 'todo',
-					index: 2
+					index: 1
 				})
 			);
 		}
 	);
+
+	it('opens the gap in a column just entered where the next move keeps it', async () => {
+		useScrollingLayout();
+		const onEdit = vi.fn(async () => true);
+		renderWideLevel({ onEdit });
+		// Entered at 120 to 220, then moved 1px: the gap stays after Wide 1.
+		await carryGrabbed('Moving', 10, [
+			[700, 30],
+			[450, 130],
+			[450, 131]
+		]);
+		await vi.waitFor(() =>
+			expect(onEdit).toHaveBeenCalledWith({
+				kind: 'moveTicket',
+				ticketId: 'TL-1',
+				column: 'todo',
+				index: 1
+			})
+		);
+	});
 
 	it.each([
 		['stays above it while its bottom is on that middle', 150, 1],

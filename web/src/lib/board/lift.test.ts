@@ -41,14 +41,11 @@ describe('glideDown', () => {
 		expect(glideDown('')).toBe(0);
 		expect(glideDown('translateY(30px)')).toBe(0);
 		expect(glideDown('matrix(1, 0)')).toBe(0);
+		expect(glideDown('matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 30, 0, 1)')).toBe(0);
 	});
 
 	it('is 0 for a glide only sideways', () => {
 		expect(glideDown('matrix(1, 0, 0, 1, 12, 0)')).toBe(0);
-	});
-
-	it('gives the up and down part of a glide, as a 3D matrix gives it', () => {
-		expect(glideDown('matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 30, 0, 1)')).toBe(30);
 	});
 });
 

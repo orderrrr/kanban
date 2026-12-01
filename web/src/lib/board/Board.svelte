@@ -175,18 +175,20 @@
 	type Carry = { group: ShownCard[]; lifted: Lifted; target: Target | null };
 
 	// Gives where the carried cards in `carry` would land, with the pointer
-	// at (x, y). In a column they land by the carried card's box, not the
-	// pointer, so where the card was grabbed makes no difference. In the
-	// column that already holds its gap, the gap moves from where it is
-	// (`nextGap`); in a column just entered, it opens by the carried card's
-	// middle. While the place stays the same it gives the carry's own target
-	// object, which a column's gap follows (see `carriedTarget`).
+	// at (x, y), as `findTarget` finds it. While the place stays the same it
+	// gives the carry's own target object, which a column's gap follows (see
+	// `carriedTarget`).
 	function targetAt(x: number, y: number, carry: Carry): Target | null {
 		const found = findTarget(x, y, carry);
 		return sameTarget(found, carry.target) ? carry.target : found;
 	}
 
 	// Gives where the carried cards in `carry` would land, as a new target.
+	// In a column they land by the carried card's box, not the pointer, so
+	// where the card was grabbed makes no difference. In the column that
+	// already holds their gap, the gap moves from where it is (`nextGap`); in
+	// a column just entered, it opens after every middle the carried card's
+	// top has passed, which is where `nextGap` keeps it on the next move.
 	function findTarget(x: number, y: number, carry: Carry): Target | null {
 		const root = board;
 		if (root === null) return null;
@@ -196,11 +198,6 @@
 			if (stage === undefined || !contains(tab, x, y)) continue;
 			return { onTab: true, column: stage };
 		}
-		// The carried cards may not have left the page yet, so they are never counted.
-		const others =
-			'[data-ticket]' + carry.group.map((member) => `:not([data-ticket="${member.id}"])`).join('');
-		const top = y - carry.lifted.offsetY;
-		const box = { top, bottom: top + carry.lifted.height };
 		// The column under the pointer takes the card, or, in the space
 		// between two, the nearer one.
 		const areas = columns.flatMap((column) => {
@@ -215,10 +212,14 @@
 		if (chosen === undefined) return null;
 		const { column, area, areaBox } = chosen;
 		if (y < areaBox.top || y > areaBox.bottom) return null;
+		// The carried cards may not have left the page yet, so they are never counted.
+		const others =
+			'[data-ticket]' + carry.group.map((member) => `:not([data-ticket="${member.id}"])`).join('');
 		const middles = middlesOf(area, others);
+		const top = y - carry.lifted.offsetY;
+		const box = { top, bottom: top + carry.lifted.height };
 		const gap = gapIndexIn(column, carry.target);
-		const index =
-			gap === null ? landingIndex((box.top + box.bottom) / 2, middles) : nextGap(box, middles, gap);
+		const index = gap === null ? landingIndex(box.top, middles) : nextGap(box, middles, gap);
 		return { onTab: false, column, index };
 	}
 

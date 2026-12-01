@@ -4,7 +4,7 @@ The operator asked on 01/12/2026 for better drag and drop, "specifically the mov
 
 Status: in progress. Plan approved by the operator on 01/12/2026 as written, items 1 to 9, with no flash after a drop.
 
-Branch `tl271` from main eae0801, rebased onto main 32b1894.
+Branch `tl271` from main eae0801, rebased onto main 32b1894, then onto ce4251a.
 
 ## 1. Ours today
 
@@ -253,10 +253,22 @@ Browser checks on the rebased build, own server on 4207, private copies of the c
 | Check | Chromium | Zen |
 |---|---|---|
 | `drag-gaps.mjs` (1440, 750, 390 px) | 34 of 34 | 34 of 34 |
-| `drag-scroll.mjs` (1440, 750, 390 px) | 10 of 10 | see below |
+| `drag-scroll.mjs` (1440, 750, 390 px) | 10 of 10 | 9 of 10, see the gate |
 | `drag-clipping.mjs` | 8 of 8 | 8 of 8 |
 | `drag-and-live.mjs` | 3 of 3 | 3 of 3 |
 | `tab-drop.mjs` (390 px) | 5 of 5 | 5 of 5 |
 | `card-controls.mjs` | 10 of 10 | 10 of 10 |
 
 `drag-and-live.mjs` first failed in Chromium at its second part, as the parent had no description to edit; with one set it passes in both. The passed card's glide while the pointer moves: Chromium 197 to 205 ms, Zen 225 to 237 ms (before the fix, still gliding after 1000 ms). Measures at a load average of 30 to 60 on the machine.
+
+## Gate
+
+### Round 1
+
+Three passes in separate subagents over `git diff main...tl271`.
+
+- `mr-review`: (1) Should fix: a column just entered opened the gap by the carried card's middle, but `nextGap` keeps a gap by its edges, so for about half of each slot the gap opened one place low and jumped up on the next move. Fixed: it opens by the carried card's top (after every middle the top has passed), where `nextGap` keeps it. Test first: "lands a card by where it is carried, wherever it was grabbed" now expects 1 (it failed, giving 2) and a new test, "opens the gap in a column just entered where the next move keeps it", enters and moves 1 px. (2) The close table left Zen's `drag-scroll.mjs` blank, and the header named the old base. Fixed here and below. (3) The check's `glideDown` copy differed from `lift.ts` (`matrix3d`); now the same, see below. (4) Item 2's claim about the save was not measured. Measured now in Chromium with a one-off script: after a drop, 5 rows glide at the save on main and none on this branch.
+- `code-style`: (1) `targetAt`'s comment described `findTarget`'s rule. Moved to `findTarget`. (2) `others`, `top` and `box` were declared before two early returns. Now just above their use. (3) `columnAt`'s guard joined four parts. Now two guards.
+- `docs/WEB_STYLE.md`: (1) Web 1.4, `glideDown` read `matrix3d`, which nothing in the app makes (`animate:flip` is 2D). Now 2D only; a `matrix3d` counts as a transform it cannot read, tested. The check's copy matches. (2) Web 6.1, `slowStep` and `emptyColumn` in the check are `stepSlow` and `columnEmpty`. (3) Web 6.2, the check's widths line is a sentence.
+
+Commit "TL-271 gate round 1". The board tests (376) and `npm run check` pass.
