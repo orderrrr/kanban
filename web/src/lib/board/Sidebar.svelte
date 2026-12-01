@@ -103,9 +103,13 @@
 <style>
 	/* It lies over the board's right side, below the header, so the button
 	   that opened it stays in sight. The header sits at its top and the body
-	   below takes the rest, scrolling its own parts. */
+	   below takes the rest, scrolling its own parts. A view whose page
+	   scrolls as a whole sets `--sidebar-position` to fixed, so the sidebar
+	   holds to the window and not to the whole height of the page; it then
+	   lies over the header too, as on a phone, and its close button and
+	   Escape close it. */
 	.sidebar {
-		position: absolute;
+		position: var(--sidebar-position, absolute);
 		top: 0;
 		right: 0;
 		bottom: 0;

@@ -168,14 +168,17 @@ describe('a ticket view', () => {
 			expect(handle().getAttribute('aria-valuenow')).toBe('400');
 		});
 
-		it('has no handle below 700px, where the panel sits above the board', async () => {
-			window.innerWidth = 699;
-			await openTicket('Login page');
-			expect(screen.queryByRole('separator', { name: 'Resize the details panel' })).toBeNull();
-		});
+		it.each([699, 999])(
+			'has no handle at %ipx, where the panel sits above the board',
+			async (width) => {
+				window.innerWidth = width;
+				await openTicket('Login page');
+				expect(screen.queryByRole('separator', { name: 'Resize the details panel' })).toBeNull();
+			}
+		);
 
-		it('has the handle from 700px', async () => {
-			window.innerWidth = 700;
+		it('has the handle from 1000px', async () => {
+			window.innerWidth = 1000;
 			await openTicket('Login page');
 			expect(handle()).toBeTruthy();
 		});
@@ -363,8 +366,8 @@ describe('a ticket view', () => {
 			expect(details().getByRole('button', { name: 'Edit the description' })).toBeTruthy();
 		});
 
-		it('folds a tall description on a phone, and unfolds it', async () => {
-			window.innerWidth = 699;
+		it('folds a tall description above the board, at 999px, and unfolds it', async () => {
+			window.innerWidth = 999;
 			layOut(400, 60);
 			await openTicket('Login page');
 			await fireEvent.click(details().getByRole('button', { name: 'Show all' }));
@@ -428,8 +431,8 @@ describe('a ticket view', () => {
 			}
 		});
 
-		it('does not fold at 700px wide', async () => {
-			window.innerWidth = 700;
+		it('does not fold at 1000px wide, beside the board', async () => {
+			window.innerWidth = 1000;
 			layOut(400, 60);
 			await openTicket('Login page');
 			expect(details().queryByRole('button', { name: 'Show all' })).toBeNull();
@@ -694,6 +697,15 @@ describe('a ticket view', () => {
 			await screen.findByRole('article', { name: 'TL-120 Write the rule' });
 			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
 			expect(screen.queryByText('0/0 done')).toBeNull();
+		});
+
+		it.each([700, 999])('stays in the header above the board, at %ipx', async (width) => {
+			window.innerWidth = width;
+			await openTicket('Login page');
+			const header = within(screen.getByRole('banner'));
+			expect(header.getByRole('group', { name: 'Progress of Login page' })).toBeTruthy();
+			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+			expect(details.queryByRole('progressbar')).toBeNull();
 		});
 
 		it('sits under the name on a phone', async () => {

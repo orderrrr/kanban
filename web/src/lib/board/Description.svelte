@@ -9,8 +9,8 @@
 	interface Props {
 		ticket: Ticket;
 		onEdit: OnEdit;
-		// Whether a long description folds, as it does on a phone, where the
-		// panel sits above the board and would push it down.
+		// Whether a long description folds, as it does where the details sit
+		// above the board (below 1000px) and would push it down.
 		folds: boolean;
 	}
 
@@ -198,7 +198,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	/* On a phone a long description shows its first three lines. A link below
+	/* Folded, a long description shows its first three lines. A link below
 	   the fold that takes focus unfolds it, so the box never scrolls itself
 	   to show the link. */
 	.folded {

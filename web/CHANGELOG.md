@@ -195,3 +195,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - A refused remove names the ticket: "TL-209 still has sub-tickets: remove or move them first."
   The message banner and the new-version banner lie over the top of the page, under the header
   (on a phone, at the top of the window), so nothing on the page moves when one shows or goes.
+- Below 1000px wide, a ticket's details sit above its board, as on a phone: no resizer, a long
+  description folds with "Show all", and the page scrolls as a whole, the open sidebar holding
+  to the window over the header. From 700px the board keeps its four columns and the progress
+  bar stays in the header. A card carried to the window's top or bottom edge scrolls the page
+  there. The view of all tickets does not change.

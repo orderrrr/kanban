@@ -16,7 +16,7 @@
 	import CommentsButton from './CommentsButton.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { phoneQuery } from './layout';
+	import { phoneQuery, stackedQuery } from './layout';
 	import PanelResizer from './PanelResizer.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import { panelWidthMax, panelWidthMin, panelWidthWithin } from './panel-width';
@@ -93,6 +93,8 @@
 	let windowWidth = $state(window.innerWidth);
 	const phone = new MediaQuery(phoneQuery);
 	const narrow = $derived(phone.current);
+	// Below 1000px the details sit above the board, and the page scrolls.
+	const stacked = new MediaQuery(stackedQuery);
 	// This is the width the operator chose for the details panel, kept in this browser.
 	let widthChosen = $state(readPanelWidth());
 	const panelWidth = $derived(panelWidthWithin(widthChosen, windowWidth));
@@ -201,9 +203,9 @@
 					</p>
 				{/if}
 			{/if}
-			<Description {ticket} {onEdit} folds={narrow} />
+			<Description {ticket} {onEdit} folds={stacked.current} />
 		</section>
-		{#if !narrow}
+		{#if !stacked.current}
 			<PanelResizer
 				width={panelWidth}
 				min={panelWidthMin}
@@ -213,7 +215,15 @@
 			/>
 		{/if}
 		<div class="board-area">
-			<Board {level} {today} {onEdit} {onOpen} {onCardDecisions} {onMore} />
+			<Board
+				{level}
+				{today}
+				{onEdit}
+				{onOpen}
+				{onCardDecisions}
+				{onMore}
+				pageScrolls={stacked.current}
+			/>
 		</div>
 		{#if commentsOpen}
 			<Comments
@@ -234,9 +244,10 @@
 </section>
 
 <style>
-	/* The view fills the window: the header, then the ticket's details in a
-	   panel of their own on the left and the board in the rest. Each scrolls
-	   on its own, so a long description never pushes the board off the screen. */
+	/* From 1000px the view fills the window: the header, then the ticket's
+	   details in a panel of their own on the left and the board in the rest.
+	   Each scrolls on its own, so a long description never pushes the board
+	   off the screen. */
 	.ticket-view {
 		flex: 1;
 		min-width: 0;
@@ -272,21 +283,25 @@
 		padding: 16px 20px;
 	}
 
-	/* On a narrow screen the details sit above the board, and the page scrolls. */
-	@media (max-width: 699px) {
+	/* Below 1000px (`stackedQuery`) the details sit above the board, and the
+	   page scrolls as a whole (`+page.svelte`). The details are the top of the
+	   page, on white, as the header is. The sidebars hold to the window, as
+	   the box they lie in is as tall as the page. */
+	@media (max-width: 999px) {
 		.panes {
 			flex-direction: column;
+			--sidebar-position: fixed;
 		}
 
-		/* On a phone the details are the top of the page, on white, as the
-		   header is. */
 		.details {
 			width: auto;
 			border-bottom: 1px solid var(--line);
 			overflow-y: visible;
 			background: #fff;
 		}
+	}
 
+	@media (max-width: 699px) {
 		.board-area {
 			padding: 12px;
 		}

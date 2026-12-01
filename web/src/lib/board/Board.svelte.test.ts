@@ -6,6 +6,7 @@ import { columns, columnTitles, levelPageCards } from '../types';
 import { levelOf } from '../tickets';
 import type { Ticket, TicketComment } from '../types';
 import Board from './Board.svelte';
+import type { OnEdit } from './edits';
 import { levelFrom, type LevelState } from './level';
 import { stubObservers } from '../stub-observer';
 
@@ -23,7 +24,8 @@ function renderBoard() {
 		onEdit: async () => true,
 		onOpen: () => {},
 		onCardDecisions: () => {},
-		onMore: () => {}
+		onMore: () => {},
+		pageScrolls: false
 	});
 }
 
@@ -94,7 +96,8 @@ describe('Board', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		expect(
 			screen.getAllByRole('article').map((article) => article.getAttribute('aria-label'))
@@ -176,7 +179,8 @@ describe('Board', () => {
 			onEdit,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Remove TL-17' }));
 		expect(onEdit).toHaveBeenCalledTimes(1);
@@ -212,7 +216,8 @@ describe('Board', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		expect(card(/^TL-17 /).getByText(wholeText('2 comments'))).toBeTruthy();
 	});
@@ -226,7 +231,8 @@ describe('Board', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		const noTickets = (name: string) =>
 			within(screen.getByRole('region', { name })).queryByText('No tickets') !== null;
@@ -288,7 +294,8 @@ describe('Board', () => {
 				onEdit: async () => true,
 				onOpen: () => {},
 				onCardDecisions: () => {},
-				onMore: () => {}
+				onMore: () => {},
+				pageScrolls: false
 			});
 			expect(
 				screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim())
@@ -303,7 +310,8 @@ describe('Board', () => {
 				onEdit: async () => false,
 				onOpen: () => {},
 				onCardDecisions: () => {},
-				onMore: () => {}
+				onMore: () => {},
+				pageScrolls: false
 			});
 			const grip = screen.getByRole('button', { name: 'Move TL-1' });
 			grip.focus();
@@ -342,7 +350,8 @@ describe('Board', () => {
 				onEdit,
 				onOpen: () => {},
 				onCardDecisions: () => {},
-				onMore: () => {}
+				onMore: () => {},
+				pageScrolls: false
 			});
 			const card = screen.getByRole('heading', { name: 'Login page' });
 			await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 150, clientY: 150 });
@@ -384,7 +393,8 @@ describe('Board', () => {
 				onEdit: async () => true,
 				onOpen: () => {},
 				onCardDecisions: () => {},
-				onMore: () => {}
+				onMore: () => {},
+				pageScrolls: false
 			});
 			// TL-13 is carried over the tab of In progress, the stage shown.
 			const card = screen.getByRole('heading', { name: 'Fix session timeout' });
@@ -416,7 +426,8 @@ describe('Board', () => {
 				onEdit,
 				onOpen: () => {},
 				onCardDecisions: () => {},
-				onMore: () => {}
+				onMore: () => {},
+				pageScrolls: false
 			});
 			for (const column of columns) {
 				await fireEvent.click(
@@ -448,7 +459,8 @@ describe('Board', () => {
 				onEdit,
 				onOpen: () => {},
 				onCardDecisions: () => {},
-				onMore: () => {}
+				onMore: () => {},
+				pageScrolls: false
 			});
 			await fireEvent.click(screen.getByRole('button', { name: '+ New ticket' }));
 			const field = screen.getByLabelText('New ticket');
@@ -521,7 +533,8 @@ describe('a level with more tickets than it has loaded', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		const todo = within(screen.getByRole('region', { name: 'To do' }));
 		expect(todo.getByText('120 tickets')).toBeTruthy();
@@ -537,7 +550,8 @@ describe('a level with more tickets than it has loaded', () => {
 			onEdit,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		const grip = screen.getByRole('button', { name: 'Move TL-1' });
 		grip.focus();
@@ -592,14 +606,20 @@ describe('a level with more tickets than it has loaded', () => {
 		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 	}
 
-	function renderWideLevel(onEdit = vi.fn(async () => true)) {
+	// Renders the level with more tickets than it has loaded. Its lists
+	// scroll unless `pageScrolls` says the page does.
+	function renderWideLevel({
+		onEdit = vi.fn(async () => true),
+		pageScrolls = false
+	}: { onEdit?: OnEdit; pageScrolls?: boolean } = {}) {
 		return render(Board, {
 			level: wideLevel(),
 			today,
 			onEdit,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls
 		});
 	}
 
@@ -726,7 +746,7 @@ describe('a level with more tickets than it has loaded', () => {
 			useScrollingLayout();
 			const frames = stubFrames();
 			const onEdit = vi.fn(async () => true);
-			renderWideLevel(onEdit);
+			renderWideLevel({ onEdit });
 			// Before the scroll it would land 20th, after the last row in sight.
 			await hold('Moving', ...nearToDoBottom);
 			frames.run(13);
@@ -741,31 +761,37 @@ describe('a level with more tickets than it has loaded', () => {
 			);
 		});
 
-		it('scrolls the board sideways under a card held at its right edge, to land in the column brought there', async () => {
-			// The board ends 10px right of the pointer, which is in the space
-			// between In progress (600 to 890) and Done (900 to 1190).
-			useScrollingLayout(905);
-			const frames = stubFrames();
-			const onEdit = vi.fn(async () => true);
-			renderWideLevel(onEdit);
-			await hold('Moving', 895, 1000);
-			frames.run(2);
-			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
-			await vi.waitFor(() =>
-				expect(onEdit).toHaveBeenCalledWith({
-					kind: 'moveTicket',
-					ticketId: 'TL-1',
-					column: 'done',
-					index: 1
-				})
-			);
-		});
+		it.each([
+			['the lists scroll', false],
+			['the page scrolls', true]
+		])(
+			'scrolls the board sideways under a card held at its right edge, to land in the column brought there, where %s',
+			async (_scroller, pageScrolls) => {
+				// The board ends 10px right of the pointer, which is in the space
+				// between In progress (600 to 890) and Done (900 to 1190).
+				useScrollingLayout(905);
+				const frames = stubFrames();
+				const onEdit = vi.fn(async () => true);
+				renderWideLevel({ onEdit, pageScrolls });
+				await hold('Moving', 895, 300);
+				frames.run(2);
+				window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+				await vi.waitFor(() =>
+					expect(onEdit).toHaveBeenCalledWith({
+						kind: 'moveTicket',
+						ticketId: 'TL-1',
+						column: 'done',
+						index: 1
+					})
+				);
+			}
+		);
 
 		it('scrolls the page on a narrow screen, where the page holds the column', async () => {
 			window.innerWidth = 699;
 			useScrollingLayout();
 			const frames = stubFrames();
-			renderWideLevel();
+			renderWideLevel({ pageScrolls: true });
 			await hold('Moving', 700, window.innerHeight - 10);
 			frames.run(4);
 			expect(document.documentElement.scrollTop).toBeCloseTo(45);
@@ -789,11 +815,33 @@ describe('a level with more tickets than it has loaded', () => {
 			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 		});
 
+		it('scrolls the page, not the column, with four columns where the page scrolls as a whole', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel({ pageScrolls: true });
+			await hold('Moving', 450, window.innerHeight - 10);
+			frames.run(4);
+			expect(document.documentElement.scrollTop).toBeCloseTo(45);
+			expect(toDoList().scrollTop).toBe(0);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('scrolls the column, not the page, with four columns where the lists scroll', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(4);
+			expect(toDoList().scrollTop).toBeCloseTo(45);
+			expect(document.documentElement.scrollTop).toBe(0);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
 		it('stops scrolling at the drop', async () => {
 			useScrollingLayout();
 			const frames = stubFrames();
 			const onEdit = vi.fn(async () => true);
-			renderWideLevel(onEdit);
+			renderWideLevel({ onEdit });
 			await hold('Moving', ...nearToDoBottom);
 			frames.run(2);
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
@@ -835,7 +883,8 @@ describe('a level with more tickets than it has loaded', () => {
 			onEdit,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		await carry('Moving', 450, 1500);
 		await vi.waitFor(() =>
@@ -858,7 +907,8 @@ describe('a level with more tickets than it has loaded', () => {
 			onEdit,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		await fireEvent.click(screen.getByRole('tab', { name: /^To do/ }));
 		await carry('Wide 1', 150, 2120);
@@ -881,7 +931,8 @@ describe('a level with more tickets than it has loaded', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		const todo = within(screen.getByRole('region', { name: 'To do' }));
 		expect(todo.queryByText('No tickets')).toBeNull();
@@ -898,7 +949,8 @@ describe('a level with more tickets than it has loaded', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore: () => {}
+			onMore: () => {},
+			pageScrolls: false
 		});
 		expect(
 			screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s+/g, ' ').trim())
@@ -922,7 +974,8 @@ describe('loading a column on scroll', () => {
 			onEdit: async () => true,
 			onOpen: () => {},
 			onCardDecisions: () => {},
-			onMore
+			onMore,
+			pageScrolls: false
 		});
 	}
 

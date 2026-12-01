@@ -27,6 +27,8 @@
 	import SearchButton from '../lib/board/SearchButton.svelte';
 	import SearchDialog from '../lib/board/SearchDialog.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { phoneQuery } from '../lib/board/layout';
 	import type { Edit, PageData } from '../lib/board/edits';
 	import {
 		editFailureMessage,
@@ -145,6 +147,9 @@
 		load.status === 'loaded' && load.data.level.parent !== null ? load.data.level : undefined
 	);
 	const openTicket = $derived(openLevel?.parent);
+
+	// On a phone the page scrolls as a whole on every view, as its styles say.
+	const phone = new MediaQuery(phoneQuery);
 
 	// This is what a first read that fails says, unless it was refused.
 	const loadFailed = 'Something went wrong loading the board.';
@@ -869,7 +874,7 @@
 	<title>{openTicket === undefined ? 'Ticket Board' : `${openTicket.name} · Ticket Board`}</title>
 </svelte:head>
 
-<main>
+<main class:ticket-open={openLevel !== undefined}>
 	{#if load.status === 'failed'}
 		<p class="status" role="alert">{load.why}</p>
 	{:else if load.status === 'loading'}
@@ -923,6 +928,7 @@
 							onOpen={open}
 							onCardDecisions={openCardDecisions}
 							onMore={loadMore}
+							pageScrolls={phone.current}
 						/>
 					</div>
 					{@render decisionsSidebar()}
@@ -1073,7 +1079,15 @@
 		padding: 16px 20px;
 	}
 
-	/* On a narrow screen the page scrolls as a whole. */
+	/* On a phone the page scrolls as a whole, and so does a ticket's view
+	   below 1000px, where its details sit above its board (`layout.ts`). */
+	@media (max-width: 999px) {
+		main.ticket-open {
+			height: auto;
+			min-height: 100dvh;
+		}
+	}
+
 	@media (max-width: 699px) {
 		main {
 			height: auto;

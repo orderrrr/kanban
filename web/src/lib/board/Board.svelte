@@ -31,9 +31,13 @@
 		onCardDecisions: (ticket: ShownCard) => void;
 		// Asks for the next page of a column that has more to load.
 		onMore: (column: ColumnName) => void;
+		// Whether the page scrolls as a whole at this width, so the columns'
+		// lists do not scroll on their own. The view that shows the board
+		// knows, as it lays out the page.
+		pageScrolls: boolean;
 	}
 
-	let { level, today, onEdit, onOpen, onCardDecisions, onMore }: Props = $props();
+	let { level, today, onEdit, onOpen, onCardDecisions, onMore, pageScrolls }: Props = $props();
 
 	const parent = $derived(parentOf(level));
 
@@ -228,23 +232,20 @@
 	}
 
 	// Scrolls what is under the point by its `edgeSpeed` for `seconds`, and
-	// says whether anything moved. On a narrow screen the page is what
-	// scrolls up and down, as it holds the one column shown. Otherwise the
-	// column's list under the point scrolls up and down, and the board
-	// sideways.
+	// says whether anything moved. The board scrolls sideways. Where the page
+	// scrolls as a whole, the page is what scrolls up and down, as it holds
+	// the columns; otherwise the column's list under the point does.
 	function scrollUnder(x: number, y: number, seconds: number): boolean {
 		if (board === null) return false;
-		if (narrow) {
-			return scrollAlong(
-				document.documentElement,
-				'scrollTop',
-				edgeSpeed(y, 0, innerHeight) * seconds
-			);
-		}
 		let sideways = false;
 		if (contains(board, x, y)) {
 			const area = board.getBoundingClientRect();
 			sideways = scrollAlong(board, 'scrollLeft', edgeSpeed(x, area.left, area.right) * seconds);
+		}
+		if (pageScrolls) {
+			const page = document.documentElement;
+			const down = scrollAlong(page, 'scrollTop', edgeSpeed(y, 0, innerHeight) * seconds);
+			return sideways || down;
 		}
 		const list = [...board.querySelectorAll('[data-column] > ul')].find((each) =>
 			contains(each, x, y)

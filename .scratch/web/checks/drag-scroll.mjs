@@ -2,6 +2,8 @@
 // - at 1440 px, held at the To do list's bottom edge, the list scrolls, and
 //   the card drops lower than the first screen of cards;
 // - at 750 px, held at the board's right edge, the board scrolls sideways;
+//   held at the window's bottom edge, the page scrolls, as a ticket's page
+//   scrolls as a whole below 1000 px, and the To do list does not;
 // - at 390 px (a phone), held at the window's bottom edge, the page scrolls,
 //   and the card drops lower than the first screen.
 // Usage: node drag-scroll.mjs chromium|zen <origin>
@@ -155,6 +157,24 @@ try {
 	await page.quickPointerTo(board.right - 8, 2);
 	await pause(200);
 	await page.release(board.right - 8, 2);
+	await pause(800);
+
+	// 750 px: the page holds the columns, so it scrolls under a card held at
+	// the window's bottom edge, and the list under the card does not.
+	await openProbe(probe.id, 750, 900);
+	const midCard = await box('[data-column="todo"] [data-ticket]');
+	await lift(midCard.left + 30, midCard.bottom - 6, midCard.left + 60, 900 - 8);
+	await pause(1000);
+	const midPage = await page.evaluate('scrollY');
+	const midList = await page.evaluate(`document.querySelector('${list}').scrollTop`);
+	check(
+		'the page, not the To do list, scrolls while the card is held at the window bottom at 750 px',
+		midPage > 0 && midList === 0,
+		`scrollY ${midPage}, list scrollTop ${midList}`
+	);
+	await page.quickPointerTo(midCard.left + 60, 2);
+	await pause(200);
+	await page.release(midCard.left + 60, 2);
 	await pause(800);
 
 	// 390 px: the page scrolls under a card held at the window's bottom edge.
