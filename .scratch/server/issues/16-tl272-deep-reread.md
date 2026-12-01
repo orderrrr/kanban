@@ -1,0 +1,345 @@
+# TL-272: faster re-read of deep columns
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan written 01/12/2026, waiting for the operator's approval.
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Board: TL-272 (under TL-2), In progress.
+Blocked by: none for the plan.
+
+Found by the M23 gate (TL-215, [M23](13-m23-live-updates.md), "Gate" and
+item 3). The operator asked for this ticket on 01/12/2026.
+
+## Goal
+
+A change made elsewhere shows within 200 ms on a page with a column
+scrolled deep, also when the machine is busy. Today, after `changed`, the
+page reads the level and then each further page of a scrolled column one
+after another, and then draws every loaded card again. With Backlog scrolled
+20 pages (1,950 cards) this misses 200 ms under load: 206 to 848 ms in the
+M23 gate.
+
+## Done when
+
+- The deep case of `.scratch/web/checks/live-real.mjs` (a column scrolled 20
+  pages, a rename by the HTTP API and by MCP) passes the 200 ms check in
+  Chromium and Zen under the bench's load (real decision 2), in each of 3
+  runs in each browser. The times before and after are on TL-272.
+- The other lines of `live-real.mjs` still pass.
+- The contract cases for the new read pass against the fake and the real
+  server; `zig build test`, `npm run check` and `npm test` pass.
+- Design sections 4, 5 and 6 and the web changelog say what changed.
+- The gate is passed (the Zig gate for the server items, the web gate for
+  the web items) until a round finds nothing new. TL-272 is resolved only
+  after the operator signs it off.
+
+## What the page does after `changed` today
+
+From `web/src/routes/+page.svelte` (main at 48a4823):
+
+1. `watch` calls back; the callback marks the sidebar and the decisions pane
+   stale and calls `requestRead` (one read under way, one queued).
+2. `readPage` awaits `readLevel(id)`: one `GET /api/levels/{id}` (the
+   level's first 50 cards of each column).
+3. `readLoadedPages` then reads, for each column, the pages after the level's
+   first page until the column holds as many cards as the page showed
+   (`wantedAgain`), or to its end when it was shown to its end. The columns
+   go side by side (`Promise.all`), but within a column `readColumnPages`
+   awaits each `listColumn` before it sends the next, as each page's cursor
+   comes from the page before. For Backlog at 1,950 cards: 19 requests, one
+   after another.
+4. Each page goes through `withPage` (a copy of the column and a `Set` of
+   its IDs), then `load` takes the new level whole. Every card is a new
+   object.
+5. Svelte updates: each `Column` gets a new `tickets` array, so its keyed
+   `{#each}` reconciles all 1,950 rows. The rows have `animate:flip`, so
+   Svelte measures every row before the update and again after it
+   (`getBoundingClientRect`), which forces a full layout. Each `TicketCard`
+   gets a new `ticket` object, so its effects run again, and its row's
+   `{@attach grabbableFor(ticket)}` takes its pointer handler off and puts
+   it back.
+6. The browser draws the frame: a second full layout, as the list is a flex
+   column of 1,950 rows, then paint.
+
+## Findings (measured 01/12/2026)
+
+Set-up: the server and web build of main (48a4823; server in ReleaseSafe)
+on port 4208, on a copy of `one-level-v11-t999999.db` (deleted after),
+Chromium and Zen headless on debugging ports 9413 and 9414. TL-1's Backlog
+scrolled to 1,950 cards. Each run renames the last card through the HTTP
+API and times it as `live-real.mjs` does: from just before the request to
+the paint after the new name shows. The split comes from the page's own
+resource timings. "Load" is the load average on 10 cores. "Busy" means 12
+extra `yes > /dev/null` processes; other work ran on the machine as well.
+
+### Before (main)
+
+| Where | Total | 20 reads | Render (last read to paint) |
+|---|---|---|---|
+| Plain client (Node), 20 reads, quiet | | 13 to 18 ms (first 47) | |
+| Plain client, busy | | 24 to 82 ms | |
+| Chromium, quiet (load 3 to 5) | 94 to 133 ms | 23 to 59 ms | 74 to 90 ms |
+| Chromium, during a bench run (load 21 to 23) | 110 to 159 ms | 25 to 51 ms | 85 to 116 ms |
+| Chromium, busy (load 33 to 43) | 346 to 986 ms | 206 to 950 ms | 110 to 135 ms |
+| Zen, busy (load 33) | 133 to 302 ms | 33 to 204 ms | 84 to 106 ms |
+
+The 20 reads carry 412 KB. A page that deep took 0.5 to 1 ms on the server
+side (the plain client), so the server is not the cost.
+
+### Where the main thread's time goes
+
+A Chromium performance trace of one quiet run (122 ms in all, 96 ms to the
+DOM change) and a CPU profile of an unminified build:
+
+- The reads: about 1 to 2.5 ms each in flight when quiet, with 3 to 7 ms
+  between them in all. Under load each request costs 30 to 100 ms in
+  Chromium, against 1 to 4 ms per page from the plain client at the same
+  time: each request crosses the renderer, the network process and the
+  server, and each crossing waits for a turn on a busy CPU. Twenty in a row
+  pay that twenty times.
+- After the last read, one 59 ms task (74 ms under load):
+  - 34 ms of script: Svelte's effect updates for 1,950 cards (29 ms in the
+    profile), as every card is a new object.
+  - 23 ms in `animate:flip`'s measuring: `getBoundingClientRect` on all
+    1,950 rows (24 ms in the profile), with a forced full layout of 19 ms.
+- Then the frame: 26 ms (42 ms under load), of which a full layout of the
+  list is 16 ms (24 ms under load).
+
+### One request against twenty, in the page
+
+In the page, under load (about 28, busy), 10 tries each: the level and 19
+pages one after another, against the level and one answer of the same 1,900
+cards (a static file of 400 KB served by the same server, as a stand-in for
+one request):
+
+| Browser | 20 reads | 2 reads |
+|---|---|---|
+| Chromium | 39 to 974 ms | 4 to 77 ms (one at 172) |
+| Zen | 27 to 47 ms (one at 1,145) | 7 to 90 ms (one at 992) |
+
+### Render prototypes (in a scratch copy only)
+
+Render is the time from the last read's end to the paint.
+
+| Change | Chromium, quiet | Total, quiet |
+|---|---|---|
+| None (main) | 74 to 90 ms | 94 to 133 ms |
+| (a) A re-read keeps each shown card object whose fields did not change | 52 to 67 ms | 80 to 102 ms |
+| (a) and (b) the `{#each}` keyed by a list of IDs that changes only when a row comes, goes or moves | about 41 to 77 ms | 62 to 118 ms |
+| (c) `content-visibility: auto` and `contain-intrinsic-size: auto 80px` on each row | 26 to 31 ms | 45 to 54 ms |
+| (a), (b) and (c) | 20 to 25 ms | 43 to 59 ms |
+
+(c) lets the browser skip layout and paint for rows out of sight, so both
+full layouts go (the frame drops from 23 to 32 ms to 1 to 4 ms, and
+`flip`'s measuring is cheap). In Zen, quiet, (c) gives a render of 34 to
+43 ms (total 50 to 67 ms). With (c) alone under load (busy, 29 to 48):
+
+| Browser | Total | 20 reads | Render |
+|---|---|---|---|
+| Chromium | 676 to 2,017 ms (all fail) | 624 to 1,958 ms | 43 to 50 ms |
+| Zen | 104 to 543 ms (5 of 8 pass) | 32 to 407 ms | 51 to 77 ms |
+
+So a cheaper render alone cannot pass in Chromium under load: the 20 round
+trips are the cost there.
+
+### The three options
+
+1. **One request for a column's loaded cards.** It removes 19 of the 20
+   round trips: under load, the reads go from 206 to 950 ms to about 4 to
+   77 ms in Chromium. It is the only option that removes the part that grows
+   with load. It touches the server (a query on the column route, a store
+   read, the answer writer), the `Api`, the fake, `http-api.ts`, the
+   contract cases, the page's re-read and the docs. MCP need not change.
+2. **Parallel or partial re-read.**
+   - Parallel is not possible with the cursors as they are: each page's
+     cursor comes from the page before. Re-reading with the cursors the page
+     kept from scrolling can skip a card: when a ticket is added inside page
+     2, page 2 (100 cards) ends one card earlier, and page 3 still starts
+     after page 2's old last card, which no page then gives. The browser
+     also sends at most about 6 requests to one host at a time, one of them
+     the event stream.
+   - Partial (only the pages that changed) needs the event kinds that M23
+     left out: about 15 to 20 items over the server and the page (M23's
+     table).
+3. **A cheaper render.** Prototype (c) is two lines of CSS and removes about
+   two thirds of the render (74 to 135 ms down to 26 to 50 ms), but does
+   nothing for the reads. (a) and (b) save another 5 to 10 ms for a new
+   function and a change to the `{#each}`.
+
+## Recommendation
+
+Option 1, in a form that needs no cursor, with option 3's (c):
+
+- A new query on the column route: `GET /api/levels/{top or id}/columns/{column}?first=<n>`
+  gives the column's first `n` cards (1 to 2,000) and the cursor after them.
+  As it needs no cursor, the page sends it side by side with the level
+  read, so a re-read is one round trip, not two. A column shown past 2,000
+  cards goes on with `after=` pages as today.
+- `content-visibility: auto` on each card row, so a re-read lays out and
+  paints only the rows in sight.
+
+Expected for the deep case under load in Chromium: about 4 to 77 ms of
+reads and 43 to 50 ms of render, so about 50 to 130 ms, against 346 to
+986 ms today. Item 11 measures it.
+
+## The new read
+
+```
+GET /api/levels/{top or id}/columns/{column}?first=<n>   1 ≤ n ≤ 2,000
+→ ColumnPage: { cards: TicketCard[] (the column's first n, or all when it holds fewer), next: cursor | null }
+Api: listColumnFirst(parent: string | null, column: Column, count: number): Promise<ColumnPage>
+types.ts: columnFirstCardsMax = 2000
+```
+
+- `first` and `after` together, neither, `n` of 0, over 2,000 or not a whole
+  number written plainly (`01`, `1e3`, `+5`) is a malformed request, as a
+  bad cursor is today. A parent that is not an ID is `invalid_id`; one not
+  on the board is `not_found`.
+- The server reads the column page by page (100 cards), each page in its
+  own read transaction, and writes each page into the answer as it goes.
+
+## Seams
+
+- The main checkout has someone's uncommitted `.scratch/web/checks/browser.mjs`.
+  Item 11 uses `browser.mjs` as `live-real.mjs` does, from a clean worktree
+  of the commit under test.
+- `+page.svelte`, `Column.svelte`, `http-api.ts` and the contract tests are
+  shared with other web work. Each item starts from main as it is then.
+
+## Plan
+
+Each item gets its reviews (Zig items: `mr-review`, `STYLE.md` and
+`TIGER_STYLE.md`; web items: `mr-review` and `WEB_STYLE.md`; each in its own
+subagent), its findings applied and its own commit (`TL-272.1: …`). Tests
+come first (the `tdd` skill). Items 10 and the "busy" half of 11 depend on
+real decisions 1 and 2.
+
+Server:
+
+- [ ] 1. **Store: the first page of a column.** `store.levels.list_column_first(reader, column, page)`:
+  the first 100 cards of one column and the cursor after them, in one read
+  transaction, checked against the column's count as a level's first page
+  is. Tests: the cards are the level's first 50 and the next page's first
+  50, with the same cursor; a column of fewer than 100 gives all, `next`
+  null; an empty column; a parent not on the board is `NotFound`.
+- [ ] 2. **Operation.** `api.operations.list_column_first`, with the same
+  asserts as `list_column`, so the route calls the store once per page
+  through `operations`, as every route does.
+- [ ] 3. **The column read's query, one type.** `ColumnRead`, a tagged
+  union of `after` (a cursor) and `first` (a count from 1 to
+  `board.limits.column_first_card_count_max`, 2,000, with its comptime
+  asserts), read from the query. `Query` takes `first` as a name, and the
+  column route takes either name but not both. Tests: each case under "The
+  new read" that is malformed, and the two good forms.
+- [ ] 4. **The answer, page by page.** A writer in `answer.zig` that begins
+  a `ColumnPage`, adds one page's cards at a time and ends it with `next`.
+  Test: two pages written through it give the same JSON as one
+  `column_page` with the same cards.
+- [ ] 5. **The route.** `routes.column` with `first`: reads the first page
+  and then pages after its cursor until it has `n` cards or the column
+  ends, writing each page as it goes; the last page is cut to `n`, with
+  `next` after the last card given. Tests (`test_routes`): `first=n` equals
+  the level and pages read one by one, for `n` inside a page, at a page's
+  end and across pages; past the column's end gives all and `next` null;
+  `first=1`; malformed, `invalid_id` and `not_found` cases.
+
+Web:
+
+- [ ] 6. **The `Api` and the fake.** `columnFirstCardsMax` in `types.ts`;
+  `listColumnFirst` in `api.ts` with its contract comment, and in
+  `fake-api.ts` (the fake's `columnPage` from index 0). Tests in
+  `fake-api.test.ts`.
+- [ ] 7. **`http-api.ts`.** `listColumnFirst` sends `?first=`, and refuses
+  an answer with more cards than asked or a card from another column or
+  parent (`notTheShape`), as `listColumn` does. Tests in
+  `http-api.test.ts`.
+- [ ] 8. **Contract cases.** In `api-contract.test.ts`, run against the
+  fake and the real server: the first `n` cards equal the level and pages;
+  `n` past the end; each malformed form; `invalid_id`; `not_found`.
+- [ ] 9. **The page's re-read.** `readPage` sends one `listColumnFirst`
+  for each column that showed more than its first page, side by side with
+  the level read, and takes that column's cards and `next` from it (the
+  count from the level). A column shown past 2,000 cards goes on with
+  `listColumn` from that cursor. When the level read gives another level
+  (the open ticket was removed), the column reads are dropped, and so is
+  their `not_found`. Tests (`live-reload.svelte.test.ts`, with a counting
+  `Api`): a column at 20 pages re-reads with one column request; a column
+  at its first page makes none; a column shown to its end and longer than
+  the cap; a removed open ticket shows the top level with no fault.
+- [ ] 10. **Rows out of sight are not drawn.** `Column.svelte`: each row
+  gets `content-visibility: auto` and `contain-intrinsic-size: auto <h>`,
+  with `<h>` the measured height of a card with a one-line name. In
+  Chromium and Zen, with screenshots: the selection outline, a focus ring,
+  a carry and its drop, and scrolling to load pages still look and work as
+  before (`page-scroll-paging.mjs`, `column-end.mjs`, `drag-scroll.mjs`,
+  `drag-clipping.mjs`, `tab-drop.mjs`).
+- [ ] 11. **The 200 ms check, before and after.** `live-real.mjs` as it is,
+  in Chromium and Zen, on a copy of the one-level file, quiet and under the
+  load of real decision 2, from a clean worktree; 3 runs each on main and on
+  the result. The times go on TL-272.
+- [ ] 12. **Docs.** Design section 4 ("Level reads and paging": the new
+  read and its cap), section 5 (the M20 re-read bullet: one request per
+  deep column, beside the level; the M23 block's deep-case times), section
+  6 (the route table); `web/BRIEF.md`'s list of reads; the web changelog.
+- [ ] 13. **The gate.** The Zig gate over items 1 to 5 and the web gate
+  over items 6 to 10, until a round finds nothing new; `zig build test`,
+  `npm run check` and `npm test` pass; item 11 again on the result.
+
+## Decided (the operator may change any of them)
+
+- **`first=n`, not a count after a cursor.** It keeps the query's rule of
+  one name per request, and as it needs no cursor, the column reads go
+  side by side with the level read: one round trip, not two. Under load in
+  Chromium each round trip costs 30 to 100 ms.
+- **The cap is 2,000 cards** (20 pages, about 400 KB). It covers the deep
+  case in one request, and keeps one answer to about 10 to 20 ms of a
+  request thread on the one-level file (the plain client's 20 reads took
+  13 to 18 ms in all). A column shown further goes on with 100-card pages.
+- **Page by page on the server, each in its own read transaction.** The
+  route reuses the worker's `ColumnPage` slot, so no fixed memory grows,
+  and the cursor rules of design section 4 cover the joins, as they do for
+  the 20 requests today. One transaction for all pages would need the whole
+  answer in memory, or socket writes inside the transaction.
+- **MCP does not change.** Agents read 100 cards at a time with
+  `list_column`; nothing there re-reads a deep column (Web 1.4, build only
+  what is needed now).
+- **The bench does not change.** Its `Rereader` is an upper bound for a
+  normal page's re-read; the browser check times the deep case end to end.
+- **(a) and (b) are left out.** With (c), they save only another 5 to 10 ms
+  quiet, for a new function and a change to the `{#each}`.
+- **`live-real.mjs` does not change.** Its deep case already times this.
+
+## Real decisions for the operator
+
+1. **Scope.** Recommended: option 1 as `first=n` and option 3's (c)
+   (items 1 to 13).
+   - Why: in Chromium under load, 206 to 950 ms of the miss is the 20
+     round trips, and only option 1 removes them; the render (110 to 135 ms
+     under load) is then most of what is left, and (c) cuts it to 43 to
+     50 ms with two lines of CSS. Expected 50 to 130 ms, against 346 to
+     986 ms today.
+   - Option 1 only (items 1 to 9, 11 to 13): the render stays 110 to
+     135 ms under load, so a run with slow reads can still miss 200 ms.
+   - (c) only (items 10 to 13, web only): Chromium under load still took
+     676 to 2,017 ms in every run, so the done-when is not met.
+   - Option 1, (c), and also (a) and (b): another 5 to 10 ms, for more code
+     in `level.ts` and `Column.svelte`.
+   - The cost of (c) the operator may see: a card the page has loaded but
+     never drawn takes the estimated height until it scrolls into sight, so
+     the scroll bar's thumb can shift a little as such cards first show.
+2. **The load for the done-when.** Recommended: the bench's load mix as
+   written (a `zig build bench` run on the full-size board, its 10 clients
+   for 60 s, with the check run during it), with the load average recorded;
+   and the 12 busy processes as a harder case, recorded but not a pass
+   condition.
+   - Why: it is the load the done-when names, and the one the targets in
+     design section 4 are measured at. During one bench run the load
+     average was 21 to 23, and main already passed then (110 to 159 ms).
+     The M23 gate's misses came at load 12 to 64 from other work on the
+     machine, which the 12 busy processes stand in for (load 33 to 43).
+   - The other way: the 12 busy processes as the pass condition. It is
+     reproducible and harder, but a single stall of about 1 s (seen once
+     in each browser, with one request or twenty) would fail a run for a
+     reason this ticket does not touch.
