@@ -13,6 +13,7 @@ import type { BoardStorage } from './fake-api';
 import { MalformedRequest, createFakeApi, storageKey } from './fake-api';
 import type { EventStream } from './http-api';
 import { createHttpApi, idNotText, streamClosed, streamConnecting, streamOpen } from './http-api';
+import { searchRowsMax } from './types';
 
 // A stand-in for the browser's `EventSource`, as Node has none, built on
 // `fetch`. Like a browser, it reports `open` each time it connects, gives an
@@ -110,7 +111,9 @@ export interface StartedServer extends StartedBoard {
 
 export interface ContractTarget {
 	name: string;
-	start(): Promise<StartedBoard>;
+	// Starts an empty board whose searches read at most `searchRows` rows of
+	// the index: the cap, or fewer for a test to reach it.
+	start(searchRows?: number): Promise<StartedBoard>;
 	// Tells whether `error` is how this `Api` fails a malformed request: the fake
 	// throws its own error, and the HTTP `Api` passes on the server's 400, or
 	// fails an ID that is not text before it sends anything.
@@ -137,11 +140,11 @@ class MemoryStorage implements BoardStorage {
 export const fakeTarget: ContractTarget = {
 	name: 'the fake Api',
 	isMalformed: (error) => error instanceof MalformedRequest,
-	async start() {
+	async start(searchRows = searchRowsMax) {
 		const storage = new MemoryStorage();
 		const empty = { tickets: [], generatedNumberNext: 1, comments: [], commentNumberNext: 1 };
 		storage.items.set(storageKey, JSON.stringify(empty));
-		const open = () => createFakeApi(storage, '2026-11-03', () => new Date());
+		const open = () => createFakeApi(storage, '2026-11-03', () => new Date(), searchRows);
 		return { api: open(), reload: async () => open() };
 	}
 };
@@ -155,10 +158,10 @@ export const serverTarget: ContractTarget = {
 	start: startServer
 };
 
-// Starts the server on a new file and a free port, stopped after the test.
-// One reader thread is enough for one test's requests, and keeps each
-// process small.
-export async function startServer(): Promise<StartedServer> {
+// Starts the server on a new file and a free port, stopped after the test,
+// with its searches capped at `searchRows` rows of the index. One reader
+// thread is enough for one test's requests, and keeps each process small.
+export async function startServer(searchRows = searchRowsMax): Promise<StartedServer> {
 	const directory = await mkdtemp(join(tmpdir(), 'kanban-contract-'));
 	let server: ChildProcess | null = null;
 	// Registered before anything starts, so a server that never gets ready
@@ -173,7 +176,16 @@ export async function startServer(): Promise<StartedServer> {
 	async function launch(): Promise<void> {
 		const started = spawn(
 			serverBinary,
-			['--db', database, '--port', String(port), '--readers', '1'],
+			[
+				'--db',
+				database,
+				'--port',
+				String(port),
+				'--readers',
+				'1',
+				'--search-rows',
+				String(searchRows)
+			],
 			{
 				stdio: ['ignore', 'ignore', 'pipe']
 			}

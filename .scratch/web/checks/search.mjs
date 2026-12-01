@@ -3,7 +3,8 @@
 // line about keys; on a desktop it sits near the top, 640px wide, with no
 // Close button. It finds by part word, by a word with one letter wrong, by ID
 // and in a comment, and opens each; a comment on an older page opens with
-// the comment marked and in sight. A colour picked in the ticket's details
+// the comment marked and in sight. A search that stops at its cap says so
+// under its results. A colour picked in the ticket's details
 // tints its card in a second window, through `changed`, and None clears it.
 // It saves screenshots of the tinted cards and the search at each size.
 // Usage: node search.mjs chromium|zen <server binary> <build> <shots dir>
@@ -197,9 +198,15 @@ mkdirSync(scratch, { recursive: true });
 mkdirSync(shots, { recursive: true });
 const database = join(scratch, `${browserName}-search.db`);
 for (const suffix of ['', '-wal', '-shm']) rmSync(database + suffix, { force: true });
-const server = spawn(binary, ['--db', database, '--port', port, '--web', build], {
-	stdio: ['ignore', 'ignore', 'pipe']
-});
+// A search reads at most this many rows of the index: low enough that "note"
+// (the 60 notes on TL-3, in each pass) reaches it, and high enough that no
+// other search here does.
+const searchRows = 40;
+const server = spawn(
+	binary,
+	['--db', database, '--port', port, '--web', build, '--search-rows', String(searchRows)],
+	{ stdio: ['ignore', 'ignore', 'pipe'] }
+);
 try {
 	await new Promise((resolve, reject) => {
 		let text = '';
@@ -321,6 +328,27 @@ try {
 		check('a comment: the list scrolled to the marked comment, and it is in sight', inSight);
 		check('a comment: its mark goes again', await within(`!document.querySelector('.comment.marked')`));
 	}
+
+	// A search that reaches the cap shows what it found, and one quiet line
+	// under it; one that does not reach it has no such line.
+	const cappedLine = `[...document.querySelectorAll('#search-dialog .note')].some((note) => note.textContent.trim() === 'Showing the newest matches only')`;
+	await page.evaluate(`document.getElementById('search-dialog')?.close()`);
+	await waitFor(`!document.getElementById('search-dialog')`, 'closed search');
+	const foundNotes = await search('note');
+	const notes = foundNotes ? JSON.parse(await page.evaluate(firstResult)) : null;
+	check(
+		`the cap: "note" finds TL-3 first (${JSON.stringify(notes)}), and says "Showing the newest matches only"`,
+		notes?.id === 'TL-3' && (await within(cappedLine))
+	);
+	await page.screenshot(join(shots, `${browserName}-search-capped.png`));
+	await page.evaluate(
+		`(() => { const box = ${box}; box.value = 'walrus'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`
+	);
+	check(
+		'the cap: "walrus" does not reach it, and has no such line',
+		await within(`${firstResult}.includes('TL-3') && !(${cappedLine})`)
+	);
+	await page.evaluate(`document.getElementById('search-dialog')?.close()`);
 
 	// A real click opens a second window, as a page may open a window only on
 	// a click; the click does nothing else.

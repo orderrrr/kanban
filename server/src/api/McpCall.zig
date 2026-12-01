@@ -22,6 +22,8 @@ changes: *Changes,
 reader: *store.Connection,
 /// The request thread's memory: its parse buffer and its result slot.
 worker: *Worker,
+/// The most index rows a search reads, from `Site`.
+search_row_count_max: u32,
 
 /// The function that answers a `POST /mcp`. It answers every call itself,
 /// faults included; it fails only when the client left.

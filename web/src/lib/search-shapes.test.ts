@@ -47,7 +47,7 @@ const byComment = {
 };
 
 function page(...results: unknown[]): unknown {
-	return { results };
+	return { results, capped: false };
 }
 
 // Returns a page of `byDescription`, with its match changed by `change`.
@@ -171,8 +171,15 @@ describe('a search page', () => {
 	});
 
 	it('refuses a page without its results', () => {
-		expect(isSearchPage({})).toBe(false);
-		expect(isSearchPage({ results: null })).toBe(false);
+		expect(isSearchPage({ capped: false })).toBe(false);
+		expect(isSearchPage({ results: null, capped: false })).toBe(false);
 		expect(isSearchPage(null)).toBe(false);
+	});
+
+	it('takes a page that stopped at the cap, and refuses one that does not say', () => {
+		expect(isSearchPage({ results: [byName], capped: true })).toBe(true);
+		expect(isSearchPage({ results: [byName] })).toBe(false);
+		expect(isSearchPage({ results: [byName], capped: 'yes' })).toBe(false);
+		expect(isSearchPage({ results: [byName], capped: null })).toBe(false);
 	});
 });

@@ -314,7 +314,8 @@ pub fn decision_page(json: *Json, page: *const decisions.Page) Json.Error!void {
     try json.endObject();
 }
 
-/// `{ results }`: each `{ ticketId, ticketName, column, match }`, best first.
+/// `{ results, capped }`: each result `{ ticketId, ticketName, column, match }`,
+/// best first; `capped` when the search stopped at its cap (rule 9).
 pub fn search_page(json: *Json, page: *const store.search.Page) Json.Error!void {
     const results = page.slice();
     std.debug.assert(results.len == page.result_count);
@@ -324,6 +325,8 @@ pub fn search_page(json: *Json, page: *const store.search.Page) Json.Error!void 
     try json.beginArray();
     for (results) |*result| try search_result(json, result);
     try json.endArray();
+    try json.objectField("capped");
+    try json.write(page.capped);
     try json.endObject();
 }
 

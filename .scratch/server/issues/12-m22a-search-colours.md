@@ -110,7 +110,9 @@ index): the page turns code points into string positions itself (`[...text]`).
 A mark never splits a code point.
 
 ```
-SearchPage: { results: SearchResult[] }            (at most 50, best first; one result per ticket)
+SearchPage: { results: SearchResult[], capped: boolean }
+                                                   (at most 50, best first; one result per ticket;
+                                                    capped: the search stopped at rule 9's cap, M22a.27)
 ```
 
 Limits (`types.ts` and `board.limits`): a query is 3 to 100 characters after
@@ -166,6 +168,16 @@ word of 3 or more; the Unicode version of the lower-case table.
    40 before the first mark (from the start if that is less than 40 in, and
    ending at the text's end if that is less than 160 after), with the marks
    that start inside it, each cut at its end. No "…" is added.
+9. **The cap** (the operator, 01/12/2026, from the server gate; M22a.27). A
+   search reads at most 100,000 rows of the index, over both passes. Every
+   row the index proposes counts, a row of a ticket already among the
+   results too. When the index has one more row to give past the cap, the
+   search stops there and answers with the results it has, with `capped:
+   true`; else `capped` is false. The index gives the newest rows first, so
+   a capped search can miss only older matches. At 160,000 to 360,000 rows
+   a second, the cap keeps a search to about 0.3 to 0.6 s at full size. The
+   page shows a capped answer as one quiet line under the results: "Showing
+   the newest matches only".
 
 Routes and tools:
 
@@ -327,6 +339,40 @@ colour half of 17.
   `changed`; 1440×900 and 390×844 screenshots beside the mockup.
 - [ ] 26. **Web docs and gate.** `web/MILESTONES.md`, the README where it
   names features, and the web gate.
+
+Added after the server gate (the operator, 01/12/2026), board TL-274:
+
+- [ ] 27. **The search row cap (rule 9).** One commit, `M22a.27: cap the
+  rows a search reads`, then one for its reviews. Steps, test first:
+  - a. `board.limits.search_row_count_max` (100,000) with its reason, and
+    `searchRowsMax` beside the other limits in `types.ts`.
+  - b. `store.search.search` takes the cap; `Page` counts the rows read over
+    both passes and says `capped`. Tests (cap made small): two matching
+    tickets read 4 rows (2 a pass), so a cap of 4 is not capped and a cap of
+    3 is, with the same results; of five, a cap of 4 gives the 4 newest,
+    capped; a page that fills before the cap is not capped.
+  - c. `answer.search_page` writes `capped`. Test: the route's body.
+  - d. The test seam: `--search-rows <1 to 100,000>` on the binary (default
+    the cap), kept on `Site` and passed by the search route and by
+    `search_tickets` (through `McpCall`). Tests: the flag's parse and
+    bounds; the route and the tool with a small cap.
+  - e. `search_tickets`'s description says when `capped` is true.
+  - f. `SearchPage.capped` in `types.ts`, checked by `isSearchPage`. Tests:
+    the guard with and without it.
+  - g. The fake reads rows as the server does (by pass, by field, newest
+    first, each row the index would propose) and stops at its cap, a
+    parameter of `createFakeApi` (default `searchRowsMax`). Tests: as b.
+  - h. Contract cases on the fake and the server, each started with a small
+    cap (`ContractTarget.start`'s option; `--search-rows` for the server).
+  - i. `SearchDialog`: "Showing the newest matches only" under the results
+    when `capped`. Tests: shown when capped, with and without results;
+    absent when not.
+  - j. `search.mjs`: a step on a server started with a small cap that shows
+    the line.
+  - k. Docs: design section 6 (and 4's search notes), the web CHANGELOG,
+    `web/MILESTONES.md`'s search limits line.
+  - Measure: the gate's slow searches and two normal ones over HTTP on a
+    clone of the full board, before and after (port 4209).
 
 ## Decided (the operator may change any of them)
 

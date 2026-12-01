@@ -134,6 +134,8 @@ pub const Board = struct {
     request_buffer: [request_bytes_max]u8,
     /// The next request's ID.
     id_next: u32,
+    /// The site's search cap: the cap, or fewer to reach it.
+    search_row_count_max: u32,
 
     pub fn create() !*Board {
         const board_test = try std.testing.allocator.create(Board);
@@ -153,6 +155,7 @@ pub const Board = struct {
             .clock = clock_fixed,
         };
         board_test.id_next = 1;
+        board_test.search_row_count_max = board.limits.search_row_count_max;
         return board_test;
     }
 
@@ -164,7 +167,13 @@ pub const Board = struct {
 
     /// Serves `request_text` and reads back its answer.
     pub fn serve(board_test: *Board, request_text: []const u8) !Answer {
-        const site: api.Site = .{ .port = port, .web = null, .io = std.testing.io, .mcp = handle };
+        const site: api.Site = .{
+            .port = port,
+            .web = null,
+            .io = std.testing.io,
+            .mcp = handle,
+            .search_row_count_max = board_test.search_row_count_max,
+        };
         var in: std.Io.Reader = .fixed(request_text);
         var out: std.Io.Writer = .fixed(&board_test.answer_buffer);
         const served: api.request.Served = .{

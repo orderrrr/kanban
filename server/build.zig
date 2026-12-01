@@ -169,6 +169,7 @@ fn build_modules_executables(
         .target = settings.target,
         .optimize = settings.optimize,
         .imports = &.{
+            .{ .name = "board", .module = libraries.board },
             .{ .name = "sqlite", .module = libraries.sqlite },
             .{ .name = "store", .module = libraries.store },
             .{ .name = "api", .module = libraries.api },

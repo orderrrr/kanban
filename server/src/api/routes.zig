@@ -385,18 +385,20 @@ pub fn decision_record(
 }
 
 /// `GET /api/search?q=`: the best tickets for the text `q`, at most
-/// `board.limits.search_result_count_max`. The text must be UTF-8 once
-/// decoded: a client sends no other.
+/// `board.limits.search_result_count_max`, from at most `row_count_max` rows
+/// of the index. The text must be UTF-8 once decoded: a client sends no
+/// other.
 pub fn search(
     reader: *store.Connection,
     worker: *Worker,
     request: *Request,
     query: *const Query,
+    row_count_max: u32,
 ) RouteError!void {
     var text_buffer: [Query.value_bytes_max]u8 = undefined;
     const text = try query.required(.q, &text_buffer);
     if (!std.unicode.utf8ValidateSlice(text)) return error.Malformed;
-    const result = try operations.search(reader, &worker.result, text);
+    const result = try operations.search(reader, &worker.result, text, row_count_max);
     std.debug.assert(result.result_count <= board.limits.search_result_count_max);
     try respond_json(request, .ok, result, answer.search_page);
 }
@@ -446,6 +448,8 @@ const test_routes = struct {
         streams: Streams,
         changes: Changes,
         answer_buffer: [256 * 1024]u8,
+        /// The site's search cap: the cap, or fewer to reach it.
+        search_row_count_max: u32,
 
         fn create() !*Board {
             const board_test = try std.testing.allocator.create(Board);
@@ -458,6 +462,7 @@ const test_routes = struct {
             // It only counts changes: its thread never runs.
             board_test.streams = .{ .io = std.testing.io };
             test_http.changes_init(&board_test.changes, &board_test.store, &board_test.streams);
+            board_test.search_row_count_max = board.limits.search_row_count_max;
             return board_test;
         }
 
@@ -510,8 +515,9 @@ const test_routes = struct {
             const reader = &board_test.store.readers[0];
             const answer_buffer = &board_test.answer_buffer;
             const changes = &board_test.changes;
-            const site = &test_http.site_none;
-            return test_http.serve_on(site, changes, reader, request_text, answer_buffer);
+            var site = test_http.site_none;
+            site.search_row_count_max = board_test.search_row_count_max;
+            return test_http.serve_on(&site, changes, reader, request_text, answer_buffer);
         }
 
         /// `GET target` on this board.
@@ -951,11 +957,35 @@ test "a search answers with its results, best first" {
         "\"marks\":[[4,9]]}}," ++
         "{\"ticketId\":\"TL-3\",\"ticketName\":\"Page\",\"column\":\"backlog\"," ++
         "\"match\":{\"in\":\"comment\",\"text\":\"Login fails.\",\"marks\":[[0,5]]," ++
-        "\"commentId\":\"C-1\",\"at\":\"2026-11-23T10:00:00.000Z\"}}]}";
+        "\"commentId\":\"C-1\",\"at\":\"2026-11-23T10:00:00.000Z\"}}]," ++
+        "\"capped\":false}";
     try std.testing.expectEqualStrings(expected, found.body);
     const by_id = try board_test.get("/api/search?q=TL-2");
     const id_match = "\"match\":{\"in\":\"id\",\"marks\":[[0,4]]}";
     try std.testing.expect(std.mem.indexOf(u8, by_id.body, id_match) != null);
+}
+
+// Rule 9: the two tickets' rows are read once in each pass, 4 rows in all,
+// so a cap of 4 reads them all and a cap of 3 stops the search, with the same
+// results.
+test "a search says when it stopped at its cap" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    try board_test.add_ticket(null, "Login");
+    const login = "\"ticketName\":\"Login\",\"column\":\"backlog\"," ++
+        "\"match\":{\"in\":\"name\",\"marks\":[[0,5]]}}";
+    const results = "{\"results\":[{\"ticketId\":\"TL-2\"," ++ login ++
+        ",{\"ticketId\":\"TL-1\"," ++ login ++ "]";
+    board_test.search_row_count_max = 4;
+    const whole = try board_test.get("/api/search?q=login");
+    try std.testing.expectEqual(200, whole.status);
+    try std.testing.expectEqualStrings(results ++ ",\"capped\":false}", whole.body);
+    board_test.search_row_count_max = 3;
+    const capped = try board_test.get("/api/search?q=login");
+    try std.testing.expectEqual(200, capped.status);
+    try std.testing.expectEqualStrings(results ++ ",\"capped\":true}", capped.body);
 }
 
 // A search's query: an empty one or 2 characters give no results, spaces
@@ -970,10 +1000,10 @@ test "a search reads its query to the limits and refuses past them" {
     try board_test.add_ticket(null, "Login");
     const short = try board_test.get("/api/search?q=lo");
     try std.testing.expectEqual(200, short.status);
-    try std.testing.expectEqualStrings("{\"results\":[]}", short.body);
+    try std.testing.expectEqualStrings("{\"results\":[],\"capped\":false}", short.body);
     const empty = try board_test.get("/api/search?q=");
     try std.testing.expectEqual(200, empty.status);
-    try std.testing.expectEqualStrings("{\"results\":[]}", empty.body);
+    try std.testing.expectEqualStrings("{\"results\":[],\"capped\":false}", empty.body);
     const padded = try board_test.get("/api/search?q=%20%20login%09");
     try std.testing.expectEqual(200, padded.status);
     try std.testing.expect(std.mem.indexOf(u8, padded.body, "\"ticketId\":\"TL-1\"") != null);
@@ -981,7 +1011,7 @@ test "a search reads its query to the limits and refuses past them" {
     const longest = "/api/search?q=" ++ comptime store.testing.repeated(emoji, 100);
     const read = try board_test.send(.GET, longest, null);
     try std.testing.expectEqual(200, read.status);
-    try std.testing.expectEqualStrings("{\"results\":[]}", read.body);
+    try std.testing.expectEqualStrings("{\"results\":[],\"capped\":false}", read.body);
     const too_long = "/api/search?q=" ++ comptime store.testing.repeated("a", 101);
     try expect_refusals(board_test, &.{
         .{ .GET, too_long, null, 422, "too_long" },

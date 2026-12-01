@@ -95,6 +95,7 @@ pub fn search_tickets(
         call.reader,
         &call.worker.result,
         given.query.value,
+        call.search_row_count_max,
     ) catch |cause| return refused_or_fault(cause, null);
     std.debug.assert(page.result_count <= board.limits.search_result_count_max);
     return .{ .value = .{ .search_page = page } };
@@ -1196,6 +1197,21 @@ test "set_ticket_colour refuses as its route does" {
     try expect_refusal_cases(board_test, &cases);
 }
 
+// Rule 9: the search reads the one matching name in each pass, 2 rows, so a
+// cap of 1 stops it after its one result and says so.
+test "search_tickets says when it stopped at its cap" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    board_test.search_row_count_max = 1;
+    var capped = try board_test.call("search_tickets", "{\"query\":\"login\"}");
+    defer capped.deinit();
+    const page = (try capped.structured()).object;
+    try std.testing.expectEqual(1, page.get("results").?.array.items.len);
+    try std.testing.expect(page.get("capped").?.bool);
+}
+
 // A search gives its results, best first, as the route does; under 3
 // characters it gives none; a query that is not a string is bad arguments,
 // and one over 100 characters is too long, with a sentence that names the
@@ -1215,6 +1231,7 @@ test "search_tickets finds tickets and refuses as its route does" {
     const comment_match = results[1].object.get("match").?.object;
     try std.testing.expectEqualStrings("comment", comment_match.get("in").?.string);
     try std.testing.expectEqualStrings("C-1", comment_match.get("commentId").?.string);
+    try std.testing.expect(!(try found.structured()).object.get("capped").?.bool);
     var short = try board_test.call("search_tickets", "{\"query\":\"lo\"}");
     defer short.deinit();
     const none = (try short.structured()).object.get("results").?.array.items;

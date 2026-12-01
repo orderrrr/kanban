@@ -958,7 +958,8 @@ describe('the search request', () => {
 				column: 'backlog',
 				match: { in: 'name', marks: [[0, 5]] }
 			}
-		]
+		],
+		capped: false
 	};
 
 	it('sends the query in the address and reads the results', async () => {
@@ -969,6 +970,11 @@ describe('the search request', () => {
 		]);
 	});
 
+	it('reads a page that stopped at the cap', async () => {
+		const capped = { ...page, capped: true };
+		expect(await stubFetch(json(200, capped)).api.searchTickets('login')).toEqual(capped);
+	});
+
 	it('sends a lone surrogate as the replacement character', async () => {
 		const { api, sent } = stubFetch(json(200, page));
 		await api.searchTickets('log\uD83D');
@@ -976,8 +982,10 @@ describe('the search request', () => {
 	});
 
 	it('fails an answer that is not a search page as a fault', async () => {
-		const twice = { results: [page.results[0], page.results[0]] };
+		const twice = { ...page, results: [page.results[0], page.results[0]] };
 		await expectFault(stubFetch(json(200, twice)).api.searchTickets('login'), 'not the shape');
+		const unsaid = { results: page.results };
+		await expectFault(stubFetch(json(200, unsaid)).api.searchTickets('login'), 'not the shape');
 		await expectFault(stubFetch(json(200, {})).api.searchTickets('login'), 'not the shape');
 	});
 

@@ -9,6 +9,7 @@
 const std = @import("std");
 const socket = @import("socket.zig");
 const log = @import("log");
+const board = @import("board");
 const store_module = @import("store");
 const Store = store_module.Store;
 const limits = @import("limits.zig");
@@ -71,6 +72,9 @@ pub const Options = struct {
     /// The event streams' heartbeat and write timeout: the limits, or short
     /// ones in tests.
     stream_timings: Streams.Timings = .{},
+    /// The most index rows one search reads: the cap, or fewer from
+    /// `--search-rows`, so a test can reach it on a small board.
+    search_row_count_max: u32 = board.limits.search_row_count_max,
 };
 
 pub const ListenError = error{
@@ -121,6 +125,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .web = options.web,
         .io = options.io,
         .mcp = options.mcp,
+        .search_row_count_max = options.search_row_count_max,
     };
     server.streams = .{ .io = options.io, .timings = options.stream_timings };
     server.changes = .{

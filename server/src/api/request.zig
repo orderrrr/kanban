@@ -109,6 +109,7 @@ fn handle_route(served: *const Served, request: *std.http.Server.Request) Error!
             .changes = served.changes,
             .reader = served.reader,
             .worker = served.worker,
+            .search_row_count_max = served.site.search_row_count_max,
         }),
         else => try handle_route_api(served, request, &parsed.route, query, body),
     }
@@ -168,7 +169,10 @@ fn handle_route_api(
             try routes.comment_add(served.changes, served.worker, request, query, &change);
         },
         .comment_remove => |id| try routes.comment_remove(served.changes, request, query, id),
-        .search => try routes.search(served.reader, served.worker, request, query),
+        .search => {
+            const row_count_max = served.site.search_row_count_max;
+            try routes.search(served.reader, served.worker, request, query, row_count_max);
+        },
         .decision_list,
         .decision_get,
         .decision_decide,

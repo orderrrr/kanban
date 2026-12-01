@@ -1,6 +1,7 @@
 //! What the operator passes on the command line.
 
 const std = @import("std");
+const board = @import("board");
 const store = @import("store");
 const api = @import("api");
 
@@ -25,6 +26,10 @@ pub const Serve = struct {
     /// The web build's directory, from `--web`, borrowed as `path` is; null
     /// to serve no web files.
     web: ?[:0]const u8,
+    /// The most index rows one search reads, from `--search-rows`: the cap
+    /// when not given. Fewer is for tests, which reach the cap on a small
+    /// board.
+    search_row_count_max: u32,
 };
 
 /// The reader count when `--readers` is not given, as in the design.
@@ -33,13 +38,18 @@ pub const reader_count_default = 8;
 /// What to print when the arguments are wrong.
 pub const usage = std.fmt.comptimePrint(
     "usage: server --db <file> [--readers <1 to {d}>] " ++
-        "([--port <{d} to {d}>] [--web <directory>] | --check)",
-    .{ store.Store.reader_count_max, api.limits.port_min, std.math.maxInt(u16) },
+        "([--port <{d} to {d}>] [--web <directory>] [--search-rows <1 to {d}>] | --check)",
+    .{
+        store.Store.reader_count_max,
+        api.limits.port_min,
+        std.math.maxInt(u16),
+        board.limits.search_row_count_max,
+    },
 );
 
-/// The flags that take one value (`--db`, `--readers`, `--port`, `--web`),
-/// and those that take none (`--check`).
-const value_flag_count = 4;
+/// The flags that take one value (`--db`, `--readers`, `--port`, `--web`,
+/// `--search-rows`), and those that take none (`--check`).
+const value_flag_count = 5;
 const bare_flag_count = 1;
 /// The most arguments `parse` reads: every flag once, with its value.
 pub const argument_count_max = value_flag_count * 2 + bare_flag_count;
@@ -53,56 +63,39 @@ comptime {
 
 /// Reads the arguments after the program's name. Each flag is given once;
 /// each but `--check` takes one value; `--db` is required; `--check` takes
-/// neither `--port` nor `--web`, as a check serves nothing.
+/// neither `--port`, `--web` nor `--search-rows`, as a check serves nothing.
 pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
     if (arguments.len > argument_count_max) return error.Usage;
-    var path: ?[:0]const u8 = null;
-    var reader_count: ?u8 = null;
-    var port: ?u16 = null;
-    var web: ?[:0]const u8 = null;
-    var check = false;
+    var read: Read = .{};
     var index: u8 = 0;
     while (index < arguments.len) {
         const flag = arguments[index];
         if (std.mem.eql(u8, flag, "--check")) {
-            if (check) return error.Usage;
-            check = true;
+            if (read.check) return error.Usage;
+            read.check = true;
             index += 1;
             continue;
         }
         if (index + 1 == arguments.len) return error.Usage; // A flag with no value.
         std.debug.assert(index + 1 < arguments.len);
-        const value = arguments[index + 1];
+        try read.value_read(flag, arguments[index + 1]);
         index += 2;
-        // A value that looks like a flag means a value is missing before it.
-        if (std.mem.startsWith(u8, value, "--")) return error.Usage;
-        if (std.mem.eql(u8, flag, "--db")) {
-            if (path != null) return error.Usage;
-            if (value.len == 0) return error.Usage;
-            path = value;
-        } else if (std.mem.eql(u8, flag, "--readers")) {
-            if (reader_count != null) return error.Usage;
-            reader_count = try api.arguments.number_parse(u8, value);
-        } else if (std.mem.eql(u8, flag, "--port")) {
-            if (port != null) return error.Usage;
-            port = try api.arguments.number_parse(u16, value);
-        } else if (std.mem.eql(u8, flag, "--web")) {
-            if (web != null) return error.Usage;
-            if (value.len == 0) return error.Usage;
-            web = value;
-        } else {
-            return error.Usage;
-        }
     }
     std.debug.assert(index == arguments.len);
-    const mode: Mode = if (check) mode: {
-        if (port != null) return error.Usage;
-        if (web != null) return error.Usage;
+    const mode: Mode = if (read.check) mode: {
+        if (read.port != null) return error.Usage;
+        if (read.web != null) return error.Usage;
+        if (read.search_row_count_max != null) return error.Usage;
         break :mode .check;
-    } else .{ .serve = .{ .port = port orelse api.limits.port_default, .web = web } };
+    } else .{ .serve = .{
+        .port = read.port orelse api.limits.port_default,
+        .web = read.web,
+        .search_row_count_max = read.search_row_count_max orelse
+            board.limits.search_row_count_max,
+    } };
     const given: Arguments = .{
-        .path = path orelse return error.Usage,
-        .reader_count = reader_count orelse reader_count_default,
+        .path = read.path orelse return error.Usage,
+        .reader_count = read.reader_count orelse reader_count_default,
         .mode = mode,
     };
     if (given.reader_count < 1) return error.Usage;
@@ -111,12 +104,53 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
         .check => {},
         .serve => |serve| {
             if (serve.port < api.limits.port_min) return error.Usage;
-            std.debug.assert(serve.port >= api.limits.port_min);
+            if (serve.search_row_count_max < 1) return error.Usage;
+            if (serve.search_row_count_max > board.limits.search_row_count_max) {
+                return error.Usage;
+            }
         },
     }
     std.debug.assert(given.path.len > 0);
     return given;
 }
+
+/// The flags `parse` has read so far, each null (or false) until it is
+/// given.
+const Read = struct {
+    path: ?[:0]const u8 = null,
+    reader_count: ?u8 = null,
+    port: ?u16 = null,
+    web: ?[:0]const u8 = null,
+    search_row_count_max: ?u32 = null,
+    check: bool = false,
+
+    /// Reads `value` for `flag`, a flag that takes one. A flag given twice,
+    /// an unknown one, or a value that looks like a flag (a value is missing
+    /// before it) is `Usage`.
+    fn value_read(read: *Read, flag: []const u8, value: [:0]const u8) error{Usage}!void {
+        if (std.mem.startsWith(u8, value, "--")) return error.Usage;
+        if (std.mem.eql(u8, flag, "--db")) {
+            if (read.path != null) return error.Usage;
+            if (value.len == 0) return error.Usage;
+            read.path = value;
+        } else if (std.mem.eql(u8, flag, "--readers")) {
+            if (read.reader_count != null) return error.Usage;
+            read.reader_count = try api.arguments.number_parse(u8, value);
+        } else if (std.mem.eql(u8, flag, "--port")) {
+            if (read.port != null) return error.Usage;
+            read.port = try api.arguments.number_parse(u16, value);
+        } else if (std.mem.eql(u8, flag, "--web")) {
+            if (read.web != null) return error.Usage;
+            if (value.len == 0) return error.Usage;
+            read.web = value;
+        } else if (std.mem.eql(u8, flag, "--search-rows")) {
+            if (read.search_row_count_max != null) return error.Usage;
+            read.search_row_count_max = try api.arguments.number_parse(u32, value);
+        } else {
+            return error.Usage;
+        }
+    }
+};
 
 test "the file and the reader count are read in either order" {
     const given = try Arguments.parse(&.{ "--readers", "4", "--db", "board.db" });
@@ -159,6 +193,16 @@ test "the port and the web build are read" {
     try std.testing.expectEqual(65535, highest.mode.serve.port);
 }
 
+test "the search cap is the cap unless --search-rows gives fewer" {
+    const default = try Arguments.parse(&.{ "--db", "board.db" });
+    const cap = board.limits.search_row_count_max;
+    try std.testing.expectEqual(cap, default.mode.serve.search_row_count_max);
+    const fewest = try Arguments.parse(&.{ "--db", "board.db", "--search-rows", "1" });
+    try std.testing.expectEqual(1, fewest.mode.serve.search_row_count_max);
+    const most = try Arguments.parse(&.{ "--search-rows", "100000", "--db", "board.db" });
+    try std.testing.expectEqual(cap, most.mode.serve.search_row_count_max);
+}
+
 test "a check is read with the file and its readers" {
     const given = try Arguments.parse(&.{ "--check", "--readers", "2", "--db", "board.db" });
     try std.testing.expectEqual(.check, std.meta.activeTag(given.mode));
@@ -166,12 +210,14 @@ test "a check is read with the file and its readers" {
 }
 
 // The most arguments: every flag once, with its value (a check takes no
-// port or web build, so the most is with `--port` and `--web`).
+// port, web build or search cap, so the most is with those).
 test "the most arguments are read" {
     const given = try Arguments.parse(&.{
-        "--db", "board.db", "--readers", "8", "--port", "4180", "--web", "w",
+        "--db",          "board.db", "--readers", "8", "--port", "4180", "--web", "w",
+        "--search-rows", "5",
     });
     try std.testing.expectEqualStrings("w", given.mode.serve.web.?);
+    try std.testing.expectEqual(5, given.mode.serve.search_row_count_max);
 }
 
 test "wrong arguments are a usage error" {
@@ -206,11 +252,19 @@ test "wrong arguments are a usage error" {
         &.{ "--check", "--db" },
         &.{ "--db", "board.db", "--check", "--port", "4180" },
         &.{ "--db", "board.db", "--check", "--web", "w" },
+        &.{ "--db", "board.db", "--search-rows", "0" },
+        &.{ "--db", "board.db", "--search-rows", "100001" },
+        &.{ "--db", "board.db", "--search-rows", "4294967296" },
+        &.{ "--db", "board.db", "--search-rows", "1", "--search-rows", "1" },
+        &.{ "--db", "board.db", "--check", "--search-rows", "5" },
         // Unknown flags, with a value and without.
         &.{ "--db", "board.db", "--host", "x" },
         &.{ "--db", "board.db", "--verbose" },
         // One argument past the most.
-        &.{ "--db", "board.db", "--readers", "8", "--port", "4180", "--web", "w", "--check", "x" },
+        &.{
+            "--db",          "board.db", "--readers", "8", "--port", "4180", "--web", "w",
+            "--search-rows", "5",        "--check",   "x",
+        },
     };
     for (wrong) |arguments| {
         try std.testing.expectError(error.Usage, Arguments.parse(arguments));

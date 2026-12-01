@@ -175,6 +175,7 @@ fn run_serve(
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
+        .search_row_count_max = serve.search_row_count_max,
     }) catch |cause| {
         log.Logger.err("cannot start serving on 127.0.0.1:{d}: {t}", .{
             serve.port,

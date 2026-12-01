@@ -106,6 +106,11 @@ export const searchQueryCharsMin = 3;
 export const searchQueryCharsMax = 100;
 // A search gives at most this many results, the best first.
 export const searchResultsMax = 50;
+// A search reads at most this many rows of the index, over both its passes
+// (exact, then fuzzy), the newest first. A common part of a word could
+// otherwise make one search read most of a full board's rows, for up to a
+// minute; with the cap it takes under a second, and may miss older matches.
+export const searchRowsMax = 100_000;
 // A description or comment match shows this much of the text at most,
 // starting this many characters before its first mark where it can.
 export const snippetCharsMax = 160;
@@ -280,9 +285,12 @@ export type SearchMatch =
 	| { in: 'description'; text: string; marks: Mark[] }
 	| { in: 'comment'; text: string; marks: Mark[]; commentId: string; at: string };
 
-// A search's results, the best first, one for each ticket at most.
+// A search's results, the best first, one for each ticket at most. `capped`
+// says the search stopped at `searchRowsMax` rows with more to read, so older
+// matches may be missing.
 export interface SearchPage {
 	results: SearchResult[];
+	capped: boolean;
 }
 
 // A decision is a question an agent asks on a ticket, for the operator to decide. Its
@@ -589,7 +597,8 @@ export function isSearchPage(value: unknown): value is SearchPage {
 	if (!('results' in value) || !Array.isArray(value.results)) return false;
 	const results: unknown[] = value.results;
 	if (results.length > searchResultsMax || !results.every(isSearchResult)) return false;
-	return new Set(results.map((result) => result.ticketId)).size === results.length;
+	if (new Set(results.map((result) => result.ticketId)).size !== results.length) return false;
+	return 'capped' in value && typeof value.capped === 'boolean';
 }
 
 function isSearchResult(value: unknown): value is SearchResult {

@@ -10,6 +10,7 @@ import {
 	searchQueryCharsMin,
 	missingCharWordCharsMin,
 	searchResultsMax,
+	searchRowsMax,
 	snippetCharsMax,
 	snippetLeadChars,
 	wrongCharWordCharsMin
@@ -37,12 +38,13 @@ function movingClock(): () => Date {
 	return () => new Date(Date.UTC(2026, 10, 3, 9, 0, seconds++));
 }
 
-// Gives a fake `Api` over an empty board.
-function emptyApi(): Api {
+// Gives a fake `Api` over an empty board, whose searches read at most
+// `searchRows` rows of the index.
+function emptyApi(searchRows = searchRowsMax): Api {
 	const storage = new MemoryStorage();
 	const board = { tickets: [], generatedNumberNext: 1, comments: [], commentNumberNext: 1 };
 	storage.items.set(storageKey, JSON.stringify(board));
-	return createFakeApi(storage, today, movingClock());
+	return createFakeApi(storage, today, movingClock(), searchRows);
 }
 
 // Adds a top-level ticket named `name` with `description`, and gives its ID.
@@ -438,6 +440,12 @@ describe('searchTickets on the fake', () => {
 			expect(await search(api, 'backup')).toHaveLength(searchResultsMax);
 		});
 
+		it('say they did not stop at the cap', async () => {
+			const api = emptyApi();
+			await addTicket(api, 'Backup');
+			expect((await api.searchTickets('backup')).capped).toBe(false);
+		});
+
 		it('leave out a removed ticket and a removed comment', async () => {
 			const api = emptyApi();
 			const gone = await addTicket(api, 'Backup');
@@ -446,6 +454,54 @@ describe('searchTickets on the fake', () => {
 			const comment = await api.addComment(kept, 'backup');
 			await api.removeComment(comment.id);
 			expect(await search(api, 'backup')).toEqual([]);
+		});
+	});
+
+	// The fake reads the rows the server's index would give, in its order:
+	// each pass (exact, then fuzzy) reads each field's rows, newest first.
+	describe('the cap', () => {
+		it('counts the rows read over both passes', async () => {
+			// Each pass reads both names: 4 rows.
+			const whole = emptyApi(4);
+			const capped = emptyApi(3);
+			for (const api of [whole, capped]) {
+				await addTicket(api, 'Backup');
+				await addTicket(api, 'Backup');
+			}
+			const results = await search(whole, 'backup');
+			expect(results).toHaveLength(2);
+			expect((await whole.searchTickets('backup')).capped).toBe(false);
+			expect(await capped.searchTickets('backup')).toEqual({ results, capped: true });
+		});
+
+		it('gives the newest matches it read', async () => {
+			const api = emptyApi(4);
+			const ids: string[] = [];
+			for (let count = 0; count < 5; count++) ids.push(await addTicket(api, 'Backup'));
+			const page = await api.searchTickets('backup');
+			expect(page.capped).toBe(true);
+			expect(page.results.map((result) => result.ticketId)).toEqual(ids.slice(1).reverse());
+		});
+
+		it('is not reached by a page that fills at it', async () => {
+			const api = emptyApi(searchResultsMax);
+			for (let count = 0; count <= searchResultsMax; count++) await addTicket(api, 'Login');
+			const page = await api.searchTickets('login');
+			expect(page.results).toHaveLength(searchResultsMax);
+			expect(page.capped).toBe(false);
+		});
+
+		it('counts the rows a short word beside a common one does not match', async () => {
+			// Each pass reads all three comments, which "q" then fails.
+			const whole = emptyApi(6);
+			const capped = emptyApi(5);
+			for (const api of [whole, capped]) {
+				for (let count = 0; count < 3; count++) {
+					await api.addComment(await addTicket(api, 'Report'), 'A comment');
+				}
+			}
+			expect(await whole.searchTickets('comment q')).toEqual({ results: [], capped: false });
+			expect(await capped.searchTickets('comment q')).toEqual({ results: [], capped: true });
 		});
 	});
 });

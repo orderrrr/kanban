@@ -71,6 +71,14 @@ pub const search_result_count_max: u32 = 50;
 /// The longest snippet of a description or comment in a search result, in
 /// characters.
 pub const search_snippet_chars_max: u32 = 160;
+/// The most index rows one search reads, over both passes (search rule 9).
+/// A common part of a word, or a short word beside a common one, lets the
+/// index propose most of the full board's 11 million rows: such a search
+/// took 28 to 63 s and held a request thread all that time. Rows are read at
+/// about 160,000 to 360,000 a second, so the cap keeps a search to about 0.3
+/// to 0.6 s; the newest rows come first, so a capped search misses only
+/// older matches (the operator, 01/12/2026).
+pub const search_row_count_max: u32 = 100_000;
 
 /// UTF-8 takes at most 4 bytes for one code point, so each of these holds
 /// any text within its limit in characters.
@@ -114,4 +122,6 @@ comptime {
     std.debug.assert(search_result_count_max >= 1);
     // A snippet holds the longest query, so its match always shows whole.
     std.debug.assert(search_snippet_chars_max >= search_query_chars_max);
+    // A search can read a full page's rows before it reaches the cap.
+    std.debug.assert(search_row_count_max >= search_result_count_max);
 }

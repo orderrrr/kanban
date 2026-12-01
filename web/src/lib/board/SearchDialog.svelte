@@ -31,10 +31,11 @@
 	let { search, onOpen, onClose, onFault }: Props = $props();
 
 	// What the dialog shows under its box: nothing before there is enough to
-	// search, the results of the last search, or why it failed.
+	// search, the results of the last search (and whether it stopped at its
+	// cap), or why it failed.
 	type Shown =
 		| { kind: 'short' }
-		| { kind: 'results'; results: SearchResult[] }
+		| { kind: 'results'; results: SearchResult[]; capped: boolean }
 		| { kind: 'failed'; message: string };
 
 	let query = $state('');
@@ -90,7 +91,7 @@
 		try {
 			const page = await search(text);
 			if (again) return;
-			shown = { kind: 'results', results: page.results };
+			shown = { kind: 'results', results: page.results, capped: page.capped };
 			active = 0;
 		} catch (error) {
 			// A fault is reported even when a newer search hides its message.
@@ -273,6 +274,11 @@
 					</li>
 				{/each}
 			</ul>
+		{/if}
+		<!-- A search that stopped at its cap may miss older matches, found or
+			not, so it says so under whatever it shows. -->
+		{#if shown.kind === 'results' && shown.capped}
+			<p class="note">Showing the newest matches only</p>
 		{/if}
 		<p class="keys" aria-hidden="true">↑ ↓ to choose · Enter to open · Esc to close</p>
 	</div>

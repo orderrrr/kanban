@@ -279,16 +279,18 @@ pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError
 }
 
 /// The best tickets for the search `text` (valid UTF-8), best first, at most
-/// `board.limits.search_result_count_max`.
+/// `board.limits.search_result_count_max`, from at most `row_count_max` rows
+/// of the index.
 pub fn search(
     reader: *store.Connection,
     result_slot: *Worker.Result,
     text: []const u8,
+    row_count_max: u32,
 ) store.search.SearchError!*const store.search.Page {
     std.debug.assert(std.unicode.utf8ValidateSlice(text));
     result_slot.* = .{ .search_page = undefined };
     const result = &result_slot.search_page;
-    try store.search.search(reader, text, result);
+    try store.search.search(reader, text, row_count_max, result);
     std.debug.assert(result.result_count <= board.limits.search_result_count_max);
     return result;
 }

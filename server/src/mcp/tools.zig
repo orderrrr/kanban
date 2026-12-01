@@ -180,13 +180,16 @@ pub const table = [_]Tool{
             "and where it matched (name, ID, description or comment, with the matched " ++
             "parts marked by code point). The query is trimmed. Over {d} characters it " ++
             "is refused as too long. Under {d} characters, or with no word of {d} or " ++
-            "more, it gives no results.", .{
+            "more, it gives no results. A search reads at most {d} rows of the index, " ++
+            "the newest first; `capped` is true when it stopped there, so older " ++
+            "matches may be missing.", .{
             board.search.word_chars_missing_min,
             board.search.word_chars_wrong_min,
             board.limits.search_result_count_max,
             board.limits.search_query_chars_max,
             board.limits.search_query_chars_min,
             board.search.word_chars_indexed_min,
+            board.limits.search_row_count_max,
         }),
         .input_schema = object("\"query\":{\"type\":\"string\"}", "\"query\""),
         .effect = .read,

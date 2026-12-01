@@ -1387,6 +1387,50 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			).toEqual([ticket.id]);
 		});
 
+		it('says it did not stop at the cap when it read every row', async () => {
+			const { api } = await target.start();
+			await api.createTicket('Backup', null, null);
+			expect((await api.searchTickets('backup')).capped).toBe(false);
+			expect((await api.searchTickets('ab')).capped).toBe(false);
+		});
+
+		// Each pass reads both names, 4 rows in all: a cap of 4 reads them all,
+		// and a cap of 3 stops the fuzzy pass, with the same results.
+		it('counts the rows it reads over both passes, and says when it stopped at the cap', async () => {
+			const whole = (await target.start(4)).api;
+			const capped = (await target.start(3)).api;
+			for (const api of [whole, capped]) {
+				await api.createTicket('Backup', null, null);
+				await api.createTicket('Backup', null, null);
+			}
+			const page = await whole.searchTickets('backup');
+			expect(page.capped).toBe(false);
+			expect(page.results.map((result) => result.ticketId)).toEqual(['TL-2', 'TL-1']);
+			expect(await capped.searchTickets('backup')).toEqual({ ...page, capped: true });
+		});
+
+		it('gives the newest matches it read when it stops at the cap', async () => {
+			const { api } = await target.start(2);
+			for (let count = 0; count < 3; count++) await api.createTicket('Backup', null, null);
+			const page = await api.searchTickets('backup');
+			expect(page.capped).toBe(true);
+			expect(page.results.map((result) => result.ticketId)).toEqual(['TL-3', 'TL-2']);
+		});
+
+		it('counts the rows a short word beside a common one does not match', async () => {
+			// Each pass reads both comments, which "q" then fails: 4 rows.
+			const whole = (await target.start(4)).api;
+			const capped = (await target.start(3)).api;
+			for (const api of [whole, capped]) {
+				for (const name of ['Report', 'Notes']) {
+					const ticket = await api.createTicket(name, null, null);
+					await api.addComment(ticket.id, 'A comment');
+				}
+			}
+			expect(await whole.searchTickets('comment q')).toEqual({ results: [], capped: false });
+			expect(await capped.searchTickets('comment q')).toEqual({ results: [], capped: true });
+		});
+
 		it('reads quotes and operators as text', async () => {
 			const { api } = await target.start();
 			await api.createTicket('Say "back*" OR', null, null);

@@ -45,6 +45,7 @@ import {
 	optionsMin,
 	optionsSentMax,
 	questionCharsMax,
+	searchRowsMax,
 	isSchedule,
 	isTicket,
 	isTicketColour,
@@ -95,8 +96,15 @@ export class UnreadableBoard extends Error {
 
 // An `Api` that keeps the board in the browser, standing in for the server.
 // It reads the saved board once, or seeds one for `today` on the first visit.
-// `now` gives the time a comment is written, as the server's clock would.
-export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => Date): Api {
+// `now` gives the time a comment is written, as the server's clock would. A
+// search reads at most `searchRows` rows of the index, as the server's
+// `--search-rows` sets: fewer than the cap only in tests, to reach it.
+export function createFakeApi(
+	storage: BoardStorage,
+	today: IsoDate,
+	now: () => Date,
+	searchRows = searchRowsMax
+): Api {
 	let board = load(storage, today);
 
 	// Every change makes a new board and saves it before keeping it, so a failed
@@ -420,7 +428,7 @@ export function createFakeApi(storage: BoardStorage, today: IsoDate, now: () => 
 
 		async searchTickets(query) {
 			requireString(query, 'query');
-			return searchBoard(board.tickets, board.comments, query);
+			return searchBoard(board.tickets, board.comments, query, searchRows);
 		},
 
 		// The fake keeps the board in this page alone, so nothing changes it

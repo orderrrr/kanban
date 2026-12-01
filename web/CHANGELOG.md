@@ -115,6 +115,11 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   - On a phone the search fills the screen, with a × to close it.
   - `searchTickets` is new in the `Api`. Limits: a query of 3 to 100 characters after the trim
     (over 100 is `too_long`), at most 50 results, and a snippet of at most 160 characters.
+  - A search reads at most 100,000 rows of the index, the newest first (M22a.27): a common part
+    of a word took up to a minute on a full board. `SearchPage.capped` says it stopped there, and
+    the search then shows "Showing the newest matches only" under its results. The fake reads
+    the rows the server's index would give, in its order, and `createFakeApi` takes the cap,
+    fewer only in tests.
 - Ticket colours (M22a): a ticket's details have a Colour row of None and six colours (red,
   orange, yellow, green, blue, purple). A coloured ticket's card is tinted, with a border a shade
   darker; text, stage colours, the selection outline, the overdue border and the decision line

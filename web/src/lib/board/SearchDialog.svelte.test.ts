@@ -87,7 +87,7 @@ describe('the search dialog', () => {
 		const { box } = renderDialog(search);
 		await type(box, 'backup');
 		expect(calls.map((call) => call.query)).toEqual(['backup']);
-		calls[0]?.answer({ results: [byName, byComment, byDescription] });
+		calls[0]?.answer({ results: [byName, byComment, byDescription], capped: false });
 		await settle();
 		const options = screen.getAllByRole('option');
 		expect(options).toHaveLength(3);
@@ -111,10 +111,33 @@ describe('the search dialog', () => {
 		const { search, calls } = heldSearch();
 		const { box } = renderDialog(search);
 		await type(box, 'zzz');
-		calls[0]?.answer({ results: [] });
+		calls[0]?.answer({ results: [], capped: false });
 		await settle();
 		expect(screen.getByRole('status').textContent).toBe('Nothing found');
 		expect(screen.queryAllByRole('option')).toEqual([]);
+	});
+
+	it('says under the results when the search stopped at its cap', async () => {
+		const { search, calls } = heldSearch();
+		const { box } = renderDialog(search);
+		await type(box, 'backup');
+		calls[0]?.answer({ results: [byName], capped: true });
+		await settle();
+		expect(screen.getByText('Showing the newest matches only')).toBeTruthy();
+		await type(box, 'backups');
+		calls[1]?.answer({ results: [byName], capped: false });
+		await settle();
+		expect(screen.queryByText('Showing the newest matches only')).toBeNull();
+	});
+
+	it('says the search stopped at its cap when it found nothing', async () => {
+		const { search, calls } = heldSearch();
+		const { box } = renderDialog(search);
+		await type(box, 'zzz');
+		calls[0]?.answer({ results: [], capped: true });
+		await settle();
+		expect(screen.getByRole('status').textContent).toBe('Nothing found');
+		expect(screen.getByText('Showing the newest matches only')).toBeTruthy();
 	});
 
 	it('reads one search at a time, and then only the last one typed', async () => {
@@ -124,10 +147,10 @@ describe('the search dialog', () => {
 		await type(box, 'back');
 		await type(box, 'backu');
 		expect(calls.map((call) => call.query)).toEqual(['bac']);
-		calls[0]?.answer({ results: [byDescription] });
+		calls[0]?.answer({ results: [byDescription], capped: false });
 		await settle();
 		expect(calls.map((call) => call.query)).toEqual(['bac', 'backu']);
-		calls[1]?.answer({ results: [byName] });
+		calls[1]?.answer({ results: [byName], capped: false });
 		await settle();
 		const options = screen.getAllByRole('option');
 		expect(options.map((option) => option.textContent?.includes('TL-7'))).toEqual([true]);
@@ -137,7 +160,7 @@ describe('the search dialog', () => {
 		const { search, calls } = heldSearch();
 		const { box, onOpen } = renderDialog(search);
 		await type(box, 'backup');
-		calls[0]?.answer({ results: [byName, byComment] });
+		calls[0]?.answer({ results: [byName, byComment], capped: false });
 		await settle();
 		const [first, second] = screen.getAllByRole('option');
 		expect(box.getAttribute('aria-activedescendant')).toBe(first?.id);
@@ -158,7 +181,7 @@ describe('the search dialog', () => {
 		const { search, calls } = heldSearch();
 		const { box, onOpen } = renderDialog(search);
 		await type(box, 'backup');
-		calls[0]?.answer({ results: [byName, byComment] });
+		calls[0]?.answer({ results: [byName, byComment], capped: false });
 		await settle();
 		const option = screen.getByText('Weekly report');
 		// A press on a result keeps focus in the box.
@@ -174,7 +197,7 @@ describe('the search dialog', () => {
 		render(SearchDialog, { search, onOpen, onClose: vi.fn(), onFault });
 		const box = screen.getByRole('combobox', { name: 'Search the board' });
 		await type(box, 'backup');
-		calls[0]?.answer({ results: [byName] });
+		calls[0]?.answer({ results: [byName], capped: false });
 		await settle();
 		await fireEvent.keyDown(box, { key: 'Enter' });
 		await settle();
@@ -239,7 +262,7 @@ describe('the search dialog', () => {
 		calls[0]?.fail(lost);
 		await settle();
 		expect(onFault).toHaveBeenCalledWith(lost);
-		calls[1]?.answer({ results: [byName] });
+		calls[1]?.answer({ results: [byName], capped: false });
 		await settle();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.getAllByRole('option')).toHaveLength(1);

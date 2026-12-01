@@ -16,6 +16,7 @@ import {
 
 // The fields of a ticket a search reads, in the order a match in them ranks.
 const fieldOrder = ['name', 'id', 'description', 'comment'] as const;
+type Field = (typeof fieldOrder)[number];
 
 // A field that matched: where, its marks, and whether every word matched
 // exactly.
@@ -24,38 +25,129 @@ interface FieldMatch {
 	exact: boolean;
 }
 
+// A row of the server's index, for one field: the ticket it is about, the
+// text the index finds it by, and that text's match against the query.
+interface IndexRow {
+	ticket: Ticket;
+	text: string;
+	matched: (words: string[][]) => FieldMatch | null;
+}
+
 // Searches the tickets and comments by the search rules the server follows
-// too: the best match of each ticket, the best tickets first. A query over `searchQueryCharsMax` is `too_long`.
+// too: the best match of each ticket, the best tickets first. A query over
+// `searchQueryCharsMax` is `too_long`. As the server does, it reads the rows
+// its index would give, an exact pass and then a fuzzy one, each field's
+// newest first, and stops after `rowsMax` rows with `capped` set.
 export function searchBoard(
 	tickets: Ticket[],
 	comments: TicketComment[],
-	query: string
+	query: string,
+	rowsMax: number
 ): SearchPage {
 	const trimmed = trimText(query);
 	if (charCount(trimmed) > searchQueryCharsMax) throw new ApiError('too_long');
-	if (charCount(trimmed) < searchQueryCharsMin) return { results: [] };
+	if (charCount(trimmed) < searchQueryCharsMin) return { results: [], capped: false };
 	const words = trimmed.split(/[ \t\r\n]+/).map(folded);
-	// The index finds a word by three characters at a time, and a NUL ends an
-	// index query's text, so only a word that long without one can be found
-	// there; the others must still match.
-	const findable = (word: string[]) => word.length >= searchQueryCharsMin && !word.includes('\0');
-	if (!words.some(findable)) return { results: [] };
-	const found = tickets.flatMap((ticket) => {
-		const best = bestMatch(ticket, ownComments(comments, ticket.id), words);
-		return best === null ? [] : [{ ticket, best }];
+	if (!words.some(findable)) return { results: [], capped: false };
+	const newest = tickets.toSorted((first, second) => ticketNumber(second) - ticketNumber(first));
+	const results: SearchResult[] = [];
+	let rowsRead = 0;
+	for (const exact of [true, false]) {
+		for (const field of fieldOrder) {
+			for (const row of indexRows(newest, comments, field)) {
+				if (!proposed(row.text, words, exact)) continue;
+				if (rowsRead === rowsMax) return { results, capped: true };
+				rowsRead += 1;
+				if (results.some((result) => result.ticketId === row.ticket.id)) continue;
+				const matched = row.matched(words);
+				// The exact pass keeps exact matches; the fuzzy pass gives the others.
+				if (matched === null || (exact && !matched.exact)) continue;
+				const { ticket } = row;
+				results.push({
+					ticketId: ticket.id,
+					ticketName: ticket.name,
+					column: ticket.column,
+					match: matched.match
+				});
+				if (results.length === searchResultsMax) return { results, capped: false };
+			}
+		}
+	}
+	return { results, capped: false };
+}
+
+// The index finds a word by three characters at a time, and a NUL ends an
+// index query's text, so only a word that long without one can be found
+// there; the others must still match.
+function findable(word: string[]): boolean {
+	return word.length >= searchQueryCharsMin && !word.includes('\0');
+}
+
+// Says whether the index gives a row with `text` for the query's `words`:
+// the text holds every word it can find, or for the fuzzy pass, holds a word
+// of `missingCharWordCharsMin` or more by either half (one wrong or missing
+// character leaves one half whole).
+function proposed(text: string, words: string[][], exact: boolean): boolean {
+	const characters = folded(text).join('');
+	const holds = (part: string[]) => characters.includes(part.join(''));
+	return words.filter(findable).every((word) => {
+		if (exact || word.length < missingCharWordCharsMin) return holds(word);
+		const half = Math.ceil(word.length / 2);
+		const secondStart = Math.min(half, word.length - searchQueryCharsMin);
+		return holds(word.slice(0, half)) || holds(word.slice(secondStart));
 	});
-	const ranked = found.toSorted(
-		(first, second) =>
-			rank(first.best) - rank(second.best) ||
-			ticketNumber(second.ticket) - ticketNumber(first.ticket)
-	);
-	const results = ranked.slice(0, searchResultsMax).map(({ ticket, best }): SearchResult => ({
-		ticketId: ticket.id,
-		ticketName: ticket.name,
-		column: ticket.column,
-		match: best.match
-	}));
-	return { results };
+}
+
+// Gives `field`'s rows of the index, newest first: one for each ticket, or
+// for the comment field one for each comment, by its ticket and then by
+// itself, newest first.
+function indexRows(newest: Ticket[], comments: TicketComment[], field: Field): IndexRow[] {
+	return newest.flatMap((ticket): IndexRow[] => {
+		switch (field) {
+			case 'name':
+				return [
+					{
+						ticket,
+						text: ticket.name,
+						matched: (words) => markedMatch(ticket.name, words, (marks) => ({ in: 'name', marks }))
+					}
+				];
+			case 'id':
+				return [
+					{
+						ticket,
+						text: ticket.id,
+						matched: (words) => markedMatch(ticket.id, words, (marks) => ({ in: 'id', marks }))
+					}
+				];
+			case 'description':
+				return [
+					{
+						ticket,
+						text: ticket.description,
+						matched: (words) =>
+							snippetMatch(ticket.description, words, (text, marks) => ({
+								in: 'description',
+								text,
+								marks
+							}))
+					}
+				];
+			case 'comment':
+				return ownComments(comments, ticket.id).map((comment) => ({
+					ticket,
+					text: comment.text,
+					matched: (words) =>
+						snippetMatch(comment.text, words, (text, marks) => ({
+							in: 'comment',
+							text,
+							marks,
+							commentId: comment.id,
+							at: comment.at
+						}))
+				}));
+		}
+	});
 }
 
 // Gives the ticket's own comments, newest first.
@@ -63,48 +155,6 @@ function ownComments(comments: TicketComment[], ticketId: string): TicketComment
 	return comments
 		.filter((comment) => comment.ticketId === ticketId)
 		.toSorted((first, second) => commentNumber(second.id) - commentNumber(first.id));
-}
-
-// Gives the ticket's first field where every word matches exactly, or else its
-// first field where every word matches at all, or null.
-function bestMatch(
-	ticket: Ticket,
-	comments: TicketComment[],
-	words: string[][]
-): FieldMatch | null {
-	const fields: (() => FieldMatch | null)[] = [
-		() => markedMatch(ticket.name, words, (marks) => ({ in: 'name', marks })),
-		() => markedMatch(ticket.id, words, (marks) => ({ in: 'id', marks })),
-		() =>
-			snippetMatch(ticket.description, words, (text, marks) => ({
-				in: 'description',
-				text,
-				marks
-			})),
-		...comments.map(
-			(comment) => () =>
-				snippetMatch(comment.text, words, (text, marks) => ({
-					in: 'comment',
-					text,
-					marks,
-					commentId: comment.id,
-					at: comment.at
-				}))
-		)
-	];
-	let fuzzy: FieldMatch | null = null;
-	for (const field of fields) {
-		const matched = field();
-		if (matched === null) continue;
-		if (matched.exact) return matched;
-		fuzzy ??= matched;
-	}
-	return fuzzy;
-}
-
-// Exact matches rank before fuzzy ones; then by field.
-function rank(best: FieldMatch): number {
-	return (best.exact ? 0 : fieldOrder.length) + fieldOrder.indexOf(best.match.in);
 }
 
 function ticketNumber(ticket: Ticket): number {

@@ -349,6 +349,9 @@ fn snippet_cut(
 pub const Page = struct {
     results: [result_count_max]Result,
     result_count: u32,
+    /// The search stopped at its cap (rule 9) with rows left to read, so older
+    /// matches may be missing.
+    capped: bool,
     work: Work,
 
     pub fn slice(page: *const Page) []const Result {
@@ -365,27 +368,35 @@ pub const Page = struct {
     }
 
     /// Fills the page: every exact match by field and newest ticket first,
-    /// then every fuzzy one the same way, until it is full.
-    fn fill(page: *Page, reader: *Connection) Connection.Error!void {
+    /// then every fuzzy one the same way, until it is full or it has read
+    /// `row_count_max` rows of the index (rule 9).
+    fn fill(page: *Page, reader: *Connection, row_count_max: u32) Connection.Error!void {
         std.debug.assert(reader.database.in_transaction());
         std.debug.assert(page.result_count == 0);
+        std.debug.assert(!page.capped);
+        page.work.row_count = 0;
         for ([_]board.search.Kind{ .exact, .fuzzy }) |kind| {
             for (std.enums.values(Field)) |field| {
                 if (page.result_count == result_count_max) return;
-                try page.fill_field(reader, kind, field);
+                if (page.capped) return;
+                try page.fill_field(reader, kind, field, row_count_max);
             }
         }
+        std.debug.assert(page.work.row_count <= row_count_max);
     }
 
     /// Adds the tickets whose `field` matches by `kind`, newest first, that the
-    /// page does not hold yet, until it is full.
+    /// page does not hold yet, until it is full. A row the index gives once
+    /// `row_count_max` are read is not read: the page is `capped`.
     fn fill_field(
         page: *Page,
         reader: *Connection,
         kind: board.search.Kind,
         field: Field,
+        row_count_max: u32,
     ) Connection.Error!void {
         std.debug.assert(page.result_count < result_count_max);
+        std.debug.assert(!page.capped);
         const work = &page.work;
         const index_query = work.query.index_query(@tagName(field), kind, &work.index_query);
         const statement = reader.statements.get(.search_match);
@@ -393,6 +404,11 @@ pub const Page = struct {
         try statement.bind_all(&.{.{ .text = index_query }});
         for (0..index_row_count_max) |_| {
             if (try statement.step() == .done) return;
+            if (work.row_count == row_count_max) {
+                page.capped = true;
+                return;
+            }
+            work.row_count += 1;
             const row = try Row.of(statement.column_integer(0), field);
             if (page.has(row.ticket_number())) continue;
             if (try page.result_read(reader, kind, field, row)) {
@@ -463,10 +479,12 @@ pub const Page = struct {
     }
 };
 
-/// The room a search works in: the query, the index query, one field's
-/// folded text, and the ticket and comment read last.
+/// The room a search works in: the query, the index query, the rows of the
+/// index read so far, one field's folded text, and the ticket and comment
+/// read last.
 const Work = struct {
     query: board.search.Query,
+    row_count: u32,
     index_query: [board.search.index_query_bytes_max]u8,
     code_points: [board.search.field_chars_max]u21,
     ticket: Ticket,
@@ -480,20 +498,30 @@ const index_row_count_max = board.limits.ticket_count_max + board.limits.comment
 pub const SearchError = error{TooLong} || Connection.Error;
 
 /// Searches the board for `text` (valid UTF-8) on `reader`, and gives the
-/// best tickets in `page`, at most 50, one result for each ticket. A query
-/// over 100 characters is `TooLong`; one that rule 1 gives no results gives
-/// an empty page.
-pub fn search(reader: *Connection, text: []const u8, page: *Page) SearchError!void {
+/// best tickets in `page`, at most 50, one result for each ticket. It reads
+/// at most `row_count_max` rows of the index (rule 9):
+/// `board.limits.search_row_count_max`, or fewer for a test. A query over 100
+/// characters is `TooLong`; one that rule 1 gives no results gives an empty
+/// page.
+pub fn search(
+    reader: *Connection,
+    text: []const u8,
+    row_count_max: u32,
+    page: *Page,
+) SearchError!void {
+    std.debug.assert(row_count_max >= 1);
+    std.debug.assert(row_count_max <= board.limits.search_row_count_max);
     page.result_count = 0;
+    page.capped = false;
     if (!try page.work.query.parse(text)) return;
-    try reader.read(search_snapshot, .{page});
+    try reader.read(search_snapshot, .{ page, row_count_max });
     std.debug.assert(page.result_count <= result_count_max);
 }
 
 /// The part of `search` inside its read transaction.
-fn search_snapshot(reader: *Connection, page: *Page) Connection.Error!void {
+fn search_snapshot(reader: *Connection, page: *Page, row_count_max: u32) Connection.Error!void {
     std.debug.assert(page.result_count == 0);
-    try page.fill(reader);
+    try page.fill(reader, row_count_max);
 }
 
 /// A row of the index: a ticket's own, by its number, or a comment's.
@@ -692,6 +720,9 @@ fn test_comment(store: *Store, number: u32, text: []const u8) !u32 {
 /// and the marks.
 const TestExpected = struct { ticket: u32, field: Field, exact: bool, marks: []const Mark };
 
+/// The cap of a search outside the tests of the cap.
+const test_row_count_max = board.limits.search_row_count_max;
+
 /// Searches `store` for `text` and checks the results are `expected`, in order.
 fn test_expect_search(
     store: *Store,
@@ -699,7 +730,7 @@ fn test_expect_search(
     text: []const u8,
     expected: []const TestExpected,
 ) !void {
-    try search(&store.readers[0], text, page);
+    try search(&store.readers[0], text, test_row_count_max, page);
     errdefer std.debug.print("query: {s}\n", .{text});
     try std.testing.expectEqual(expected.len, page.result_count);
     for (expected, page.slice()) |want, *got| {
@@ -769,7 +800,8 @@ test "a query is read from 3 to 100 characters, has a word of 3, and past 100 is
     try test_expect_search(&store, &page, longest, &.{
         .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 5, .end = 8 }} },
     });
-    try std.testing.expectError(error.TooLong, search(&store.readers[0], longest ++ "x", &page));
+    const too_long = search(&store.readers[0], longest ++ "x", test_row_count_max, &page);
+    try std.testing.expectError(error.TooLong, too_long);
 }
 
 test "marks count code points, after é and 🙂, and an ID is found" {
@@ -844,7 +876,7 @@ test "quotes and FTS5 operators in a query are plain text" {
         } },
     });
     const queries = [_][]const u8{ "NEAR(a b)", "x OR y*", "^col:", "\"\"\"", "AND AND", "{name}" };
-    for (queries) |query| try search(&store.readers[0], query, &page);
+    for (queries) |query| try search(&store.readers[0], query, test_row_count_max, &page);
 }
 
 test "a removed ticket's text and a removed comment's are not found" {
@@ -896,11 +928,66 @@ test "a search gives the 50 newest of more matching tickets" {
     var page: Page = undefined;
 
     for (0..board.limits.search_result_count_max + 1) |_| _ = try test_ticket(&store, "Login", "");
-    try search(&store.readers[0], "login", &page);
+    try search(&store.readers[0], "login", test_row_count_max, &page);
     try std.testing.expectEqual(board.limits.search_result_count_max, page.result_count);
     const newest = board.limits.search_result_count_max + 1;
     try std.testing.expectEqual(newest, page.results[0].ticket_number);
     try std.testing.expectEqual(2, page.results[page.result_count - 1].ticket_number);
+}
+
+// Rule 9: each pass reads both "Backup" rows, so the search reads 4 rows: a
+// cap of 4 is not reached, and a cap of 3 stops the fuzzy pass at its last
+// row, with the same results, as both tickets came in the exact pass.
+test "the cap counts the rows read over both passes" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    _ = try test_ticket(&store, "Backup", "");
+    _ = try test_ticket(&store, "Backup", "");
+    try search(&store.readers[0], "backup", 4, &page);
+    try std.testing.expectEqual(2, page.result_count);
+    try std.testing.expect(!page.capped);
+    try search(&store.readers[0], "backup", 3, &page);
+    try std.testing.expectEqual(2, page.result_count);
+    try std.testing.expect(page.capped);
+}
+
+test "a capped search gives the newest matches it read" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    for (0..5) |_| _ = try test_ticket(&store, "Backup", "");
+    try search(&store.readers[0], "backup", 4, &page);
+    try std.testing.expect(page.capped);
+    try std.testing.expectEqual(4, page.result_count);
+    for (page.slice(), [_]u32{ 5, 4, 3, 2 }) |*result, number| {
+        try std.testing.expectEqual(number, result.ticket_number);
+    }
+}
+
+// The page fills with 50 results after 50 rows, so a cap of 50 is not
+// reached: the search stops as it is full, not at the cap.
+test "a page that fills at the cap is not capped" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    var page: Page = undefined;
+
+    const count = board.limits.search_result_count_max;
+    for (0..count + 1) |_| _ = try test_ticket(&store, "Login", "");
+    try search(&store.readers[0], "login", count, &page);
+    try std.testing.expectEqual(count, page.result_count);
+    try std.testing.expect(!page.capped);
 }
 
 // Rule 5: a ticket's newest comment comes first among its comments.
