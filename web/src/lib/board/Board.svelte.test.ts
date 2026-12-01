@@ -787,6 +787,32 @@ describe('a level with more tickets than it has loaded', () => {
 		}
 	);
 
+	it("does not start the cards' glides afresh on a move that keeps the gap where it is", async () => {
+		useScrollingLayout();
+		renderWideLevel();
+		const card = screen.getByRole('heading', { name: 'Moving' });
+		await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 700, clientY: 10 });
+		const moveTo = async (x: number, y: number) => {
+			window.dispatchEvent(
+				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
+			);
+			await tick();
+		};
+		await moveTo(700, 30);
+		await moveTo(450, 100);
+		const gap = within(toDoList())
+			.getAllByRole('listitem')
+			.find((row) => within(row).queryByText('Drop here') !== null);
+		if (gap === undefined) throw new Error('no gap opened in To do');
+		// A list starts its cards' glides by measuring every row, the gap
+		// among them; nothing else measures the gap while it holds still.
+		const measure = vi.mocked(Element.prototype.getBoundingClientRect);
+		measure.mockClear();
+		await moveTo(450, 101);
+		expect(measure.mock.contexts).not.toContain(gap);
+		window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+	});
+
 	describe('held at an edge', () => {
 		afterEach(() => {
 			document.documentElement.scrollTop = 0;

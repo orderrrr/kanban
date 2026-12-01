@@ -149,11 +149,20 @@
 		return loaded(column).filter((ticket) => !isCarried(ticket));
 	}
 
+	// Where the carried cards would land, and how they were lifted. For the
+	// same reason as `carriedGroup`, a column's gap follows these, not
+	// `carried`: the target is kept as the same object while it stays the
+	// same place, so a column is drawn again, and its cards' glides start
+	// afresh, only when its gap moves.
+	const carriedTarget = $derived(carried === null ? null : carried.target);
+	const carriedLifted = $derived(carried === null ? null : carried.lifted);
+
 	function gapIn(column: ColumnName): { index: number; height: number } | null {
-		if (carried === null || carried.target?.column !== column) return null;
+		if (carriedTarget === null || carriedLifted === null) return null;
+		if (carriedTarget.column !== column) return null;
 		// Over a tab the gap opens last, where the drop goes.
-		const index = carried.target.onTab ? shownIn(column).length : carried.target.index;
-		return { index, height: carried.lifted.height };
+		const index = carriedTarget.onTab ? shownIn(column).length : carriedTarget.index;
+		return { index, height: carriedLifted.height };
 	}
 
 	// The tabs and the board together; on a narrow screen its stage tabs take
@@ -308,7 +317,8 @@
 			onMove: (x, y) => {
 				if (carried === null) return;
 				const tilt = tiltFor(x - carried.x);
-				const target = targetAt(x, y, carried);
+				const found = targetAt(x, y, carried);
+				const target = sameTarget(found, carried.target) ? carried.target : found;
 				carried = { ...carried, x, y, target, tilt };
 				clearTimeout(straighten);
 				straighten = setTimeout(() => {
