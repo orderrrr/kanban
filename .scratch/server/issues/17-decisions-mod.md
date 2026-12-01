@@ -324,9 +324,12 @@ Mod, TL-241 (mirror):
   that is not JSON; a thrown fetch (board down); the work or the time,
   whichever ends first. The hung board at 2 s is tested with the hook
   (item 11).
-- [ ] 7. **`ticketFromMove`.** Tests: a move to `in_progress` sets it; the
-  current ticket's parent does not replace it; the current ticket moved
-  to Done clears it; a refused move and a subagent's move change nothing.
+- [x] 7. **`ticketAfterMove` and `movedTicket`.** Tests: a move to
+  `in_progress` sets it; the current ticket's parent does not replace it;
+  the current ticket moved out of In progress hands over to its parent, or
+  clears it at the top level; `movedTicket` reads the ticket from the MCP
+  result text and gives null for anything else. The refused and subagent
+  moves are item 8's tests.
 - [ ] 8. **The move hook.** `tool.call` on `mcp__kanban__move_ticket`
   writes `$.state`. Test through `$.tool.call` with a recorded MCP
   result.
@@ -463,6 +466,18 @@ Close:
   `JsonValue`; no design section number in a comment; `withinTime` after
   `boardFetch`; a comment that a `400` is the plugin's fault and is
   `failed` on purpose). Also exports `parsedJson`, which item 7 reuses.
+
+- **7. `ticketAfterMove` and `movedTicket`.** mr-review: pass, with one
+  design point, decided: when the session's ticket leaves In progress, its
+  parent becomes the session's ticket instead of none, so a milestone
+  gate's questions go to the milestone, not the Inbox (the operator may
+  change this; it refines real decision 3). Nits: a grandparent moved
+  after an item replaces it (noted, not changed: agents move one parent);
+  the JSON parse reuses `parsedJson` from `board.ts`; the comment calls
+  the rule the operator's. WEB_STYLE.md and code-style: four nits applied
+  (`Moved` built on `SessionTicket`; `movedFrom` renamed `movedTicket`; the
+  test's ticket named `sessionTicket`; tests for JSON that is not an object
+  and for a ticket with no `parent`).
 
 ## Decided (the operator may change any of them)
 
