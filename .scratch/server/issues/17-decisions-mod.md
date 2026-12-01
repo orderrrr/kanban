@@ -658,6 +658,15 @@ until a round finds nothing new.
   the same test gap and comment; nits applied (two guards, not one `||`;
   the fixtures header names the character count).
 
+- **Round 3, all** (on 813ed33). mr-review: pass; one nit applied (the
+  note about a decision left open is part of the "record it" case, not a
+  case of its own). Style and writing pass: no real findings; three nits
+  applied (the test's race is one optional parameter, `{ value, reads }`;
+  the fixtures header says why the tests count characters themselves; a
+  skill bullet rewrapped). Checks: tsc, 93 tests, validate, the contract
+  check: all pass. The skill's last eval run (iteration 6, after round 2's
+  skill changes): 14/14 with the skill, 11/14 without.
+
 ## Decided (the operator may change any of them)
 
 - **One `tool.call` hook, not two events.** Code before and after

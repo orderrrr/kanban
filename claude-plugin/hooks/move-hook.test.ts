@@ -17,18 +17,17 @@ function movedText(id: string, column: string, parent: string | null): string {
 type MoveResult = { text: string; isError?: true } | { deny: string }
 
 // The engine beneath the plugin: each `move_ticket` call takes the next
-// answer; `$.state` lives in memory with a version. `racing`, when given, is
-// written by another move right after the hook's first `races` reads. The
-// debug log is kept.
+// answer; `$.state` lives in memory with a version. `race`, when given, is
+// written by another move right after each of the hook's first `reads`
+// reads. The debug log is kept.
 function host(
   on: On,
   answers: MoveResult[],
-  racing?: unknown,
-  races = 1,
+  race?: { value: unknown; reads: number },
 ): { stored: () => unknown; tries: () => number; logged: string[] } {
   let stored: unknown
   let version = 0
-  let racesLeft = racing === undefined ? 0 : races
+  let racesLeft = race?.reads ?? 0
   let tries = 0
   const logged: string[] = []
   on('ui.log', (_, e) => {
@@ -43,8 +42,8 @@ function host(
   })
   on('state.get', () => {
     const read = { value: { value: stored, version } }
-    if (racesLeft > 0) {
-      stored = racing
+    if (race !== undefined && racesLeft > 0) {
+      stored = race.value
       version += 1
       racesLeft -= 1
     }
@@ -104,8 +103,8 @@ describe('the move hook', () => {
 
   test('a write that lost to another move reads again', async ($, on) => {
     const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
-      id: 'TL-12',
-      parent: 'TL-10',
+      value: { id: 'TL-12', parent: 'TL-10' },
+      reads: 1,
     })
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.stored()).toEqual({ id: 'TL-13', parent: 'TL-10' })
@@ -113,7 +112,10 @@ describe('the move hook', () => {
 
   test('a write that loses three times stops and logs it', async ($, on) => {
     const racing = { id: 'TL-12', parent: 'TL-10' }
-    const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], racing, 3)
+    const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
+      value: racing,
+      reads: 3,
+    })
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.tries()).toBe(3)
     expect(engine.stored()).toEqual(racing)

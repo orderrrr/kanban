@@ -78,8 +78,8 @@ ticket above it, so the operator sees it from the parent.
 - Once a plan is approved, work through its items without ending your turn
   between them. Write a one-line progress note after each commit. Stop
   only at the gate (the review at the end of a milestone) or at a real
-  decision. An agent that stops leaves its
-  ticket In progress with nobody on it.
+  decision. An agent that stops leaves its ticket In progress with nobody
+  on it.
 - If you give a ticket to another agent, check that the agent is busy
   before you leave the ticket In progress.
 - Do not move a milestone to Done until the operator approves it. Report
@@ -117,9 +117,9 @@ Sort every open question first.
       Record it only if it is still open.
     - "left open, its answer not recorded", a line that asks you to record
       answers, or no line at all: record the operator's answer with
-      `record_decision`.
-    - If the line names a decision left open for that same question, name
-      it in your note, so the operator can see both.
+      `record_decision`. When you record, and the line names a decision
+      left open for that same question, name it in your note, so the
+      operator can see both.
   - When the operator is not at the terminal, or the question can wait,
     use `ask_decision` on the ticket, with `asked_by` set to your name.
     Continue with other work, and read the answer later with
