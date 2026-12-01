@@ -86,6 +86,13 @@ pub const search_snippet_chars_max: u32 = 160;
 /// against 72 s without the cap. The newest rows come first, so a capped
 /// search misses only older matches (the operator, 01/12/2026).
 pub const search_row_count_max: u32 = 100_000;
+/// The longest one search runs, in milliseconds (search rule 10): it then
+/// stops with the results it has. The cap above bounds the rows read, not
+/// FTS5's own work inside a step, which took up to 21 s under load on the
+/// full board, holding a request thread. A client waits 10 s for an answer
+/// (the bench's, and the server's own socket timeout), so 5 s leaves a
+/// stopped search time to answer within it (the operator, 01/12/2026).
+pub const search_milliseconds_max: u32 = 5_000;
 
 /// UTF-8 takes at most 4 bytes for one code point, so each of these holds
 /// any text within its limit in characters.

@@ -408,6 +408,33 @@ pub fn profile_clear(database: *Database) void {
     std.debug.assert(result == c.SQLITE_OK);
 }
 
+/// Calls `Context.on_progress(context)` about every `instruction_count`
+/// steps of SQLite's virtual machine on this connection, until
+/// `progress_handler_clear`. The steps of the statements a virtual table runs
+/// for its own reads count too, so FTS5's work inside one step of a MATCH
+/// is seen. When it gives true, the statement running fails with
+/// `error.Interrupt`; the connection stays usable. One handler at a time.
+pub fn progress_handler_set(
+    database: *Database,
+    comptime Context: type,
+    context: *Context,
+    instruction_count: u31,
+) void {
+    std.debug.assert(instruction_count >= 1);
+    const Handler = struct {
+        fn call(raw: ?*anyopaque) callconv(.c) c_int {
+            const handler_context: *Context = @ptrCast(@alignCast(raw.?));
+            return @intFromBool(Context.on_progress(handler_context));
+        }
+    };
+    c.sqlite3_progress_handler(database.handle, instruction_count, Handler.call, context);
+}
+
+/// Stops the calls `progress_handler_set` started.
+pub fn progress_handler_clear(database: *Database) void {
+    c.sqlite3_progress_handler(database.handle, 0, null, null);
+}
+
 /// SQLite's message about the most recent call on this connection, for the
 /// log, or null when that call worked. Read it straight after the failed call:
 /// the next call on the connection replaces it.
@@ -750,6 +777,49 @@ test "the linked library has FTS5, which the search index needs" {
 
     try std.testing.expectEqual(.row, try statement.step());
     try std.testing.expectEqual(1, statement.column_integer(0));
+}
+
+/// A progress handler for the tests: it counts its calls, and says stop from
+/// call `stop_at` on.
+const TestProgress = struct {
+    call_count: u32 = 0,
+    stop_at: u32,
+
+    pub fn on_progress(progress: *TestProgress) bool {
+        progress.call_count += 1;
+        return progress.call_count >= progress.stop_at;
+    }
+};
+
+// A search index of 2,000 rows, each "comment" and its number; a match on a
+// common trigram reads them all inside FTS5, where the handler is called too.
+test "a progress handler that says stop interrupts a statement, inside FTS5 too" {
+    var database = try Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try database.exec("CREATE VIRTUAL TABLE note USING fts5(text, tokenize = 'trigram');" ++
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " ++
+        "INSERT INTO note SELECT 'comment ' || i FROM n");
+    var count = try database.prepare("SELECT count(*) FROM note WHERE note MATCH '\"omm\"'");
+    defer count.finalize();
+
+    var progress: TestProgress = .{ .stop_at = 1 };
+    database.progress_handler_set(TestProgress, &progress, 1);
+    try std.testing.expectError(error.Interrupt, count.step());
+    try std.testing.expect(progress.call_count >= 1);
+    count.reset();
+    // Stopped later, inside the match's own work, it is interrupted as well.
+    progress = .{ .stop_at = 50 };
+    try std.testing.expectError(error.Interrupt, count.step());
+    try std.testing.expectEqual(50, progress.call_count);
+    count.reset();
+
+    // Cleared, the handler is not called, and the connection answers.
+    database.progress_handler_clear();
+    const calls = progress.call_count;
+    try std.testing.expectEqual(.row, try count.step());
+    try std.testing.expectEqual(2000, count.column_integer(0));
+    try std.testing.expectEqual(calls, progress.call_count);
 }
 
 /// What the tests' WAL hook saw: each commit's pages, the largest, the

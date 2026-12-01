@@ -2,6 +2,7 @@
 //! build's files, and how far a search reads.
 
 const std = @import("std");
+const store = @import("store");
 
 /// The port the server listens on, which Host and Origin must name.
 port: u16,
@@ -11,8 +12,8 @@ web: ?std.Io.Dir,
 io: std.Io,
 /// The MCP server's answer to a `POST /mcp`, or null to serve no MCP (`404`).
 mcp: ?McpCall.Handle,
-/// The most index rows one search reads (`--search-rows`): the cap, or fewer
-/// so a test can reach it on a small board.
-search_row_count_max: u32,
+/// How far one search goes (`--search-rows` and `--search-milliseconds`): the
+/// board's own limits, or less so a test can reach one on a small board.
+search_limits: store.search.Limits,
 
 const McpCall = @import("McpCall.zig");

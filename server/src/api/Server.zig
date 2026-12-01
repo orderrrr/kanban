@@ -72,9 +72,10 @@ pub const Options = struct {
     /// The event streams' heartbeat and write timeout: the limits, or short
     /// ones in tests.
     stream_timings: Streams.Timings = .{},
-    /// The most index rows one search reads: the cap, or fewer from
-    /// `--search-rows`, so a test can reach it on a small board.
-    search_row_count_max: u32,
+    /// How far one search goes: the board's own limits, or less from
+    /// `--search-rows` and `--search-milliseconds`, so a test can reach one
+    /// on a small board.
+    search_limits: store_module.search.Limits,
 };
 
 pub const ListenError = error{
@@ -117,8 +118,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
     std.debug.assert(reader_count >= 1);
     std.debug.assert(reader_count <= Store.reader_count_max);
     std.debug.assert(options.workers.len == reader_count);
-    std.debug.assert(options.search_row_count_max >= 1);
-    std.debug.assert(options.search_row_count_max <= board.limits.search_row_count_max);
+    std.debug.assert(options.search_limits.valid());
     server.listener = try listener_open(options.port);
     errdefer server.listener.deinit(options.io);
 
@@ -127,7 +127,7 @@ pub fn start(server: *Server, options: *const Options) StartError!void {
         .web = options.web,
         .io = options.io,
         .mcp = options.mcp,
-        .search_row_count_max = options.search_row_count_max,
+        .search_limits = options.search_limits,
     };
     server.streams = .{ .io = options.io, .timings = options.stream_timings };
     server.changes = .{

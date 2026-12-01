@@ -92,11 +92,15 @@ pub fn search_tickets(
     const Arguments = arguments.SearchTickets;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "search_tickets");
+    const searched: api.operations.Searched = .{
+        .text = given.query.value,
+        .limits = call.site.search_limits,
+    };
     const page = api.operations.search(
         call.reader,
+        call.site.io,
         &call.worker.result,
-        given.query.value,
-        call.search_row_count_max,
+        &searched,
     ) catch |cause| return refused_or_fault(cause, null);
     std.debug.assert(page.result_count <= board.limits.search_result_count_max);
     return .{ .value = .{ .search_page = page } };
@@ -1205,11 +1209,28 @@ test "search_tickets says when it stopped at its cap" {
     defer board_test.destroy();
 
     try board_test.add_ticket(null, "Login");
-    board_test.search_row_count_max = 1;
+    board_test.search_limits.row_count_max = 1;
     var capped = try board_test.call("search_tickets", "{\"query\":\"login\"}");
     defer capped.deinit();
     const page = (try capped.structured()).object;
     try std.testing.expectEqual(1, page.get("results").?.array.items.len);
+    try std.testing.expect(page.get("capped").?.bool);
+}
+
+// Rule 10: with a time limit of 0 ms the search stops at its progress
+// handler's first look, which the 1,000 comment rows "comment q" reads make
+// sure of; the answer says it stopped.
+test "search_tickets says when it stopped at its time limit" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Report");
+    for (0..1000) |_| try board_test.add_comment(1, "A comment");
+    board_test.search_limits.milliseconds_max = 0;
+    var stopped = try board_test.call("search_tickets", "{\"query\":\"comment q\"}");
+    defer stopped.deinit();
+    const page = (try stopped.structured()).object;
+    try std.testing.expectEqual(0, page.get("results").?.array.items.len);
     try std.testing.expect(page.get("capped").?.bool);
 }
 

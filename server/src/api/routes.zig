@@ -10,6 +10,7 @@ const ColumnRead = @import("column_read.zig").ColumnRead;
 const Query = @import("Query.zig");
 const Route = @import("route.zig").Route;
 const Worker = @import("Worker.zig");
+const Site = @import("Site.zig");
 const Changes = @import("Changes.zig");
 const Streams = @import("Streams.zig");
 const operations = @import("operations.zig");
@@ -460,20 +461,20 @@ pub fn decision_record(
 }
 
 /// `GET /api/search?q=`: the best tickets for the text `q`, at most
-/// `board.limits.search_result_count_max`, from at most `row_count_max` rows
-/// of the index. The text must be UTF-8 once decoded: a client sends no
-/// other.
+/// `board.limits.search_result_count_max`, within `site`'s search limits.
+/// The text must be UTF-8 once decoded: a client sends no other.
 pub fn search(
     reader: *store.Connection,
     worker: *Worker,
     request: *Request,
     query: *const Query,
-    row_count_max: u32,
+    site: *const Site,
 ) RouteError!void {
     var text_buffer: [Query.value_bytes_max]u8 = undefined;
     const text = try query.required(.q, &text_buffer);
     if (!std.unicode.utf8ValidateSlice(text)) return error.Malformed;
-    const result = try operations.search(reader, &worker.result, text, row_count_max);
+    const searched: operations.Searched = .{ .text = text, .limits = site.search_limits };
+    const result = try operations.search(reader, site.io, &worker.result, &searched);
     std.debug.assert(result.result_count <= board.limits.search_result_count_max);
     try respond_json(request, .ok, result, answer.search_page);
 }
@@ -523,8 +524,8 @@ const test_routes = struct {
         streams: Streams,
         changes: Changes,
         answer_buffer: [512 * 1024]u8,
-        /// The site's search cap: the cap, or fewer to reach it.
-        search_row_count_max: u32,
+        /// The site's search limits: the board's own, or less to reach one.
+        search_limits: store.search.Limits,
 
         fn create() !*Board {
             const board_test = try std.testing.allocator.create(Board);
@@ -537,7 +538,7 @@ const test_routes = struct {
             // It only counts changes: its thread never runs.
             board_test.streams = .{ .io = std.testing.io };
             test_http.changes_init(&board_test.changes, &board_test.store, &board_test.streams);
-            board_test.search_row_count_max = board.limits.search_row_count_max;
+            board_test.search_limits = .full;
             return board_test;
         }
 
@@ -591,7 +592,7 @@ const test_routes = struct {
             const answer_buffer = &board_test.answer_buffer;
             const changes = &board_test.changes;
             var site = test_http.site_none;
-            site.search_row_count_max = board_test.search_row_count_max;
+            site.search_limits = board_test.search_limits;
             return test_http.serve_on(&site, changes, reader, request_text, answer_buffer);
         }
 
@@ -1203,14 +1204,31 @@ test "a search says when it stopped at its cap" {
         "\"match\":{\"in\":\"name\",\"marks\":[[0,5]]}}";
     const results = "{\"results\":[{\"ticketId\":\"TL-2\"," ++ login ++
         ",{\"ticketId\":\"TL-1\"," ++ login ++ "]";
-    board_test.search_row_count_max = 4;
+    board_test.search_limits.row_count_max = 4;
     const whole = try board_test.get("/api/search?q=login");
     try std.testing.expectEqual(200, whole.status);
     try std.testing.expectEqualStrings(results ++ ",\"capped\":false}", whole.body);
-    board_test.search_row_count_max = 3;
+    board_test.search_limits.row_count_max = 3;
     const capped = try board_test.get("/api/search?q=login");
     try std.testing.expectEqual(200, capped.status);
     try std.testing.expectEqualStrings(results ++ ",\"capped\":true}", capped.body);
+}
+
+// Rule 10: with a time limit of 0 ms the search stops at its progress
+// handler's first look, which the 1,000 comment rows "comment q" reads make
+// sure of. The answer says it stopped.
+test "a search says when it stopped at its time limit" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Report");
+    var comment: store.Comment = undefined;
+    const now = &store.testing.now;
+    for (0..1000) |_| try store.comments.add(&board_test.store, 1, "A comment", now, &comment);
+    board_test.search_limits.milliseconds_max = 0;
+    const stopped = try board_test.get("/api/search?q=comment%20q");
+    try std.testing.expectEqual(200, stopped.status);
+    try std.testing.expectEqualStrings("{\"results\":[],\"capped\":true}", stopped.body);
 }
 
 // A search's query: an empty one or 2 characters give no results, spaces

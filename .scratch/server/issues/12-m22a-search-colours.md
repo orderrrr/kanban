@@ -179,6 +179,13 @@ word of 3 or more; the Unicode version of the lower-case table.
    the slowest searches still take 11 to 21 s under load). The
    page shows a capped answer as one quiet line under the results: "Showing
    the newest matches only".
+10. **The time limit** (the operator, 01/12/2026, after item 27's
+   measurement; M22a.28). A search also stops once it has run 5 s, inside
+   FTS5's own work too, and answers with the results it has by then, with
+   `capped: true`, as at the cap. The page's client waits 10 s, so a
+   stopped search still answers well inside that. Which results a search
+   gives by its time limit depends on the machine's load; the cap (rule 9)
+   does not.
 
 Routes and tools:
 
@@ -374,6 +381,34 @@ Added after the server gate (the operator, 01/12/2026), board TL-274:
     `web/MILESTONES.md`'s search limits line.
   - Measure: the gate's slow searches and two normal ones over HTTP on a
     clone of the full board, before and after (port 4209).
+- [ ] 28. **The search time limit (rule 10).** Board TL-297. One commit,
+  `M22a.28: a time limit on a search`, then one for its reviews. Steps, test
+  first:
+  - a. `sqlite`: `error.Interrupt` for `SQLITE_INTERRUPT`, and
+    `Database.progress_handler_set` and `progress_handler_clear`. Tests: a
+    handler that says stop interrupts a statement inside FTS5's work; the
+    connection runs a statement after it; a cleared handler is not called.
+  - b. `board.limits.search_milliseconds_max` (5,000) with its reason (the
+    client waits 10 s).
+  - c. `store.search.Limits` (the row cap and the time limit) in place of
+    the row cap alone; `search` takes it and `io`, sets a progress handler
+    with the search's deadline for its read, and clears it before the read
+    ends. An interrupt stops the search with `capped`, keeping the results
+    found. Tests (deterministic: a limit of 0 ms stops at the handler's
+    first check): capped with the results so far; the reader answers a
+    search with no limit after it; the handler is cleared after a search,
+    an interrupted one too; no limit hit is not capped.
+  - d. The test seam: `--search-milliseconds <0 to 5,000>` on the binary
+    (default the limit), kept with the row cap in `Site` and `McpCall` as
+    `store.search.Limits`. Tests: the flag's parse and bounds; the route and
+    `search_tickets` with a limit of 0.
+  - e. `search_tickets`'s description names the time limit.
+  - f. Docs: rule 10, design sections 3, 6 and 7, the web CHANGELOG (the
+    flag's line now has a second cause), `server/BRIEF.md`'s flags.
+  - The web does not change: the fake never runs long, and `capped` already
+    shows the line. `search.mjs` must still pass.
+  - Measure: "commentary", "comment q" and "TL-100000" on a clone of the
+    full board, before and after (port 4209).
 
 ## Decided (the operator may change any of them)
 
@@ -921,7 +956,7 @@ and a `TIGER_STYLE.md` pass, each in its own subagent, over items 1 to 12
   0). Gate passed, with one real decision open (below). M22a and TL-179 stay
   open for the operator's sign-off.
 
-### Real decision for the operator (answered 01/12/2026: option 1, item 27; reopened by item 27's measurement)
+### Real decision for the operator (answered 01/12/2026: option 1, item 27; reopened by item 27's measurement; answered again 01/12/2026: both, item 28)
 
 **A search that reads every row a common half or a common word finds.**
 Measured at full size above: "commentary" 27.9 to 62.3 s on the store, and
@@ -963,6 +998,12 @@ still take 11 to 21 s under load (a cap of 1 row: 10 to 17 s), against 72
 to 132 s before. So the reason for option 1 over option 2 (a time limit
 through the progress handler, which runs inside a step) no longer holds
 in full: an open question for the operator.
+
+Answered by the operator on 01/12/2026: keep the row cap and add a time
+limit of 5 s a search, through SQLite's progress handler, which runs inside
+FTS5's work. A search stopped by it sets the same `capped`, so the page
+shows "Showing the newest matches only" with the results found by then
+(rule 10, item 28).
 
 ## Item 27: the search row cap
 

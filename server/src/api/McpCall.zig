@@ -6,6 +6,7 @@
 const std = @import("std");
 const store = @import("store");
 const Changes = @import("Changes.zig");
+const Site = @import("Site.zig");
 const Worker = @import("Worker.zig");
 const limits = @import("limits.zig");
 
@@ -22,8 +23,9 @@ changes: *Changes,
 reader: *store.Connection,
 /// The request thread's memory: its parse buffer and its result slot.
 worker: *Worker,
-/// The most index rows a search reads, from `Site`.
-search_row_count_max: u32,
+/// What the request thread serves: a search's limits and the io its time is
+/// read through.
+site: *const Site,
 
 /// The function that answers a `POST /mcp`. It answers every call itself,
 /// faults included; it fails only when the client left.

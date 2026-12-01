@@ -121,6 +121,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
     after "Nothing found", to the eye and to a screen reader. The fake reads the rows the
     server's index would give, in its order, and `createFakeApi` takes the cap, fewer only in
     tests.
+  - The server also stops a search after 5 s, with the same `capped` (M22a.28): the cap bounds
+    the rows read, not the index's own work. The page does not change; the fake never runs
+    that long.
 - Ticket colours (M22a): a ticket's details have a Colour row of None and six colours (red,
   orange, yellow, green, blue, purple). A coloured ticket's card is tinted, with a border a shade
   darker; text, stage colours, the selection outline, the overdue border and the decision line

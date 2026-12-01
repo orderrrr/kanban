@@ -2,7 +2,6 @@
 //! `server/discover`, as a client sees it.
 
 const std = @import("std");
-const board = @import("board");
 const store = @import("store");
 const api = @import("api");
 const handle = @import("handle.zig").handle;
@@ -36,7 +35,7 @@ test "a running server answers server/discover over TCP" {
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
-        .search_row_count_max = board.limits.search_row_count_max,
+        .search_limits = .full,
     });
     defer server.stop();
 

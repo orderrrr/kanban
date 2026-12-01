@@ -18,7 +18,7 @@ The MVP0 ticket board front end, built first with no backend; see [BRIEF.md](BRI
   - Ticket IDs: generated only, `TL-` and 1 to 8 digits, never reused (M12; before, typed `DEV-` IDs too).
   - Tickets: 1,000,000 on the board, with no limit on one level (M20); nesting 32 levels deep (M6; tasks are gone).
   - Text, counted in characters after trimming: names 32, descriptions 4000 (M9), comments 2000 (M11); 10,000,000 comments on the board and 10,000 on one ticket itself (M20).
-  - Search: a query of 3 to 100 characters after trimming (over 100 is `too_long`), at most 50 results, snippets of 160 characters (M22a); at most 100,000 rows of the index read, with `capped` when a search stops there (M22a.27).
+  - Search: a query of 3 to 100 characters after trimming (over 100 is `too_long`), at most 50 results, snippets of 160 characters (M22a); at most 100,000 rows of the index read, with `capped` when a search stops there (M22a.27), or after 5 s (M22a.28).
 
 ## Milestones
 

@@ -2,7 +2,6 @@
 //! store on a new file, and their answers read back.
 
 const std = @import("std");
-const board = @import("board");
 const store = @import("store");
 const request = @import("request.zig");
 const Worker = @import("Worker.zig");
@@ -18,7 +17,7 @@ pub const site_none: Site = .{
     .web = null,
     .io = std.testing.io,
     .mcp = null,
-    .search_row_count_max = board.limits.search_row_count_max,
+    .search_limits = .full,
 };
 pub const host = "Host: 127.0.0.1:4180\r\n";
 pub const json = "Content-Type: application/json\r\n";

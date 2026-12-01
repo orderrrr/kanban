@@ -478,7 +478,7 @@ fn scan_run_once(
 ) !u32 {
     std.debug.assert(query.len >= 1);
     const started_at = std.Io.Clock.awake.now(io);
-    try store.search.search(reader, query, board.limits.search_row_count_max, page);
+    try store.search.search(reader, io, query, .full, page);
     const duration_microseconds = Histogram.microseconds_since(io, started_at);
     std.debug.assert(page.result_count <= board.limits.search_result_count_max);
     return duration_microseconds;

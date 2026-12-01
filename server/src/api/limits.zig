@@ -103,6 +103,8 @@ comptime {
         "{\"description\":\"\"}".len + board.limits.description_chars_max * escape_bytes_max;
     std.debug.assert(description_body_bytes_max <= body_bytes_max);
     std.debug.assert(socket_timeout_ms >= 1_000);
+    // A search stops at its time limit well inside a client's wait.
+    std.debug.assert(board.limits.search_milliseconds_max * 2 <= socket_timeout_ms);
     // A write timeout of 0 would mean none: one stuck client would stop
     // every stream.
     std.debug.assert(stream_write_timeout_ms >= 1);

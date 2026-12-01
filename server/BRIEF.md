@@ -91,7 +91,7 @@ zig build
 ./zig-out/bin/server --db board.db --check
 ```
 
-It logs `listening on http://127.0.0.1:4180` and `MCP at http://127.0.0.1:4180/mcp`, and serves until `SIGTERM` or `SIGINT`, then stops serving, closes the board's file (folding SQLite's log into it), logs `stopped cleanly` once the close is done, and exits 0; without `--web`, the log says there is no web build, and every page path is `404`. `--check` exits 0 when the file is ready. `--search-rows <1 to 100000>` caps a search at fewer index rows than its 100,000; it is for tests, which reach the cap on a small board. Wrong arguments (with the usage text), or a file, web build or port that is not usable (another server on the port included), exit 1 with a logged reason.
+It logs `listening on http://127.0.0.1:4180` and `MCP at http://127.0.0.1:4180/mcp`, and serves until `SIGTERM` or `SIGINT`, then stops serving, closes the board's file (folding SQLite's log into it), logs `stopped cleanly` once the close is done, and exits 0; without `--web`, the log says there is no web build, and every page path is `404`. `--check` exits 0 when the file is ready. `--search-rows <1 to 100000>` caps a search at fewer index rows than its 100,000, and `--search-milliseconds <0 to 5000>` stops one sooner than its 5 s; they are for tests, which reach a limit on a small board. Wrong arguments (with the usage text), or a file, web build or port that is not usable (another server on the port included), exit 1 with a logged reason.
 
 To connect Claude Code to a running server:
 

@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const log = @import("log");
-const board = @import("board");
 const routes = @import("routes.zig");
 const store = @import("store");
 const Site = @import("Site.zig");
@@ -259,7 +258,7 @@ const test_web = struct {
                 .web = web,
                 .io = std.testing.io,
                 .mcp = null,
-                .search_row_count_max = board.limits.search_row_count_max,
+                .search_limits = .full,
             };
             var request_buffer: [2048]u8 = undefined;
             const format = "GET {s} HTTP/1.1\r\n{s}\r\n";

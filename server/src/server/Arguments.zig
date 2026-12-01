@@ -26,10 +26,11 @@ pub const Serve = struct {
     /// The web build's directory, from `--web`, borrowed as `path` is; null
     /// to serve no web files.
     web: ?[:0]const u8,
-    /// The most index rows one search reads, from `--search-rows`: the cap
-    /// when not given. Fewer is for tests, which reach the cap on a small
-    /// board.
-    search_row_count_max: u32,
+    /// How far one search goes: the most index rows, from `--search-rows`,
+    /// and the most milliseconds, from `--search-milliseconds`, each the
+    /// board's own when not given. Less is for tests, which reach a limit on
+    /// a small board.
+    search_limits: store.search.Limits,
 };
 
 /// The reader count when `--readers` is not given, as in the design.
@@ -38,18 +39,21 @@ pub const reader_count_default = 8;
 /// What to print when the arguments are wrong.
 pub const usage = std.fmt.comptimePrint(
     "usage: server --db <file> [--readers <1 to {d}>] " ++
-        "([--port <{d} to {d}>] [--web <directory>] [--search-rows <1 to {d}>] | --check)",
+        "([--port <{d} to {d}>] [--web <directory>] [--search-rows <1 to {d}>] " ++
+        "[--search-milliseconds <0 to {d}>] | --check)",
     .{
         store.Store.reader_count_max,
         api.limits.port_min,
         std.math.maxInt(u16),
         board.limits.search_row_count_max,
+        board.limits.search_milliseconds_max,
     },
 );
 
 /// The flags that take one value (`--db`, `--readers`, `--port`, `--web`,
-/// `--search-rows`), and those that take none (`--check`).
-const value_flag_count = 5;
+/// `--search-rows`, `--search-milliseconds`), and those that take none
+/// (`--check`).
+const value_flag_count = 6;
 const bare_flag_count = 1;
 /// The most arguments `parse` reads: every flag once, with its value.
 pub const argument_count_max = value_flag_count * 2 + bare_flag_count;
@@ -63,7 +67,7 @@ comptime {
 
 /// Reads the arguments after the program's name. Each flag is given once;
 /// each but `--check` takes one value; `--db` is required; `--check` takes
-/// neither `--port`, `--web` nor `--search-rows`, as a check serves nothing.
+/// neither `--port`, `--web` nor a search limit, as a check serves nothing.
 pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
     if (arguments.len > argument_count_max) return error.Usage;
     var flags: Flags = .{};
@@ -86,12 +90,17 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
         if (flags.port != null) return error.Usage;
         if (flags.web != null) return error.Usage;
         if (flags.search_row_count_max != null) return error.Usage;
+        if (flags.search_milliseconds_max != null) return error.Usage;
         break :mode .check;
     } else .{ .serve = .{
         .port = flags.port orelse api.limits.port_default,
         .web = flags.web,
-        .search_row_count_max = flags.search_row_count_max orelse
-            board.limits.search_row_count_max,
+        .search_limits = .{
+            .row_count_max = flags.search_row_count_max orelse
+                store.search.Limits.full.row_count_max,
+            .milliseconds_max = flags.search_milliseconds_max orelse
+                store.search.Limits.full.milliseconds_max,
+        },
     } };
     const given: Arguments = .{
         .path = flags.path orelse return error.Usage,
@@ -104,13 +113,9 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
         .check => {},
         .serve => |serve| {
             if (serve.port < api.limits.port_min) return error.Usage;
-            if (serve.search_row_count_max < 1) return error.Usage;
-            if (serve.search_row_count_max > board.limits.search_row_count_max) {
-                return error.Usage;
-            }
+            if (!serve.search_limits.valid()) return error.Usage;
             std.debug.assert(serve.port >= api.limits.port_min);
-            std.debug.assert(serve.search_row_count_max >= 1);
-            std.debug.assert(serve.search_row_count_max <= board.limits.search_row_count_max);
+            std.debug.assert(serve.search_limits.valid());
         },
     }
     std.debug.assert(given.path.len > 0);
@@ -125,6 +130,7 @@ const Flags = struct {
     port: ?u16 = null,
     web: ?[:0]const u8 = null,
     search_row_count_max: ?u32 = null,
+    search_milliseconds_max: ?u32 = null,
     check: bool = false,
 
     /// Reads `value` for `flag`, a flag that takes one. A flag given twice,
@@ -149,6 +155,9 @@ const Flags = struct {
         } else if (std.mem.eql(u8, flag, "--search-rows")) {
             if (flags.search_row_count_max != null) return error.Usage;
             flags.search_row_count_max = try api.arguments.number_parse(u32, value);
+        } else if (std.mem.eql(u8, flag, "--search-milliseconds")) {
+            if (flags.search_milliseconds_max != null) return error.Usage;
+            flags.search_milliseconds_max = try api.arguments.number_parse(u32, value);
         } else {
             return error.Usage;
         }
@@ -199,11 +208,22 @@ test "the port and the web build are read" {
 test "the search cap is the cap unless --search-rows gives fewer" {
     const default = try Arguments.parse(&.{ "--db", "board.db" });
     const cap = board.limits.search_row_count_max;
-    try std.testing.expectEqual(cap, default.mode.serve.search_row_count_max);
+    try std.testing.expectEqual(cap, default.mode.serve.search_limits.row_count_max);
     const fewest = try Arguments.parse(&.{ "--db", "board.db", "--search-rows", "1" });
-    try std.testing.expectEqual(1, fewest.mode.serve.search_row_count_max);
+    try std.testing.expectEqual(1, fewest.mode.serve.search_limits.row_count_max);
     const most = try Arguments.parse(&.{ "--search-rows", "100000", "--db", "board.db" });
-    try std.testing.expectEqual(cap, most.mode.serve.search_row_count_max);
+    try std.testing.expectEqual(cap, most.mode.serve.search_limits.row_count_max);
+}
+
+// 0 ms stops a search at its first look at the clock, for a test.
+test "the search time limit is 5 s unless --search-milliseconds gives less" {
+    const default = try Arguments.parse(&.{ "--db", "board.db" });
+    const limit = board.limits.search_milliseconds_max;
+    try std.testing.expectEqual(limit, default.mode.serve.search_limits.milliseconds_max);
+    const least = try Arguments.parse(&.{ "--db", "board.db", "--search-milliseconds", "0" });
+    try std.testing.expectEqual(0, least.mode.serve.search_limits.milliseconds_max);
+    const most = try Arguments.parse(&.{ "--search-milliseconds", "5000", "--db", "board.db" });
+    try std.testing.expectEqual(limit, most.mode.serve.search_limits.milliseconds_max);
 }
 
 test "a check is read with the file and its readers" {
@@ -213,14 +233,15 @@ test "a check is read with the file and its readers" {
 }
 
 // The most arguments: every flag once, with its value (a check takes no
-// port, web build or search cap, so the most is with those).
+// port, web build or search limit, so the most is with those).
 test "the most arguments are read" {
     const given = try Arguments.parse(&.{
-        "--db",          "board.db", "--readers", "8", "--port", "4180", "--web", "w",
-        "--search-rows", "5",
+        "--db",  "board.db", "--readers",             "8", "--port",        "4180",
+        "--web", "w",        "--search-milliseconds", "7", "--search-rows", "5",
     });
     try std.testing.expectEqualStrings("w", given.mode.serve.web.?);
-    try std.testing.expectEqual(5, given.mode.serve.search_row_count_max);
+    try std.testing.expectEqual(5, given.mode.serve.search_limits.row_count_max);
+    try std.testing.expectEqual(7, given.mode.serve.search_limits.milliseconds_max);
 }
 
 test "wrong arguments are a usage error" {
@@ -260,13 +281,17 @@ test "wrong arguments are a usage error" {
         &.{ "--db", "board.db", "--search-rows", "4294967296" },
         &.{ "--db", "board.db", "--search-rows", "1", "--search-rows", "1" },
         &.{ "--db", "board.db", "--check", "--search-rows", "5" },
+        &.{ "--db", "board.db", "--search-milliseconds", "5001" },
+        &.{ "--db", "board.db", "--search-milliseconds", "-1" },
+        &.{ "--db", "board.db", "--search-milliseconds", "1", "--search-milliseconds", "1" },
+        &.{ "--db", "board.db", "--check", "--search-milliseconds", "5" },
         // Unknown flags, with a value and without.
         &.{ "--db", "board.db", "--host", "x" },
         &.{ "--db", "board.db", "--verbose" },
         // One argument past the most.
         &.{
-            "--db",          "board.db", "--readers", "8", "--port", "4180", "--web", "w",
-            "--search-rows", "5",        "--check",   "x",
+            "--db",          "board.db", "--readers",             "8", "--port",  "4180", "--web", "w",
+            "--search-rows", "5",        "--search-milliseconds", "7", "--check", "x",
         },
     };
     for (wrong) |arguments| {
