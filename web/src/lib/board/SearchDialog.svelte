@@ -190,9 +190,14 @@
 			<label class="visually-hidden" for="search-box">Search the board</label>
 			<!-- `maxlength` counts UTF-16 units, so with emoji the box stops before
 			the limit (in characters), never after it. -->
+			<!-- A text box, not `type="search"`: the browser's own clear button
+			would sit beside the Close button and look like it. `enterkeyhint`
+			keeps the phone keyboard's Search key. -->
 			<input
 				id="search-box"
-				type="search"
+				type="text"
+				enterkeyhint="search"
+				autocomplete="off"
 				role="combobox"
 				aria-expanded={results.length > 0}
 				aria-controls={results.length > 0 ? listId : null}
