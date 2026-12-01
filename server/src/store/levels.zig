@@ -412,9 +412,14 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
     for (&level.columns.values) |*column| {
         std.debug.assert(column.page.card_count <= column.count);
         // Every card is in the level's scope, so it counts no more open
-        // decisions than the level; the read refused any other as `Corrupt`.
+        // decisions, and no more comments than the parent; the read refused
+        // any other as `Corrupt`.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             std.debug.assert(card.decision_open_count <= level.decisions.open);
+            std.debug.assert(card.comment_total <= board.limits.comment_count_max);
+            if (level.parent) |level_parent| {
+                std.debug.assert(card.comment_total <= level_parent.comment_total);
+            }
         }
     }
 }
@@ -451,10 +456,13 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             .stage = stage,
             .count = column.count,
         }, board.limits.level_page_card_count);
-        // A card's open decisions are on the level's ticket or below it, so a
-        // sound file never counts more on a card than on the level.
+        // A card's open decisions and comments are on the level's ticket or
+        // below it, so a sound file never counts more on a card than on the
+        // level.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             if (card.decision_open_count > level.decisions.open) return error.Corrupt;
+            const level_parent = level.parent orelse continue;
+            if (card.comment_total > level_parent.comment_total) return error.Corrupt;
         }
     }
 }
@@ -980,6 +988,26 @@ test "a card on a column page counts the comments below it" {
     try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(1, page.cards[0].comment_total);
+}
+
+// A damaged card total written by SQL, on a chain of 2: 2's card counts a
+// comment that its parent 1 does not, so the level under 1 is `Corrupt`.
+// Once 1 counts it too, the level serves again.
+test "a card counting more comments than its parent is Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 2);
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 1 WHERE number = 2");
+    try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 1 WHERE number = 1");
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(1, level.columns.getPtr(.backlog).page.cards[0].comment_total);
 }
 
 // Damaged stage totals written by SQL, on a chain of 2: a total past the
