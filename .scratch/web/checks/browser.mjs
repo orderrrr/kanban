@@ -202,15 +202,32 @@ const scrollStillLooksMax = 20;
 
 // Scrolls the list of the column `column` to its end until it holds `target`
 // cards or stops growing; gives the count of cards it holds.
-export async function scrollColumnTo(column, target) {
+export function scrollColumnTo(column, target) {
 	const listExpression = `document.querySelector('[data-column="${column}"] > ul')`;
-	const countExpression = `document.querySelectorAll('[data-column="${column}"] article').length`;
+	return scrollUntil(`(() => { const list = ${listExpression}; list.scrollTop = list.scrollHeight; })()`, column, target);
+}
+
+// Scrolls the window to its end, where the page scrolls as a whole, until the
+// column `column` holds `target` cards or stops growing; gives the count of
+// cards it holds.
+export function scrollWindowTo(column, target) {
+	return scrollUntil('window.scrollTo(0, document.documentElement.scrollHeight)', column, target);
+}
+
+// Gives how many cards the column `column` holds in the page.
+export function cardsIn(column) {
+	return page.evaluate(`document.querySelectorAll('[data-column="${column}"] article').length`);
+}
+
+// Runs `scrollExpression` in the page until the column `column` holds
+// `target` cards or stops growing; gives the count of cards it holds.
+async function scrollUntil(scrollExpression, column, target) {
 	let shown = 0;
 	let stillLooks = 0;
 	while (stillLooks < scrollStillLooksMax) {
-		await page.evaluate(`(() => { const list = ${listExpression}; list.scrollTop = list.scrollHeight; })()`);
+		await page.evaluate(scrollExpression);
 		await pause(100);
-		const cardCount = await page.evaluate(countExpression);
+		const cardCount = await cardsIn(column);
 		if (cardCount >= target) return cardCount;
 		stillLooks = cardCount === shown ? stillLooks + 1 : 0;
 		shown = cardCount;

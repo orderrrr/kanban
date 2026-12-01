@@ -13,7 +13,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openBrowser, page, pause, scrollColumnTo } from './browser.mjs';
+import { cardsIn, openBrowser, page, pause, scrollColumnTo, scrollWindowTo } from './browser.mjs';
 
 const [browserName] = process.argv.slice(2);
 const scratch = process.env.CHECK_SCRATCH ?? join(tmpdir(), 'kanban-page-scroll-paging');
@@ -57,30 +57,12 @@ await new Promise((resolve, reject) => {
 	server.once('exit', (code) => reject(new Error(`server exited ${code}: ${text}`)));
 });
 
-const loaded = (column) => page.evaluate(`document.querySelectorAll('[data-column="${column}"] article').length`);
-
 async function openAt(path, width) {
 	await page.setViewport(width, 900);
 	await page.navigate('about:blank');
 	await page.navigate(`${origin}/${path}`);
 	// Time for any page the watch would ask for at once to arrive.
 	await pause(1500);
-}
-
-// Scrolls the window to its end until `column` holds `target` cards or stops
-// growing, and gives how many it holds.
-async function scrollWindowTo(column, target) {
-	let shown = 0;
-	let stillLooks = 0;
-	while (stillLooks < 10) {
-		await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)');
-		await pause(150);
-		const count = await loaded(column);
-		if (count >= target) return count;
-		stillLooks = count === shown ? stillLooks + 1 : 0;
-		shown = count;
-	}
-	return shown;
 }
 
 try {
@@ -98,7 +80,7 @@ try {
 	await openBrowser(browserName, join(scratch, `profile-${browserName}`));
 
 	await openAt(`#${probe.id}`, 1440);
-	const wideOpen = [await loaded('backlog'), await loaded('in_progress')];
+	const wideOpen = [await cardsIn('backlog'), await cardsIn('in_progress')];
 	check('1440: opens with one page in each column', wideOpen.every((count) => count === pageSize), wideOpen.join(', '));
 	const wideScrolled = await scrollColumnTo('in_progress', cardCount);
 	check('1440: scrolling the list loads every page', wideScrolled === cardCount, String(wideScrolled));
@@ -107,7 +89,7 @@ try {
 		await openAt(`#${probe.id}`, width);
 		const columns = width === 390 ? ['in_progress'] : ['backlog', 'in_progress'];
 		const opened = [];
-		for (const column of columns) opened.push(await loaded(column));
+		for (const column of columns) opened.push(await cardsIn(column));
 		check(`${width}: opens with one page in each column shown`, opened.every((count) => count === pageSize), opened.join(', '));
 		const scrolled = await scrollWindowTo('in_progress', cardCount);
 		check(`${width}: scrolling the window loads every page`, scrolled === cardCount, String(scrolled));

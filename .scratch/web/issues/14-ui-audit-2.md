@@ -312,3 +312,18 @@ Plan: `Column` takes Board's `pageScrolls`, the one source of truth for which wa
 Commit "UI2: page columns by window scroll". Tests first: the new Board test failed before the code (the root was the list), then passed. `npm run check` (0 errors, 0 warnings) and `npm test` (1309 tests) pass.
 
 Browser check, `page-scroll-paging.mjs` (new), on its own server (port 4201, its own board file) and a private copy of `browser.mjs` (debugging ports 9399 and 9400). A ticket with 150 sub-tickets in Backlog and 150 in In progress (three pages each). At 1440 px the view opens with 50 in each column and scrolling a list loads all 150; at 750 and 390 px the view opens with 50 in each column shown and scrolling the window to the end loads all 150. 6 of 6 pass in Chromium and in Zen; on the old build, Chromium fails both "opens with one page" checks (150 loaded on open).
+
+Reviews in separate subagents:
+
+- Round 1, `mr-review`: pass on the fix (`pageScrolls` is true at exactly the widths where the page scrolls; a column off to the side is still clipped by the board's sideways scroll; Comments and Decisions keep their own scrolling lists, so they need no change). One finding: the check copied `scrollColumnTo`'s loop and card count, and had drifted already (10 looks at 150 ms, not 20 at 100 ms). Fixed: `browser.mjs` has one `scrollUntil` loop behind `scrollColumnTo` and a new `scrollWindowTo`, and exports `cardsIn`.
+- Round 1, `code-style`: (1) Style 1.4, the same copied loop. Fixed as above. (2) Style 8.6, `renderWide` took a bare `true`. Now an options object.
+- Round 1, `docs/WEB_STYLE.md`: no findings.
+- Round 2, `mr-review`: Style 1.4, `live-real.mjs` kept its own copy of the card count. Now it uses `cardsIn`.
+- Round 2, `code-style`: Style 8.5, the callback came before the options. `onMore` is now in the options object, last.
+- Round 2, `docs/WEB_STYLE.md`: no findings.
+- Round 3, `mr-review` and `code-style`: no findings. Deferred, older than this item: `renderWide` and `renderWideLevel` in `Board.svelte.test.ts` could be one helper.
+- Round 3, `docs/WEB_STYLE.md`: Web 2.1, the options typed `onMore` with `string` for a column. Now `Column` from `types.ts`.
+
+The round 3 fix was a type name, so no fourth round. After the fixes, `npm run check` (0 errors, 0 warnings) and `npm test` (1309 tests) pass, and `page-scroll-paging.mjs` passes 6 of 6 in Chromium and in Zen.
+
+Rebased onto main e329055 (V4 landed as b283799 and e329055); the plan file's two appended records were joined by hand. After the rebase, `npm run check` (0 errors, 0 warnings) and `npm test` (1315 tests) pass, and `page-scroll-paging.mjs` passes 6 of 6 in Chromium and in Zen. Another worker's Zen held port 9400, so the Zen run used 9410.

@@ -12,7 +12,7 @@
 // run one browser at a time. Profiles go in $CHECK_SCRATCH.
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openBrowser, page, pause, scrollColumnTo } from './browser.mjs';
+import { cardsIn, openBrowser, page, pause, scrollColumnTo } from './browser.mjs';
 import { refuseOperatorBoard } from './guard.mjs';
 
 const [browserName, origin, parent] = process.argv.slice(2);
@@ -127,18 +127,15 @@ async function renameShows(where, via, ticket, name) {
 	);
 }
 
-// The count of cards the page shows in the column `column`, run in the page.
-const shownCount = (column) => `document.querySelectorAll('[data-column="${column}"] article').length`;
-
 // Waits until the page shows the same count of cards in `column` twice in a
 // row, so no page load is under way when a timed change starts.
 async function settled(column) {
 	let before = -1;
-	let count = await page.evaluate(shownCount(column));
+	let count = await cardsIn(column);
 	while (count !== before) {
 		await pause(300);
 		before = count;
-		count = await page.evaluate(shownCount(column));
+		count = await cardsIn(column);
 	}
 }
 
@@ -182,7 +179,7 @@ try {
 	const deep = `on ${parent}'s level scrolled to ${shown} cards`;
 	await renameShows(deep, viaApi, cards.at(-2), `Deep ${browserName} api`);
 	await renameShows(deep, viaMcp, cards.at(-1), `Deep ${browserName} mcp`);
-	const kept = await page.evaluate(shownCount(column));
+	const kept = await cardsIn(column);
 	check(`${deep}, the scrolled pages are kept`, kept >= shown, `${kept} cards`);
 
 	// The top level.

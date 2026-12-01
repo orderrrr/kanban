@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedComments, seedTickets } from '../seed';
 import { columns, columnTitles, levelPageCards } from '../types';
 import { levelOf } from '../tickets';
-import type { Ticket, TicketComment } from '../types';
+import type { Column, Ticket, TicketComment } from '../types';
 import Board from './Board.svelte';
 import type { OnEdit } from './edits';
 import { levelFrom, type LevelState } from './level';
@@ -965,7 +965,15 @@ describe('loading a column on scroll', () => {
 
 	let observers = stubObservers();
 
-	function renderWide(onMore: (column: string) => void, level = wideLevel(), pageScrolls = false) {
+	function renderWide({
+		level = wideLevel(),
+		pageScrolls = false,
+		onMore
+	}: {
+		level?: LevelState;
+		pageScrolls?: boolean;
+		onMore: (column: Column) => void;
+	}) {
 		observers = stubObservers();
 		vi.stubGlobal('IntersectionObserver', observers.Observer);
 		render(Board, {
@@ -981,7 +989,7 @@ describe('loading a column on scroll', () => {
 
 	it('watches the tenth card from the end, within its own list, and asks for more when it shows', () => {
 		const onMore = vi.fn();
-		renderWide(onMore);
+		renderWide({ onMore });
 		const found = observers.watching();
 		expect(found).not.toBeNull();
 		const cards = within(screen.getByRole('region', { name: 'To do' })).getAllByRole('article');
@@ -996,7 +1004,7 @@ describe('loading a column on scroll', () => {
 	// would see every card at once and load every page on open.
 	it('watches the tenth card from the end within the window where the page scrolls', () => {
 		const onMore = vi.fn();
-		renderWide(onMore, wideLevel(), true);
+		renderWide({ pageScrolls: true, onMore });
 		const found = observers.watching();
 		const cards = within(screen.getByRole('region', { name: 'To do' })).getAllByRole('article');
 		expect(found?.element.contains(cards.at(-10)!)).toBe(true);
@@ -1009,14 +1017,14 @@ describe('loading a column on scroll', () => {
 	it('watches the first card of a column with more to load but fewer than ten loaded', () => {
 		const level = wideLevel();
 		const few = { ...level.columns.todo, cards: level.columns.todo.cards.slice(0, 3) };
-		renderWide(vi.fn(), { ...level, columns: { ...level.columns, todo: few } });
+		renderWide({ level: { ...level, columns: { ...level.columns, todo: few } }, onMore: vi.fn() });
 		const cards = within(screen.getByRole('region', { name: 'To do' })).getAllByRole('article');
 		expect(observers.watching()?.element.contains(cards[0]!)).toBe(true);
 	});
 
 	it('watches nothing in a column with no more to load', () => {
 		const onMore = vi.fn();
-		renderWide(onMore, levelUnder(seedTickets(today), [], null));
+		renderWide({ level: levelUnder(seedTickets(today), [], null), onMore });
 		expect(observers.watching()).toBeNull();
 	});
 });
