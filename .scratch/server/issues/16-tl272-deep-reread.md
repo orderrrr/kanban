@@ -356,6 +356,22 @@ Web:
   - Applied, STYLE.md 3.1 and 5.3: the event kinds' saving points to the M20 bullet's count rather than the old one per page; the M23 block's "would be new scope" now in the past, with TL-272 named; section 7's tool list names `listColumnFirst` as an operation with no tool; the query rule stated once, in the `ColumnPage` bullet, with the route row pointing there.
   - Applied, mr-review: the times as the plan gives them (the no-bench loads before and after; Zen after's 3 runs and 6; "in 3 of 6 renames"; "some renames had not shown after 3 s"); "in Chromium" for the 30 to 100 ms per request, and Zen's M23 misses beside Chromium's; the placeholder height in each browser; the cost past 2,000 cards; a verb in the brief's sentence; "sections 4 and 6"; the M23 "every case shows" line limited to M23's own check.
 
+## Gate (01/12/2026)
+
+The Zig gate over items 1 to 5 (`mr-review`, a `STYLE.md` pass and a `TIGER_STYLE.md` pass) and the web gate over items 6 to 10 and 12's web docs (`mr-review` and a `WEB_STYLE.md` pass), each in its own subagent, over `git diff main...HEAD`. The branch was rebased onto main before the gate's commits (9bbdf63, then 64f8f57); the item commits' hashes changed with it.
+
+- Round 1, server, applied:
+  - mr-review: `server/BRIEF.md` names `list_column_first`, the `first=` read's pages in their own transactions, the page limit on `list_column`, and the operation with no MCP tool; a route test on 2,001 tickets that `first=2000` stops at the cap, 20 pages joined, with the cursor on the 2,000th (the test board's answer buffer is now 512 KiB); the log line for a page that fails mid-answer names the column's parent and stage.
+  - STYLE.md: nothing found. Its side note and mr-review's nit, applied: `Page.next_cursor()`, in place of the same unwrap in three places.
+  - TIGER_STYLE.md: the joined test writes its JSON with `answer.options`, not the library's defaults; the operations test uses one name for the page's card count.
+  - Kept: `column_read.zig` stays its own file (both STYLE.md passes found it fits Rule 1.3's case for a union; mr-review left it to the operator, and the reason, a different concern from the cursor's text, is the file's own).
+  - Deferred (as before this change, mr-review): a client that reads its answer slowly holds a request thread for up to 10 s a write; a 400 KB answer gives it more writes to do so.
+- Round 1, web, applied:
+  - mr-review: one `stuck` rule for every page read (the column re-read's first cards and pages, and the decisions pane's), in place of three copies; the `readFirstCards` comment re-wrapped and says it is null when nothing is shown; the TicketCard comment within 100 columns; `web/BRIEF.md` gives the cap.
+  - WEB_STYLE.md: no rule broken; its two layout points are the two comments above.
+  - Not applied: computing `wantedAgain` once for both functions, and keying `FirstCards.pages` by column (mr-review's spec pass, optional): each is a second shape for one value the two functions already share through `columns` and `shown`.
+- Checks: `zig build test` exit 0 before the round's fixes (7 min 45 s); `zig build test-store test-api` exit 0 after them. `npm run check`: 0 errors, 0 warnings. `npm test` before the fixes: 52 files, 1,094 tests pass; 7 files never started, as vitest's workers timed out at a load average near 180.
+
 ## Decided (the operator may change any of them)
 
 - **`first=n`, not a count after a cursor.** It keeps the query's rule of

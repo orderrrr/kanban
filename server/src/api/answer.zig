@@ -141,8 +141,7 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
         try json.beginObject();
         try json.objectField("count");
         try json.write(column.count);
-        const next = if (column.page.next) |*cursor| cursor else null;
-        try page_cards(json, column.page.slice(), next);
+        try page_cards(json, column.page.slice(), column.page.next_cursor());
         try json.endObject();
     }
     try json.endObject();
@@ -155,7 +154,7 @@ pub fn column_page(json: *Json, page: *const levels.ColumnPage) Json.Error!void 
     // One writer makes every column answer, whole or a page at a time.
     var column_writer = try ColumnPageWriter.begin(json);
     try column_writer.add(page.slice());
-    try column_writer.end(if (page.next) |*cursor| cursor else null);
+    try column_writer.end(page.next_cursor());
 }
 
 /// A `column_page` answer written as its cards are read, one store page at a

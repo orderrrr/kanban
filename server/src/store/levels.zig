@@ -236,6 +236,15 @@ pub fn Page(comptime card_count_max: u32) type {
             return page.cards[0..page.card_count];
         }
 
+        /// The cursor past the last card given, or null at the column's end.
+        pub fn next_cursor(page: *const PageSized) ?*const Cursor {
+            if (page.next) |*cursor| {
+                std.debug.assert(page.card_count >= 1);
+                return cursor;
+            }
+            return null;
+        }
+
         /// Checks a read page against `card_count_limit`: no more cards
         /// than that, and a cursor only after exactly that many, on the
         /// last card given.

@@ -28,7 +28,8 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - The reads run on a reader, each in one read transaction (`store.levels`):
   - `get_ticket`: a ticket with its trail (the tickets above it);
   - `get_level`: a parent with its comment total, or the top (no total), its trail, and for each stage its count, its first 50 cards with their progress, and a cursor when more follow;
-  - `list_column`: the next 100 cards after a cursor. The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 4).
+  - `list_column`: the next 100 cards after a cursor (or fewer, with `card_count_limit`). The cursor holds the last card's number, its key and the column's re-key count. Paging never skips or repeats a ticket that did not move. The one gap is a re-key between two pages after the cursor's ticket moved at all: within its column, to another, or removed (the design's section 4).
+  - `list_column_first` (TL-272): a column's first 1 to 100 cards and the cursor after them, checked against the column's count. The HTTP read `?first=n` (up to 2,000) joins up to 20 such pages, each in its own read transaction, written to the socket as they are read (the design's section 4).
   - `list_comments`: a ticket's rolled-up comments, each with the name of the ticket it is on, newest first, 50 at a time, from the newest or before a comment number (numbers only grow, so a page never shifts).
 - The binary serves the board over HTTP on `127.0.0.1` (M16, `api`), the routes in the design's section 6:
   - each request passes the Host, Origin and JSON checks (section 8), then its route; malformed requests are `400` before any rule, and refusals keep the shape and order of `api.ts`;
@@ -42,7 +43,7 @@ The board's server: one Zig program that owns the board's SQLite file. The web p
 - It serves MCP at `POST /mcp` (M17, `mcp`), revision 2026-07-28 (the design's section 7):
   - after the API's checks, `api` gives the request to the hook `mcp.handle`, so `api` never imports `mcp`;
   - `server/discover`, `tools/list` and `tools/call`; a notification gets `202`; one JSON answer per request, no session, no streaming;
-  - eighteen tools (M22a added `search_tickets` and `set_ticket_colour`), one per operation but `decide` and `reopen`, which only the operator does from the page (four of them for decisions since M21b), each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
+  - eighteen tools (M22a added `search_tickets` and `set_ticket_colour`), one per operation but `decide` and `reopen`, which only the operator does from the page (four of them for decisions since M21b), and `list_column_first`, which only the page's re-read uses (TL-272; agents read 100 cards at a time with `list_column`), each through the same `api.operations` call as its route, in its error order; a value comes as `structuredContent` and as the same JSON in the text; a refusal as `isError` with `{ code }` and a sentence;
   - the MCP headers are checked against the body (`-32020`, `-32022`).
 - `--check` only opens and migrates the file (and rebuilds it if its page size is not 1 KiB), then exits.
 - The `bench` executable (M21, `src/bench/`) measures the design's section 4 targets on full-size files, through the real binary over HTTP:

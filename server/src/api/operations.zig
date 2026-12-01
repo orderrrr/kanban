@@ -508,7 +508,7 @@ test "a column's first page is read into the result slot" {
     const backlog: store.levels.Column = .{ .parent = null, .stage = .backlog };
     const page_cards = board.limits.column_page_card_count;
     const page = try list_column_first(reader, result, backlog, page_cards);
-    try std.testing.expectEqual(board.limits.column_page_card_count, page.card_count);
+    try std.testing.expectEqual(page_cards, page.card_count);
     try std.testing.expectEqual(1, page.slice()[0].number);
     try std.testing.expectEqual(page.slice()[page.card_count - 1].number, page.next.?.number);
     const missing: store.levels.Column = .{ .parent = 999, .stage = .backlog };

@@ -121,7 +121,9 @@ fn column_first(
             if (cause == error.NotFound) {
                 try column_writer.end(&after);
             } else {
-                log.Logger.err("column page failed: {t}", .{cause}, @src());
+                const format = "column page failed: {t} (parent {?d}, stage {t})";
+                const column_named = .{ cause, read_column.parent, read_column.stage };
+                log.Logger.err(format, column_named, @src());
             }
             return body_writer.end();
         };
@@ -129,7 +131,7 @@ fn column_first(
     }
     std.debug.assert(column_writer.card_count <= card_count);
     if (page.next != null) std.debug.assert(column_writer.card_count == card_count);
-    try column_writer.end(if (page.next) |*cursor| cursor else null);
+    try column_writer.end(page.next_cursor());
     try body_writer.end();
 }
 
@@ -520,7 +522,7 @@ const test_routes = struct {
         store: store.Store,
         streams: Streams,
         changes: Changes,
-        answer_buffer: [256 * 1024]u8,
+        answer_buffer: [512 * 1024]u8,
         /// The site's search cap: the cap, or fewer to reach it.
         search_row_count_max: u32,
 
@@ -763,6 +765,23 @@ test "a column's first cards come in one read, with the cursor past them" {
     }
 }
 
+// 2,001 tickets at the top: `first=2000`, the cap, gives the first 2,000 in
+// order, 20 pages joined, with the cursor on the 2,000th, and the page after
+// it starts at the 2,001st.
+test "a column's first cards stop at the cap" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    const cap = board.limits.column_first_card_count_max;
+    for (0..cap + 1) |_| try board_test.add_ticket(null, "Card");
+    try expect_column_first(board_test, &.{
+        .parent = "top",
+        .number_first = 1,
+        .ticket_count = cap + 1,
+        .count = cap,
+    });
+}
+
 /// A column read of the first `count` cards of the backlog of the level
 /// `parent`, which holds `ticket_count` tickets numbered from
 /// `number_first`. Named, so the three counts cannot be swapped.
@@ -831,7 +850,7 @@ fn expect_column_first_joined(board_test: *test_routes.Board, count: u32) !void 
         try std.testing.expect(page_index < 10);
         for (page_cards) |card| {
             try joined.writer.writeAll(if (card_count == 0) "{\"cards\":[" else ",");
-            try std.json.Stringify.value(card, .{}, &joined.writer);
+            try std.json.Stringify.value(card, answer.options, &joined.writer);
             card_count += 1;
         }
         if (card_count >= count) break;
@@ -846,7 +865,7 @@ fn expect_column_first_joined(board_test: *test_routes.Board, count: u32) !void 
     }
     try std.testing.expectEqual(count, card_count);
     try joined.writer.writeAll("],\"next\":");
-    try std.json.Stringify.value(page.get("next").?, .{}, &joined.writer);
+    try std.json.Stringify.value(page.get("next").?, answer.options, &joined.writer);
     try joined.writer.writeAll("}");
 
     const format = "/api/levels/top/columns/backlog?first={d}";
