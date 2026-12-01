@@ -1,7 +1,7 @@
 <!-- The ticket's colour, chosen in its details: None or one of the six, each
-	a swatch in its tint. A choice is sent at once; the ticket the board
-	answers with says which is checked, so a refused change shows the colour
-	it still has. -->
+	a swatch in its tint. A choice is sent at once; once no later choice
+	waits, the ticket the board answers with says which is checked, so a
+	refused change shows the colour it still has. -->
 <script lang="ts">
 	import type { Ticket, TicketColour } from '../types';
 	import { ticketColours } from '../types';

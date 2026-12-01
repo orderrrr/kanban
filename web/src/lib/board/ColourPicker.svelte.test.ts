@@ -85,6 +85,20 @@ describe('the colour row', () => {
 		expect(checked()).toEqual(['Yellow']);
 	});
 
+	it("shows the ticket's colour again when the last of several choices is refused", async () => {
+		const answers: ((made: boolean) => void)[] = [];
+		const onEdit = vi.fn((_edit: Edit) => new Promise<boolean>((answer) => answers.push(answer)));
+		const view = render(ColourPicker, { ticket: { id: 'TL-7', colour: null }, onEdit });
+		for (const name of ['Red', 'Orange', 'Yellow']) {
+			await fireEvent.click(screen.getByRole('radio', { name }));
+		}
+		await view.rerender({ ticket: { id: 'TL-7', colour: 'red' } });
+		answers[0]?.(true);
+		await vi.waitFor(() => expect(onEdit).toHaveBeenCalledTimes(2));
+		answers[1]?.(false);
+		await vi.waitFor(() => expect(checked()).toEqual(['Red']));
+	});
+
 	it('follows the ticket when its colour changes', async () => {
 		const { view } = renderPicker('green');
 		await view.rerender({ ticket: { id: 'TL-7', colour: 'purple' } });
