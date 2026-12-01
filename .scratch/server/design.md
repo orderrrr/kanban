@@ -342,6 +342,10 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
   - `parentProgress`: the tickets below the parent at any depth, by stage, from `stage_total` (null at the top);
   - `columns`: for each of the four stages, its total `count`, its first **50** tickets in board order, and `next`, a cursor for more (null when there are no more).
 - **`listColumn(parent, column, after)`** returns the next **100** tickets of one column after the cursor, plus a new `next`.
+- **`listColumnFirst(parent, column, count)`** (TL-272) returns the first `count` tickets of one column, **1 to 2,000** (`column_first_card_count_max`, `columnFirstCardsMax`), or all of them when it holds fewer, with the cursor after the last one given (null at the column's end). It needs no cursor, so the page sends it beside `getLevel` when it reads a deep column again (section 5).
+  - The server reads it a page (100) at a time, each page in its own read transaction, and writes each page into the answer as it goes, from the request thread's one `ColumnPage` slot: no memory grows with `count`. The store's page reads take a limit (`card_count_limit`, 1 to a page), so the last page stops at `count` with a true cursor. The cursor rules above cover the joins between pages, as they do for the page's own reads one after another.
+  - The first page is read before the answer begins, so a refusal is answered as one. Once the answer has begun, a later page cannot change the status: when its parent was removed meanwhile, the answer ends with the cards given and the cursor past them; any other failure is logged and the answer is cut off before its JSON closes, so the client takes it as a fault.
+  - 2,000 cards is about 400 KB and, on the one-level file, about 10 to 20 ms of a request thread. A column shown further goes on with `listColumn`.
 - **Card data:** each ticket in a column is a `TicketCard`:
   - the `Ticket` without its description;
   - `progress`: the tickets below it at any depth, by stage, from `stage_total`;
@@ -457,9 +461,11 @@ The table compares the 60 s run with the 10-client 20 s run, the 25-client run a
 - The ID counts up from 1 at each start-up. A burst of changes may come out as fewer events, each with the newest ID. `Last-Event-ID` is ignored: the page re-reads on each reconnect.
 - From M20 (item 12a), the page re-reads its open level and the pages it has loaded.
   - It calls `getLevel`, then reads each column's further pages as far as it had loaded them. A column loaded to its end is read to its end again.
+  - Since TL-272, a column loaded past its first page is read again with one `listColumnFirst`, sent beside `getLevel`, for as many cards as it had loaded (up to 2,000; a column loaded to its end asks for 2,000). So a re-read is one round trip for any column within 2,000 cards; one loaded further goes on a page at a time from that read's cursor. When the level read gives another level (the open ticket was removed), the column reads are dropped with their refusal.
   - Then it re-reads the open sidebar's comment pages the same way.
   - From M21b it also re-reads the open decisions pane's loaded tabs.
-  - This happens within the page's one-under-way, one-queued rule. So a change elsewhere never shortens a column the operator scrolled. The cost is one request per loaded page per change; event kinds could replace it, but they are outside M23.
+  - This happens within the page's one-under-way, one-queued rule. So a change elsewhere never shortens a column the operator scrolled. The cost was one request per loaded page per change until TL-272, and is now one per column loaded past its first page (and a page at a time past 2,000 cards); event kinds could replace it, but they are outside M23.
+  - Since TL-272, each card row has `content-visibility: auto`, so the browser lays out and paints only the rows in sight when the re-read replaces a deep column. A row not yet drawn takes 64 px, a one-line card's height in Chromium (66 px in Zen), until it is first drawn.
 - The stream answers `200` with `Content-Type: text/event-stream`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and no length. Its first field is `retry: 1000` (`limits.stream_retry_ms`), so a browser reconnects 1 s after the stream drops, as at a server restart, not after its own default (15 s in Zen; a fix of 25/11/2026). Host and Origin are checked as on every route; a query is `400`; another method is `400`, as on every `/api` route.
 - The limits, the heartbeat and the hand-off below apply from M19. The event kinds, `rank`, the event buffer and `reload` are outside M23 (its lean scope, decided 26/11/2026; see "M23" below).
 - Built in M19 (`api.Streams`, S1 to S13): a change counts when it commits (`Changes.end_committed`; a refused change ends with `end_refused` and counts nothing), from an HTTP route and from MCP alike, as both go through `api.operations`. The pool lives in the `Server`. Its thread starts first in `start`, as it is easy to end if a later spawn fails. It stops after the accept thread and before the request threads in `stop`, so a request that hands over a stream late gets `503`, not a slot that nobody writes.
@@ -477,15 +483,29 @@ The table compares the 60 s run with the 10-client 20 s run, the 25-client run a
   - During a proxy's `502` each of those reads fails, and the page shows its "Could not refresh the board; it may be out of date." message until a read works. Before M23 the board went out of date with no message. The operator chose to keep it (01/12/2026). In the `503` case the reads work and no message shows.
   - Checked live: with all 64 slots held, a ticket made through the HTTP API showed on the 65th page after 5.6 s in Chromium and 6.6 s in Zen, within the 10 s interval.
 - Built: a test that a change through `/mcp` makes `watch` call back (`events.test.ts`), and the 200 ms check in real browsers (`.scratch/web/checks/live-real.mjs`). The check times a rename by the HTTP API and by MCP, from just before its request to the paint after the new name shows. It runs on a copy of the bench's one-level file, with no load. Worst times in Chromium and Zen: 24 ms at the top level, 26 ms on a ticket's own level, and 169 ms with a column scrolled 20 pages.
-  - The scrolled case is mostly the 20 page reads one after another: a plain client took 59 to 92 ms for them, about 3 to 4 ms a page that deep in the column. Its margin to 200 ms is 31 ms. A column scrolled further, or a change under the bench's load, could miss the target. One request for a column's loaded pages would be new scope (decided 26/11/2026).
-- Left out, as each buys nothing the operator would see: every case measured shows within 200 ms.
-  - The event kinds (`ticket`, `moved`, `ticketRemoved`, `comment`, `commentRemoved`), applied in the page. They would save the re-read's requests, one per loaded page per change, but the bench meets every read target with that load in it. They would cost:
+  - The scrolled case is mostly the 20 page reads one after another: a plain client took 59 to 92 ms for them, about 3 to 4 ms a page that deep in the column. Its margin to 200 ms is 31 ms. A column scrolled further, or a change under the bench's load, could miss the target. One request for a column's loaded pages was new scope (decided 26/11/2026). Under load the case did miss (206 to 848 ms in Chromium and 207 to 783 ms in Zen, in the M23 gate), and TL-272 built that request: see "TL-272" below.
+- Left out, as each buys nothing the operator would see: every case measured showed within 200 ms in M23's own check.
+  - The event kinds (`ticket`, `moved`, `ticketRemoved`, `comment`, `commentRemoved`), applied in the page. They would save the re-read's requests (see the M20 bullet above for their count), but the bench meets every read target with that load in it. They would cost:
     - a JSON writer for each kind, and kinds for decisions (M21b) and colours (M22a);
     - events for up to 32 ancestors, as progress and comment totals roll up;
     - texts over the pool's 512-byte rule (a comment is up to 2,000 characters);
     - a copy of the roll-up rules in the page, which can drift from the server's.
   - `rank` placement, the event buffer (the last 1,024 events, up to about 8 MiB) with `Last-Event-ID`, and `reload` after a gap or a restart (a start-up number in each ID). Each is needed only with the event kinds: with `changed`, the page re-reads after each reconnect, so it misses no change and takes new cursors after a re-key.
   - Their full design was in this section up to commit 474391b, under "Events", "How the page uses them" and "Gaps". A later milestone can start from it if the numbers ever ask for it.
+
+**TL-272: faster re-read of deep columns (built 01/12/2026; `.scratch/server/issues/16-tl272-deep-reread.md`):**
+- After `changed`, a column scrolled 20 pages (1,950 cards) took the level read and 19 page reads one after another, then a render of every card. Under load each request in Chromium cost 30 to 100 ms, so the reads were most of the miss.
+- Built: `GET /api/levels/{top or id}/columns/{column}?first=<n>` (sections 4 and 6), `listColumnFirst` in the `Api`, the fake and `http-api.ts`, the page's re-read with one such read per deep column beside the level read (the M20 bullet above), and `content-visibility: auto` on each card row.
+- The 200 ms check (`live-real.mjs`, deep case, a rename by the HTTP API and by MCP, 3 runs in each browser, 6 for Zen after during the bench run) on a copy of the one-level file, before (main at ce4251a) and after (93e5ac0). Other work on the machine kept the load average high through all runs, so each is given with its load (10 cores):
+
+  | Case | Chromium before | Chromium after | Zen before | Zen after |
+  |---|---|---|---|---|
+  | No bench (load 32 to 36 before, 23 to 31 after) | 165 to 688 ms, 5 of 6 over | 70 to 94 ms, all pass | 176 to 407 ms, 2 of 6 over | 87 to 219 ms, 2 of 6 over (205, 219) |
+  | During a bench run (load 22 to 29 before, 50 to 63 after) | 296 to 619 ms, all 6 over | 82 to 194 ms, all pass | 111 to 235 ms, 3 of 6 over | 101 to 206 ms in runs 1 to 3 (one over, 206); 101 to 478 ms in 6 runs, 2 of 12 over (206, 478) |
+
+  - In both browsers the other lines (the top level, a ticket's own level) still pass.
+  - With 12 extra busy processes, recorded but not required (load 40 to 138 before, 100 to 184 after): Chromium's deep case went from 2.6 s to over 3 s (some renames had not shown after 3 s) to 310 to 1,047 ms; Zen's passed in the runs that started (127 to 191 ms before, 86 to 92 ms after). At these loads even the top level and a ticket's own level missed in both builds (up to about 2 s), and 4 of 12 runs could not start their browser, so these runs measure the machine more than the page.
+  - Zen after, split by its own resource timings during the bench run (load 54): the two reads took 15 to 22 ms when quick and 166 to 259 ms in 3 of 6 renames, and the render 71 to 143 ms. Chromium at the same time: reads 15 to 43 ms, render 58 to 82 ms.
 
 **Why SSE:**
 - Updates only go one way, from the server to the page. Changes already go through the normal routes.
@@ -517,6 +537,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 |---|---|---|---|
 | `GET /api/levels/top`, `GET /api/levels/{id}` | `getLevel` | | `Level` |
 | `GET /api/levels/{top or id}/columns/{column}?after=<cursor>` | `listColumn` | | `ColumnPage` |
+| `GET /api/levels/{top or id}/columns/{column}?first=<n>` (TL-272) | `listColumnFirst` | `n`; see `ColumnPage` below | `ColumnPage`: the first `n` cards, `next` after the last |
 | `GET /api/tickets/{id}` | none (the server's route; MCP's `get_ticket`) | | `Ticket` with trail |
 | `POST /api/tickets` | `createTicket` | `{ name, schedule, parent }` | `201`, `Ticket` |
 | `PUT /api/tickets/{id}/name` | `renameTicket` | `{ name }` | `Ticket` |
@@ -550,7 +571,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - A `Ticket` and a `TicketCard` give `colour` (M22a): `red`, `orange`, `yellow`, `green`, `blue`, `purple`, or `null` for none. A name that is not one of the six is `bad_colour`.
 - `SearchPage` (M22a): `{ results, capped }`, at most 50, best first, one for each ticket. Each is `{ ticketId, ticketName, column, match }`. `match` is `{ in: "name" | "id", marks }`, marked in `ticketName` or `ticketId`; `{ in: "description", text, marks }`, marked in the snippet `text`; or `{ in: "comment", text, marks, commentId, at }`. `marks` are `[start, end]` pairs in code points, in order. `capped` (M22a.27) is true when the search stopped at its cap of 100,000 index rows (section 3, the search read) with rows left, so older matches may be missing; the page then says "Showing the newest matches only" under the results. Once trimmed, a query over 100 characters is `too_long`. A query under 3 characters, or one with no word of 3 or more, gives no results, as the index finds text three characters at a time. The rules are in the M22a ticket's "The search rules".
 - `Level`: `{ trail: [{ id, name }], parent: Ticket | null, parentCommentCount: number | null, parentProgress: { backlog, todo, in_progress, done } | null, columns: { backlog: { count, cards, next }, todo: …, in_progress: …, done: … } }`. The trail runs from the top down to the parent, and is empty at the top. `parentCommentCount` is the number of comments on the parent and on every ticket below it (its `comment_total`), and `null` at the top. `parentProgress` counts the tickets below the parent at any depth, by stage (its `stage_total`), and is `null` at the top.
-- `ColumnPage`: `{ cards, next }`. `next` is the cursor text, or `null` at the column's end. The cursor is `<number>.<rekey_count>.<key>`, in `0-9`, `A-Z`, `a-z` and `.` only; clients treat it as opaque and send it back as `after=`.
+- `ColumnPage`: `{ cards, next }`. `next` is the cursor text, or `null` at the column's end. The column route takes `after=` or `first=`. Both names, neither, a count of 0 or over 2,000, or a count not in plain digits (`01`, `1e3`, `+5`) is a malformed request (`400`). The cursor is `<number>.<rekey_count>.<key>`, in `0-9`, `A-Z`, `a-z` and `.` only; clients treat it as opaque and send it back as `after=`.
 - The ticket route: the `Ticket` and `trail: [{ id, name }]`, from the top down to its parent.
 - `CommentPage`: `{ comments, next }`. Each comment is `{ id, ticketId, ticketName, text, at }`: `ticketName` is the name of the ticket the comment is on, which can be one below the ticket asked for. `next` is the last comment's ID (`C-n`) for `before=`, or `null` at the end. A `POST` of a comment answers the `TicketComment` alone, with no `ticketName`: the comment is on the ticket posted to, whose name the client has.
 - A `PUT` answers `200` with the `Ticket`; a create `201`; a removal `204` with no body and no length.
@@ -619,7 +640,7 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
   - `404`: `-32601`;
   - `500`: `-32603`, a store fault, which is logged.
 
-**Tools:** one per operation but `decide` and `reopen`, which only the operator does, from the page; in this order in `tools/list`. Each calls the same operation as its route (`api.operations`), in the route's error order. Each input schema is JSON Schema 2020-12, an object that takes no other member. IDs (`TL-n`, `C-n`, `D-n`), dates and the index are plain JSON types. So what the route refuses, the tool refuses the same way. No tool has an `outputSchema`.
+**Tools:** one per operation but `decide` and `reopen`, which only the operator does, from the page, and `listColumnFirst` (TL-272), which only the page's re-read uses (agents read 100 cards at a time with `list_column`); in this order in `tools/list`. Each calls the same operation as its route (`api.operations`), in the route's error order. Each input schema is JSON Schema 2020-12, an object that takes no other member. IDs (`TL-n`, `C-n`, `D-n`), dates and the index are plain JSON types. So what the route refuses, the tool refuses the same way. No tool has an `outputSchema`.
 
 | Tool | Input | `structuredContent` (the route's JSON) |
 |---|---|---|

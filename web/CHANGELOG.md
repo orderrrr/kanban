@@ -230,3 +230,8 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - The board pane no longer scrolls up and down to blank space when a card with comments lies
   far down a column's list: each column's list now holds the text in its cards that is only
   for screen readers, so only the list scrolls.
+- After a change elsewhere, a column scrolled deep shows the change sooner: the page reads each
+  column it had loaded past its first page again in one request (`listColumnFirst`, up to 2,000
+  cards), beside the level read, not one request per page (TL-272). The browser lays out and
+  paints only the card rows in sight; a row not yet drawn takes a one-line card's height until it
+  shows, so the scroll bar's thumb can shift a little as such rows first show.

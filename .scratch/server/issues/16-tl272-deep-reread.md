@@ -278,7 +278,7 @@ Web:
   in Chromium and Zen, on a copy of the one-level file, quiet and under the
   load of real decision 2, from a clean worktree; 3 runs each on main and on
   the result. The times go on TL-272.
-- [ ] 12. **Docs.** Design section 4 ("Level reads and paging": the new
+- [x] 12. **Docs.** Design section 4 ("Level reads and paging": the new
   read and its cap), section 5 (the M20 re-read bullet: one request per
   deep column, beside the level; the M23 block's deep-case times), section
   6 (the route table); `web/BRIEF.md`'s list of reads; the web changelog.
@@ -352,6 +352,10 @@ Web:
   - Split by the page's own resource timings, during the bench run (load 54), 6 renames each: Zen's two reads took 15 to 22 ms in 3 and 166 to 259 ms in the other 3, its render 71 to 143 ms; Chromium's reads 15 to 43 ms, render 58 to 82 ms.
   - Against the done-when: Chromium passes in each of 3 runs under the bench's load, and Zen does not: one line of six at 206 ms, at a load twice what the bench alone gives (21 to 23 in the plan's findings). Main at the bench's own load missed every Chromium run and half of Zen's lines. Item 13 runs the check again on the result.
 
+- **TL-272.12 Docs** (01/12/2026). Design section 4 (`listColumnFirst`, its cap, the page-by-page answer and its failures), section 5 (the M20 re-read bullet, the rows' `content-visibility`, the M23 block's deep case now in the past, and a TL-272 block with item 11's times), section 6 (the route row and the `ColumnPage` rule), section 7 (`listColumnFirst` has no MCP tool, and why); `web/BRIEF.md`'s two lines on reads; the web changelog; the plan's real decisions marked answered. Reviews (mr-review, STYLE.md, each in its own subagent):
+  - Applied, STYLE.md 3.1 and 5.3: the event kinds' saving points to the M20 bullet's count rather than the old one per page; the M23 block's "would be new scope" now in the past, with TL-272 named; section 7's tool list names `listColumnFirst` as an operation with no tool; the query rule stated once, in the `ColumnPage` bullet, with the route row pointing there.
+  - Applied, mr-review: the times as the plan gives them (the no-bench loads before and after; Zen after's 3 runs and 6; "in 3 of 6 renames"; "some renames had not shown after 3 s"); "in Chromium" for the 30 to 100 ms per request, and Zen's M23 misses beside Chromium's; the placeholder height in each browser; the cost past 2,000 cards; a verb in the brief's sentence; "sections 4 and 6"; the M23 "every case shows" line limited to M23's own check.
+
 ## Decided (the operator may change any of them)
 
 - **`first=n`, not a count after a cursor.** It keeps the query's rule of
@@ -376,7 +380,7 @@ Web:
   quiet, for a new function and a change to the `{#each}`.
 - **`live-real.mjs` does not change.** Its deep case already times this.
 
-## Real decisions for the operator
+## Real decisions for the operator (answered 01/12/2026: both as recommended)
 
 1. **Scope.** Recommended: option 1 as `first=n` and option 3's (c)
    (items 1 to 13).
