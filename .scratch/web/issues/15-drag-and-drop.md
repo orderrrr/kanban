@@ -243,3 +243,20 @@ Commit "TL-271.7, TL-271.8: review round 1" holds the fixes for items 5 (round 2
 Round 2 of items 5 to 8, on that commit: `mr-review` and `docs/WEB_STYLE.md` (Web 6.2): the comment on the new `Carry` type was a fragment and named only `targetAt`. Fixed. `code-style` (Style 2.5): `Carry` now sits above its first user, and `sameTarget`, whose only caller is now `targetAt`, sits after `targetAt`'s other helpers. `mr-review`, deferred and older: `placeOf`'s comment was a fragment too; fixed while there. Commit "TL-271.7, TL-271.8: review round 2".
 
 Round 3, all three in one subagent: the `Carry` comment was still not a sentence. Now "A `Carry` is what `targetAt` and `findTarget` need of a carry: ..." (commit "TL-271.7, TL-271.8: review round 3"). Nothing else.
+
+### 9. Close
+
+Rebased onto main ce4251a (TL-270, which took the trash off cards and changed `card-controls.mjs`); the rebase was clean. Commit "TL-271.9: close" adds three lines under "Changed" in `web/CHANGELOG.md`. `npm run check` (0 errors, 0 warnings, 512 files) and `npm test` (1380 tests, 59 files) pass. The item 7 and 8 round 3 fix (one comment) is checked in the gate's first round.
+
+Browser checks on the rebased build, own server on 4207, private copies of the checks on ports 9411 and 9412, a parent ticket TL-301 for the checks that need one:
+
+| Check | Chromium | Zen |
+|---|---|---|
+| `drag-gaps.mjs` (1440, 750, 390 px) | 34 of 34 | 34 of 34 |
+| `drag-scroll.mjs` (1440, 750, 390 px) | 10 of 10 | see below |
+| `drag-clipping.mjs` | 8 of 8 | 8 of 8 |
+| `drag-and-live.mjs` | 3 of 3 | 3 of 3 |
+| `tab-drop.mjs` (390 px) | 5 of 5 | 5 of 5 |
+| `card-controls.mjs` | 10 of 10 | 10 of 10 |
+
+`drag-and-live.mjs` first failed in Chromium at its second part, as the parent had no description to edit; with one set it passes in both. The passed card's glide while the pointer moves: Chromium 197 to 205 ms, Zen 225 to 237 ms (before the fix, still gliding after 1000 ms). Measures at a load average of 30 to 60 on the machine.

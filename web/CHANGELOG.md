@@ -136,6 +136,14 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 
 ### Changed
 
+- Dragging a card places it by the card, not the pointer: the gap moves down past a card once
+  the carried card's bottom passes that card's middle, and up once its top does, wherever the
+  card was grabbed, with a 10px band so it never flickers at a middle line (TL-271).
+- The cards that move aside glide once (200 ms) instead of starting afresh on every pointer move,
+  and the hit test reads cards where they rest, not mid-glide (TL-271).
+- The drop gap is exactly as tall as the card, so nothing below it moves when a card is lifted;
+  a card held or dropped in the space between two columns goes to the nearer one instead of
+  going back (TL-271).
 - The square behind the trash icon under the pointer is a shade darker (the red tint's border),
   so it shows on a red card too (M22a).
 - The description editor's hint shows only under the open box, which points to it: "Cmd+Enter
