@@ -124,6 +124,56 @@ const measure = `(() => {
 	});
 })()`;
 
+// This gives the focused box's ring and each box around it that clips it,
+// measured in the page. The ring's outer edge lies `grow` outside the box,
+// with the box's corner radii grown by as much. A headless Zen draws no ring
+// (its window has no focus), so there the box's own edge is measured.
+const ringClip = `(() => {
+	const box = ${box};
+	const style = getComputedStyle(box);
+	const drawn = box.matches(':focus-visible') && style.outlineStyle !== 'none';
+	const grow = drawn ? parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) : 0;
+	const corners = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];
+	const radii = (element) => {
+		const shape = getComputedStyle(element);
+		return corners.map((corner) => parseFloat(shape['border' + corner + 'Radius']));
+	};
+	const bounds = box.getBoundingClientRect();
+	const ring = {
+		left: bounds.left - grow, top: bounds.top - grow,
+		right: bounds.right + grow, bottom: bounds.bottom + grow,
+		radii: radii(box).map((radius) => Math.max(0, radius + grow))
+	};
+	const clips = [];
+	for (let element = box.parentElement; element !== null; element = element.parentElement) {
+		if (getComputedStyle(element).overflow === 'visible') continue;
+		const edge = element.getBoundingClientRect();
+		clips.push({
+			name: element.tagName.toLowerCase(),
+			left: edge.left, top: edge.top, right: edge.right, bottom: edge.bottom,
+			radii: radii(element)
+		});
+	}
+	return JSON.stringify({ drawn, ring, clips });
+})()`;
+
+// Says whether the ring lies inside each clip: within its edges, and, at a
+// corner the two share, rounded at least as much as the clip's corner.
+function ringFits({ ring, clips }) {
+	const near = (first, second) => Math.abs(first - second) < 0.5;
+	return clips.every((clip) => {
+		const inside = ring.left >= clip.left - 0.5 && ring.top >= clip.top - 0.5 &&
+			ring.right <= clip.right + 0.5 && ring.bottom <= clip.bottom + 0.5;
+		const shared = [
+			near(ring.left, clip.left) && near(ring.top, clip.top),
+			near(ring.right, clip.right) && near(ring.top, clip.top),
+			near(ring.right, clip.right) && near(ring.bottom, clip.bottom),
+			near(ring.left, clip.left) && near(ring.bottom, clip.bottom)
+		];
+		return inside && shared.every((corner, index) => !corner || ring.radii[index] >= clip.radii[index] - 0.5);
+	});
+}
+
 // Brings what `selector` finds in the page into sight, and gives its centre
 // as [x, y].
 async function centreOf(selector) {
@@ -189,6 +239,11 @@ try {
 		await pause(300);
 		const seen = JSON.parse(await page.evaluate(measure));
 		check(`${size}: focus is in the box (${seen.focus})`, seen.focus === 'search-box');
+		const clip = JSON.parse(await page.evaluate(ringClip));
+		check(
+			`${size}: the focused box's ${clip.drawn ? 'ring' : 'edge (no ring drawn)'} fits inside what clips it (${JSON.stringify(clip)})`,
+			ringFits(clip)
+		);
 		if (width < 700) {
 			check(
 				`phone: the search fills the screen (${seen.width}x${seen.height} at ${seen.x},${seen.y})`,

@@ -282,11 +282,12 @@
 	/* The dialog sits near the top, over a dimmed page; its panel fills it,
 	   so a press on the dialog itself is a press on the backdrop. */
 	.search {
+		--corner: 10px;
 		width: min(640px, calc(100vw - 32px));
 		margin: 72px auto auto;
 		padding: 0;
 		border: 0;
-		border-radius: 10px;
+		border-radius: var(--corner);
 		box-shadow: 0 12px 40px rgb(31 35 40 / 0.3);
 	}
 
@@ -312,6 +313,10 @@
 		min-width: 0;
 		padding: 14px 16px;
 		border: 0;
+		/* The box fills the dialog's top, and the dialog clips what it holds
+		   to its rounded corners, so the box is rounded as much there and its
+		   focus ring is not cut at the corners. */
+		border-radius: var(--corner) var(--corner) 0 0;
 		font: inherit;
 		font-size: 16px;
 		color: inherit;
@@ -398,7 +403,7 @@
 			height: 100dvh;
 			max-height: none;
 			margin: 0;
-			border-radius: 0;
+			--corner: 0;
 		}
 
 		.panel {
