@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { toAsk } from './decision.ts'
-import { cacheQuestion, longTexts, textAnswer } from './fixtures.ts'
+import { toAsk, type Question } from './decision.ts'
+import { cacheQuestion, longTexts, noRecommended, textAnswer } from './fixtures.ts'
 
 function chars(text: string): number {
   return Array.from(text).length
@@ -11,7 +11,7 @@ describe('toAsk: the question and the options', () => {
     const ask = toAsk(cacheQuestion, 'claude-1a2b3c4d')
     expect(ask?.question).toBe('Which cache should the report page use?')
     expect(ask?.options.map((option) => option.label)).toEqual([
-      'Memory cache (Recommended)',
+      'Memory cache',
       'Disk cache',
       'No cache',
     ])
@@ -65,5 +65,40 @@ describe('toAsk: the question and the options', () => {
     const question = textAnswer.input.questions[0]
     if (question === undefined) throw new Error('the fixture has a question')
     expect(toAsk(question, 'claude-1a2b3c4d')).toBeNull()
+  })
+})
+
+describe('toAsk: the recommended option', () => {
+  function recommended(question: Question): boolean[] {
+    return toAsk(question, 'claude-1a2b3c4d')!.options.map((option) => option.recommended)
+  }
+
+  test('marks the option whose label ends in "(Recommended)"', () => {
+    expect(recommended(cacheQuestion)).toEqual([true, false, false])
+  })
+
+  test('marks a later option that ends in "(Recommended)"', () => {
+    const options = [
+      { label: 'Disk cache', description: 'Files.' },
+      { label: 'Memory cache (Recommended)', description: 'Memory.' },
+    ]
+    expect(recommended({ ...cacheQuestion, options })).toEqual([false, true])
+  })
+
+  test('marks the first option when none ends in "(Recommended)"', () => {
+    expect(recommended(noRecommended.input.questions[0]!)).toEqual([true, false])
+  })
+
+  test('drops the "(Recommended)" ending, as the board marks the option itself', () => {
+    const ask = toAsk(cacheQuestion, 'claude-1a2b3c4d')
+    expect(ask!.options[0]!.label).toBe('Memory cache')
+  })
+
+  test('marks only the first of two that end in "(Recommended)"', () => {
+    const options = [
+      { label: 'Disk (Recommended)', description: 'Files.' },
+      { label: 'Memory (Recommended)', description: 'Memory.' },
+    ]
+    expect(recommended({ ...cacheQuestion, options })).toEqual([true, false])
   })
 })

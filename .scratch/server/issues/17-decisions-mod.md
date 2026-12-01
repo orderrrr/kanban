@@ -231,9 +231,9 @@ It is kept in `$.state` (`kanban.sessionTicket`, `{ id, parent } | null`).
 
 - skip a question with no options (`kind` "text" or "number");
 - `question`: the text, cut to 500 characters with "…" at the end;
-- `options`: each label (cut to 100), `cost` by real decision 2, and
-  `recommended` on the label that ends in "(Recommended)", else on the
-  first option;
+- `options`: each label without its "(Recommended)" ending (cut to 100),
+  `cost` by real decision 2, and `recommended` on the first label that
+  ends in "(Recommended)", else on the first option;
 - `askedBy`: `claude-` and the first 8 characters of the session's ID.
 
 **`toAnswer(question, answers)`** gives `{ option: n }` when the answer is
@@ -310,7 +310,7 @@ Mod, TL-241 (mirror):
 - [x] 3. **`toAsk`, question and options.** Tests from the fixtures: the
   texts kept; a question cut at 500 with "…"; a label cut at 100; skip for
   no options.
-- [ ] 4. **`toAsk`, the recommended option.** Tests: the "(Recommended)"
+- [x] 4. **`toAsk`, the recommended option.** Tests: the "(Recommended)"
   label; none marked gives the first; marked on a later option.
 - [ ] 5. **`toAsk`, the cost** (as real decision 2 settles). Tests: a
   short description whole; a long one with a "Cost:" part; a long one
@@ -428,6 +428,15 @@ Close:
   before it is counted) and three nits (applied: `Question` declared once,
   in `decision.ts`; a label of exactly 100 kept; `!` in place of fallbacks
   in tests).
+
+- **4. `toAsk`, the recommended option.** mr-review: pass, with one design
+  point, decided: the label is sent without its "(Recommended)" ending, as
+  the board shows its own "Recommended" mark and the ending took 14 of the
+  label's 100 characters (the operator may change this; `toAnswer` compares
+  the answer with the tool's own labels, so it is not affected). Nit noted:
+  the match is exact and at the end, as the tool's description sets it; a
+  variant falls back to the first option. WEB_STYLE.md and code-style: one
+  nit, applied (the index is `recommendedAt`, not the field's name).
 
 ## Decided (the operator may change any of them)
 

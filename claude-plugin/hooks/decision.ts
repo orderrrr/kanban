@@ -20,12 +20,31 @@ const optionCostCharsMax = 200
 export function toAsk(question: Question, askedBy: string): Ask | null {
   if (question.options.length === 0) return null
 
+  const recommendedAt = recommendedIndex(question.options)
   const options = question.options.map((option, index) => ({
-    label: cut(option.label, optionLabelCharsMax),
+    label: cut(withoutMark(option.label), optionLabelCharsMax),
     cost: cut(option.description, optionCostCharsMax),
-    recommended: index === 0,
+    recommended: index === recommendedAt,
   }))
   return { question: cut(question.question, questionCharsMax), options, askedBy }
+}
+
+// The board takes exactly one recommended option. The tool asks the model to
+// end the recommended label in "(Recommended)" and to put it first, so the
+// first such label wins, and with none the first option is the one.
+function recommendedIndex(options: Question['options']): number {
+  const marked = options.findIndex((option) => option.label.trim().endsWith(recommendedMark))
+  return marked === -1 ? 0 : marked
+}
+
+const recommendedMark = '(Recommended)'
+
+// The label without its "(Recommended)" ending: the board shows its own
+// mark on the recommended option.
+function withoutMark(label: string): string {
+  const trimmed = label.trim()
+  if (!trimmed.endsWith(recommendedMark)) return trimmed
+  return trimmed.slice(0, -recommendedMark.length)
 }
 
 // The text trimmed and, when it is longer than `charsMax`, cut to that many
