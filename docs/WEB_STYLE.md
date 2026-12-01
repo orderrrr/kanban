@@ -84,6 +84,8 @@ After a change, replace the ticket with the one the API returned. After `moveTic
 
 An `ApiError` is shown to the user in plain words. Any other rejection (a lost connection, a server fault, a malformed request) is shown as "something went wrong" and logged. `invalid_id` from any call, and `bad_position`, are page bugs: show them and log them.
 
+One exception: when the page already knows the server is out of reach (the board is not live), a rejection that is not an `ApiError` says so: "Can't reach the server, and the change was not saved." (added with the user on 01/12/2026, for UI audit 2's V2).
+
 ### 4.3 Dates are `IsoDate` strings
 
 Compare dates as `YYYY-MM-DD` strings. "Today" comes from one helper that gives the local date. `toISOString()` is used only on a Date built at UTC midnight from an `IsoDate`, never to get today. The one other use is writing a moment from the `Api`'s clock, such as when a comment was written, which is stored as UTC and shown in local time (amended with the user on 04/11/2026).
