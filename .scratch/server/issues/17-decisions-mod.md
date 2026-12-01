@@ -275,15 +275,25 @@ decide-when-confident, resolve-after-sign-off, kill-own-pids-only) and
 ## Plan
 
 Tests come first (the `tdd` skill). Each item gets its reviews in separate
-subagents (see Decided), its findings applied, its own commit (`TL-241.1:
-…`) on `main` in the kanban repo, and its results on its sub-ticket. Never
-push. The agent writes the plugin in the kanban repo, not in the
-session's mods folder, so nothing loads in a session until the operator
-installs it.
+subagents (see Decided), its findings applied, its own commit (`TL-240.1:
+…`) on branch `tl240` in the worktree `kanban-worktrees/tl240` (the
+operator's word on 01/12/2026: not merged to `main`), and its results under
+"Record" below and on its sub-ticket. Never push. The agent writes the
+plugin in the kanban repo, not in the session's mods folder, so nothing
+loads in a session until the operator installs it.
+
+Items 1 and 2 were swapped at the start (01/12/2026): the fixtures' test
+runs under `claude plugin test`, which needs the skeleton first. The
+fixtures are one module, `hooks/fixtures.ts`, not a folder of JSON files:
+a plugin's tests run with no file system and import only code files.
 
 Mod, TL-241 (mirror):
 
-- [ ] 1. **Recorded payloads.** `hooks/fixtures/`: eight input and result
+- [x] 1. **Skeleton.** `plugin.json` with the two options,
+  `hooks/hooks.json`, an empty `register`, `types/index.d.ts` with
+  `kanban.sessionTicket`, a `tsconfig.json`. Check: `claude plugin
+  validate` and `tsc -p` pass.
+- [ ] 2. **Recorded payloads.** `hooks/fixtures.ts`: eight input and result
   pairs taken from the operator's transcripts, with every text replaced by
   neutral text (no ZSS content) and the shapes kept: a label answer; the
   "(Recommended)" answer; an "Other" answer; a multi-select answer; a
@@ -292,10 +302,6 @@ Mod, TL-241 (mirror):
   no "(Recommended)" label. A ninth, marked as made from the types, has a
   `kind: "text"` question. Test: each file parses into the input and
   result types.
-- [ ] 2. **Skeleton.** `plugin.json` with the two options,
-  `hooks/hooks.json`, an empty `register`, `types/index.d.ts` with
-  `kanban.sessionTicket`, a `tsconfig.json`. Check: `claude plugin
-  validate` and `tsc -p` pass.
 - [ ] 3. **`toAsk`, question and options.** Tests from the fixtures: the
   texts kept; a question cut at 500 with "…"; a label cut at 100; skip for
   no options.
@@ -368,6 +374,23 @@ Close:
   `claude plugin validate`, `tsc -p` and `claude plugin test` pass, and
   item 12 again. Then report "gate passed" and wait for the operator's
   sign-off and install.
+
+## Record
+
+- **1. Skeleton.** mr-review: pass, with two should-fix findings (applied:
+  the item's files staged by name, as later items' files sat in the same
+  folder; the `.gitignore` comment now says where the engine's types come
+  from in a clean checkout) and three nits (applied: `exactOptionalPropertyTypes`,
+  `noImplicitOverride` and `noFallthroughCasesInSwitch`, as `web/` has; what
+  `null` means in the state contract; no example ID that looks like a real
+  ticket in the option's text). Deferred by it: the module line in
+  `kanban/CLAUDE.md` (standing approval; at item 13) and a changelog (no
+  plan item; the operator's call, not raised). WEB_STYLE.md and code-style:
+  one finding (applied: `skipLibCheck` removed, as it hid errors in the
+  plugin's own `types/index.d.ts`; tsc passes without it) and two nits
+  (the empty Inbox option becomes "none" once, where `register` reads it, at
+  item 9; `parent: null` explained).
+
 
 ## Decided (the operator may change any of them)
 

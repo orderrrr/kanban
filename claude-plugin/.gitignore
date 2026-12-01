@@ -1,0 +1,4 @@
+# Laid by Claude Code when it hot-reloads the plugin from a folder. Otherwise copy
+# the plugin-authoring skill's types/claude-code.d.ts to
+# .claude-plugin/types/claude-code/index.d.ts for tsc (see README.md).
+.claude-plugin/types/
