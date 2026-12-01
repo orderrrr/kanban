@@ -1,7 +1,8 @@
 import type { EngineInterface, HttpResponse, JsonValue } from 'claude-code'
 
-// One request to the board's HTTP API, and a time limit for waiting on the
-// board. The engine's calls come in as parameters, so tests pass fakes.
+// One request to the board's HTTP API, a time limit for waiting on the
+// board, and the JSON parse both use. The engine's calls come in as
+// parameters, so tests pass fakes.
 
 export type Fetch = EngineInterface['http']['fetch']
 export type Sleep = EngineInterface['clock']['sleep']

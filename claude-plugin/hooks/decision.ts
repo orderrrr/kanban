@@ -1,4 +1,4 @@
-import type { BuiltinToolInputs } from 'claude-code'
+import type { BuiltinToolInputs, ToolCallResult } from 'claude-code'
 
 // Turns AskUserQuestion's questions and answers into the board's decision
 // requests. Pure: no calls on `$`.
@@ -19,10 +19,28 @@ const optionLabelCharsMax = 100
 const optionCostCharsMax = 200
 const otherAnswerCharsMax = 2_000
 
+// Whether the board can hold the question as a decision: only a question
+// with options can.
+export function isDecision(question: Question): boolean {
+  return question.options.length > 0
+}
+
+// The operator's answers (question text to answer text), or null when the
+// operator did not choose: the call was refused, the dialog rejected, closed
+// by itself after the operator was away, or turned into another round of
+// questions.
+export function answersOf(result: ToolCallResult<'AskUserQuestion'>): object | null {
+  if (result.deny !== undefined) return null
+  if (result.isError === true) return null
+  if (result.result.afkTimeoutMs !== undefined) return null
+  if (result.result.followUp === true) return null
+  return result.result.answers
+}
+
 // The board's decision for one question, or null for a question it cannot
-// hold: one without options.
+// hold.
 export function toAsk(question: Question, askedBy: string): Ask | null {
-  if (question.options.length === 0) return null
+  if (!isDecision(question)) return null
 
   const recommendedAt = recommendedIndex(question.options)
   const options = question.options.map((option, index) => ({
@@ -38,7 +56,7 @@ export function toAsk(question: Question, askedBy: string): Ask | null {
 // no decision. A label is its option; any other text (typed, or several
 // labels from a multi-select) is "other".
 export function toAnswer(question: Question, answers: object): Answer | null {
-  if (question.options.length === 0) return null
+  if (!isDecision(question)) return null
   // The tool types `answers` as {}: this reads one value without a cast, and
   // only the object's own keys, so a question such as "constructor" is safe.
   const answer: unknown = Object.getOwnPropertyDescriptor(answers, question.question)?.value

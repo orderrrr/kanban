@@ -596,6 +596,30 @@ Close:
   and the "Board:" line cases, "trail" explained, and why a name pattern
   must not stop processes.
 
+## Gate
+
+Item 17. Each round: `mr-review` and a pass against `WEB_STYLE.md`'s
+TypeScript rules and the `code-style` skill over all the plugin's code, and
+`mr-review` and a writing pass over the skill, each in its own subagent,
+until a round finds nothing new.
+
+- **Round 1, code.** Checks: tsc, 92 tests, validate (TS5097 warnings
+  only, decided), the contract check on a scratch port: all pass.
+  mr-review: one should-fix, applied (the README says the board's MCP
+  server must be connected as `kanban`, or the mod never sees the moves);
+  nits applied (a debug line when the session ticket is not saved after 3
+  tries; the contract check encodes the decision ID; a README line
+  rewrapped). Style pass: three findings, applied: the session ticket's
+  comments now say a parent can take over, with its own parent not known;
+  one predicate (`isNotOnBoard`) for the log and the line; one
+  `answersOf`, in `decision.ts`, used by the hook, the contract check and
+  the tests. Nits applied: `isDecision` in one place; `chars` once, in
+  `fixtures.ts`; the state key named `sessionTicketKey` and the test's
+  move result `MoveResult`; `register.test.ts` renamed `move-hook.test.ts`;
+  "sub-ticket", not "item"; the `board.ts` header names the JSON parse.
+  Kept: one guard helper for "an object with a string field" (three small
+  guards read more plainly than a shared helper; the reviewer agreed).
+
 ## Decided (the operator may change any of them)
 
 - **One `tool.call` hook, not two events.** Code before and after

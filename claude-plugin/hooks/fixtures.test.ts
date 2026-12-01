@@ -1,19 +1,16 @@
 import { expect, test } from 'claude-code/testing'
-import { allRecorded, longTexts } from './fixtures.ts'
+import { answersOf } from './decision.ts'
+import { allRecorded, chars, longTexts } from './fixtures.ts'
 
 // tsc checks that each fixture fits the tool's input and result types
 // (`Recorded`); these tests check what the types cannot.
 
-function chars(text: string): number {
-  return Array.from(text).length
-}
-
 test('every answer is keyed by one of the asked questions', () => {
   for (const recorded of allRecorded) {
-    if (recorded.result.isError === true) continue
-    if (recorded.result.deny !== undefined) continue
+    const answers = answersOf(recorded.result)
+    if (answers === null) continue
     const asked = recorded.input.questions.map((question) => question.question)
-    for (const key of Object.keys(recorded.result.result.answers)) {
+    for (const key of Object.keys(answers)) {
       expect(asked).toContain(key)
     }
   }

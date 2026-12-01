@@ -13,7 +13,9 @@ A Claude Code plugin for the kanban board. It has two parts:
 ## What the mod does
 
 1. The session's ticket is the last ticket the main thread moved to In
-   progress with the kanban MCP tool `move_ticket`. A move of that ticket's
+   progress with the kanban MCP tool `move_ticket`. The board's MCP server
+   must be connected under the name `kanban` (tools `mcp__kanban__*`), or
+   the mod never sees the moves. A move of that ticket's
    parent does not replace it. When the ticket leaves In progress, its
    parent takes over (a top-level ticket clears it).
 2. When the model calls AskUserQuestion, the mod starts one ask for each
@@ -37,8 +39,8 @@ A Claude Code plugin for the kanban board. It has two parts:
 
 A call refused before the dialog opens (a deny rule, a hook) still leaves
 its decisions open on the board, because the mod asks before the
-permission check. Use a scratch `boardUrl`, or do not load the plugin, for runs that
-must not write to the live board.
+permission check. Use a scratch `boardUrl`, or do not load the plugin, for
+runs that must not write to the live board.
 
 Questions and texts are fitted to the board's limits: a question of 500
 characters, a label of 100, a cost of 200 (the text after "Cost:" in the
@@ -62,13 +64,15 @@ Set them in the `/config` menu, or in settings under
 
 The operator installs it once, for every session:
 
-1. Name the folder, as an absolute path, in `CLAUDE_CODE_PLUGIN_DIRS` in
+1. Connect the board's MCP server under the name `kanban`, if it is not
+   connected already.
+2. Name the folder, as an absolute path, in `CLAUDE_CODE_PLUGIN_DIRS` in
    the `env` of `~/.claude/settings.json`, for example
    `"CLAUDE_CODE_PLUGIN_DIRS": "/abs/path/to/kanban/claude-plugin"`. To try
    it in one session first, start `claude --plugin-dir <that path>`.
-2. Make a top-level ticket named "Inbox" on the board, and set
+3. Make a top-level ticket named "Inbox" on the board, and set
    `inboxTicket` to its ID.
-3. In a session, move a ticket to In progress, ask one question, and
+4. In a session, move a ticket to In progress, ask one question, and
    answer it. Check that the decision shows as answered on that ticket,
    and that the session shows a `Board: … answered.` line.
 

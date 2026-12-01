@@ -6,6 +6,11 @@ import type { Question } from './decision.ts'
 // core's own texts are as recorded. The last one is made from the
 // result's type, as no recorded call had a question without options.
 
+// The length of a text in characters (code points), as the board counts.
+export function chars(text: string): number {
+  return Array.from(text).length
+}
+
 // One call: what the model asked, and what the tool gave back.
 export type Recorded = {
   input: BuiltinToolInputs['AskUserQuestion']

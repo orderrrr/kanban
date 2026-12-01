@@ -3,7 +3,8 @@ import { parsedJson } from './board.ts'
 
 // Which ticket the session works on, from the moves its main thread makes:
 // agents move their ticket to In progress before they start (the operator's
-// rule), and with it, at times, the ticket's parent.
+// rule), and with it, at times, the ticket's parent. When the ticket leaves
+// In progress, its parent takes over, with its own parent not known.
 
 // A ticket as `move_ticket` gives it after the move.
 export type Moved = SessionTicket & { column: string }
@@ -14,7 +15,7 @@ export function ticketAfterMove(current: SessionTicket | null, moved: Moved): Se
     return { id: moved.id, parent: moved.parent }
   }
   if (current === null || current.id !== moved.id) return current
-  // The item is done or paused; its parent, often still In progress, takes
+  // The sub-ticket is done or paused; its parent, often still In progress, takes
   // the questions that come after it (a milestone's gate), not the Inbox.
   if (current.parent === null) return null
   return { id: current.parent, parent: null }

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { toAnswer, toAsk, type Question } from './decision.ts'
+import { answersOf, toAnswer, toAsk, type Question } from './decision.ts'
 import {
   cacheQuestion,
+  chars,
   labelAnswer,
   longTexts,
   multiSelectAnswer,
@@ -12,10 +13,6 @@ import {
   twoQuestions,
   type Recorded,
 } from './fixtures.ts'
-
-function chars(text: string): number {
-  return Array.from(text).length
-}
 
 describe('toAsk: the question and the options', () => {
   test('keeps texts that fit, and names who asked', () => {
@@ -163,10 +160,9 @@ describe('toAsk: the cost', () => {
 describe('toAnswer', () => {
   // The answer to the call's question at `index`, as the board takes it.
   function answerOf(recorded: Recorded, index = 0) {
-    if (recorded.result.isError === true || recorded.result.deny !== undefined) {
-      throw new Error('the fixture is not answered')
-    }
-    return toAnswer(recorded.input.questions[index]!, recorded.result.result.answers)
+    const answers = answersOf(recorded.result)
+    if (answers === null) throw new Error('the fixture is not answered')
+    return toAnswer(recorded.input.questions[index]!, answers)
   }
 
   test('a label gives its option', () => {

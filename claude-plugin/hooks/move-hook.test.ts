@@ -14,12 +14,12 @@ function movedText(id: string, column: string, parent: string | null): string {
   })
 }
 
-type Answer = { text: string; isError?: true } | { deny: string }
+type MoveResult = { text: string; isError?: true } | { deny: string }
 
 // The engine beneath the plugin: each `move_ticket` call takes the next
 // answer; `$.state` lives in memory with a version. `racing`, when given, is
 // written by another move right after the hook's first read.
-function host(on: On, answers: Answer[], racing?: unknown): { stored: () => unknown } {
+function host(on: On, answers: MoveResult[], racing?: unknown): { stored: () => unknown } {
   let stored: unknown
   let version = 0
   let race = racing
@@ -61,7 +61,7 @@ describe('the move hook', () => {
     expect(engine.stored()).toEqual({ id: 'TL-12', parent: 'TL-10' })
   })
 
-  test('reads the session ticket it holds: the item done hands over to its parent', async ($, on) => {
+  test('reads the session ticket it holds: the sub-ticket done hands over to its parent', async ($, on) => {
     const engine = host(on, [
       { text: movedText('TL-12', 'in_progress', 'TL-10') },
       { text: movedText('TL-12', 'done', 'TL-10') },

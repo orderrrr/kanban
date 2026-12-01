@@ -1,9 +1,11 @@
 import type { Register, ToolCallResult } from 'claude-code'
 import { withinTime, type Fetch } from './board.ts'
-import { toAnswer, toAsk } from './decision.ts'
+import { answersOf, isDecision, toAnswer, toAsk } from './decision.ts'
 import {
   askOnBoard,
   boardLine,
+  isNotOnBoard,
+  notAnsweredInTime,
   noTicketLine,
   outcomeOfAsk,
   recordAnswer,
@@ -11,7 +13,7 @@ import {
 } from './mirror.ts'
 import { movedTicket, ticketAfterMove } from './session-ticket.ts'
 
-const sessionTicket = { plugin: 'kanban', key: 'sessionTicket' } as const
+const sessionTicketKey = { plugin: 'kanban', key: 'sessionTicket' } as const
 
 // How often a move's write is tried when another write came first.
 const stateWriteTriesMax = 3
@@ -37,12 +39,18 @@ export const register: Register = (on, options) => {
     if (moved === null) return result
     // Moves sent in one message may run at once: write only over the value
     // read, and read again when another move wrote first.
-    for (let tries = 0; tries < stateWriteTriesMax; tries += 1) {
-      const { value: current = null, version } = await $.state.get(sessionTicket)
-      const written = await $.state.set(sessionTicket, ticketAfterMove(current, moved), {
+    let isSaved = false
+    for (let tries = 0; tries < stateWriteTriesMax && !isSaved; tries += 1) {
+      const { value: current = null, version } = await $.state.get(sessionTicketKey)
+      const written = await $.state.set(sessionTicketKey, ticketAfterMove(current, moved), {
         ifVersion: version,
       })
-      if (written.isSet) break
+      isSaved = written.isSet
+    }
+    if (!isSaved) {
+      $.ui.log(`kanban: the session ticket was not saved after ${stateWriteTriesMax} tries`, {
+        to: 'debug',
+      })
     }
     return result
   })
@@ -51,13 +59,12 @@ export const register: Register = (on, options) => {
   // the Inbox, while the dialog is open; the operator's answers are then
   // recorded on them.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    const { value: current = null } = await $.state.get(sessionTicket)
+    const { value: current = null } = await $.state.get(sessionTicketKey)
     const ticket = current?.id ?? inbox
     if (ticket === null) {
       $.ui.log('kanban: no session ticket and no Inbox ticket', { to: 'debug' })
       const result = await next(e)
-      const hasChoice = e.questions.some((question) => question.options.length > 0)
-      if (answersOf(result) === null || !hasChoice) return result
+      if (answersOf(result) === null || !e.questions.some(isDecision)) return result
       return withContext(result, noTicketLine)
     }
     const askedBy = `claude-${(await $.session.id()).slice(0, 8)}`
@@ -73,9 +80,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     const answers = answersOf(result)
     const outcomes: Outcome[] = asks.map(({ asking }) =>
-      asking === null
-        ? { kind: 'skipped' }
-        : { kind: 'missing', reason: 'the board did not answer in time' },
+      asking === null ? { kind: 'skipped' } : notAnsweredInTime,
     )
     // Once the time is up the line is written: an ask that lands later
     // stays open and sends no answer, so the board matches the line.
@@ -98,7 +103,7 @@ export const register: Register = (on, options) => {
     )
     isLate = true
     for (const outcome of outcomes) {
-      if (outcome.kind === 'missing' || outcome.kind === 'unrecorded') {
+      if (isNotOnBoard(outcome)) {
         $.ui.log(`kanban: ${outcome.reason}`, { to: 'debug' })
       }
     }
@@ -108,17 +113,6 @@ export const register: Register = (on, options) => {
 }
 
 type AskResult = ToolCallResult<'AskUserQuestion'>
-
-// The operator's answers, or null when the operator did not choose: the
-// dialog was refused or rejected, closed itself after the operator was away,
-// or asked for another round of questions.
-function answersOf(result: AskResult): object | null {
-  if (result.deny !== undefined) return null
-  if (result.isError === true) return null
-  if (result.result.afkTimeoutMs !== undefined) return null
-  if (result.result.followUp === true) return null
-  return result.result.answers
-}
 
 // The result with one more line for the model; a refused call takes none.
 function withContext(result: AskResult, line: string): AskResult {

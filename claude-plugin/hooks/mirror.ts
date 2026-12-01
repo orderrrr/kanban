@@ -87,6 +87,19 @@ export async function recordAnswer(
   return { kind: 'unrecorded', decision, ticket, reason }
 }
 
+// Whether the question's decision, or its answer, is not on the board.
+export function isNotOnBoard(
+  outcome: Outcome,
+): outcome is Extract<Outcome, { kind: 'missing' | 'unrecorded' }> {
+  return outcome.kind === 'missing' || outcome.kind === 'unrecorded'
+}
+
+// A question whose ask the board has not answered yet.
+export const notAnsweredInTime: Outcome = {
+  kind: 'missing',
+  reason: 'the board did not answer in time',
+}
+
 const recordAdvice = 'Record the answers that are not on the board with record_decision.'
 
 export const noTicketLine = `Board: this session has no ticket and there is no Inbox ticket, so nothing is on the board. ${recordAdvice}`
@@ -98,9 +111,7 @@ export const noTicketLine = `Board: this session has no ticket and there is no I
 export function boardLine(outcomes: readonly Outcome[], isAnswered: boolean): string | null {
   const said = outcomes.flatMap((outcome, index) => phrase(outcome, index + 1))
   if (said.length === 0) return null
-  const isIncomplete = outcomes.some(
-    (outcome) => outcome.kind === 'missing' || outcome.kind === 'unrecorded',
-  )
+  const isIncomplete = outcomes.some(isNotOnBoard)
   const advice = isAnswered && isIncomplete ? ' ' + recordAdvice : ''
   return `Board: ${said.join('; ')}.${advice}`
 }

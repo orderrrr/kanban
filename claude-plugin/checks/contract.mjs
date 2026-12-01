@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardFetch } from '../hooks/board.ts'
-import { toAnswer, toAsk } from '../hooks/decision.ts'
+import { answersOf, toAnswer, toAsk } from '../hooks/decision.ts'
 import { allRecorded } from '../hooks/fixtures.ts'
 import { askOnBoard, recordAnswer } from '../hooks/mirror.ts'
 
@@ -79,7 +79,9 @@ async function askAndAnswer(ticket, inbox, question, answers) {
   if (answer === null) return
   const outcome = await recordAnswer(fetchLikeEngine, boardUrl, asked, answer)
   check(outcome.kind === 'answered', `answer refused: ${JSON.stringify(outcome)}`)
-  const decision = await (await fetch(`${boardUrl}/api/decisions/${asked.decision}`)).json()
+  const decision = await (
+    await fetch(`${boardUrl}/api/decisions/${encodeURIComponent(asked.decision)}`)
+  ).json()
   check(decision.question === ask.question, `question kept: ${decision.question.slice(0, 40)}`)
   check(JSON.stringify(decision.options) === JSON.stringify(ask.options), 'options kept')
   check(decision.state.open === false, 'decided')
@@ -114,7 +116,7 @@ try {
   const inbox = await createTicket('Inbox')
 
   for (const recorded of allRecorded) {
-    const answered = recorded.result.isError === true ? null : recorded.result.result.answers
+    const answered = answersOf(recorded.result)
     for (const question of recorded.input.questions) {
       await askAndAnswer(ticket, inbox, question, answered)
     }
