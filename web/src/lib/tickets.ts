@@ -104,7 +104,7 @@ export function levelOf(
 	return {
 		trail: trailTo(tickets, parent.id).map(({ id, name }) => ({ id, name })),
 		parent: { ...parent, schedule: copySchedule(parent.schedule) },
-		parentCommentCount: comments.filter((comment) => family.has(comment.ticketId)).length,
+		parentCommentCount: commentCountIn(comments, family),
 		parentProgress: progressBelow(tickets, parent.id, family),
 		decisions: decisionCounts(decisions, family),
 		columns: levelColumns
@@ -140,6 +140,12 @@ function progressBelow(tickets: Ticket[], id: string, family: Set<string>): Prog
 	return progress;
 }
 
+// Gives how many `comments` are on the tickets of `family`: a ticket's count
+// on its card, and a level's parent's.
+function commentCountIn(comments: TicketComment[], family: Set<string>): number {
+	return comments.filter((comment) => family.has(comment.ticketId)).length;
+}
+
 // Gives how many `decisions` are open and decided on the tickets of `family`,
 // or on the whole board when `family` is null.
 function decisionCounts(decisions: StoredDecision[], family: Set<string> | null): DecisionCounts {
@@ -166,7 +172,7 @@ function cardOf(
 		parent: ticket.parent,
 		colour: ticket.colour,
 		progress,
-		commentCount: comments.filter((comment) => family.has(comment.ticketId)).length,
+		commentCount: commentCountIn(comments, family),
 		openDecisions: decisionCounts(decisions, family).open,
 		rank: String(index).padStart(8, '0')
 	};

@@ -126,6 +126,27 @@ describe('isLevel', () => {
 		expect(isLevel(both)).toBe(true);
 	});
 
+	it('takes a card with exactly as many comments as its parent', () => {
+		expect(isLevel(changed(level, 'parentCommentCount', 2))).toBe(true);
+	});
+
+	it("takes two cards whose comments together are exactly their parent's", () => {
+		const both = {
+			...level,
+			parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
+			parentCommentCount: 4,
+			columns: {
+				...level.columns,
+				in_progress: {
+					count: 120,
+					cards: [card, { ...card, id: 'TL-8', rank: 'V003', openDecisions: 0 }],
+					next: '1.0.V003'
+				}
+			}
+		};
+		expect(isLevel(both)).toBe(true);
+	});
+
 	it('takes a column whose count is exactly the cards it gives', () => {
 		const whole = { ...level.columns, in_progress: { count: 1, cards: [card], next: null } };
 		expect(isLevel(changed(level, 'columns', whole))).toBe(true);

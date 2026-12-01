@@ -479,7 +479,8 @@ export function isLevel(value: unknown): value is Level {
 	// tickets do not overlap, so together they are at most the level's.
 	const cardsOpen = cards.reduce((sum, card) => sum + card.openDecisions, 0);
 	if (cardsOpen > openDecisions) return false;
-	// So do their comments under a parent, whose count also has its own.
+	// Under a parent, the cards' comments are in the parent's count too, with
+	// the parent's own, so together they are at most that count.
 	if (typeof count === 'number') {
 		const cardsComments = cards.reduce((sum, card) => sum + card.commentCount, 0);
 		if (cardsComments > count) return false;
