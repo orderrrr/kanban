@@ -17,7 +17,7 @@
 		withTab,
 		withTabRead
 	} from '../lib/board/decisions';
-	import { closeKeepingFocus } from '../lib/board/sidebar-keys';
+	import { closeKeepingFocus } from '../lib/board/overlay-keys';
 	import DecisionPane from '../lib/board/DecisionPane.svelte';
 	import SmallButton from '../lib/board/SmallButton.svelte';
 	import type { DecisionPage, DecisionTab } from '../lib/types';

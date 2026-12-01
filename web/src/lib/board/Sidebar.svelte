@@ -11,12 +11,12 @@
 	import { fly } from 'svelte/transition';
 	import { durationLong, easing, motion } from '../motion';
 	import {
-		dropNextPointerClick,
+		closeOnPressOutside,
 		escapeIsFree,
 		focusIfLost,
 		focusOpener,
 		sidebarOpeners
-	} from './sidebar-keys';
+	} from './overlay-keys';
 
 	interface Props {
 		// It is the element ID, which the opening button names in `aria-controls`.
@@ -60,18 +60,12 @@
 		if (!inField) focusOpener(id);
 	}
 
-	// A press outside closes the sidebar and does nothing else, so a press to
-	// close never changes the board: the press goes no further, and the
-	// pointer click that follows it is dropped.
-	function closeOnPressOutside(event: PointerEvent): void {
-		if (leaving || !(event.target instanceof Element) || aside === null) return;
-		if (aside.contains(event.target)) return;
+	// A press outside closes the sidebar and does nothing else.
+	function closeOnPress(event: PointerEvent): void {
+		if (leaving || aside === null) return;
 		// A control that opens a sidebar, this one included, does its own job.
-		if (event.target.closest(sidebarOpeners) !== null) return;
-		event.preventDefault();
-		event.stopPropagation();
-		dropNextPointerClick();
-		void close();
+		if (event.target instanceof Element && event.target.closest(sidebarOpeners) !== null) return;
+		closeOnPressOutside(event, aside, () => void close());
 	}
 
 	// Escape closes the sidebar only when nothing else uses it.
@@ -80,7 +74,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={closeOnEscape} onpointerdowncapture={closeOnPressOutside} />
+<svelte:window onkeydown={closeOnEscape} onpointerdowncapture={closeOnPress} />
 
 <aside
 	{id}

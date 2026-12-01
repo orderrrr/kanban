@@ -157,3 +157,7 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   never cuts off its lowest card.
 - A long line in a code block wraps at the panel's edge, keeping its leading spaces, rather than
   scrolling sideways out of sight.
+- The header's trail stays on one line however deep the ticket: "All tickets › … › parent ›
+  ticket", and on a phone "… › parent › ID". The "…" button opens the hidden steps as a list of
+  links, which Escape, a press outside or a chosen step closes. A long name is cut with an
+  ellipsis, the open ticket's last.

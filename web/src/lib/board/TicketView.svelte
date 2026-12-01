@@ -3,7 +3,7 @@
 	import type { Column, IsoDate, Ticket } from '../types';
 	import type { CommentPages } from './comment-pages';
 	import { commentsSidebarId } from './comment-pages';
-	import { closeKeepingFocus } from './sidebar-keys';
+	import { closeKeepingFocus } from './overlay-keys';
 	import { isOverdue } from '../types';
 	import type { ShownCard, TicketLevelState } from './level';
 	import { columnCounts } from './level';

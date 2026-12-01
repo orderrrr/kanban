@@ -1,11 +1,13 @@
-<!-- The bar across the top of every view: where you are, as a trail of the
-	tickets above the open one by name, and the view's own controls at its end. -->
+<!-- The bar across the top of every view: where you are, as a one-line trail
+	of the places above the open ticket, and the view's own controls at its
+	end. The trail shows the open ticket's parent and hides the places above it
+	behind "…" (`trail.ts`, `HiddenSteps.svelte`). -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { Ticket } from '../types';
-
-	// The trail needs only a ticket's ID and name.
-	type Step = Pick<Ticket, 'id' | 'name'>;
+	import { MediaQuery } from 'svelte/reactivity';
+	import { phoneQuery } from './layout';
+	import HiddenSteps from './HiddenSteps.svelte';
+	import { keyOf, trailParts, type AllLabel, type Place, type Step } from './trail';
 
 	interface Props {
 		// The tickets above the open one, from the top level down.
@@ -17,7 +19,27 @@
 	}
 
 	let { steps, current, actions }: Props = $props();
+
+	const phone = new MediaQuery(phoneQuery);
+	const parts = $derived(trailParts(steps, phone.current));
 </script>
+
+<!-- A link to a place, with all tickets called `allLabel`. -->
+{#snippet placeLink(place: Place, allLabel: AllLabel)}
+	{#if place.kind === 'all'}
+		<!-- An empty address after the `#` is the board's top level, so `#` is
+			the right link here, not a placeholder. -->
+		<!-- svelte-ignore a11y_invalid_attribute -->
+		<a href="#" class="all"
+			>{#if allLabel === 'All'}All{' '}<span class="visually-hidden-on-phone">tickets</span
+				>{:else}All tickets{/if}</a
+		>
+	{:else}
+		<a href="#{place.step.id}" class="step"
+			>{place.step.name} <span class="id visually-hidden-on-phone">{place.step.id}</span></a
+		>
+	{/if}
+{/snippet}
 
 <header class="page-header">
 	{#if current === null}
@@ -28,15 +50,13 @@
 		{#if current === null}
 			<span class="here" aria-current="page">All tickets</span>
 		{:else}
-			<!-- An empty address after the `#` is the board's top level, so `#` is the
-				right link here, not a placeholder. -->
-			<!-- svelte-ignore a11y_invalid_attribute -->
-			<a href="#">All{' '}<span class="visually-hidden-on-phone">tickets</span></a>
-			{#each steps as step (step.id)}
-				<span class="between" aria-hidden="true">›</span>
-				<a href="#{step.id}"
-					>{step.name} <span class="id visually-hidden-on-phone">{step.id}</span></a
-				>
+			{#each parts.shown as item, index (keyOf(item))}
+				{#if index > 0}<span class="between" aria-hidden="true">›</span>{/if}
+				{#if item.kind === 'more'}
+					<HiddenSteps places={parts.hidden} link={placeLink} />
+				{:else}
+					{@render placeLink(item, 'All')}
+				{/if}
 			{/each}
 			<span class="between" aria-hidden="true">›</span>
 			<span class="here" aria-current="page"
@@ -63,14 +83,17 @@
 		border-bottom: 1px solid var(--line);
 	}
 
+	/* The trail stays on one line. A long name is cut with an ellipsis: the
+	   parent's first, as it shrinks far faster, and the open ticket's last. */
 	.trail {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		align-items: center;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
 		gap: 8px;
 		font-size: 14px;
+		white-space: nowrap;
 	}
 
 	.trail a {
@@ -81,6 +104,24 @@
 	.trail a:hover {
 		color: #0550ae;
 		text-decoration: underline;
+	}
+
+	.between,
+	.all {
+		flex: none;
+	}
+
+	.step,
+	.here {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* A parent shrinks before the open ticket, down to a few letters. */
+	.trail > .step {
+		flex-shrink: 1000;
+		min-width: 3em;
 	}
 
 	.between {
@@ -97,9 +138,9 @@
 		font-weight: 400;
 	}
 
-	/* On a phone the trail is short: the steps above by name, the open ticket
-	   by ID, and "All" for all tickets. The words it leaves out are hidden only
-	   from sight, so every link keeps its full name for a screen reader. */
+	/* On a phone the trail is short: "…", the parent by name and the open
+	   ticket by ID. The words it leaves out are hidden only from sight, so
+	   every link keeps its full name for a screen reader. */
 	@media (max-width: 699px) {
 		.page-header {
 			padding: 12px 16px 10px;
