@@ -163,8 +163,74 @@ describe('reading levels', () => {
 		const { api, read } = countingApi();
 		render(PageWithApi, { api });
 		expect(await screen.findByRole('article', { name: /^TL-1 / })).toBeTruthy();
-		expect(read).toEqual([null]);
+		// The page goes to all tickets, which reads the top level again.
+		await vi.waitFor(() => expect(read).toEqual([null, null]));
 		expect(logged).not.toHaveBeenCalled();
+	});
+
+	it('reads a missing ticket once, then the top level in its place, then all tickets', async () => {
+		location.hash = '#TL-99999';
+		const { api, read } = countingApi();
+		render(PageWithApi, { api });
+		await vi.waitFor(() => expect(read).toEqual(['TL-99999', null, null]));
+	});
+
+	// Waits until the page has put all tickets in the address, then checks that
+	// it replaced the address rather than adding one, so Back skips it.
+	async function expectAddressReplaced(pages: number): Promise<void> {
+		await vi.waitFor(() => expect(location.hash).toBe(''));
+		expect(history.length).toBe(pages);
+	}
+
+	it('says a ticket is not on the board, and goes to all tickets, when the first address names it', async () => {
+		location.hash = '#TL-99999';
+		const pages = history.length;
+		renderBoard();
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('TL-99999 is not on the board.');
+		expect(within(alert).queryByRole('link')).toBeNull();
+		expect(screen.getByRole('article', { name: /^TL-1 / })).toBeTruthy();
+		await expectAddressReplaced(pages);
+	});
+
+	it('says a ticket is not on the board when the address changes to name it', async () => {
+		renderBoard();
+		await screen.findByRole('article', { name: /^TL-1 / });
+		location.hash = '#TL-99999';
+		const pages = history.length;
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'TL-99999 is not on the board.'
+		);
+		await expectAddressReplaced(pages);
+	});
+
+	it('says an address that is not a ticket ID names no ticket, and goes to all tickets', async () => {
+		location.hash = '#notes';
+		const pages = history.length;
+		renderBoard();
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'That address names no ticket.'
+		);
+		await expectAddressReplaced(pages);
+	});
+
+	it('says an address names no ticket when the address changes to one that is not a ticket ID', async () => {
+		renderBoard();
+		await screen.findByRole('article', { name: /^TL-1 / });
+		location.hash = '#notes';
+		const pages = history.length;
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'That address names no ticket.'
+		);
+		await expectAddressReplaced(pages);
+	});
+
+	it('takes away the word on a missing ticket with Dismiss', async () => {
+		location.hash = '#TL-99999';
+		renderBoard();
+		const alert = await screen.findByRole('alert');
+		await fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+		await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 	});
 
 	it('reads a level again each time it opens', async () => {

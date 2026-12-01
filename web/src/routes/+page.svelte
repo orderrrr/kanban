@@ -167,18 +167,35 @@
 	// so its answer is dropped and the board is read again.
 	let changesApplied = 0;
 
+	// It says why an address named no ticket on the board.
+	type Missing = 'not a ticket ID' | 'not on the board';
+	// It holds the level read for the address. When the address named no
+	// ticket, the level is the top level and `missing` says why. `missing` is
+	// null when the level is the one the address names. An empty address
+	// names all tickets, so it is not missing.
+	type LevelRead = { level: Level; missing: Missing | null };
+
 	// Reads the level the address names, or the top level for an address that
 	// names no ticket on the board: one that is not a ticket ID, or a ticket
 	// no longer there.
-	async function readLevel(id: string): Promise<Level> {
-		if (!isTicketId(id)) return api.getLevel(null);
+	async function readLevel(id: string): Promise<LevelRead> {
+		if (id === '') return { level: await api.getLevel(null), missing: null };
+		if (!isTicketId(id)) return { level: await api.getLevel(null), missing: 'not a ticket ID' };
 		try {
-			return await api.getLevel(id);
+			return { level: await api.getLevel(id), missing: null };
 		} catch (error) {
 			// Any other refusal is a page fault, which the read reports and logs.
 			if (!(error instanceof ApiError && error.code === 'not_found')) throw error;
-			return api.getLevel(null);
+			return { level: await api.getLevel(null), missing: 'not on the board' };
 		}
+	}
+
+	// Gives what the page says of address `id`, which named no ticket for the
+	// reason `missing`, or that was the open ticket and was removed elsewhere.
+	function missingText(id: string, missing: Missing, removedElsewhere: boolean): string {
+		if (missing === 'not a ticket ID') return 'That address names no ticket.';
+		if (removedElsewhere) return `${id} was removed elsewhere.`;
+		return `${id} is not on the board.`;
 	}
 
 	// Reads the open level and replaces it. Nothing is remounted, so open
@@ -191,7 +208,8 @@
 		const id = openId;
 		try {
 			const shown = load.status === 'loaded' ? load.data.level : null;
-			const level = await readLoadedPages(levelFrom(await readLevel(id)), shown);
+			const read = await readLevel(id);
+			const level = await readLoadedPages(levelFrom(read.level), shown);
 			// A change made, another ticket opened, or a page loaded by scrolling
 			// meanwhile makes this read stale.
 			if (changesApplied !== changesBefore || openId !== id) return true;
@@ -219,11 +237,13 @@
 				}
 			}
 			await readDecisionsIfStale();
-			// The open ticket was removed elsewhere: the page says so and goes to all
-			// tickets, rather than showing them with no word.
-			// Its address leaves the history, so the back button never returns to it.
-			if (wasOpen !== undefined && wasOpen.id === id && level.parent === null) {
-				message = { text: `${wasOpen.id} was removed elsewhere.`, from: 'other' };
+			// An address that names no ticket shows all tickets with a word why,
+			// never with none: the open ticket was removed elsewhere, or the address
+			// was wrong from the start. The address leaves the history, so the back
+			// button never returns to it.
+			if (read.missing !== null) {
+				const text = missingText(id, read.missing, wasOpen?.id === id);
+				message = { text, from: 'other' };
 				location.replace('#');
 			}
 		} catch (error) {

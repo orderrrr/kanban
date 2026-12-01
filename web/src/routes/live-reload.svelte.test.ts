@@ -174,14 +174,17 @@ describe('the page, when the board changes elsewhere', () => {
 		expect(screen.getByRole('alert').textContent).toContain('TL-17 was removed elsewhere.');
 	});
 
-	it('says nothing of an address that names no ticket', async () => {
+	it('reads only all tickets again, once an address that names no ticket is replaced', async () => {
 		location.hash = '#TL-999';
 		const { reads, changed } = renderWatched();
 		await screen.findByRole('button', { name: 'Login page' });
+		await vi.waitFor(() => expect(location.hash).toBe(''));
+		const readsBefore = reads.mock.calls.length;
 		changed();
-		// Each read asks for TL-999, then for the top level.
-		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(4));
-		expect(screen.queryByRole('alert')).toBeNull();
+		await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(readsBefore + 1));
+		expect(reads).toHaveBeenLastCalledWith(null);
+		// The word on the missing ticket stays through a later working read.
+		expect(screen.getByRole('alert').textContent).toContain('TL-999 is not on the board.');
 	});
 });
 
