@@ -536,21 +536,24 @@ test "get_level gives the parent's progress and each card's over every ticket be
     try expect_json(expected, under_level.object.get("parentProgress").?);
 }
 
-// A chain 3 deep with one comment on TL-3: get_level gives TL-1's card at the
-// top and TL-2's card under TL-1 a comment count of 1, as each counts the
-// comments on every ticket below it.
+// A chain 3 deep with one comment on TL-3, and TL-4 beside TL-1 with none:
+// get_level gives TL-1's card at the top and TL-2's card under TL-1 a comment
+// count of 1, as each counts the comments on every ticket below it, and TL-4's
+// card 0, so a card does not count its level's comments.
 test "get_level gives each card's comment count over every ticket below" {
     const board_test = try test_mcp.Board.create();
     defer board_test.destroy();
     try board_test.add_ticket(null, "Login");
     try board_test.add_ticket(1, "Form");
     try board_test.add_ticket(2, "Field");
+    try board_test.add_ticket(null, "Logout");
     try board_test.add_comment(3, "On the field");
 
-    const LevelCase = struct { arguments: []const u8, card_id: []const u8 };
-    const cases = [_]LevelCase{
-        .{ .arguments = "{}", .card_id = "TL-1" },
-        .{ .arguments = "{\"parent\":\"TL-1\"}", .card_id = "TL-2" },
+    const CardCase = struct { arguments: []const u8, index: usize, id: []const u8, count: i64 };
+    const cases = [_]CardCase{
+        .{ .arguments = "{}", .index = 0, .id = "TL-1", .count = 1 },
+        .{ .arguments = "{}", .index = 1, .id = "TL-4", .count = 0 },
+        .{ .arguments = "{\"parent\":\"TL-1\"}", .index = 0, .id = "TL-2", .count = 1 },
     };
     for (cases) |case| {
         var level = try board_test.call("get_level", case.arguments);
@@ -558,11 +561,12 @@ test "get_level gives each card's comment count over every ticket below" {
         const structured = try level.structured();
         const backlog = structured.object.get("columns").?.object.get("backlog").?;
         const cards = backlog.object.get("cards").?.array.items;
-        try std.testing.expectEqual(1, cards.len);
-        try std.testing.expectEqualStrings(case.card_id, cards[0].object.get("id").?.string);
-        const count = cards[0].object.get("commentCount").?;
+        try std.testing.expect(case.index < cards.len);
+        const card = cards[case.index].object;
+        try std.testing.expectEqualStrings(case.id, card.get("id").?.string);
+        const count = card.get("commentCount").?;
         try std.testing.expect(count == .integer);
-        try std.testing.expectEqual(1, count.integer);
+        try std.testing.expectEqual(case.count, count.integer);
     }
 }
 

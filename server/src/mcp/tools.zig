@@ -138,7 +138,7 @@ pub const table = [_]Tool{
             "top), the parent's progress (the tickets below it at any depth, by column; " ++
             "null at the top), and each column's first page of cards, top first, with the " ++
             "`next` cursor that `list_column` takes for more. A card's progress and " ++
-            "comment count take in every ticket below it the same way.",
+            "comment count include every ticket below it, as the parent's do.",
         .input_schema = object("\"parent\":" ++ ticket_id, ""),
         .effect = .read,
         .idempotent = true,
