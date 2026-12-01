@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { IsoDate } from '../types';
 	import { isOverdue } from '../types';
-	import { stageTotal, ticketTints } from './stages';
+	import { stageColours, stageTotal, ticketTints } from './stages';
 	import type { ShownCard } from './level';
 	import DateRange from './DateRange.svelte';
 	import type { OnEdit } from './edits';
@@ -43,6 +43,7 @@
 	style:--card-tint={shades?.tint}
 	style:--card-border={shades?.border}
 	style:--remove-shade={ticketTints.red.border}
+	style:--decision-line={stageColours.in_progress}
 >
 	<!-- A press anywhere on the controls, gaps included, never lifts the card. -->
 	<div class="actions" data-no-lift>
@@ -143,13 +144,14 @@
 
 <style>
 	/* The pill uses the orange of the header's open count, so the two read as
-	   the same signal. */
+	   the same signal. Its border is the In progress orange, which the tint
+	   tests check. */
 	.waiting {
 		display: inline-flex;
 		align-items: center;
 		margin-top: 6px;
 		padding: 2px 8px;
-		border: 1px solid #c25100;
+		border: 1px solid var(--decision-line);
 		border-radius: 10px;
 		background: #fff1e5;
 		font: inherit;
@@ -183,7 +185,7 @@
 	   scrolls on its own and clips what reaches past a card, and the next card
 	   would cover the outline's bottom. An overdue card's red border stays. */
 	.ticket.selected {
-		outline: 2px solid #0969da;
+		outline: 2px solid var(--link);
 		outline-offset: -3px;
 	}
 
