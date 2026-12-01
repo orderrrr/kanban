@@ -150,11 +150,11 @@
 		return loaded(column).filter((ticket) => !isCarried(ticket));
 	}
 
-	// Where the carried cards would land, and how they were lifted. For the
-	// same reason as `carriedGroup`, a column's gap follows these, not
-	// `carried`: the target is kept as the same object while it stays the
-	// same place, so a column is drawn again, and its cards' glides start
-	// afresh, only when its gap moves.
+	// These hold where the carried cards would land and how they were
+	// lifted. For the same reason as `carriedGroup`, a column's gap follows
+	// these, not `carried`: `targetAt` keeps the target as the same object
+	// while it stays the same place, so a column is drawn again, and its
+	// cards' glides start afresh, only when its gap moves.
 	const carriedTarget = $derived(carried === null ? null : carried.target);
 	const carriedLifted = $derived(carried === null ? null : carried.lifted);
 
@@ -175,13 +175,20 @@
 	// pointer, so where the card was grabbed makes no difference. In the
 	// column that already holds its gap, the gap moves from where it is
 	// (`nextGap`); in a column just entered, it opens by the carried card's
-	// middle.
-	function targetAt(
-		x: number,
-		y: number,
-		carry: { group: ShownCard[]; lifted: Lifted; target: Target | null }
-	): Target | null {
-		if (board === null) return null;
+	// middle. While the place stays the same it gives the carry's own target
+	// object, which a column's gap follows (see `carriedTarget`).
+	function targetAt(x: number, y: number, carry: Carry): Target | null {
+		const found = findTarget(x, y, carry);
+		return sameTarget(found, carry.target) ? carry.target : found;
+	}
+
+	// What `targetAt` needs of a carry.
+	type Carry = { group: ShownCard[]; lifted: Lifted; target: Target | null };
+
+	// Gives where the carried cards in `carry` would land, as a new target.
+	function findTarget(x: number, y: number, carry: Carry): Target | null {
+		const root = board;
+		if (root === null) return null;
 		// A tab takes the card to the bottom of its stage, whichever is shown.
 		for (const tab of stages?.querySelectorAll('[role="tab"]') ?? []) {
 			const stage = columns.find((column) => tab.id === `stage-tab-${column}`);
@@ -195,18 +202,17 @@
 		const box = { top, bottom: top + carry.lifted.height };
 		// The column under the pointer takes the card, or, in the space
 		// between two, the nearer one.
-		const shown = columns.flatMap((column) => {
-			const area = board?.querySelector(`[data-column="${column}"]`);
-			return area === null || area === undefined ? [] : [{ column, area }];
+		const areas = columns.flatMap((column) => {
+			const area = root.querySelector(`[data-column="${column}"]`);
+			return area === null ? [] : [{ column, area, areaBox: area.getBoundingClientRect() }];
 		});
 		const at = columnAt(
 			x,
-			shown.map(({ area }) => area.getBoundingClientRect())
+			areas.map(({ areaBox }) => areaBox)
 		);
-		const chosen = at === null ? undefined : shown[at];
+		const chosen = at === null ? undefined : areas[at];
 		if (chosen === undefined) return null;
-		const { column, area } = chosen;
-		const areaBox = area.getBoundingClientRect();
+		const { column, area, areaBox } = chosen;
 		if (y < areaBox.top || y > areaBox.bottom) return null;
 		const middles = middlesOf(area, others);
 		const gap = gapIndexIn(column, carry.target);
@@ -215,8 +221,9 @@
 		return { onTab: false, column, index };
 	}
 
-	// The index of the gap `target` holds open among the cards of `column`,
-	// or null when it holds none there.
+	// Gives the index of the gap `target` holds open among the cards of
+	// `column`, or null when it holds none there. Over a tab it holds no
+	// index (the gap then shows last, as `gapIn` gives it).
 	function gapIndexIn(column: ColumnName, target: Target | null): number | null {
 		if (target === null || target.onTab || target.column !== column) return null;
 		return target.index;
@@ -271,7 +278,7 @@
 		edgeFrameTime = now;
 		if (scrollUnder(carried.x, carried.y, seconds)) {
 			const target = targetAt(carried.x, carried.y, carried);
-			if (!sameTarget(target, carried.target)) carried = { ...carried, target };
+			if (target !== carried.target) carried = { ...carried, target };
 		}
 		edgeFrame = requestAnimationFrame(scrollAtEdges);
 	}
@@ -338,8 +345,7 @@
 			onMove: (x, y) => {
 				if (carried === null) return;
 				const tilt = tiltFor(x - carried.x);
-				const found = targetAt(x, y, carried);
-				const target = sameTarget(found, carried.target) ? carried.target : found;
+				const target = targetAt(x, y, carried);
 				carried = { ...carried, x, y, target, tilt };
 				clearTimeout(straighten);
 				straighten = setTimeout(() => {

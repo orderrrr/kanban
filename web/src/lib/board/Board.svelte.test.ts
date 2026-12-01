@@ -597,12 +597,15 @@ describe('a level with more tickets than it has loaded', () => {
 			clientX: 700,
 			clientY: pressY
 		});
-		for (const [x, y] of moves) {
-			window.dispatchEvent(
-				new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
-			);
-			await tick();
-		}
+		for (const [x, y] of moves) await moveTo(x, y);
+	}
+
+	// Moves the pointer to (x, y) and lets the board draw.
+	async function moveTo(x: number, y: number): Promise<void> {
+		window.dispatchEvent(
+			new PointerEvent('pointermove', { clientX: x, clientY: y, isPrimary: true })
+		);
+		await tick();
 	}
 
 	// Lifts the card named `name`, pressed 150px down, and holds it at (toX, toY).
@@ -729,7 +732,7 @@ describe('a level with more tickets than it has loaded', () => {
 		);
 	});
 
-	// As `press`, then drops the card where the last move left it.
+	// Does what `press` does, then drops the card where the last move left it.
 	async function carryGrabbed(
 		name: string,
 		pressY: number,
@@ -807,10 +810,7 @@ describe('a level with more tickets than it has loaded', () => {
 		// among them; nothing else measures the gap while it holds still.
 		const measure = vi.mocked(Element.prototype.getBoundingClientRect);
 		measure.mockClear();
-		window.dispatchEvent(
-			new PointerEvent('pointermove', { clientX: 450, clientY: 101, isPrimary: true })
-		);
-		await tick();
+		await moveTo(450, 101);
 		expect(measure.mock.contexts).not.toContain(gap);
 		window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 	});

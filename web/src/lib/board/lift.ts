@@ -107,7 +107,9 @@ export function landingIndex(y: number, middles: number[]): number {
 // never flickers at a middle line, whatever the cards' heights. The gap
 // never moves into rows out of sight (middles of -Infinity above the list,
 // Infinity below it), and a gap among them moves out past them. A gap past
-// the end, as when a card was taken away meanwhile, starts from the end.
+// the end, as at the lift of a group (its place counts the carried cards
+// above the grabbed one) or when a card was taken away meanwhile, starts
+// from the end.
 export function nextGap(
 	carried: { top: number; bottom: number },
 	middles: number[],
@@ -202,18 +204,18 @@ export function frameSeconds(milliseconds: number): number {
 // Gives the index of the column, among `boxes` left to right, that takes a
 // carried card at `x`: the one under it, or, in the space between two, the
 // nearer one (the left one when halfway), so a card held there never goes
-// back. None beyond the first and the last.
+// back. It gives none beyond the first and the last.
 export function columnAt(x: number, boxes: { left: number; right: number }[]): number | null {
 	const first = boxes[0];
 	const last = boxes.at(-1);
 	if (first === undefined || last === undefined || x < first.left || x > last.right) return null;
 	let nearest = 0;
-	let nearestDistance = Infinity;
+	let distanceNearest = Infinity;
 	for (const [index, box] of boxes.entries()) {
 		const distance = Math.max(box.left - x, x - box.right, 0);
-		if (distance < nearestDistance) {
+		if (distance < distanceNearest) {
 			nearest = index;
-			nearestDistance = distance;
+			distanceNearest = distance;
 		}
 	}
 	return nearest;

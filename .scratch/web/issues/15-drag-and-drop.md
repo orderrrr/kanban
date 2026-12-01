@@ -208,6 +208,8 @@ Round 1:
 
 Commit "TL-271.5: nextGap, review round 1".
 
+Round 2: `mr-review` and `docs/WEB_STYLE.md`, no findings. `code-style`: the comment and the test named only a card taken away as the reason for a gap past the end; the common one is the lift of a group. Both now name it. The test of rows out of sight held two behaviours; now two tests.
+
 ### 6. targetAt uses the carried card's box
 
 Commit "TL-271.6: land by the carried card, not the pointer". `targetAt` takes the carry (its group, the grab offset and height, and its target so far). The carried card's box is the pointer less the grab offset, with the lifted height. In the column that holds the gap, `nextGap` moves it from where it is; in a column just entered, `landingIndex` of the carried card's middle opens it. Tests first, in `Board.svelte.test.ts`: "lands a card by where it is carried, wherever it was grabbed" (grabbed at its top and at its bottom, carried to the same place, both land at 2) failed for the top grab before; "moves the gap by the carried card's leading edge against the next card's middle" (stays at 1 while the bottom is short of the middle, 2 once past) failed for the second case before. Both pass after. Two older tests changed their numbers, not their point: "lands a card by where the cards rest" now carries to 300 (the carried card's middle, not the pointer, decides), and V5's "lands the card where the scroll brought it" lands at 20, not 21, as the carried card is 50 px above the pointer there; it still lands one row later than before the scroll. The board tests (354) and `npm run check` pass. `drag-gaps.mjs` at 1440 px in Chromium: (a) passes for every grab and the tall card, with (b) and (d); (c) and (e) still fail, for items 7 and 8.
@@ -220,12 +222,20 @@ Round 1 (commit "TL-271.6: targetAt, review round 1"):
 
 The board tests (360) and `npm run check` pass.
 
+Round 2: `mr-review`: (nit) `hold` presses 150 px down, below the 100 px card of the scrolling test layout. Not taken: `hold` serves both test layouts (`useLayout` draws a card at 100 to 300, `useScrollingLayout` at 0 to 100), so no one press point is inside both, and each test's comment now states the offset it relies on. `code-style`: (nit) item 7's test moved the pointer by hand; a `moveTo` helper now serves it and `press`. `docs/WEB_STYLE.md` (Web 6.2): `carryGrabbed`'s comment was a fragment. Fixed.
+
 ### 7. A stable gap for Column
 
 Commit "TL-271.7: glides run once". The plan said `Board.svelte` would derive the gap's index and height as plain values. Done at the source instead, as V5 did with `carriedGroup`: a move that keeps the same target keeps the same target object, and `gapIn` reads `carriedTarget` and `carriedLifted`, two deriveds that change only when the target or the lift does. So the template asks a column for its gap again only when the gap moves, and `Column` gets no new `rows`. Test first, in `Board.svelte.test.ts`: "does not start the cards' glides afresh on a move that keeps the gap where it is" (Svelte measures every row of a list, the gap among them, when it reconciles an animated list; nothing else measures the gap) failed before (the gap was measured on a 1 px move) and passes after. The board tests (355) and `npm run check` pass. `drag-gaps.mjs` (c) at 1440 px in Chromium: the passed card's glide ends after 214 ms while the pointer moves, against still gliding after 1000 ms before.
+
+Round 1: `mr-review`: no findings. `code-style`: every caller of `targetAt` had to keep the same target object itself, in two forms; a third caller could bring back the restarts unseen. Fixed: `targetAt` keeps it (it gives the carry's own target while the place is the same) and `findTarget` finds a new one; `scrollAtEdges` compares by identity. `docs/WEB_STYLE.md` (Web 6.2): the comment on `carriedTarget` began with a fragment. Fixed.
 
 ### 8. columnAt
 
 Commit "TL-271.8: the nearer column takes a card between two". `columnAt(x, boxes)` in `lift.ts` gives the column under `x`, or in the space between two the nearer one (the left one when halfway), or none beyond the first and last. `targetAt` uses it over the columns shown, then checks the height against the chosen column, and names the held gap with a small `gapIndexIn(column, target)`, which also takes the three-part condition out of the ternary (a `code-style` nit from item 6's round). Tests first: the three `columnAt` tests in `lift.test.ts` and the Board test "lands a card dropped in the space between two columns in the nearer one" failed before and pass after. The board tests (359) and `npm run check` pass.
 
 `drag-gaps.mjs` in Chromium on this build: every part passes at 1440, 750 and 390 px (34 of 34). The passed card's glide ends after 198 to 200 ms.
+
+Round 1: `mr-review`: (nit) the chosen column was measured twice. `code-style`: the same; `board?.` inside a closure that the guard had already settled (now `root`); `shown` meant something else elsewhere (now `areas`); `gapIndexIn`'s tab case (its comment now says it holds no index over a tab). `code-style` and `docs/WEB_STYLE.md`: `columnAt`'s and `gapIndexIn`'s comments ended or began with fragments; `nearestDistance` became `distanceNearest` (Web 6.1). Not raised by Web 6.1: `x` and `y` stay, as the module's names for pointer coordinates.
+
+Commit "TL-271.7, TL-271.8: review round 1" holds the fixes for items 5 (round 2), 6 (round 2), 7 and 8 (round 1); they touch the same lines of `Board.svelte`. The board tests (361) and `npm run check` pass. `drag-gaps.mjs` in Zen on item 8's build: 34 of 34, glides 200 to 236 ms.
