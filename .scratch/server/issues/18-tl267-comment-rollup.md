@@ -256,3 +256,30 @@ Last:
      the fake and the MCP description (about 3 more small items), and a
      layout for two numbers on a narrow card. Only worth it if the operator
      uses the own count to find which ticket the talk is on.
+
+## Item reviews
+
+Built on branch `tl267`, rebased onto main after M22a.27 (the tool-list snapshot merged by hand). Each item was proved red first: the new tests fail with the card's column switched back to `comment_count`, or before the code. Reviews ran in separate subagents: server items `mr-review`, `STYLE.md`, `TIGER_STYLE.md`; web items `mr-review`, `code-style`, `WEB_STYLE.md`.
+
+Changed from the plan, to keep each commit green: item 1 renamed the field in `answer.zig` and changed the depth-3 expectation in `comments.zig`; item 7 changed the contract case's expectation for TL-1 (now 2) and rewrote the `Board.svelte.test.ts` card test (TL-1 now shows "4 comments"), so item 9 kept only the card's comment.
+
+- **TL-267.1** (a card reads its comment total). STYLE.md: no findings. Applied: an assert on `comment_total` in `answer.card`, pairing the read's check (TIGER_STYLE.md); a negative total, written with the CHECK turned off and back on, is `Corrupt` (mr-review; TIGER_STYLE.md asked for the reason, round 2 for the reset).
+- **TL-267.2** (store tests). STYLE.md: no findings. Applied: the first test was a second copy of the depth-3 test in `comments.zig`, so that test now goes on through a comment remove and a ticket remove, with its own helper (mr-review); the column-page test is 2 deep, checks a card at 0 and the removal (TIGER_STYLE.md, mr-review); round 2: no alias of the page, the card count checked after the re-read, the test renamed for what it checks.
+- **TL-267.3** (a card over its parent is `Corrupt`). STYLE.md: no findings. Applied: the bound is decided once, `Level.card_comment_total_max`, the parent's total or at the top the board's limit, read by pointer, with no copy of `LevelParent` for each card (TIGER_STYLE.md); comments name the top level's bound (round 2). Kept: a column page does not check its cards against the parent, as for open decisions (mr-review, as planned); the design says so.
+- **TL-267.4** (the card answer's doc comment). No findings.
+- **TL-267.5** (MCP). STYLE.md: no findings. Applied: a sibling card with no comments counts 0, so the test proves a card does not count its siblings' comments (TIGER_STYLE.md); "include", not "take in", in the description (mr-review); the case checks the card count exactly, `u32` index (round 2). Kept: `list_column` cards come from the same writer as `get_level`'s, so no MCP test of its own.
+- **TL-267.6** (design). Applied: only a `getLevel` page checks a card against its parent (mr-review, round 2).
+- **TL-267.7** (types and the fake). Applied: one `commentCountIn` for the fake's card and parent counts (code-style, mr-review); tests that take a card, and two cards, at exactly the parent's count (all three); the `isLevel` comment says why a sum is a bound (round 2).
+- **TL-267.8** (contract case at depth 3, fake and real binary). Applied: a full-sentence comment (WEB_STYLE.md).
+- **TL-267.9** (the card's comment) and **TL-267.10** (changelog, brief): no findings.
+- **TL-267.11** (bench). One default run (`zig build bench`, 10 clients, 60 s) on APFS clones (`cp -c`) of the bench's two files, in a scratch directory, deleted after; the branch at 81116ec (main cee13cd and items 1 to 10). Load average 7.4 to 11.2 at the start (other sessions' work on the machine), 4.2 at the end.
+
+  | Read (p99, target) | Measured |
+  |---|---|
+  | Level read, load mix (10 ms) | 1.89 ms: met |
+  | Column page, load mix (10 ms) | 1.64 ms: met |
+  | Comment page, load mix (10 ms) | 2.01 ms: met |
+  | One-level read (10 ms) | 0.43 ms: met |
+  | One-level next page (10 ms) | 0.36 ms: met |
+
+  Start-up 0.339 s and memory 146.2 MiB on the full board: met. The run's result is "missed" for two change kinds this ticket does not touch: `move_last` p99 92.91 ms and `description` p99 7.06 ms (target 5 ms). TL-267 changes no write; the deploy to 4180 and its TL-2 check are the main agent's.
