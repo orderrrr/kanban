@@ -708,6 +708,9 @@
 				return oldest !== undefined && commentNumber(oldest.id) <= commentNumber(wanted.id);
 			};
 			while (pages.next !== null && !covers(loaded)) {
+				// This read checks the comments it holds after the merge, not the
+				// page, as the merge drops a comment it already holds: a page that
+				// gives back only those comments adds nothing either.
 				const before = pages.comments.length;
 				pages = withOlderPage(pages, await api.listComments(ticketId, pages.next));
 				if (pages.comments.length === before && pages.next !== null) {

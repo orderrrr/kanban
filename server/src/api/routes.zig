@@ -122,8 +122,8 @@ fn column_first(
                 try column_writer.end(&after);
             } else {
                 const format = "column page failed: {t} (parent {?d}, stage {t})";
-                const column_named = .{ cause, read_column.parent, read_column.stage };
-                log.Logger.err(format, column_named, @src());
+                const format_arguments = .{ cause, read_column.parent, read_column.stage };
+                log.Logger.err(format, format_arguments, @src());
             }
             return body_writer.end();
         };
@@ -516,7 +516,7 @@ fn respond_json(
 
 const test_routes = struct {
     /// A store on a new file, its reader, and an answer buffer big enough for
-    /// a level.
+    /// a level or a column's first 2,000 cards (about 400 KB).
     const Board = struct {
         directory: std.testing.TmpDir,
         store: store.Store,
@@ -766,8 +766,8 @@ test "a column's first cards come in one read, with the cursor past them" {
 }
 
 // 2,001 tickets at the top: `first=2000`, the cap, gives the first 2,000 in
-// order, 20 pages joined, with the cursor on the 2,000th, and the page after
-// it starts at the 2,001st.
+// order, with the cursor on the 2,000th, and the page after it starts at the
+// 2,001st. So the route's loop reads to the cap and stops there.
 test "a column's first cards stop at the cap" {
     const board_test = try test_routes.Board.create();
     defer board_test.destroy();

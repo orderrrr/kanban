@@ -367,10 +367,14 @@ The Zig gate over items 1 to 5 (`mr-review`, a `STYLE.md` pass and a `TIGER_STYL
   - Kept: `column_read.zig` stays its own file (both STYLE.md passes found it fits Rule 1.3's case for a union; mr-review left it to the operator, and the reason, a different concern from the cursor's text, is the file's own).
   - Deferred (as before this change, mr-review): a client that reads its answer slowly holds a request thread for up to 10 s a write; a 400 KB answer gives it more writes to do so.
 - Round 1, web, applied:
-  - mr-review: one `stuck` rule for every page read (the column re-read's first cards and pages, and the decisions pane's), in place of three copies; the `readFirstCards` comment re-wrapped and says it is null when nothing is shown; the TicketCard comment within 100 columns; `web/BRIEF.md` gives the cap.
+  - mr-review: one `stuck` rule for every column and decisions page read (the column re-read's first cards and pages, and the decisions pane's), in place of three copies (the sidebar's re-read keeps its own check, on the comments it holds after the merge, which also catches a page of comments it already holds); the `readFirstCards` comment re-wrapped and says it is null when nothing is shown; the TicketCard comment within 100 columns; `web/BRIEF.md` gives the cap.
   - WEB_STYLE.md: no rule broken; its two layout points are the two comments above.
   - Not applied: computing `wantedAgain` once for both functions, and keying `FirstCards.pages` by column (mr-review's spec pass, optional): each is a second shape for one value the two functions already share through `columns` and `shown`.
 - Checks: `zig build test` exit 0 before the round's fixes (7 min 45 s); `zig build test-store test-api` exit 0 after them. `npm run check`: 0 errors, 0 warnings. `npm test` before the fixes: 52 files, 1,094 tests pass; 7 files never started, as vitest's workers timed out at a load average near 180. After the fixes: `zig build test-mcp` exit 0; `npm test` 59 files, 1,404 tests pass (69 s).
+- Round 2 (on round 1's fixes), applied:
+  - TIGER_STYLE.md: `next_cursor` asserts the cursor is on the last card given, as `assert_limited` does; the test board's comment says why its answer buffer is 512 KiB; the cap test's comment says what it checks, not "20 pages joined" (mr-review's nit and STYLE.md's note too); `format_arguments`, not `column_named`.
+  - mr-review, web: a comment on why the sidebar's re-read keeps its own check, and this record's round 1 line corrected to say so.
+  - STYLE.md and WEB_STYLE.md: nothing found.
 
 ## Decided (the operator may change any of them)
 

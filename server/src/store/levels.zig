@@ -240,6 +240,7 @@ pub fn Page(comptime card_count_max: u32) type {
         pub fn next_cursor(page: *const PageSized) ?*const Cursor {
             if (page.next) |*cursor| {
                 std.debug.assert(page.card_count >= 1);
+                std.debug.assert(cursor.number == page.cards[page.card_count - 1].number);
                 return cursor;
             }
             return null;
