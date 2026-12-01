@@ -177,8 +177,10 @@ decision 1):
   hooks/hooks.json             { "modules": ["./register.ts"] }
   hooks/register.ts            the two tool.call hooks
   hooks/decision.ts            pure functions: no $
-  hooks/board.ts               boardFetch: one request with a time limit
-  hooks/*.test.ts              tests, fed by hooks/fixtures/*.json
+  hooks/board.ts               boardFetch (one request) and withinTime (a time limit)
+  hooks/session-ticket.ts      the session's ticket after a move
+  hooks/fixtures.ts            the recorded payloads
+  hooks/*.test.ts              tests
   types/index.d.ts             PluginState: kanban.sessionTicket
   skills/kanban/SKILL.md       the skill
   skills/kanban/evals/         its eval cases
@@ -196,7 +198,9 @@ is `kanban`, as design section 7 connects it.
 
 - a move to `in_progress` makes that ticket the session's ticket, unless it
   is the parent of the current one (a milestone moved after its item);
-- a move of the session's ticket to any other column clears it.
+- a move of the session's ticket to any other column hands over to its
+  parent (the milestone's gate asks there, not on the Inbox); a top-level
+  ticket clears it (decided 01/12/2026 from item 7's review).
 
 It is kept in `$.state` (`kanban.sessionTicket`, `{ id, parent } | null`).
 
@@ -293,7 +297,7 @@ Mod, TL-241 (mirror):
   `hooks/hooks.json`, an empty `register`, `types/index.d.ts` with
   `kanban.sessionTicket`, a `tsconfig.json`. Check: `claude plugin
   validate` and `tsc -p` pass.
-- [ ] 2. **Recorded payloads.** `hooks/fixtures.ts`: eight input and result
+- [x] 2. **Recorded payloads.** `hooks/fixtures.ts`: eight input and result
   pairs taken from the operator's transcripts, with every text replaced by
   neutral text (no ZSS content) and the shapes kept: a label answer; the
   "(Recommended)" answer; an "Other" answer; a multi-select answer; a
@@ -301,7 +305,8 @@ Mod, TL-241 (mirror):
   characters with descriptions over 200, one with a "Cost:" part; one with
   no "(Recommended)" label. A ninth, marked as made from the types, has a
   `kind: "text"` question. Test: each file parses into the input and
-  result types.
+  result types (tsc, through the `Recorded` type), and the answers and the
+  long texts are what the tests after it need.
 - [ ] 3. **`toAsk`, question and options.** Tests from the fixtures: the
   texts kept; a question cut at 500 with "…"; a label cut at 100; skip for
   no options.
@@ -391,6 +396,22 @@ Close:
   (the empty Inbox option becomes "none" once, where `register` reads it, at
   item 9; `parent: null` explained).
 
+
+- **2. Recorded payloads.** mr-review: two should-fix findings, applied:
+  the "Other" answer now carries core's own text for typed answers ("The
+  user answered: …", 664 of 675 recorded typed answers), and the long
+  question's comment gives its true length (555). Nits applied: the
+  rejected text in full, as recorded; a tenth fixture, a rejection with no
+  stored result (120 of 239 recorded rejections); tsc named as the parse
+  check, and a test that only read back its own literal dropped.
+  WEB_STYLE.md and code-style: one finding, applied: the plugin had no
+  formatter settings, so `claude-plugin/.prettierrc` now holds the layout in
+  use (no semicolons, single quotes, 100 columns) and Prettier runs on
+  every item. Nits applied: fixture names (`textAnswer`,
+  `multiSelectAnswer`); one copy of the typed answer; `!` in tests where the
+  fixture guarantees the value; the second long description has no "Cost:"
+  part, now tested. Also added `noUnusedLocals` and `noUnusedParameters`
+  to the tsconfig, after an unused import passed tsc.
 
 ## Decided (the operator may change any of them)
 
