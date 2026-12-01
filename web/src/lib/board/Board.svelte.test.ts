@@ -648,7 +648,11 @@ describe('a level with more tickets than it has loaded', () => {
 					);
 					return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
 				}
-				if (this.querySelector(':scope > [data-column]') !== null) {
+				// The board is the element whose children are the columns. Only
+				// the children are checked: `middlesOf` measures each row and its
+				// list on every frame, and a search of all under each list made
+				// the frame tests take seconds.
+				if ([...this.children].some((child) => child.hasAttribute('data-column'))) {
 					return DOMRect.fromRect({ x: 0, y: 0, width: boardWidth, height: 2000 });
 				}
 				const area = this.closest('[data-column]');
