@@ -376,7 +376,7 @@ Skill, TL-275 (the `skill-creator` steps):
   make (records a clear one with `record_decision` and a note; asks a real
   one with AskUserQuestion, recommended first, "Cost:" in each
   description).
-- [ ] 15. **SKILL.md.** The draft from "The skill" above, with a "pushy"
+- [x] 15. **SKILL.md.** The draft from "The skill" above, with a "pushy"
   description that names the board, tickets, columns and decisions.
 - [ ] 16. **Runs.** Each case with and without the skill, through
   `claude -p --strict-mcp-config` with the kanban MCP pointed at a scratch
@@ -580,6 +580,21 @@ Close:
   question and looks for the "Board:" line. Deferred: the module line in
   `kanban/CLAUDE.md` (standing approval in the operator's memory, but the
   operator's word for this work was not to change CLAUDE.md).
+
+- **15. SKILL.md.** mr-review: three should-fix findings, applied: how to
+  act on each "Board:" line (a decision "left open, its answer not
+  recorded" is recorded by the agent; "left open" alone is not); the move
+  to In progress also tells the plugin where questions go, so move first,
+  then ask; an approved plan runs without ending the turn between items,
+  and a ticket given to another agent stays In progress only while that
+  agent is busy. Nits applied: the sign-off rule sits with plans; Done also
+  holds finished work with nothing to commit. Every limit and page size
+  was checked against `limits.zig` and the MCP tool table. A writing
+  review (the operator's writing rules) found thirteen points, applied:
+  one word for one thing (ticket and sub-ticket, not item or card), no
+  phrasal verbs, shorter sentences, lists for the `record_decision` fields
+  and the "Board:" line cases, "trail" explained, and why a name pattern
+  must not stop processes.
 
 ## Decided (the operator may change any of them)
 
