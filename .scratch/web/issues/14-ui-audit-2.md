@@ -75,7 +75,7 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
   1. Test, then: an address that names no ticket on the board (`#TL-99999`), on the first read or after the address changes, shows "TL-99999 is not on the board." in the message banner and replaces the address with the top level (`location.replace('#')`, so the back button never returns to it). `readLevel` gives whether it fell back to the top level, so `readPage` knows; no second read.
   2. Test: an address that is not a ticket ID (`#foo`) says the same, in the words decided below.
   3. The second half of the finding (the open ticket removed by another client) already works: since M19 the page says "TL-17 was removed elsewhere." (`live-reload.svelte.test.ts`, "says so, and goes to all tickets, when the open ticket is removed elsewhere"). The item checks it again in the browser and changes nothing there.
-- [ ] 4. **V7 Editor hint while editing (TL-223).** Files: `lib/board/Description.svelte`, a new `lib/board/Description.svelte.test.ts`.
+- [x] 4. **V7 Editor hint while editing (TL-223).** Files: `lib/board/Description.svelte`, a new `lib/board/Description.svelte.test.ts`.
   1. Test, then: the hint shows under the open box and is gone while the text is only shown. The box points to it with `aria-describedby`.
   2. The words: "Cmd+Enter saves · Esc cancels" with a pointer that can hover, "Tap outside to save" on a touch screen (`@media (hover: none)`), as two spans that the styles show one at a time. The test checks the hint is there; the browser check (Chromium mobile mode at 390 px) checks which words show.
 - [ ] 5. **V10 Phone: add a ticket on any tab (TL-226).** Files: `lib/board/Board.svelte`, `lib/board/Column.svelte`, `lib/board/Board.svelte.test.ts`; `NewTicketLine.svelte` reused as it is.
@@ -133,3 +133,19 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
 - **Header room at 390 px.** Item 1 is checked before M22a's Search button is on main. Search adds a button to the same header row, so the one-line check runs again once it lands.
 - **V5 in Zen.** The audit did not check dragging in Zen. The item checks it; if Zen scrolls a held list by itself, the two scrolls add up, and the speed is checked there.
 - **V2 and M23.1 together.** Both change `watch`. If M23.1 changes the stream states it reports, item 10's tests change with it.
+
+## Item reviews
+
+### 4. V7 Editor hint while editing (TL-223)
+
+Commit "UI2.V7: editor hint while editing". Tests first: the three new tests in `Description.svelte.test.ts` failed on main, then passed. `npm run check` (0 errors, 0 warnings) and `npm test` (1081 tests) pass. `ticket-view.svelte.test.ts` lost its check of the old hint, as decision 8 removes it.
+
+Browser check, on a fresh server of its own (port 4197): Chromium at 1440 and 750 px, and at 390 px with touch emulation (`hover: none` true); Zen at 1440, 750 and 390 px. Every case: no hint under the shown text; the open box shows only the expected words ("Tap outside to save" with touch, else "Cmd+Enter saves · Esc cancels"); the hint sits under the box it describes; Escape closes the box and the hint goes.
+
+Reviews, one round, in separate subagents:
+
+- `mr-review`: (1) `CHANGELOG.md` had no entry. Fixed: a line under "Changed". (2) "Tap outside to save" is not checked on iOS Safari, which may not take focus from the box on a tap on content that cannot take focus. Not fixed: needs a check on an iPhone or the iOS Simulator; deferred. Noted, not changed: a touch screen has no way to cancel an edit (Esc only), as before this item.
+- `docs/WEB_STYLE.md`: (1) Web 7.1: a test name said it "shows" both hints, which jsdom cannot prove. Renamed to "points the open box to a hint that holds the key text and the touch text". (2) Web 6.2: the helper's comment was not a sentence. Fixed.
+- `code-style`: the same test name (fixed above), and no test opened the box from "Add a description". Added one.
+
+The fixes were a rename, a comment, one test and a CHANGELOG line, so no second round.

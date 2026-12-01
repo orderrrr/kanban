@@ -163,7 +163,6 @@
 			Edit
 		</SmallButton>
 	</div>
-	<p class="hint">Click the text to edit · Cmd+Enter saves · Esc cancels</p>
 {:else}
 	<label class="editing">
 		<span class="visually-hidden">Description</span>
@@ -176,8 +175,15 @@
 			onkeydown={onBoxKey}
 			oninput={(event) => fit(event.currentTarget)}
 			onblur={save}
+			aria-describedby="description-hint-{ticket.id}"
 			{@attach openBox}></textarea>
 	</label>
+	<!-- The styles show one of the two: keys for a pointer that can hover, a
+		tap for a touch screen, which has no Cmd or Esc key. -->
+	<p class="hint" id="description-hint-{ticket.id}">
+		<span class="keys">Cmd+Enter saves · Esc cancels</span>
+		<span class="touch">Tap outside to save</span>
+	</p>
 {/if}
 
 <style>
@@ -208,15 +214,29 @@
 	.actions {
 		display: flex;
 		gap: 8px;
-		margin: 8px 0 6px;
+		margin: 8px 0 16px;
 		padding: 0 8px;
 	}
 
 	.hint {
-		margin: 0 0 16px;
+		margin: 6px 0 16px;
 		padding: 0 8px;
 		font-size: 12px;
 		color: var(--text-muted);
+	}
+
+	.touch {
+		display: none;
+	}
+
+	@media (hover: none) {
+		.keys {
+			display: none;
+		}
+
+		.touch {
+			display: inline;
+		}
 	}
 
 	/* Reads as a quiet line until it is clicked. */
@@ -249,7 +269,6 @@
 	.editing {
 		display: block;
 		max-width: 70ch;
-		margin: 0 0 16px;
 		/* The raw text is edited a little smaller than the drawn Markdown, so
 		   more of it fits in the box. */
 		font-size: 0.9rem;

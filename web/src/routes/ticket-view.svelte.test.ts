@@ -402,14 +402,10 @@ describe('a ticket view', () => {
 			await details().findByRole('button', { name: 'Edit the description' });
 		}
 
-		it('opens the editor on a click on the text, with the hint below it', async () => {
+		it('opens the editor on a click on the text', async () => {
 			await openTicket('Login page');
-			expect(
-				details().getByText('Click the text to edit · Cmd+Enter saves · Esc cancels')
-			).toBeTruthy();
 			await fireEvent.click(details().getByText('Needs the session store and a reset email.'));
 			expect(document.activeElement).toBe(screen.getByLabelText('Description'));
-			expect(details().queryByText(/Click the text to edit/)).toBeNull();
 		});
 
 		it('does not open the editor on a click on a link in the text', async () => {
