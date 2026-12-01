@@ -188,3 +188,7 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   ticket", and on a phone "… › parent › ID". The "…" button opens the hidden steps as a list of
   links, which Escape, a press outside or a chosen step closes. A long name is cut with an
   ellipsis, the open ticket's last.
+- The open ticket's own progress bar says it counts every level below the ticket: "10/48 done,
+  all levels". The same words end the bar's name for screen readers and its hover text. The line
+  under the ticket's name still counts only the sub-tickets directly under it ("40 sub-tickets");
+  the cards' bars do not change.

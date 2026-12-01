@@ -645,18 +645,34 @@ describe('a ticket view', () => {
 			const header = within(screen.getByRole('banner'));
 			const group = header.getByRole('group', { name: 'Progress of Login page' });
 			const bar = within(group).getByRole('progressbar', {
-				name: '3 done, 1 in progress, 2 to do, 1 in backlog'
+				name: '3 done, 1 in progress, 2 to do, 1 in backlog, all levels'
 			});
 			// It comes before the Comments button.
 			const toggle = header.getByRole('button', { name: /^Comments/ });
 			expect(bar.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-			expect(bar.getAttribute('title')).toBe('3 done, 1 in progress, 2 to do, 1 in backlog');
-			expect(header.getByText('3/7 done')).toBeTruthy();
+			expect(bar.getAttribute('title')).toBe(
+				'3 done, 1 in progress, 2 to do, 1 in backlog, all levels'
+			);
+			expect(header.getByText('3/7 done, all levels')).toBeTruthy();
+		});
+
+		it('shows the all-levels count and the count of direct sub-tickets at once', async () => {
+			await openTicket('Login page');
+			expect(within(screen.getByRole('banner')).getByText('3/7 done, all levels')).toBeTruthy();
+			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+			expect(details.getByText('5 sub-tickets')).toBeTruthy();
 		});
 
 		it('shows for a ticket with a single sub-ticket', async () => {
 			await openTicket('Export to CSV');
-			expect(within(screen.getByRole('banner')).getByText('0/1 done')).toBeTruthy();
+			expect(within(screen.getByRole('banner')).getByText('0/1 done, all levels')).toBeTruthy();
+		});
+
+		it("leaves the words off the sub-tickets' cards, which show no count of direct sub-tickets beside the bar", async () => {
+			await openTicket('Login page');
+			const develop = within(screen.getByRole('article', { name: /^TL-4 / }));
+			expect(develop.getByRole('progressbar', { name: '1 done, 1 to do' })).toBeTruthy();
+			expect(develop.getByText('1/2 done')).toBeTruthy();
 		});
 
 		it('is left out on a ticket with no sub-tickets, and at the top level', async () => {
@@ -686,8 +702,12 @@ describe('a ticket view', () => {
 			expect(within(screen.getByRole('banner')).queryByRole('progressbar')).toBeNull();
 			const details = within(screen.getByRole('region', { name: 'Ticket details' }));
 			const bar = details.getByRole('progressbar', {
-				name: '3 done, 1 in progress, 2 to do, 1 in backlog'
+				name: '3 done, 1 in progress, 2 to do, 1 in backlog, all levels'
 			});
+			expect(bar.getAttribute('title')).toBe(
+				'3 done, 1 in progress, 2 to do, 1 in backlog, all levels'
+			);
+			expect(details.getByText('3/7 done, all levels')).toBeTruthy();
 			// Under the name, before the line about the ticket, which counts
 			// only the sub-tickets directly under it.
 			const name = details.getByRole('heading', { level: 1 });
