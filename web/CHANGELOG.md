@@ -77,7 +77,7 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   a tab goes to the bottom of that stage; the trail is short; a long description folds to 3
   lines.
 - An empty column says "No tickets".
-- The header's buttons (Decisions, and Comments on a ticket) are one size, each an icon with
+- The header's buttons (Search, Decisions, and Comments on a ticket) are one size, each an icon with
   its count where there is one, named in full for a screen reader and in a tip; Comments sits
   in the header beside Decisions at every width.
 - Decisions (M21b): agents ask the operator questions on a ticket (MCP `ask_decision`), and the
@@ -99,21 +99,29 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   - Open decisions do not stop a move to Done.
 - Search (M22a): a Search button in every view's header (an icon, with its keys in its tip), and
   Cmd+K on a Mac or Ctrl+K elsewhere (not in a text field), open a search over the page.
-  - It finds ticket names, IDs, descriptions and comments as the operator types, from 3
-    characters: part words, and a word of 5 or more characters with one character missing (6 or
+  - It finds ticket names, IDs, descriptions and comments as the operator types, once the query
+    has a word of 3 or more characters: part words, and a word of 5 or more characters with one character missing (6 or
     more with one wrong). The 50 best show, each ticket once: its name, ID, stage and where it
     matched, the matched parts marked.
   - Up and Down choose a result and Enter or a click opens its ticket; a comment match opens the
     ticket's comments on that comment, read in page by page and marked for a moment. A ticket
     gone since the search keeps the search open and says so.
+  - Escape or a press outside closes it, and focus goes back to where it was, or to the Search
+    button; a sidebar under it stays open. K with Shift or Alt does not open it.
   - On a phone the search fills the screen, with a × to close it.
+  - `searchTickets` is new in the `Api`. Limits: a query of 3 to 100 characters after the trim
+    (over 100 is `too_long`), at most 50 results, and a snippet of at most 160 characters.
 - Ticket colours (M22a): a ticket's details have a Colour row of None and six colours (red,
   orange, yellow, green, blue, purple). A coloured ticket's card is tinted, with a border a shade
   darker; text, stage colours, the selection outline, the overdue border and the decision line
   keep their contrast on every tint. Colours are light only; the board has no dark mode.
+  - `setColour` is new in the `Api`, `colour` is on `Ticket` and `TicketCard`, and `bad_colour`
+    refuses a colour that is not one of the six.
 
 ### Changed
 
+- The square behind the trash icon under the pointer is a shade darker (`#ffcecb`), so it shows
+  on a red card too (M22a).
 - The description editor's hint shows only under the open box, which points to it: "Cmd+Enter
   saves · Esc cancels", or "Tap outside to save" on a touch screen. The shown text has no hint;
   the Edit button is there.

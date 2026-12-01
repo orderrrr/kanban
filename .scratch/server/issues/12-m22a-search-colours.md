@@ -518,6 +518,41 @@ colour half of 17.
   spaces round them may be malformed on the server and not on the fake.
   WEB_STYLE: the limits from their constants in names and values (2.1); the
   snippet at exactly 160 and with a mark near the start (7.1).
+- **M22a.25** (`db39dac`). `search.mjs` passes in Chromium and Zen at 390
+  and 1440 px on the real binary and a real build (run with its own server
+  port, `CHECK_PORT`, and a private copy of `browser.mjs` on its own
+  debugging ports). It proves item 22's scroll: the comments list overflows,
+  is not at its newest end, and holds the marked comment in sight after the
+  older page is read. The second window waits for a rename from another
+  client first, so its stream is open and the colour comes through
+  `changed`. mr-review: that wait; the mockup's artboards A and C shot
+  beside the page's; the scroll proof; the seed's page-size dependency
+  named, and more than 50 comments loaded; "its mark goes again" (the two
+  seconds are a unit test); `refuseOperatorBoard`; targets scrolled into
+  sight before a click, and the Colour row's own legend; waits that end the
+  check when they fail. WEB_STYLE: `bounds`, not `rect` (6.1); comments as
+  sentences (6.2); `call` as the folder's other checks name it. Kept:
+  `CHECK_PORT` (1.4 flagged it), as workers run checks side by side now.
+  Compared by eye with the mockup: the search matches artboard A, with the
+  decided icon button and no quotes or "…" round a snippet (rule 8); the
+  mockup's line under a name match ("Name · Kanban › M21b") is not built,
+  as item 20 did not ask for it. The tints match artboard C. Item 19's
+  arrow keys and the search's Down and Enter were checked once with real
+  keys in both browsers (Right from None picks Red, then Orange, focus
+  stays on the checked choice, Left twice back to None; Down then Enter
+  opens the second result), through a private copy of the uncommitted
+  `page.key` in the main checkout's `browser.mjs`; `search.mjs` cannot use
+  it until that change is committed. Seen at the gate: on a phone the
+  search box shows the browser's own clear button (Chromium's blue ×)
+  beside the Close ×.
+- **M22a.26** (docs: `be59f62` and the commit after `db39dac`). The web
+  README names search and colours. mr-review: the trash icon's darker hover
+  square in Changed (item 18); the `Api` changes and the search limits in
+  the changelog; the search limits in `MILESTONES.md`'s limits list; Search
+  among the header's buttons; how the search closes; "a word of 3 or more
+  characters" in place of "from 3 characters". WEB_STYLE: nothing (its
+  rules cover code, not docs). The web gate is the caller's, once server
+  items 11 and 12 are on main.
 
 ## Server item reviews
 
