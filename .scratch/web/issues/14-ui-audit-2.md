@@ -348,3 +348,57 @@ Reviews in separate subagents:
 The round 3 fixes were a test name and two tests merged into one, so no fourth round.
 
 For the operator: Web 4.2 now disagrees with the code. It says a lost connection shows as "something went wrong"; while the board is not live, an edit that fails with no refusal now says "Can't reach the server, and the change was not saved.", as this item's plan says. The guide needs a line for that case, or the item goes back to the old words.
+
+## Closing check
+
+Run on 01/12/2026 to close the gaps in "Done when" before the operator signs off. Tested main at 79e22a0, built in a detached worktree, on a server of its own (port 4206, its own board file) and a private copy of `browser.mjs` (debugging ports 9409 and 9410). Main moved during the run (M23 and TL-269 landed); the results are for 79e22a0. No code was changed.
+
+The board was a fresh copy shaped like the audit's fixture: "Audit fixture: a long ticket nam" (TL-2) under "Kanban" (TL-1), overdue dates, a long Markdown description with a code block, 40 sub-tickets (10 in each column, one named with 32 W's), a chain 8 deep below the first sub-ticket (deepest TL-54, a trail of 10 steps), 55 comments and 6 open decisions. The private scripts (`fixture.mjs`, `close.mjs` for V3, V6 and V9, `v2.mjs` for V2, `after-shots.mjs`) were not kept.
+
+### Items by browser and width
+
+"Record" means the item's record above already showed it passed, so it was not run again. "Closing" means this check ran it.
+
+| Item | Chromium 1440 | Chromium 750 | Chromium 390 | Zen 1440 | Zen 750 | Zen 390 |
+|---|---|---|---|---|---|---|
+| V3 trail | record; closing | record; closing | record; closing | record; closing | record (see below); closing | record; closing |
+| V5 drag scroll | record | record | record | record | record | record |
+| V6 missing ticket | record | **closing** | record | record | **closing** | record |
+| V7 editor hint | record | record | record | record | record | record |
+| V10 phone new ticket | record | record | record | record | record | record |
+| V11 code blocks | record | record | record | record | record | record |
+| V4 stacked details | record | record | record | record | record | record |
+| V8 error banner | record | record | record | record | record | record |
+| V9 counts | record | record | record; closing | **closing** | **closing** | **closing** |
+| V2 not live | record; closing | **closing** | record | record | **closing** | record |
+| TL-265 paging | record | record | record | record | record | record |
+
+Bold cells were gaps. Each now passes:
+
+- V3, 6 of 6 widths (5 checks each): the record ran before M22a's Search was on main (see Risks). With Search in the header, the trail at depth 10 is one row, Search sits in the header to the right of the trail, the header keeps its height (52 px, 67 px on a phone), and the page does not scroll sideways. The record's Zen 750 px Tab case (passed alone in a fresh Zen) was not run again.
+- V6 at 750 px, Chromium and Zen (9 checks each): `#TL-99999` says "TL-99999 is not on the board." with no link, and the address goes to all tickets; `#notes` says "That address names no ticket."; a change of address to `#TL-88888` says so and is replaced, and Back returns to the ticket before it; Dismiss takes the banner away; no sideways scroll.
+- V9 in Zen at 1440, 750 and 390 px (9 checks each): one own bar, in the header from 700 px and under the name on a phone; it reads "12/52 done, all levels", not cut; its name and title end ", all levels"; "40 sub-tickets" stays; a card's bar reads "0/8 done" with no "all levels"; the header keeps its height; no sideways scroll. Since then, eae0801 (TL-269) took ", all levels" away at the operator's request, so these words are no longer on main.
+- V2 at 750 px, Chromium and Zen (7 checks each): no line while live, none 1 s after the server stops, "Not live: reconnecting…" after 3.5 s, the header keeps its height, no sideways scroll, a card dragged while down says "Can't reach the server, and the change was not saved.", and with the server started again both go within 15 s. The 1440 px Chromium run again only took the screenshots, and passed.
+
+### Screenshots taken again
+
+In `.scratch/web/ui-audit-2/after/`, with the audit's names (the audit's own are on branch `ui-audit-2`, 322b8d3). Phone shots in Chromium use touch emulation, so `hover: none` holds.
+
+| Item | Screenshots | What they show |
+|---|---|---|
+| V2 | `chromium-desktop-server-down`, `chromium-desktop-server-back` | "Not live: reconnecting…" in the header while the server is down; after it is back, no line and no banner. |
+| V3 | `chromium-desktop-deep`, `chromium-mid-deep`, `chromium-phone-deep`, `zen-mid-deep` | The depth 10 trail on one row, with "…", beside Search. |
+| V4 | `chromium-mid-fixture`, `chromium-mid-decisions` | At 750 px the details above the board at full width, the header on one line; the Decisions sidebar over the page. |
+| V5 | `chromium-desktop-drag-todo-edge` | A card held at the To do list's bottom edge, the list scrolled to its end. Taken by `drag-scroll.mjs` on its own probe (30 cards in To do), as the fixture's To do column does not overflow. |
+| V6 | `chromium-desktop-missing-ticket` | "TL-99999 is not on the board." with Dismiss, over all tickets. |
+| V7 | `chromium-desktop-description-editor`, `chromium-phone-description-editor`, `chromium-phone-fixture` | "Cmd+Enter saves · Esc cancels" under the open box; "Tap outside to save" on a phone; no hint under the shown text. |
+| V8 | `chromium-desktop-remove-parent` | "TL-3 still has sub-tickets: remove or move them first." over the board, nothing moved. |
+| V9 | `chromium-desktop-fixture`, `zen-desktop-fixture` | "12/52 done, all levels" in the header and "40 sub-tickets" in the details (words since removed by TL-269). |
+| V10 | `chromium-phone-fixture`, `chromium-phone-top` | "+ New ticket" under the stage tabs, on the In progress tab, in sight. |
+| V11 | `chromium-desktop-focus-8` | The code block's long line wrapped, the indent kept. |
+
+Also taken: `zen-phone-fixture`. Not taken again, as no V2 to V11 finding names them: the audit's comments, decisions, drag-from-name, keyboard-move, name-editor, new-ticket and top screenshots, and V1's `desktop-remove` and `phone-card-editor` (TL-216, not in this plan).
+
+### Failures
+
+None. One thing for the operator to look at: at 750 px the board shows three of its four columns, and Done is reached by the board's sideways scroll (`chromium-mid-fixture`, `chromium-mid-deep`, `zen-mid-deep`). V4's record says four columns do not fit at 750 px, and its check passes; step 7.4 of the plan says "all four columns at full width". The audit's finding (1.4 columns in sight) is fixed either way.
