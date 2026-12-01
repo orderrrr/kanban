@@ -18,6 +18,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { phoneQuery, stackedQuery } from './layout';
 	import PanelResizer from './PanelResizer.svelte';
+	import RemoveButton from './RemoveButton.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import { panelWidthMax, panelWidthMin, panelWidthWithin } from './panel-width';
 	import { readPanelWidth, savePanelWidth } from './view-settings';
@@ -208,6 +209,8 @@
 				{/if}
 			{/if}
 			<Description {ticket} {onEdit} folds={stacked.current} />
+			<!-- At the end of the details, away from the controls used most. -->
+			<p class="remove-line"><RemoveButton ticketId={ticket.id} {onEdit} /></p>
 		</section>
 		{#if !stacked.current}
 			<PanelResizer
@@ -370,6 +373,12 @@
 
 	.overdue-label {
 		color: var(--danger);
+	}
+
+	/* It lines up with the description's Edit button above it. */
+	.remove-line {
+		margin: 24px 0 0;
+		padding: 0 8px;
 	}
 
 	/* The pencil shows only while the ticket is hovered or it has focus. */

@@ -58,8 +58,11 @@ describe('a new build of the page', () => {
 		await fireEvent.input(box, { target: { value: 'Half written' } });
 		served();
 		await screen.findByText('A new version of the board is ready.');
-		// A sub-ticket of TL-1 that has sub-tickets of its own cannot be removed.
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-4' }));
+		// TL-1 has sub-tickets, so it cannot be removed.
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-1' }));
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Remove TL-1? Press again to remove it' })
+		);
 		await screen.findByText(/still has sub-tickets/);
 		expect(screen.getByText('A new version of the board is ready.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();

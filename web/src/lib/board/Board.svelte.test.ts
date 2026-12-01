@@ -171,7 +171,7 @@ describe('Board', () => {
 		expect(card(/^TL-17 /).getByRole('button', { name: 'Move TL-17' })).toBeTruthy();
 	});
 
-	it("names each card's pencil and trash for their ticket, and each acts once", async () => {
+	it("names each card's pencil for its ticket, and opens one editor, sending nothing", async () => {
 		const onEdit = vi.fn(async () => true);
 		render(Board, {
 			level: levelUnder(seedTickets(today), [], null),
@@ -182,12 +182,9 @@ describe('Board', () => {
 			onMore: () => {},
 			pageScrolls: false
 		});
-		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Remove TL-17' }));
-		expect(onEdit).toHaveBeenCalledTimes(1);
-		expect(onEdit).toHaveBeenCalledWith({ kind: 'removeTicket', ticketId: 'TL-17' });
 		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Edit TL-17' }));
 		expect(card(/^TL-17 /).getAllByRole('form', { name: 'Edit TL-17' })).toHaveLength(1);
-		expect(onEdit).toHaveBeenCalledTimes(1);
+		expect(onEdit).not.toHaveBeenCalled();
 	});
 
 	it("keeps focus on the card's ID when moving there closes its editor", async () => {

@@ -1,6 +1,7 @@
-// Presses the trash of a ticket that has a sub-ticket, and checks the refusal
-// names the ticket and moves nothing on the page: the card's top and the
-// header's buttons stay where they were. While the banner shows, it also
+// Presses Remove twice in the details of a ticket that has a sub-ticket, and
+// checks the refusal names the ticket, keeps the ticket open and moves
+// nothing on the page: the ticket's name and the header's buttons stay where
+// they were. While the banner shows, it also
 // checks that the header's "…" list and the comments sidebar's Close button
 // take the pointer, and that the page does not scroll sideways; then that
 // Dismiss takes the banner away, again with nothing moving.
@@ -42,7 +43,7 @@ const check = (what, ok, detail = '') => {
 
 // Made under <parent id>, removed in reverse: three levels, so the header's
 // trail hides steps behind "…" whose list reaches the banner, then the probe
-// with a child of its own.
+// with a child of its own, which is the ticket opened.
 const made = [];
 try {
 	await openBrowser(browserName, scratch);
@@ -54,11 +55,8 @@ try {
 	made.push(await make(`banner probe ${width}`, level));
 	const probe = made[3];
 	made.push(await make('banner child', probe));
-	// On a phone in In progress, the tab a ticket opens on; wider, in Backlog,
-	// the first column, as the board scrolls sideways below 1000 px.
-	const column = width < 700 ? 'in_progress' : 'backlog';
-	await api('PUT', `/api/tickets/${probe}/place`, { column, index: 0 });
-	await page.navigate(`${origin}/#${level}`);
+	await page.navigate(`${origin}/#${probe}`);
+	await pause(600);
 	const rect = async (selector) => {
 		const box = await page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null; })()`);
 		if (box === null) throw new Error(`${selector} is not on the page`);
@@ -70,20 +68,24 @@ try {
 		const found = await page.evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => ${JSON.stringify(text)} === null || e.textContent.trim() === ${JSON.stringify(text)}); e?.click(); return e !== undefined; })()`);
 		if (!found) throw new Error(`${selector}${text === null ? '' : ` "${text}"`} is not on the page`);
 	};
-	const card = `article[aria-label^="${probe} "]`;
+	const name = '.details h1';
 	const search = '.page-header button[aria-label^="Search"]';
-	const before = await rect(card);
+	const before = await rect(name);
 	const searchBefore = await rect(search);
-	const trash = await rect(`${card} button[aria-label="Remove ${probe}"]`);
-	await page.pointerTo(trash.x + trash.w / 2, trash.y + trash.h / 2);
-	await page.clickAt(trash.x + trash.w / 2, trash.y + trash.h / 2);
+	const remove = await rect(`button[aria-label="Remove ${probe}"]`);
+	await page.pointerTo(remove.x + remove.w / 2, remove.y + remove.h / 2);
+	await page.clickAt(remove.x + remove.w / 2, remove.y + remove.h / 2);
+	await pause(300);
+	await page.clickAt(remove.x + remove.w / 2, remove.y + remove.h / 2);
 	await pause(600);
 	const alert = await page.evaluate(`[...document.querySelectorAll('[role="alert"]')].map((e) => e.textContent.trim()).join(' | ')`);
 	check('the refusal names the ticket', alert.includes(`${probe} still has sub-tickets: remove or move them first.`), alert);
-	// How far the card has moved since the press, in whole pixels.
-	const cardShift = async () => Math.round((await rect(card)).y - before.y);
-	const shift = await cardShift();
-	check('the card does not move', shift === 0, `moved ${shift} px`);
+	const hash = await page.evaluate('location.hash');
+	check('the ticket stays open', hash === `#${probe}`, hash);
+	// How far the name has moved since the press, in whole pixels.
+	const nameShift = async () => Math.round((await rect(name)).y - before.y);
+	const shift = await nameShift();
+	check("the ticket's name does not move", shift === 0, `moved ${shift} px`);
 	const searchAfter = await rect(search);
 	check(
 		'the header buttons do not move',
@@ -117,7 +119,7 @@ try {
 	await press('[role="alert"] button', 'Dismiss');
 	await pause(600);
 	const remaining = await page.evaluate(`document.querySelectorAll('[role="alert"]').length`);
-	const shiftAfterDismiss = await cardShift();
+	const shiftAfterDismiss = await nameShift();
 	check('Dismiss takes the banner away, and nothing moves', remaining === 0 && shiftAfterDismiss === 0, `${remaining} left, moved ${shiftAfterDismiss} px`);
 } catch (error) {
 	report.push(`ERROR ${error.message}`);

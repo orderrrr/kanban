@@ -39,7 +39,7 @@
 	} from '../lib/board/edits';
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
-	import type { Column, ColumnPage, Level, SearchResult } from '../lib/types';
+	import type { Column, ColumnPage, Level, SearchResult, Ticket } from '../lib/types';
 	import { columns } from '../lib/types';
 	import { ApiError, commentNumber, isTicketId } from '../lib/types';
 
@@ -775,6 +775,17 @@
 		}
 	}
 
+	// After the open ticket is removed, the page shows its parent's level, or
+	// all tickets for a top-level one, and reads it: that read brings the
+	// counts and comments up to date. The address of the removed ticket leaves
+	// the history, so the back button never returns to it. `openId` changes at
+	// once, so no read under way, or started before the address changes, says
+	// the ticket was removed elsewhere.
+	function goToParentOf(removed: Ticket): void {
+		openId = removed.parent ?? '';
+		location.replace(`#${openId}`);
+	}
+
 	// The one place board changes are made: send the edit, then apply what the
 	// `Api` returned. Resolves to whether the change was saved.
 	async function edit(change: Edit): Promise<boolean> {
@@ -787,6 +798,10 @@
 			// A failed read stays, unless the change reads it again (below).
 			clearMessageFrom('other');
 			clearMessageFrom('edit while not live');
+			if (change.kind === 'removeTicket' && change.ticketId === openTicket?.id) {
+				goToParentOf(openTicket);
+				return true;
+			}
 			// Comments, and their counts on the level, are read again rather than
 			// changed here (Web 4.1); the sidebar's pages before this resolves, so
 			// a comment just added is in place.

@@ -43,38 +43,7 @@
 	aria-label="{ticket.id} {ticket.name}{selected ? ', selected' : ''}"
 	style:--card-tint={shades?.tint}
 	style:--card-border={shades?.border}
-	style:--remove-shade={ticketTints.red.border}
 >
-	<!-- A press anywhere on the controls, gaps included, never lifts the card. -->
-	<div class="actions" data-no-lift>
-		<button
-			type="button"
-			aria-label="Edit {ticket.id}"
-			title="Edit name, dates and colour"
-			onclick={() => (editing = true)}
-		>
-			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-				<path
-					d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L5.9 13.1 2 14l.9-3.9 8.4-8.4z"
-					fill="currentColor"
-				/>
-			</svg>
-		</button>
-		<button
-			type="button"
-			class="remove"
-			aria-label="Remove {ticket.id}"
-			title="Remove this ticket"
-			onclick={() => onEdit({ kind: 'removeTicket', ticketId: ticket.id })}
-		>
-			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-				<path
-					d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2zm-2 3.5h8l-.6 8a1 1 0 0 1-1 .9H5.6a1 1 0 0 1-1-.9l-.6-8z"
-					fill="currentColor"
-				/>
-			</svg>
-		</button>
-	</div>
 	<!-- The name and the ID share a row; while the name and dates are edited
 	     the row keeps the ID alone. The ID is one element in both, so focus on
 	     it stays when the editor closes. -->
@@ -93,6 +62,25 @@
 			aria-label="Move {ticket.id}"
 			title="Drag to move, Alt and the arrow keys to move, Space to select">{ticket.id}</button
 		>
+		<!-- The pencil comes after the ID, in a room of its own, so it never
+		     covers the ID. A press on it never lifts the card. -->
+		{#if !editing}
+			<button
+				type="button"
+				class="edit"
+				data-no-lift
+				aria-label="Edit {ticket.id}"
+				title="Edit name, dates and colour"
+				onclick={() => (editing = true)}
+			>
+				<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+					<path
+						d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L5.9 13.1 2 14l.9-3.9 8.4-8.4z"
+						fill="currentColor"
+					/>
+				</svg>
+			</button>
+		{/if}
 	</div>
 	{#if editing}
 		<!-- A card has no details to hold the colour row, so its edit has it. A
@@ -266,63 +254,35 @@
 		margin-left: 6px;
 	}
 
-	.ticket {
+	/* The pencil shows only while the card is hovered or it has focus. Its
+	   room is kept while it is hidden, so nothing moves when it shows. It is a
+	   square 32px target whose top and bottom reach into the card's padding,
+	   so the row is no taller for it. It stays square, as a browser leaves a
+	   rounded corner out of what the pointer can reach; the rounded
+	   background is drawn behind the icon instead, within the button's own
+	   layer. It keeps clear of the card's right edge, where a scrolling
+	   column's scrollbar lies over the card and takes the pointer. */
+	.edit {
 		position: relative;
-	}
-
-	/* The pencil and the trash icon show at the top right only while the card
-	   is hovered or one of them has focus. They sit where the ID is, so the ID
-	   steps aside while they show (unless the ID itself has keyboard focus),
-	   and their strip, in the card's own background, covers what is under
-	   them; the card still drags from anywhere. They sit above the ID: a
-	   faded ID is a layer of its own, which would otherwise lie on top of
-	   them and take their clicks. They keep clear
-	   of the card's right edge, where a scrolling column's scrollbar lies over
-	   the card and takes the pointer. */
-	.actions {
-		position: absolute;
-		z-index: 1;
-		top: 0;
-		right: 14px;
-		display: flex;
-		gap: 2px;
-		padding-left: 4px;
-		border-radius: 6px;
-		background: var(--card-tint, #fff);
-		opacity: 0;
-		transition: opacity var(--duration-short) var(--easing);
-	}
-
-	.ticket:hover .actions,
-	.actions:focus-within {
-		opacity: 1;
-	}
-
-	@media (hover: hover) {
-		.ticket:is(:hover, :has(.actions:focus-within)) .id:not(:focus-visible) {
-			opacity: 0;
-		}
-	}
-
-	/* Each is a square 32px target with its icon in the middle. It stays
-	   square, as a browser leaves a rounded corner out of what the pointer can
-	   reach; the rounded background is drawn behind the icon instead. */
-	.actions button {
-		position: relative;
+		isolation: isolate;
+		flex: none;
+		align-self: flex-start;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		width: 32px;
 		height: 32px;
+		margin: -7px 2px -7px -4px;
 		padding: 0;
 		border: none;
 		background: none;
 		color: var(--text-muted);
 		cursor: pointer;
-		transition: color var(--duration-short) var(--easing);
+		opacity: 0;
+		transition: opacity var(--duration-short) var(--easing);
 	}
 
-	.actions button::before {
+	.edit::before {
 		content: '';
 		position: absolute;
 		inset: 0;
@@ -331,43 +291,28 @@
 		transition: background-color var(--duration-short) var(--easing);
 	}
 
-	/* The one under the pointer or with focus shows it: grey for the pencil,
-	   red for the trash. */
-	.actions button:is(:hover, :focus-visible)::before {
+	.ticket:hover .edit,
+	.edit:focus-visible {
+		opacity: 1;
+	}
+
+	.edit:is(:hover, :focus-visible)::before {
 		background: #eceef1;
 	}
 
-	.remove:is(:hover, :focus-visible) {
-		color: var(--danger);
-	}
-
-	/* The square behind the trash icon is the red tint's border shade, so it
-	   shows on a red card as on any other. */
-	.remove:is(:hover, :focus-visible)::before {
-		background: var(--remove-shade);
-	}
-
-	/* A touch screen has no hover, so the controls always show there, as 44px
-	   targets, and the ID and the name make room for them. */
+	/* A touch screen has no hover, so the pencil always shows there, as a
+	   44px target. */
 	@media (hover: none) {
-		.actions {
-			opacity: 1;
-			background: none;
-		}
-
-		.actions button {
+		.edit {
 			width: 44px;
 			height: 44px;
+			margin: -10px 2px 0 -4px;
+			opacity: 1;
 		}
 
 		/* It is a finger's target, as the card's other buttons are. */
 		.waiting {
 			min-height: 44px;
-		}
-
-		.heading {
-			min-height: 40px;
-			padding-right: 96px;
 		}
 	}
 </style>

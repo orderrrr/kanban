@@ -1,7 +1,7 @@
-// Hovers a card with a real pointer, checks the pencil and trash show, clicks
-// the trash, and checks the ticket is gone. Also selects cards and checks the
-// selected outline is drawn inside the card.
-// Usage: node card-controls.mjs chromium|zen <origin> <parent id>
+// Hovers a card with a real pointer, checks the pencil shows beside the ID and
+// never covers it, and that the card has no trash. Also selects cards and
+// checks the selected outline is drawn inside the card.
+// Usage: node card-controls.mjs chromium|zen <origin> <parent id> [width]
 // Run it against a copy of the board (it adds and removes probe tickets
 // under <parent id>), never against the operator's board. Profiles go in
 // $CHECK_SCRATCH (default: a folder in the system's temp directory).
@@ -10,8 +10,9 @@ import { join } from 'node:path';
 import { openBrowser, page, pause } from './browser.mjs';
 import { refuseOperatorBoard } from './guard.mjs';
 
-const [browserName, origin, parent] = process.argv.slice(2);
+const [browserName, origin, parent, widthText = '1440'] = process.argv.slice(2);
 refuseOperatorBoard(origin);
+const width = Number(widthText);
 const scratch = process.env.CHECK_SCRATCH ?? join(tmpdir(), 'kanban-card-controls');
 
 async function api(method, path, body) {
@@ -31,8 +32,12 @@ const check = (what, ok, detail = '') => {
 
 try {
 	await openBrowser(browserName, scratch);
-	const made = await api('POST', '/api/tickets', { name: `probe ${browserName}`, schedule: null, parent });
+	await page.setViewport(width, 900);
+	const made = await api('POST', '/api/tickets', { name: `probe ${browserName} ${width}`, schedule: null, parent });
 	const id = made.body.id;
+	// On a phone in In progress, the tab a ticket opens on; wider, in Backlog.
+	const column = width < 700 ? 'in_progress' : 'backlog';
+	await api('PUT', `/api/tickets/${id}/place`, { column, index: 0 });
 	await page.navigate(`${origin}/#${parent}`);
 	const rect = (selector) =>
 		page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null; })()`);
@@ -43,8 +48,8 @@ try {
 	check('card shows', box !== null);
 	// Hover the card's lower half, away from the name.
 	await page.pointerTo(box.x + box.w / 2, box.y + box.h - 6);
-	const opacity = await page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(card + ' .actions')})).opacity`);
-	check('pencil and trash show on hover', opacity === '1', `opacity ${opacity}`);
+	const opacity = await page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(card + ' button[aria-label="Edit ' + id + '"]')})).opacity`);
+	check('the pencil shows on hover', opacity === '1', `opacity ${opacity}`);
 	const points = (r) => [
 		[r.x + r.w / 2, r.y + r.h / 2],
 		[r.x + 2, r.y + 2],
@@ -54,7 +59,17 @@ try {
 	];
 	const meets = (x, y) =>
 		page.evaluate(`(() => { const e = document.elementFromPoint(${x}, ${y}); return e?.closest('button')?.getAttribute('aria-label') ?? e?.tagName; })()`);
-	for (const [label, name] of [['pencil', `Edit ${id}`], ['trash', `Remove ${id}`]]) {
+	{
+		const pencil = await rect(`${card} button[aria-label="Edit ${id}"]`);
+		const grip = await rect(`${card} button[aria-label="Move ${id}"]`);
+		const apart = pencil.x >= grip.x + grip.w || pencil.x + pencil.w <= grip.x || pencil.y >= grip.y + grip.h || pencil.y + pencil.h <= grip.y;
+		check('the pencil does not cover the ID', apart, `ID ${grip.x},${grip.y} ${grip.w}x${grip.h}, pencil ${pencil.x},${pencil.y} ${pencil.w}x${pencil.h}`);
+		const seen = await page.evaluate(`(() => { const g = document.querySelector('${card} button[aria-label="Move ${id}"]'); const r = g.getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { top: e === g, opacity: getComputedStyle(g).opacity }; })()`);
+		check('the ID stays readable while the card is hovered', seen.top && seen.opacity === '1', `on top ${seen.top}, opacity ${seen.opacity}`);
+		const trashes = await page.evaluate(`document.querySelectorAll('${card} button[aria-label^="Remove"]').length`);
+		check('the card has no trash', trashes === 0, `${trashes} found`);
+	}
+	for (const [label, name] of [['pencil', `Edit ${id}`]]) {
 		const r = await rect(`${card} button[aria-label="${name}"]`);
 		check(`${label} area is at least 32px`, r.w >= 32 && r.h >= 32, `${r.w}x${r.h}`);
 		const met = [];
@@ -72,36 +87,29 @@ try {
 		}
 		check(`${label}: hover, pointer cursor and its own tooltip at every 4px step`, bad.length === 0, bad.slice(0, 4).join('; '));
 	}
-	// A press on the controls' strip, between the two, then a move: no carry.
+	// A press on the pencil, then a move: no carry.
 	{
 		const pencil = await rect(`${card} button[aria-label="Edit ${id}"]`);
-		const x = pencil.x + pencil.w + 1;
+		const x = pencil.x + pencil.w / 2;
 		const y = pencil.y + pencil.h / 2;
 		await page.pointerTo(x, y);
 		await page.pressMoveRelease(x, y, x - 60, y + 40);
 		const carried = await page.evaluate(`[...document.querySelectorAll('.visually-hidden')].some((e) => e.textContent.trim() === 'Drop here')`);
 		const still = await page.evaluate(`document.querySelector(${JSON.stringify(card)}) !== null`);
-		check('a press and move on the controls never carries the card', !carried && still, `carried ${carried}`);
+		check('a press and move on the pencil never carries the card', !carried && still, `carried ${carried}`);
 	}
-	const trash = await rect(`${card} button[aria-label="Remove ${id}"]`);
-	await page.pointerTo(trash.x + trash.w / 2, trash.y + trash.h / 2);
-	const red = await page.evaluate(`getComputedStyle(document.querySelector('${card} .remove')).color`);
-	check('the trash turns red under the pointer', red === 'rgb(207, 34, 46)', red);
-	// A click near a corner, where it used to miss.
-	await page.clickAt(trash.x + trash.w - 3, trash.y + trash.h - 3);
-	const gone = await page.evaluate(`document.querySelector(${JSON.stringify(card)}) === null`);
-	const server = await api('GET', `/api/tickets/${id}`);
-	check('a click on the trash removes the ticket', gone && server.status === 404, `on page gone ${gone}, server ${server.status}`);
+	await page.screenshot(join(scratch, `card-controls-${browserName}-${width}.png`));
 	// Selected cards: the outline is drawn inside the card.
-	await page.evaluate(`(async () => { for (const g of [...document.querySelectorAll('[data-column="backlog"] [data-move-handle]')].slice(0, 2)) { g.focus(); g.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); await new Promise((r) => setTimeout(r, 50)); } })()`);
+	await page.evaluate(`(async () => { for (const g of [...document.querySelectorAll('[data-column="${column}"] [data-move-handle]')].slice(0, 2)) { g.focus(); g.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); await new Promise((r) => setTimeout(r, 50)); } })()`);
 	const offset = await page.evaluate(`getComputedStyle(document.querySelector('article.selected')).outlineOffset`);
 	check('a selected card draws its outline inside itself', offset === '-3px', offset);
-	if (!gone) await api('DELETE', `/api/tickets/${id}`);
+	await api('DELETE', `/api/tickets/${id}`);
 } catch (error) {
 	report.push(`ERROR ${error.message}`);
 } finally {
-	console.log(`[${browserName}]\n` + report.join('\n'));
 	for (const failure of page.failures) report.push(`FAIL ${failure}`);
+	console.log(`[${browserName} ${width}]\n` + report.join('\n'));
 	page.close?.();
+	if (report.some((line) => !line.startsWith('PASS'))) process.exitCode = 1;
 	process.exit();
 }

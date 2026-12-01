@@ -240,21 +240,82 @@ describe("a card's sub-tickets", () => {
 });
 
 describe('removing a ticket', () => {
-	it('removes one with no sub-tickets from its trash icon, kept after a reload', async () => {
+	// Opens the ticket `id` and presses its Remove button twice.
+	async function removeFromDetails(id: string, name: string) {
+		location.hash = `#${id}`;
+		renderBoard();
+		await screen.findByRole('heading', { level: 1, name });
+		const details = within(screen.getByRole('region', { name: 'Ticket details' }));
+		await fireEvent.click(details.getByRole('button', { name: `Remove ${id}` }));
+		await fireEvent.click(
+			details.getByRole('button', { name: `Remove ${id}? Press again to remove it` })
+		);
+	}
+
+	it('has no remove button on a card', async () => {
 		await openBoard();
-		await fireEvent.click(card(/^TL-17 /).getByRole('button', { name: 'Remove TL-17' }));
-		await vi.waitFor(() => expect(screen.queryByRole('article', { name: /^TL-17 / })).toBeNull());
+		expect(screen.queryByRole('button', { name: /^Remove TL-/ })).toBeNull();
+	});
+
+	it('removes a top-level one from its details and goes to all tickets, kept after a reload', async () => {
+		await removeFromDetails('TL-17', 'Disk space alert');
+		await screen.findByRole('article', { name: /^TL-1 / });
+		expect(location.hash).toBe('');
+		expect(screen.queryByRole('article', { name: /^TL-17 / })).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
 		await reload();
 		expect(screen.queryByRole('article', { name: /^TL-17 / })).toBeNull();
 	});
 
-	it('refuses one that has sub-tickets, and says why, naming it', async () => {
-		await openBoard();
-		await fireEvent.click(card(/^TL-1 /).getByRole('button', { name: 'Remove TL-1' }));
+	it("removes a sub-ticket from its details and goes to its parent's level", async () => {
+		await removeFromDetails('TL-2', 'Write the design note');
+		await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		expect(location.hash).toBe('#TL-1');
+		await vi.waitFor(() => expect(columnIds('Done')).toEqual(['TL-3']));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it("says nothing went wrong when the removed ticket's comments are open", async () => {
+		location.hash = '#TL-2';
+		renderBoard();
+		await screen.findByRole('heading', { level: 1, name: 'Write the design note' });
+		await fireEvent.click(screen.getByRole('button', { name: /^Comments/ }));
+		await screen.findByLabelText('Write a comment');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-2' }));
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Remove TL-2? Press again to remove it' })
+		);
+		await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		await vi.waitFor(() => expect(columnIds('Done')).toEqual(['TL-3']));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('asks again from the start on the next ticket opened', async () => {
+		location.hash = '#TL-2';
+		renderBoard();
+		await screen.findByRole('heading', { level: 1, name: 'Write the design note' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-2' }));
+		location.hash = '#TL-3';
+		await screen.findByRole('heading', { level: 1, name: 'Create branch' });
+		expect(screen.getByRole('button', { name: 'Remove TL-3' })).toBeTruthy();
+	});
+
+	it('leaves the removed ticket out of the history, so Back never returns to it', async () => {
+		location.hash = '#TL-2';
+		const pages = history.length;
+		await removeFromDetails('TL-2', 'Write the design note');
+		await screen.findByRole('heading', { level: 1, name: 'Login page' });
+		expect(history.length).toBe(pages);
+	});
+
+	it('refuses one that has sub-tickets, says why, naming it, and stays on it', async () => {
+		await removeFromDetails('TL-1', 'Login page');
 		expect((await screen.findByRole('alert')).textContent).toContain(
 			'TL-1 still has sub-tickets: remove or move them first.'
 		);
-		expect(screen.getByRole('article', { name: /^TL-1 / })).toBeTruthy();
+		expect(location.hash).toBe('#TL-1');
+		expect(screen.getByRole('heading', { level: 1, name: 'Login page' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Remove TL-1' })).toBeTruthy();
 	});
 });
 
@@ -645,14 +706,13 @@ describe('selecting with the keyboard and clicks', () => {
 		expect(isSelected('TL-8')).toBe(false);
 	});
 
-	it('selects with a Cmd-click on the trash icon instead of removing the ticket', async () => {
+	it('selects with a Cmd-click on the pencil instead of opening the editor', async () => {
 		await openBoard();
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove TL-17' }), {
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit TL-17' }), {
 			ctrlKey: true
 		});
 		expect(isSelected('TL-17')).toBe(true);
-		await reload();
-		expect(screen.getByRole('article', { name: /^TL-17 / })).toBeTruthy();
+		expect(screen.queryByRole('form', { name: 'Edit TL-17' })).toBeNull();
 	});
 
 	it('moves every selected card to the next stage with Alt and Right on one of them', async () => {

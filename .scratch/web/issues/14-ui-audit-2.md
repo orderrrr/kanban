@@ -436,3 +436,12 @@ After round 2's fixes, `npm run check` (0 errors, 0 warnings) and `npm test` (13
 For the operator: a colour is sent as it is picked, while the name and dates still wait for Enter or leaving, so Escape in a card's edit undoes the name and dates but not a colour already picked (as in the ticket's details, where a pick is sent at once). The pencil's hover text is now "Edit name, dates and colour". On a touch phone the swatches are 44 px, so the row wraps to two lines on a narrow card.
 
 Rebased onto main 48a4823 (M23 and the UI2 closing check landed); this file's two appended sections were joined by hand. After the rebase, `npm run check` (0 errors, 0 warnings) and `npm test` (1334 tests; main dropped two) pass, and the browser check passes again as above (Chromium 22 of 22, Zen 20 of 22 with the same two focus ring misses).
+## TL-270 and TL-216: remove from the details
+
+The operator decided on 01/12/2026: no trash on the cards; a Remove button in the open ticket's details, pressed twice (TL-216's option 1). No server change.
+
+1. Test, then `RemoveButton.svelte` in `lib/board/`: a `SmallButton` "Remove" at the end of the details. The first press turns it into a red "Remove?" for 4 s; a second press sends `removeTicket`. Escape, a press elsewhere or the 4 s put it back. `SmallButton` gets a `danger` look for it.
+2. Test, then `TicketView` shows it under the description, for the open ticket.
+3. Test, then the page (`edit` in `+page.svelte`): a removed open ticket takes the page to its parent's level, or to all tickets for a top-level one, with `location.replace`, so Back never returns to it. A refusal (sub-tickets) stays on the ticket and names it, as V8 does.
+4. `TicketCard`: the trash, `--remove-shade` and their styles go; the card tests that pressed it change to the details or to the pencil. The pencil sits after the ID in the heading row, so it never covers the ID (the coordinator's request from the operator's screenshot).
+5. Checks: `card-controls.mjs` drops the trash steps and checks the pencil never covers the ID; `error-banner.mjs` presses Remove twice in the probe's details; a new `details-remove.mjs` checks the two presses, Escape, a press elsewhere and the time-out, and the parent's level after a remove. Chromium and Zen at 1440, 750 and 390 px on a server of its own (port 4205).
