@@ -619,6 +619,19 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			]);
 		});
 
+		it('counts a comment at depth 3 on each card above it, until it is removed', async () => {
+			const { api } = await target.start();
+			// TL-1, with TL-2 under it and TL-3 under that.
+			await chain(api, 3);
+			const comment = await api.addComment('TL-3', 'On the deepest');
+			// The one card at the top (TL-1) and under TL-1 (TL-2).
+			const cardCount = async (parent: string | null) =>
+				(await api.getLevel(parent)).columns.backlog.cards[0]?.commentCount;
+			expect([await cardCount(null), await cardCount('TL-1')]).toEqual([1, 1]);
+			await api.removeComment(comment.id);
+			expect([await cardCount(null), await cardCount('TL-1')]).toEqual([0, 0]);
+		});
+
 		it('gives the trail from the top and the parent at depth 3', async () => {
 			const { api } = await target.start();
 			await chain(api, 3);
