@@ -1,7 +1,16 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { HttpResponse, On, ToolCallResult } from 'claude-code'
 import { toAsk } from './decision.ts'
-import { cacheQuestion, labelAnswer, textAnswer, twoQuestions, type Recorded } from './fixtures.ts'
+import {
+  cacheQuestion,
+  labelAnswer,
+  otherAnswer,
+  rejected,
+  rejectedUnstored,
+  textAnswer,
+  twoQuestions,
+  type Recorded,
+} from './fixtures.ts'
 
 const sessionId = '1a2b3c4d-0000-4000-8000-000000000000'
 
@@ -20,13 +29,13 @@ function answer(status: number, body: unknown): Promise<HttpResponse> {
   })
 }
 
-// Gives each ask a decision D-1, D-2, … on the ticket it was asked on.
+// Gives each ask a decision D-1, D-2, … and takes each answer.
 function asking(): Reply {
   let count = 0
   return (sent) => {
+    if (sent.method === 'PUT') return answer(200, { id: sent.url.split('/')[5] })
     count += 1
-    const ticketId = sent.url.split('/tickets/')[1]?.split('/')[0]
-    return answer(201, { id: `D-${count}`, ticketId })
+    return answer(201, { id: `D-${count}` })
   }
 }
 
@@ -35,7 +44,7 @@ function asking(): Reply {
 function host(
   on: On,
   setting: { ticket: string | null; reply: Reply; dialog: ToolCallResult<'AskUserQuestion'> },
-): { sent: Sent[]; logged: string[]; order: string[] } {
+): { sent: Sent[]; logged: string[]; order: string[]; asks: () => Sent[] } {
   const sent: Sent[] = []
   const logged: string[] = []
   const order: string[] = []
@@ -60,7 +69,7 @@ function host(
     order.push('dialog')
     return setting.dialog
   })
-  return { sent, logged, order }
+  return { sent, logged, order, asks: () => sent.filter((each) => each.method === 'POST') }
 }
 
 function call(recorded: Recorded) {
@@ -72,7 +81,7 @@ describe('the AskUserQuestion hook: asking', () => {
     mock.clock(on)
     const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: labelAnswer.result })
     await $.tool.call(call(labelAnswer))
-    expect(engine.sent).toEqual([
+    expect(engine.asks()).toEqual([
       {
         url: 'http://127.0.0.1:4180/api/tickets/TL-12/decisions',
         method: 'POST',
@@ -85,7 +94,7 @@ describe('the AskUserQuestion hook: asking', () => {
     mock.clock(on)
     const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: twoQuestions.result })
     await $.tool.call(call(twoQuestions))
-    expect(engine.sent).toEqual(
+    expect(engine.asks()).toEqual(
       twoQuestions.input.questions.map((question) => ({
         url: 'http://127.0.0.1:4180/api/tickets/TL-12/decisions',
         method: 'POST',
@@ -139,9 +148,7 @@ describe('the AskUserQuestion hook: asking', () => {
     const engine = host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
     const result = await $.tool.call(call(labelAnswer))
     expect(engine.sent).toEqual([])
-    expect(engine.logged).toEqual([
-      'kanban: no session ticket and no Inbox ticket, so the questions are not on the board',
-    ])
+    expect(engine.logged).toEqual(['kanban: no session ticket and no Inbox ticket'])
     expect(result.result).toEqual(labelAnswer.result.result)
   })
 
@@ -156,7 +163,7 @@ describe('the AskUserQuestion hook: asking', () => {
           : answer(201, { id: 'D-1' })
       const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
       await $.tool.call(call(labelAnswer))
-      expect(engine.sent.map((each) => each.url)).toEqual([
+      expect(engine.asks().map((each) => each.url)).toEqual([
         'http://127.0.0.1:4180/api/tickets/TL-12/decisions',
         'http://127.0.0.1:4180/api/tickets/TL-5/decisions',
       ])
@@ -169,9 +176,7 @@ describe('the AskUserQuestion hook: asking', () => {
     const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
     await $.tool.call(call(labelAnswer))
     expect(engine.sent.length).toBe(1)
-    expect(engine.logged).toEqual([
-      'kanban: a question is not on the board: TL-12 refused it: not_found',
-    ])
+    expect(engine.logged).toEqual(['kanban: TL-12 refused it: not_found'])
   })
 
   test(
@@ -183,9 +188,7 @@ describe('the AskUserQuestion hook: asking', () => {
       const engine = host(on, { ticket: null, reply, dialog: labelAnswer.result })
       await $.tool.call(call(labelAnswer))
       expect(engine.sent.length).toBe(1)
-      expect(engine.logged).toEqual([
-        'kanban: a question is not on the board: TL-5 refused it: not_found',
-      ])
+      expect(engine.logged).toEqual(['kanban: TL-5 refused it: not_found'])
     },
   )
 
@@ -228,8 +231,204 @@ describe('the AskUserQuestion hook: asking', () => {
     const reply: Reply = () => answer(422, { code: 'bad_options' })
     const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
     await $.tool.call(call(labelAnswer))
-    expect(engine.logged).toEqual([
-      'kanban: a question is not on the board: TL-12 refused it: bad_options',
+    expect(engine.logged).toEqual(['kanban: TL-12 refused it: bad_options'])
+  })
+})
+
+describe('the AskUserQuestion hook: recording', () => {
+  test('records each answer on its decision, and names them for the model', async ($, on) => {
+    mock.clock(on)
+    const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: twoQuestions.result })
+    const result = await $.tool.call(call(twoQuestions))
+    expect(engine.sent.filter((each) => each.method === 'PUT')).toEqual([
+      {
+        url: 'http://127.0.0.1:4180/api/decisions/D-1/answer',
+        method: 'PUT',
+        body: { answer: { option: 2 } },
+      },
+      {
+        url: 'http://127.0.0.1:4180/api/decisions/D-2/answer',
+        method: 'PUT',
+        body: { answer: { option: 0 } },
+      },
     ])
+    expect(result.context).toEqual(['Board: D-1 on TL-12 answered; D-2 on TL-12 answered.'])
+    expect(result.result).toEqual(twoQuestions.result.result)
+  })
+
+  test('records a typed answer as "other"', async ($, on) => {
+    mock.clock(on)
+    const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: otherAnswer.result })
+    await $.tool.call(call(otherAnswer))
+    expect(engine.sent[1]?.body).toEqual({ answer: { other: 'show me the numbers first.' } })
+  })
+
+  for (const [name, recorded] of [
+    ['with its reason stored', rejected],
+    ['with nothing stored', rejectedUnstored],
+  ] as const) {
+    test(`a rejected dialog, ${name}, leaves its decision open`, async ($, on) => {
+      mock.clock(on)
+      const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: recorded.result })
+      const result = await $.tool.call(call(recorded))
+      expect(engine.sent.map((each) => each.method)).toEqual(['POST'])
+      expect(result.isError).toBe(true)
+      expect(result.context).toEqual(['Board: D-1 on TL-12 left open.'])
+    })
+  }
+
+  test('a dialog that closed itself leaves its decision open', async ($, on) => {
+    mock.clock(on)
+    const answered = labelAnswer.result
+    if (answered.isError === true || answered.deny !== undefined) throw new Error('answered')
+    const dialog = { ...answered, result: { ...answered.result, afkTimeoutMs: 60_000 } }
+    const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog })
+    await $.tool.call(call(labelAnswer))
+    expect(engine.sent.map((each) => each.method)).toEqual(['POST'])
+  })
+
+  test('a dialog that asked for more questions leaves its decision open', async ($, on) => {
+    mock.clock(on)
+    const answered = labelAnswer.result
+    if (answered.isError === true || answered.deny !== undefined) throw new Error('answered')
+    const dialog = { ...answered, result: { ...answered.result, followUp: true } }
+    const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog })
+    await $.tool.call(call(labelAnswer))
+    expect(engine.sent.map((each) => each.method)).toEqual(['POST'])
+  })
+
+  test('with the board down, gives the result and tells the model to record it', async ($, on) => {
+    mock.clock(on)
+    const reply: Reply = () => Promise.reject(new Error('connection refused'))
+    const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
+    const result = await $.tool.call(call(labelAnswer))
+    expect(result.result).toEqual(labelAnswer.result.result)
+    expect(result.context).toEqual([
+      'Board: question 1 is not on the board. Record the answers that are not on the board with record_decision.',
+    ])
+    // A failing fetch beneath reaches the plugin as the engine's own error.
+    expect(engine.logged.length).toBe(1)
+    expect(engine.logged[0]!.startsWith('kanban: not reached: ')).toBe(true)
+  })
+
+  test('with the board hung, gives the result 2 s after the answer', async ($, on) => {
+    const clock = mock.clock(on)
+    host(on, { ticket: 'TL-12', reply: () => new Promise(() => {}), dialog: labelAnswer.result })
+    let isDone = false
+    const pending = $.tool.call(call(labelAnswer)).then((result) => {
+      isDone = true
+      return result
+    })
+    await clock.advance(1_999)
+    expect(isDone).toBe(false)
+    await clock.advance(1)
+    const result = await pending
+    expect(result.result).toEqual(labelAnswer.result.result)
+    expect(result.context).toEqual([
+      'Board: question 1 is not on the board. Record the answers that are not on the board with record_decision.',
+    ])
+  })
+
+  test('an answer the board did not take leaves the decision open, and says so', async ($, on) => {
+    mock.clock(on)
+    const reply: Reply = (sent) =>
+      sent.method === 'PUT' ? answer(409, { code: 'already_decided' }) : answer(201, { id: 'D-7' })
+    const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
+    const result = await $.tool.call(call(labelAnswer))
+    expect(result.context).toEqual([
+      'Board: D-7 on TL-12 left open, its answer not recorded. Record the answers that are not on the board with record_decision.',
+    ])
+    expect(engine.logged).toEqual(['kanban: D-7 refused the answer: already_decided'])
+  })
+
+  test('an answer the board takes too long to confirm says so, without asking for a second record', async ($, on) => {
+    const clock = mock.clock(on)
+    const reply: Reply = (sent) =>
+      sent.method === 'PUT' ? new Promise(() => {}) : answer(201, { id: 'D-7' })
+    host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
+    const pending = $.tool.call(call(labelAnswer))
+    await clock.advance(2_000)
+    const result = await pending
+    expect(result.context).toEqual([
+      'Board: D-7 on TL-12 answered but not confirmed (check it with get_decision).',
+    ])
+  })
+
+  test('with no ticket, tells the model nothing is on the board', async ($, on) => {
+    mock.clock(on)
+    host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
+    const result = await $.tool.call(call(labelAnswer))
+    expect(result.context).toEqual([
+      'Board: this session has no ticket and there is no Inbox ticket, so nothing is on the board. Record the answers that are not on the board with record_decision.',
+    ])
+  })
+
+  test('with no ticket and a rejected dialog, adds no line', async ($, on) => {
+    mock.clock(on)
+    host(on, { ticket: null, reply: asking(), dialog: rejected.result })
+    const result = await $.tool.call(call(rejected))
+    expect(result.context).toBeUndefined()
+  })
+
+  test('with no ticket and no question with options, adds no line', async ($, on) => {
+    mock.clock(on)
+    host(on, { ticket: null, reply: asking(), dialog: textAnswer.result })
+    const result = await $.tool.call(call(textAnswer))
+    expect(result.context).toBeUndefined()
+  })
+
+  test('a rejected dialog with the board down asks for no record', async ($, on) => {
+    mock.clock(on)
+    const reply: Reply = () => answer(500, {})
+    host(on, { ticket: 'TL-12', reply, dialog: rejected.result })
+    const result = await $.tool.call(call(rejected))
+    expect(result.context).toEqual(['Board: question 1 is not on the board.'])
+  })
+
+  test('one question answered and one left blank', async ($, on) => {
+    mock.clock(on)
+    const answered = twoQuestions.result
+    if (answered.isError === true || answered.deny !== undefined) throw new Error('answered')
+    const first = twoQuestions.input.questions[0]!.question
+    const dialog = {
+      ...answered,
+      result: { ...answered.result, answers: { [first]: 'No cache' } },
+    }
+    const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog })
+    const result = await $.tool.call(call(twoQuestions))
+    expect(engine.sent.filter((each) => each.method === 'PUT').length).toBe(1)
+    expect(result.context).toEqual(['Board: D-1 on TL-12 answered; D-2 on TL-12 left open.'])
+  })
+
+  test('an ask that lands after the time is up sends no answer', async ($, on) => {
+    const clock = mock.clock(on)
+    const reply: Reply = async (sent) => {
+      if (sent.method === 'POST') await clock.sleep(2_500)
+      return asking()(sent)
+    }
+    const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
+    const pending = $.tool.call(call(labelAnswer))
+    await clock.advance(2_000)
+    const result = await pending
+    await clock.advance(1_000)
+    expect(engine.sent.map((each) => each.method)).toEqual(['POST'])
+    expect(result.context).toEqual([
+      'Board: question 1 is not on the board. Record the answers that are not on the board with record_decision.',
+    ])
+  })
+
+  test('adds no line when no question could be a decision', async ($, on) => {
+    mock.clock(on)
+    host(on, { ticket: 'TL-12', reply: asking(), dialog: textAnswer.result })
+    const result = await $.tool.call(call(textAnswer))
+    expect(result.context).toBeUndefined()
+  })
+
+  test('a denied call is given back as it was', async ($, on) => {
+    mock.clock(on)
+    const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: { deny: 'Not now.' } })
+    const result = await $.tool.call(call(labelAnswer))
+    expect(result.deny).toBe('Not now.')
+    expect(engine.sent.map((each) => each.method)).toEqual(['POST'])
   })
 })

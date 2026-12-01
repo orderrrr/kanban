@@ -1,7 +1,14 @@
-import type { Register } from 'claude-code'
+import type { Register, ToolCallResult } from 'claude-code'
 import { withinTime, type Fetch } from './board.ts'
-import { toAsk } from './decision.ts'
-import { askOnBoard } from './mirror.ts'
+import { toAnswer, toAsk } from './decision.ts'
+import {
+  askOnBoard,
+  boardLine,
+  noTicketLine,
+  outcomeOfAsk,
+  recordAnswer,
+  type Outcome,
+} from './mirror.ts'
 import { movedTicket, ticketAfterMove } from './session-ticket.ts'
 
 const sessionTicket = { plugin: 'kanban', key: 'sessionTicket' } as const
@@ -41,45 +48,80 @@ export const register: Register = (on, options) => {
   })
 
   // Each question becomes an open decision on the session's ticket, or on
-  // the Inbox, while the dialog is open.
+  // the Inbox, while the dialog is open; the operator's answers are then
+  // recorded on them.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const { value: current = null } = await $.state.get(sessionTicket)
     const ticket = current?.id ?? inbox
     if (ticket === null) {
-      $.ui.log(
-        'kanban: no session ticket and no Inbox ticket, so the questions are not on the board',
-        {
-          to: 'debug',
-        },
-      )
-      return next(e)
+      $.ui.log('kanban: no session ticket and no Inbox ticket', { to: 'debug' })
+      const result = await next(e)
+      const hasChoice = e.questions.some((question) => question.options.length > 0)
+      if (answersOf(result) === null || !hasChoice) return result
+      return withContext(result, noTicketLine)
     }
     const askedBy = `claude-${(await $.session.id()).slice(0, 8)}`
     const fetch: Fetch = (url, init) => $.http.fetch(url, init)
     // Started, not awaited: the dialog opens at once. A question without
-    // options is not asked and stays null, so each ask lines up with its
-    // question.
+    // options is not asked (its ask is null).
     const asks = e.questions.map((question) => {
       const ask = toAsk(question, askedBy)
-      return ask === null ? null : askOnBoard(fetch, boardUrl, ticket, inbox, ask)
+      const asking = ask === null ? null : askOnBoard(fetch, boardUrl, ticket, inbox, ask)
+      return { question, asking }
     })
 
     const result = await next(e)
-    const asked = await withinTime(
+    const answers = answersOf(result)
+    const outcomes: Outcome[] = asks.map(({ asking }) =>
+      asking === null
+        ? { kind: 'skipped' }
+        : { kind: 'missing', reason: 'the board did not answer in time' },
+    )
+    // Once the time is up the line is written: an ask that lands later
+    // stays open and sends no answer, so the board matches the line.
+    let isLate = false
+    const recording = asks.map(async ({ question, asking }, index) => {
+      if (asking === null) return
+      const answer = answers === null ? null : toAnswer(question, answers)
+      const asked = await asking
+      if (isLate) return
+      outcomes[index] = outcomeOfAsk(asked, answer)
+      if (asked.kind === 'failed' || answer === null) return
+      outcomes[index] = await recordAnswer(fetch, boardUrl, asked, answer)
+    })
+    // Waits for the board, not for a value: the outcomes are already filled.
+    await withinTime(
       (ms, sleepOptions) => $.clock.sleep(ms, sleepOptions),
       boardWaitMsMax,
-      Promise.all(asks),
-      null,
+      Promise.all(recording),
+      [],
     )
-    if (asked === null) {
-      $.ui.log('kanban: the board did not answer in time', { to: 'debug' })
-      return result
-    }
-    for (const each of asked) {
-      if (each?.kind === 'failed') {
-        $.ui.log(`kanban: a question is not on the board: ${each.reason}`, { to: 'debug' })
+    isLate = true
+    for (const outcome of outcomes) {
+      if (outcome.kind === 'missing' || outcome.kind === 'unrecorded') {
+        $.ui.log(`kanban: ${outcome.reason}`, { to: 'debug' })
       }
     }
-    return result
+    const line = boardLine(outcomes, answers !== null)
+    return line === null ? result : withContext(result, line)
   })
+}
+
+type AskResult = ToolCallResult<'AskUserQuestion'>
+
+// The operator's answers, or null when the operator did not choose: the
+// dialog was refused or rejected, closed itself after the operator was away,
+// or asked for another round of questions.
+function answersOf(result: AskResult): object | null {
+  if (result.deny !== undefined) return null
+  if (result.isError === true) return null
+  if (result.result.afkTimeoutMs !== undefined) return null
+  if (result.result.followUp === true) return null
+  return result.result.answers
+}
+
+// The result with one more line for the model; a refused call takes none.
+function withContext(result: AskResult, line: string): AskResult {
+  if (result.deny !== undefined) return result
+  return { ...result, context: [...(result.context ?? []), line] }
 }

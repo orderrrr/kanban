@@ -1,8 +1,9 @@
 import { boardFetch, type BoardReply, type BoardRequest, type Fetch } from './board.ts'
-import type { Ask } from './decision.ts'
+import type { Answer, Ask } from './decision.ts'
 
-// Puts one question on the board as an open decision, and says what became
-// of each question for the model's context line.
+// Puts one question on the board as an open decision, records the
+// operator's answer on it, and says what became of each question in one
+// line for the model.
 
 // One question's decision on the board, or why it is not there.
 export type Asked =
@@ -46,4 +47,79 @@ function decisionId(body: unknown): string | null {
   if (typeof body !== 'object' || body === null) return null
   if (!('id' in body) || typeof body.id !== 'string') return null
   return body.id
+}
+
+// What became of one question by the time the tool's result goes back.
+export type Outcome =
+  | { kind: 'skipped' } // No options, so no decision.
+  | { kind: 'missing'; reason: string } // Not on the board: failed, or no answer in time.
+  | { kind: 'open'; decision: string; ticket: string }
+  | { kind: 'unrecorded'; decision: string; ticket: string; reason: string }
+  | { kind: 'unconfirmed'; decision: string; ticket: string } // Answer sent, no reply in time.
+  | { kind: 'answered'; decision: string; ticket: string }
+
+// What a question is before its answer is recorded: not on the board, open,
+// or open with its answer sent but not yet confirmed (the board may still
+// take it after the time is up).
+export function outcomeOfAsk(asked: Asked, answer: Answer | null): Outcome {
+  if (asked.kind === 'failed') return { kind: 'missing', reason: asked.reason }
+  const { decision, ticket } = asked
+  if (answer === null) return { kind: 'open', decision, ticket }
+  return { kind: 'unconfirmed', decision, ticket }
+}
+
+// Records `answer` on the asked question's decision.
+export async function recordAnswer(
+  fetch: Fetch,
+  boardUrl: string,
+  asked: Extract<Asked, { kind: 'asked' }>,
+  answer: Answer,
+): Promise<Outcome> {
+  const { decision, ticket } = asked
+  const reply = await boardFetch(fetch, boardUrl, {
+    method: 'PUT',
+    path: `/api/decisions/${encodeURIComponent(decision)}/answer`,
+    body: { answer },
+  })
+  if (reply.kind === 'done') return { kind: 'answered', decision, ticket }
+  const reason =
+    reply.kind === 'refused' ? `${decision} refused the answer: ${reply.code}` : reply.reason
+  return { kind: 'unrecorded', decision, ticket, reason }
+}
+
+const recordAdvice = 'Record the answers that are not on the board with record_decision.'
+
+export const noTicketLine = `Board: this session has no ticket and there is no Inbox ticket, so nothing is on the board. ${recordAdvice}`
+
+// The line the model reads after the tool's result, or null when no
+// question could be a decision. It names each decision, so the agent does
+// not record it again. When the operator answered and an answer is not on
+// the board, it says so; with no answer there is nothing to record.
+export function boardLine(outcomes: readonly Outcome[], isAnswered: boolean): string | null {
+  const said = outcomes.flatMap((outcome, index) => phrase(outcome, index + 1))
+  if (said.length === 0) return null
+  const isIncomplete = outcomes.some(
+    (outcome) => outcome.kind === 'missing' || outcome.kind === 'unrecorded',
+  )
+  const advice = isAnswered && isIncomplete ? ' ' + recordAdvice : ''
+  return `Board: ${said.join('; ')}.${advice}`
+}
+
+function phrase(outcome: Outcome, number: number): string[] {
+  switch (outcome.kind) {
+    case 'skipped':
+      return []
+    case 'missing':
+      return [`question ${number} is not on the board`]
+    case 'open':
+      return [`${outcome.decision} on ${outcome.ticket} left open`]
+    case 'unrecorded':
+      return [`${outcome.decision} on ${outcome.ticket} left open, its answer not recorded`]
+    case 'unconfirmed':
+      return [
+        `${outcome.decision} on ${outcome.ticket} answered but not confirmed (check it with get_decision)`,
+      ]
+    case 'answered':
+      return [`${outcome.decision} on ${outcome.ticket} answered`]
+  }
 }

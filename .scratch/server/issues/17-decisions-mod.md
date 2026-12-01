@@ -221,9 +221,12 @@ It is kept in `$.state` (`kanban.sessionTicket`, `{ id, parent } | null`).
    finished by then is dropped (a dropped ask may still land as an open
    decision; the operator can answer it on the board).
 6. Return the result with one `context` line for the model, such as
-   "Board: D-41 on TL-242 (answered); D-42 on TL-242 left open." or
-   "Board: not reached; nothing recorded." The skill tells the agent what
-   the line means, so it does not record the same decision twice.
+   "Board: D-41 on TL-242 answered; D-42 on TL-242 left open." When the
+   operator answered and an answer is not on the board, the line ends
+   "Record the answers that are not on the board with record_decision."
+   The skill tells the agent what the line means, so it does not record
+   the same decision twice. An ask that lands after the 2 s sends no
+   answer, so the board matches the line.
 7. On any failure, one `$.ui.log` line to the debug log, never to the
    operator's transcript.
 
@@ -345,7 +348,7 @@ Mod, TL-242 (record):
 - [x] 10. **`toAnswer`.** Tests from the fixtures: a label gives its
   index (a "(Recommended)" label too); "Other" text; a multi-select answer
   as `other`; a question with no answer gives none.
-- [ ] 11. **The record half.** Tests: one `PUT` for each answered question
+- [x] 11. **The record half.** Tests: one `PUT` for each answered question
   with its decision's ID; a rejected call, `afkTimeoutMs` and `followUp`
   send none; the board down or hung: the result is the tool's result,
   given back at most 2 s (mocked clock) after the answer, with the "not
@@ -514,6 +517,27 @@ Close:
   the gone ticket is the Inbox, or when there is no Inbox); nits applied as
   above, and the test counts every request; two nits kept for consistency
   with `boardFetch` (three string parameters; a local `fetch`).
+
+- **11. The record half.** `outcomeOfAsk`, `recordAnswer` and `boardLine`
+  in `hooks/mirror.ts`. mr-review: two should-fix findings, applied: an ask
+  that lands after the 2 s no longer sends its answer (the line already
+  said it was not on the board; tested on the mocked clock); the "record
+  it yourself" advice is given only when the operator answered (a rejected
+  dialog, or no ticket with a rejected or option-less call, asks for
+  nothing). One design point, decided: an answer the board refused leaves
+  its decision open, and the agent records the answer as a new decision
+  (no MCP tool answers an existing one; the skill says to name the open
+  one in the note). Nits applied: the skill's wording matches the line
+  (item 15); tests for one question answered beside one left blank, a
+  rejected dialog with the board down, and a late ask. WEB_STYLE.md and
+  code-style: four nits applied (the asked variant reused with `Extract`;
+  every "Board:" text in `mirror.ts`; each question kept with its ask, so
+  no index lookup; the wait's value is not bent to a type). One point from
+  it, applied: an answer sent but not confirmed in time is named
+  "answered but not confirmed (check it with get_decision)", so the agent
+  does not record a second decision the board may already hold.
+  `claude plugin validate` warns (TS5097) on the `.ts` import extensions:
+  kept, as the Node contract check needs them and tsc allows them.
 
 ## Decided (the operator may change any of them)
 
