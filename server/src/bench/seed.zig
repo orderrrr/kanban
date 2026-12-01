@@ -471,7 +471,13 @@ test "a seeded board passes the counts check and reads back through the store" {
     try std.testing.expectEqual(197, backlog.page.next.?.number);
     var page: store.levels.ColumnPage = undefined;
     const column: store.levels.Column = .{ .parent = null, .stage = .backlog };
-    try store.levels.list_column(reader, column, &backlog.page.next.?, &page);
+    try store.levels.list_column(
+        reader,
+        column,
+        &backlog.page.next.?,
+        board.limits.column_page_card_count,
+        &page,
+    );
     try std.testing.expectEqual(14, page.card_count);
     try std.testing.expectEqual(201, page.cards[0].number);
     try std.testing.expectEqual(253, page.cards[13].number);
@@ -539,7 +545,13 @@ test "a one-level board passes the counts check and reads back through the store
     try std.testing.expectEqual(51, backlog.page.next.?.number);
     var page: store.levels.ColumnPage = undefined;
     const column: store.levels.Column = .{ .parent = 1, .stage = .backlog };
-    try store.levels.list_column(reader, column, &backlog.page.next.?, &page);
+    try store.levels.list_column(
+        reader,
+        column,
+        &backlog.page.next.?,
+        board.limits.column_page_card_count,
+        &page,
+    );
     try std.testing.expectEqual(100, page.card_count);
     try std.testing.expectEqual(52, page.cards[0].number);
     try std.testing.expectEqual(151, page.next.?.number);

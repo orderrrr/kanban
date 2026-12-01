@@ -96,26 +96,26 @@ pub const Column = struct { parent: ?u32, stage: board.Stage };
 pub const ColumnPage = Page(board.limits.column_page_card_count);
 
 /// Reads the page of `column` after `after`, a cursor from an earlier page,
-/// into `page`, on `reader`. While the column has not been re-keyed since
-/// that page, the page starts after the cursor's key. After a re-key, it
-/// starts after the cursor ticket's current key while that ticket is still in
-/// the column, else after the cursor's key. The one gap: a re-key between two
-/// pages after the cursor's ticket moved at all. A parent not on the board is
-/// `NotFound`. A column's first page comes with its level, or from
-/// `list_column_first`.
+/// into `page`, on `reader`: up to `card_count_limit` cards, at most a page,
+/// and the cursor past the last when more follow. While the column has not
+/// been re-keyed since that page, the page starts after the cursor's key.
+/// After a re-key, it starts after the cursor ticket's current key while that
+/// ticket is still in the column, else after the cursor's key. The one gap: a
+/// re-key between two pages after the cursor's ticket moved at all. A parent
+/// not on the board is `NotFound`. A column's first page comes with its
+/// level, or from `list_column_first`.
 pub fn list_column(
     reader: *Connection,
     column: Column,
     after: *const Cursor,
+    card_count_limit: u32,
     page: *ColumnPage,
 ) ReadError!void {
     if (column.parent) |number| std.debug.assert(number >= 1);
-    try reader.read(list_column_snapshot, .{ column, after, page });
-    std.debug.assert(page.card_count <= board.limits.column_page_card_count);
-    if (page.next) |*cursor| {
-        std.debug.assert(page.card_count == board.limits.column_page_card_count);
-        std.debug.assert(cursor.number == page.cards[page.card_count - 1].number);
-    }
+    std.debug.assert(card_count_limit >= 1);
+    std.debug.assert(card_count_limit <= board.limits.column_page_card_count);
+    try reader.read(list_column_snapshot, .{ column, after, card_count_limit, page });
+    page.assert_limited(card_count_limit);
 }
 
 /// The part of `list_column` inside its read transaction.
@@ -123,6 +123,7 @@ fn list_column_snapshot(
     reader: *Connection,
     column: Column,
     after: *const Cursor,
+    card_count_limit: u32,
     page: *ColumnPage,
 ) ReadError!void {
     std.debug.assert(reader.database.in_transaction());
@@ -131,28 +132,32 @@ fn list_column_snapshot(
     }
     var key_buffer: [board.limits.rank_bytes_max]u8 = undefined;
     const after_key = try list_column_cursor_key(reader, column, after, &key_buffer);
-    try page.read_after(reader, column, after_key);
+    try page.read_after(reader, column, after_key, card_count_limit);
 }
 
 /// Reads the first page of `column` into `page`, on `reader`: its first
-/// `column_page_card_count` cards and the cursor past them when more follow,
-/// checked against the column's count as a level's first page is. It needs
-/// no cursor, so a client can send it beside the level read. A parent not on
-/// the board is `NotFound`.
-pub fn list_column_first(reader: *Connection, column: Column, page: *ColumnPage) ReadError!void {
+/// `card_count_limit` cards, at most a page, and the cursor past them when
+/// more follow, checked against the column's count as a level's first page
+/// is. It needs no cursor, so a client can send it beside the level read. A
+/// parent not on the board is `NotFound`.
+pub fn list_column_first(
+    reader: *Connection,
+    column: Column,
+    card_count_limit: u32,
+    page: *ColumnPage,
+) ReadError!void {
     if (column.parent) |number| std.debug.assert(number >= 1);
-    try reader.read(list_column_first_snapshot, .{ column, page });
-    std.debug.assert(page.card_count <= board.limits.column_page_card_count);
-    if (page.next) |*cursor| {
-        std.debug.assert(page.card_count == board.limits.column_page_card_count);
-        std.debug.assert(cursor.number == page.cards[page.card_count - 1].number);
-    }
+    std.debug.assert(card_count_limit >= 1);
+    std.debug.assert(card_count_limit <= board.limits.column_page_card_count);
+    try reader.read(list_column_first_snapshot, .{ column, card_count_limit, page });
+    page.assert_limited(card_count_limit);
 }
 
 /// The part of `list_column_first` inside its read transaction.
 fn list_column_first_snapshot(
     reader: *Connection,
     column: Column,
+    card_count_limit: u32,
     page: *ColumnPage,
 ) ReadError!void {
     std.debug.assert(reader.database.in_transaction());
@@ -163,7 +168,7 @@ fn list_column_first_snapshot(
         .parent = column.parent,
         .stage = column.stage,
         .count = try column_count_of(reader, column),
-    });
+    }, card_count_limit);
 }
 
 /// Where the page after `cursor` starts: the key the cursor holds while the
@@ -231,33 +236,50 @@ pub fn Page(comptime card_count_max: u32) type {
             return page.cards[0..page.card_count];
         }
 
-        /// Reads the first cards of `column` on `reader`, inside its read
-        /// transaction, each with its progress and its open decisions, and
-        /// the cursor past them when more follow. Each card's progress and
-        /// open decisions are two lookups by key: at most 400 for a level,
-        /// all in the same process, far cheaper than one request.
+        /// Checks a read page against `card_count_limit`: no more cards
+        /// than that, and a cursor only after exactly that many, on the
+        /// last card given.
+        pub fn assert_limited(page: *const PageSized, card_count_limit: u32) void {
+            std.debug.assert(card_count_limit >= 1);
+            std.debug.assert(card_count_limit <= card_count_max);
+            std.debug.assert(page.card_count <= card_count_limit);
+            if (page.next) |*cursor| {
+                std.debug.assert(page.card_count == card_count_limit);
+                std.debug.assert(cursor.number == page.cards[page.card_count - 1].number);
+            }
+        }
+
+        /// Reads the first `card_count_limit` cards of `column` on `reader`,
+        /// inside its read transaction, each with its progress and its open
+        /// decisions, and the cursor past them when more follow. Each card's
+        /// progress and open decisions are two lookups by key: at most 400
+        /// for a level, all in the same process, far cheaper than one
+        /// request.
         pub fn read_first(
             page: *PageSized,
             reader: *Connection,
             column: ColumnCount,
+            card_count_limit: u32,
         ) Connection.Error!void {
             std.debug.assert(reader.database.in_transaction());
             std.debug.assert(column.count <= board.limits.ticket_count_max);
+            std.debug.assert(card_count_limit >= 1);
+            std.debug.assert(card_count_limit <= card_count_max);
             const statement = reader.statements.get(.column_first);
             defer statement.reset();
             try statement.bind_all(&.{
                 .{ .integer = column.parent orelse Statements.parent_top },
                 .{ .integer = column.stage.number() },
-                .{ .integer = card_count_max },
+                .{ .integer = card_count_limit },
             });
             page.card_count = 0;
             while (try statement.step() == .row) : (page.card_count += 1) {
                 // The statement's own limit keeps the rows within the page.
-                std.debug.assert(page.card_count < card_count_max);
+                std.debug.assert(page.card_count < card_count_limit);
                 const card = &page.cards[page.card_count];
                 try card_read(card, reader, statement);
             }
-            if (try page.read_first_end(column)) {
+            if (try page.read_first_end(column, card_count_limit)) {
                 const rekey_count = try rekey_count_of(reader, .{
                     .parent = column.parent,
                     .stage = column.stage,
@@ -268,17 +290,21 @@ pub fn Page(comptime card_count_max: u32) type {
             }
         }
 
-        /// Reads the cards of `column` after `after_key` on `reader`, inside
-        /// its read transaction, each with its progress and its open decisions.
-        /// It asks for one card past the page: when that one is there, more
-        /// follow, and the cursor is set past the last card given.
+        /// Reads up to `card_count_limit` cards of `column` after `after_key`
+        /// on `reader`, inside its read transaction, each with its progress
+        /// and its open decisions. It asks for one card past the limit: when
+        /// that one is there, more follow, and the cursor is set past the
+        /// last card given.
         pub fn read_after(
             page: *PageSized,
             reader: *Connection,
             column: Column,
             after_key: []const u8,
+            card_count_limit: u32,
         ) Connection.Error!void {
             std.debug.assert(reader.database.in_transaction());
+            std.debug.assert(card_count_limit >= 1);
+            std.debug.assert(card_count_limit <= card_count_max);
             // The HTTP layer checks a cursor's key before it reaches the store.
             std.debug.assert(board.rank.is_key(after_key));
             const statement = reader.statements.get(.column_after);
@@ -287,12 +313,12 @@ pub fn Page(comptime card_count_max: u32) type {
                 .{ .integer = column.parent orelse Statements.parent_top },
                 .{ .integer = column.stage.number() },
                 .{ .text = after_key },
-                .{ .integer = card_count_max + 1 },
+                .{ .integer = card_count_limit + 1 },
             });
             page.card_count = 0;
             page.next = null;
             while (try statement.step() == .row) {
-                if (page.card_count == card_count_max) {
+                if (page.card_count == card_count_limit) {
                     const rekey_count = try rekey_count_of(reader, column);
                     page.next = cursor_after(&page.cards[page.card_count - 1], rekey_count);
                     break;
@@ -301,19 +327,26 @@ pub fn Page(comptime card_count_max: u32) type {
                 try card_read(card, reader, statement);
                 page.card_count += 1;
             }
-            std.debug.assert(page.card_count <= card_count_max);
+            std.debug.assert(page.card_count <= card_count_limit);
         }
 
-        /// Checks the page against its column's count, kept with every change,
-        /// and says whether more cards follow it.
-        fn read_first_end(page: *const PageSized, column: ColumnCount) error{Corrupt}!bool {
+        /// Checks a first page of up to `card_count_limit` cards against its
+        /// column's count, kept with every change, and says whether more
+        /// cards follow it.
+        fn read_first_end(
+            page: *const PageSized,
+            column: ColumnCount,
+            card_count_limit: u32,
+        ) error{Corrupt}!bool {
+            std.debug.assert(card_count_limit >= 1);
+            std.debug.assert(card_count_limit <= card_count_max);
             if (page.card_count > column.count) return error.Corrupt;
-            if (page.card_count < card_count_max) {
+            if (page.card_count < card_count_limit) {
                 // A short page holds the whole column.
                 if (page.card_count != column.count) return error.Corrupt;
             }
             if (page.card_count < column.count) {
-                std.debug.assert(page.card_count == card_count_max);
+                std.debug.assert(page.card_count == card_count_limit);
                 return true;
             } else {
                 return false;
@@ -407,7 +440,7 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             .parent = parent,
             .stage = stage,
             .count = column.count,
-        });
+        }, board.limits.level_page_card_count);
         // A card's open decisions are on the level's ticket or below it, so a
         // sound file never counts more on a card than on the level.
         for (column.page.cards[0..column.page.card_count]) |*card| {
@@ -860,7 +893,8 @@ test "a card on a column page counts every ticket below it, by stage" {
     try get_level(reader, null, &level);
     var page: ColumnPage = undefined;
     const column: Column = .{ .parent = null, .stage = .backlog };
-    try list_column(reader, column, &level.columns.getPtr(.backlog).page.next.?, &page);
+    const cursor = &level.columns.getPtr(.backlog).page.next.?;
+    try list_column(reader, column, cursor, test_page_cards, &page);
     try std.testing.expectEqual(1, page.card_count);
     try std.testing.expectEqual(51, page.cards[0].number);
     try std.testing.expectEqual(1, page.cards[0].progress.get(.backlog));
@@ -1031,6 +1065,9 @@ test "a level whose counts disagree with its rows is Corrupt" {
     try std.testing.expectEqual(3, level.columns.getPtr(.backlog).count);
 }
 
+/// A whole page, the limit the tests read column pages with.
+const test_page_cards = board.limits.column_page_card_count;
+
 /// Makes `count` tickets in the top level's Backlog, numbered 1 to `count`.
 fn test_backlog(store: *Store, count: u32) !void {
     var made: Ticket = undefined;
@@ -1064,7 +1101,7 @@ fn test_page_all(store: *Store, column: Column, numbers: []u32) ![]const u32 {
     var page_index: u32 = 0;
     while (after) |*cursor| : (page_index += 1) {
         std.debug.assert(page_index < test_page_count_max(@intCast(numbers.len)));
-        try list_column(reader, column, cursor, &page);
+        try list_column(reader, column, cursor, test_page_cards, &page);
         for (page.slice()) |*card| {
             std.debug.assert(count < numbers.len);
             numbers[count] = card.number;
@@ -1088,7 +1125,7 @@ fn test_page_rest(
     var page_index: u32 = 0;
     while (cursor) |*from| : (page_index += 1) {
         std.debug.assert(page_index < test_page_count_max(@intCast(seen.len)));
-        try list_column(reader, column, from, &page);
+        try list_column(reader, column, from, test_page_cards, &page);
         for (page.slice()) |*card| seen[card.number] += 1;
         cursor = page.next;
     }
@@ -1214,18 +1251,18 @@ test "a cursor from before a re-key starts the page in the right place on every 
     try store.writer.database.exec("UPDATE stage_count SET rekey_count = rekey_count + 1");
     var page: ColumnPage = undefined;
 
-    try list_column(reader, column, &cursor, &page);
+    try list_column(reader, column, &cursor, test_page_cards, &page);
     try std.testing.expectEqual(51, page.slice()[0].number);
     var ahead = cursor;
     ahead.rekey_count += 5;
-    try list_column(reader, column, &ahead, &page);
+    try list_column(reader, column, &ahead, test_page_cards, &page);
     try std.testing.expectEqual(51, page.slice()[0].number);
     var made: Ticket = undefined;
     try tickets.move(&store, 50, .{ .stage = .done, .index = .{ .at = 0 } }, &testing.now, &made);
-    try list_column(reader, column, &cursor, &page);
+    try list_column(reader, column, &cursor, test_page_cards, &page);
     try std.testing.expectEqual(51, page.slice()[0].number);
     try tickets.remove(&store, 50);
-    try list_column(reader, column, &cursor, &page);
+    try list_column(reader, column, &cursor, test_page_cards, &page);
     try std.testing.expectEqual(51, page.slice()[0].number);
 }
 
@@ -1245,9 +1282,10 @@ test "a column under a missing parent is NotFound, and an empty one gives no car
     const cursor = cursor_after(&level.columns.getPtr(.backlog).page.slice()[0], 0);
     var page: ColumnPage = undefined;
     const missing: Column = .{ .parent = 9, .stage = .backlog };
-    try std.testing.expectError(error.NotFound, list_column(reader, missing, &cursor, &page));
+    const refused = list_column(reader, missing, &cursor, test_page_cards, &page);
+    try std.testing.expectError(error.NotFound, refused);
     const empty: Column = .{ .parent = 1, .stage = .todo };
-    try list_column(reader, empty, &cursor, &page);
+    try list_column(reader, empty, &cursor, test_page_cards, &page);
     try std.testing.expectEqual(0, page.card_count);
     try std.testing.expectEqual(null, page.next);
 }
@@ -1268,9 +1306,9 @@ test "a column's first page is the level's first page and the start of the next"
     try get_level(reader, null, &level);
     const level_page = &level.columns.getPtr(.backlog).page;
     var after: ColumnPage = undefined;
-    try list_column(reader, column, &level_page.next.?, &after);
+    try list_column(reader, column, &level_page.next.?, test_page_cards, &after);
     var first: ColumnPage = undefined;
-    try list_column_first(reader, column, &first);
+    try list_column_first(reader, column, test_page_cards, &first);
 
     const level_card_count = board.limits.level_page_card_count;
     try std.testing.expectEqual(board.limits.column_page_card_count, first.card_count);
@@ -1285,6 +1323,40 @@ test "a column's first page is the level's first page and the start of the next"
     try std.testing.expectEqual(last.number, first.next.?.number);
     try std.testing.expectEqualStrings(last.rank(), first.next.?.rank());
     try std.testing.expectEqual(level_page.next.?.rekey_count, first.next.?.rekey_count);
+}
+
+// 150 tickets in Backlog: a first page and a page after the level's cursor,
+// each limited to fewer cards than a page, give the first cards of the full
+// page with the cursor on the last given; a limit past the column's end gives
+// the rest and no cursor.
+test "a column page limited to fewer cards ends with the cursor past the last given" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 150);
+    const reader = &store.readers[0];
+    const column: Column = .{ .parent = null, .stage = .backlog };
+    var page: ColumnPage = undefined;
+    try list_column_first(reader, column, 1, &page);
+    try std.testing.expectEqual(1, page.card_count);
+    try std.testing.expectEqual(1, page.next.?.number);
+    try std.testing.expectEqualStrings(page.cards[0].rank(), page.next.?.rank());
+    const after_one = page.next.?;
+    try list_column(reader, column, &after_one, 30, &page);
+    try std.testing.expectEqual(30, page.card_count);
+    try std.testing.expectEqual(2, page.slice()[0].number);
+    try std.testing.expectEqual(31, page.next.?.number);
+    const after_thirty_one = page.next.?;
+    try list_column(reader, column, &after_thirty_one, 100, &page);
+    try std.testing.expectEqual(100, page.card_count);
+    try std.testing.expectEqual(131, page.next.?.number);
+    const after_last_page = page.next.?;
+    try list_column(reader, column, &after_last_page, 30, &page);
+    try std.testing.expectEqual(19, page.card_count);
+    try std.testing.expectEqual(null, page.next);
 }
 
 // A column of exactly one page, of fewer cards, and an empty one, under a
@@ -1316,12 +1388,17 @@ test "a column's first page holds a short column whole, and a missing parent is 
     const reader = &store.readers[0];
     var page: ColumnPage = undefined;
     for (stages, counts) |stage, count| {
-        try list_column_first(reader, .{ .parent = 1, .stage = stage }, &page);
+        try list_column_first(reader, .{ .parent = 1, .stage = stage }, test_page_cards, &page);
         try std.testing.expectEqual(count, page.card_count);
         try std.testing.expectEqual(null, page.next);
     }
+    // A limit past a short column's end gives the column whole.
+    try list_column_first(reader, .{ .parent = 1, .stage = .todo }, 30, &page);
+    try std.testing.expectEqual(7, page.card_count);
+    try std.testing.expectEqual(null, page.next);
     const missing: Column = .{ .parent = 999, .stage = .backlog };
-    try std.testing.expectError(error.NotFound, list_column_first(reader, missing, &page));
+    const refused = list_column_first(reader, missing, test_page_cards, &page);
+    try std.testing.expectError(error.NotFound, refused);
 }
 
 // A column count above its rows, below them, and past the board's limit,
@@ -1346,10 +1423,11 @@ test "a column's first page whose count disagrees with its rows is Corrupt" {
     };
     for (damaged) |sql| {
         try store.writer.database.exec(sql);
-        try std.testing.expectError(error.Corrupt, list_column_first(reader, column, &page));
+        const refused = list_column_first(reader, column, test_page_cards, &page);
+        try std.testing.expectError(error.Corrupt, refused);
     }
     try store.writer.database.exec("UPDATE stage_count SET count = 3");
-    try list_column_first(reader, column, &page);
+    try list_column_first(reader, column, test_page_cards, &page);
     try std.testing.expectEqual(3, page.card_count);
 }
 

@@ -59,6 +59,7 @@ pub fn list_column(
         &call.worker.result,
         column,
         &after,
+        board.limits.column_page_card_count,
     ) catch |cause| return refused_or_fault(cause, ticket_of(parent));
     return .{ .value = .{ .column_page = page } };
 }

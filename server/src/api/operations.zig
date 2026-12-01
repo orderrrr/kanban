@@ -32,42 +32,43 @@ pub fn get_level(
     return result;
 }
 
-/// The page of `column` after the cursor `after`, which an earlier page gave.
+/// The page of `column` after the cursor `after`, which an earlier page gave:
+/// up to `card_count_limit` cards, at most a page.
 pub fn list_column(
     reader: *store.Connection,
     result_slot: *Worker.Result,
     column: store.levels.Column,
     after: *const store.levels.Cursor,
+    card_count_limit: u32,
 ) store.levels.ReadError!*const store.levels.ColumnPage {
     if (column.parent) |number| std.debug.assert(number >= 1);
+    std.debug.assert(card_count_limit >= 1);
+    std.debug.assert(card_count_limit <= board.limits.column_page_card_count);
     std.debug.assert(after.number >= 1);
     std.debug.assert(after.number <= board.limits.generated_number_max);
     std.debug.assert(board.rank.is_key(after.rank()));
     result_slot.* = .{ .column_page = undefined };
     const result = &result_slot.column_page;
-    try store.levels.list_column(reader, column, after, result);
-    std.debug.assert(result.card_count <= board.limits.column_page_card_count);
-    if (result.next != null) {
-        std.debug.assert(result.card_count == board.limits.column_page_card_count);
-    }
+    try store.levels.list_column(reader, column, after, card_count_limit, result);
+    result.assert_limited(card_count_limit);
     return result;
 }
 
-/// The first page of `column`: its first `column_page_card_count` cards, and
-/// the cursor past them when more follow.
+/// The first page of `column`: its first `card_count_limit` cards, at most a
+/// page, and the cursor past them when more follow.
 pub fn list_column_first(
     reader: *store.Connection,
     result_slot: *Worker.Result,
     column: store.levels.Column,
+    card_count_limit: u32,
 ) store.levels.ReadError!*const store.levels.ColumnPage {
     if (column.parent) |number| std.debug.assert(number >= 1);
+    std.debug.assert(card_count_limit >= 1);
+    std.debug.assert(card_count_limit <= board.limits.column_page_card_count);
     result_slot.* = .{ .column_page = undefined };
     const result = &result_slot.column_page;
-    try store.levels.list_column_first(reader, column, result);
-    std.debug.assert(result.card_count <= board.limits.column_page_card_count);
-    if (result.next != null) {
-        std.debug.assert(result.card_count == board.limits.column_page_card_count);
-    }
+    try store.levels.list_column_first(reader, column, card_count_limit, result);
+    result.assert_limited(card_count_limit);
     return result;
 }
 
@@ -505,12 +506,14 @@ test "a column's first page is read into the result slot" {
     for (0..120) |_| _ = try create_ticket(changes, result, &new);
     const reader = &board_test.store.readers[0];
     const backlog: store.levels.Column = .{ .parent = null, .stage = .backlog };
-    const page = try list_column_first(reader, result, backlog);
+    const page_cards = board.limits.column_page_card_count;
+    const page = try list_column_first(reader, result, backlog, page_cards);
     try std.testing.expectEqual(board.limits.column_page_card_count, page.card_count);
     try std.testing.expectEqual(1, page.slice()[0].number);
     try std.testing.expectEqual(page.slice()[page.card_count - 1].number, page.next.?.number);
     const missing: store.levels.Column = .{ .parent = 999, .stage = .backlog };
-    try std.testing.expectError(error.NotFound, list_column_first(reader, result, missing));
+    const refused = list_column_first(reader, result, missing, page_cards);
+    try std.testing.expectError(error.NotFound, refused);
 }
 
 // Each change that commits counts once, so each one reaches the open streams:

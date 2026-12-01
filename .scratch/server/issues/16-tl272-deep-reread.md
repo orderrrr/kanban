@@ -236,7 +236,7 @@ Server:
   a `ColumnPage`, adds one page's cards at a time and ends it with `next`.
   Test: two pages written through it give the same JSON as one
   `column_page` with the same cards.
-- [ ] 5. **The route.** `routes.column` with `first`: reads the first page
+- [x] 5. **The route.** `routes.column` with `first`: reads the first page
   and then pages after its cursor until it has `n` cards or the column
   ends, writing each page as it goes; the last page is cut to `n`, with
   `next` after the last card given. Tests (`test_routes`): `first=n` equals
@@ -310,6 +310,14 @@ Web:
   - Applied, mr-review: the empty case calls `add` as the route will; `column_page` made with the writer, so the two paths cannot drift.
   - Not applied: a literal in place of the second writer in the test (mr-review nit). The test now proves that split adds equal one add; the literal test above it pins the JSON.
   - `zig build test-api`: exit 0.
+
+- **TL-272.5 The route** (01/12/2026). `routes.column` reads `ColumnRead`: `after=` as before, `first=n` through `column_first`, which reads the first page (before the answer begins, so `invalid_id` and `not_found` are answered as such), then pages after each cursor, each in its own read transaction into the worker's one result slot, written through `ColumnPageWriter` as they come. To cut the last page to `n` with a true cursor (its re-key count is known only inside the store's transaction), the store's `list_column`, `list_column_first`, `Page.read_first` and `Page.read_after`, and the two operations, take a `card_count_limit` (1 to a page); MCP, the bench, the level read and the tests pass a whole page, so they read as before. Tests, red first (they did not compile): `first=n` at the top and under a ticket for n of 1, 30, 50, 100, 150, 200, 250, 260, 261 and 2,000 on a column of 260 (cards in order; the page after `next` starts at the next ticket; past the end, all and `next` null); for n of 50, 150 and 250, the same text as the level and its pages read one by one, joined (every card's fields, and the cursor with its re-key count); the error order for `first=0`, `first=2001`, both names, `invalid_id` and `not_found`; in the store, a first page of 1, then 30, 100 and 30 after it, and a limit past a short column's end. Reviews (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent):
+  - Decided (mr-review challenged it, then agreed): the limit on the store reads, as above, rather than a cursor made in the route.
+  - Decided (mr-review finding 1): a page after the first that fails cannot change the status, which is sent. When its parent was removed meanwhile (`NotFound`), the answer ends with the cards given and the cursor past them; the level read beside it meets the removal. Any other failure is logged and the answer is cut off before its JSON closes, so the client takes it as a fault and says so (Web 4.2), rather than taking a silently shorter column. Not tested: no test can fail a read between two pages of one request; the store's own failure paths are tested.
+  - Applied, STYLE.md 3.1 and TIGER_STYLE.md: one count of the cards given, the writer's own, not a second local. STYLE.md 2.2: the operations check a page with the page's `assert_limited`.
+  - Applied, TIGER_STYLE.md: asserts on the limit in both operations, and `>= 1` in `assert_limited` and `read_first_end`; asserts after the loop (a cursor only after exactly n cards); `@divExact` for the page count, declared next to its use; `card_count_limit`, not `limit`; the new test helper takes its three counts in a struct. The older `expect_column_paged` keeps its form (outside this item).
+  - Applied, mr-review: the joined test above (finding 2); a limit past a short column's end (finding 3); `assert_limited`, not `expect_limited`, as `expect_` names test checks here (finding 4); a doc comment re-wrapped (finding 5). `assert_limited` stays `pub`, as the operations call it.
+  - `zig build test` (before the review fixes): exit 0. `zig build test-store test-api test-mcp` after them: exit 0.
 
 ## Decided (the operator may change any of them)
 

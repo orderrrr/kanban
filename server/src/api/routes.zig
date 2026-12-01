@@ -6,6 +6,7 @@ const board = @import("board");
 const store = @import("store");
 const answer = @import("answer.zig");
 const column_cursor = @import("column_cursor.zig");
+const ColumnRead = @import("column_read.zig").ColumnRead;
 const Query = @import("Query.zig");
 const Route = @import("route.zig").Route;
 const Worker = @import("Worker.zig");
@@ -17,6 +18,7 @@ const limits = @import("limits.zig");
 const status = @import("status.zig");
 const test_http = @import("test_http.zig");
 const respond = @import("respond.zig");
+const log = @import("log");
 
 const Request = std.http.Server.Request;
 
@@ -42,8 +44,9 @@ pub fn level(
     try respond_json(request, .ok, result, answer.level);
 }
 
-/// `GET /api/levels/{top or id}/columns/{column}?after=`: the next page of
-/// one column, after the cursor an earlier page gave.
+/// `GET /api/levels/{top or id}/columns/{column}?after=` or `?first=`: the
+/// next page of one column, after the cursor an earlier page gave, or the
+/// column's first cards.
 pub fn column(
     reader: *store.Connection,
     worker: *Worker,
@@ -51,13 +54,83 @@ pub fn column(
     query: *const Query,
     given: *const Route.Column,
 ) RouteError!void {
-    var cursor_buffer: [Query.value_bytes_max]u8 = undefined;
-    const cursor_text = try query.required(.after, &cursor_buffer);
-    const after = try column_cursor.parse(cursor_text);
+    const column_read = try ColumnRead.read(query);
     const parent = try ticket_number(given.parent);
     const read_column: store.levels.Column = .{ .parent = parent, .stage = given.stage };
-    const result = try operations.list_column(reader, &worker.result, read_column, &after);
-    try respond_json(request, .ok, result, answer.column_page);
+    switch (column_read) {
+        .after => |*after| {
+            const result = try operations.list_column(
+                reader,
+                &worker.result,
+                read_column,
+                after,
+                board.limits.column_page_card_count,
+            );
+            try respond_json(request, .ok, result, answer.column_page);
+        },
+        .first => |card_count| try column_first(reader, worker, request, read_column, card_count),
+    }
+}
+
+/// The first `card_count` cards of `read_column`, read a page at a time, each
+/// page in its own read transaction and written as it is read, so the answer
+/// needs one page's memory. The last page is cut to `card_count`, and `next`
+/// is the cursor past the last card given. The first page is read before the
+/// answer begins, so a refusal is answered as one. A later page can no longer
+/// change the status: when its parent was removed meanwhile, the answer ends
+/// with the cards given and the cursor past them, as a level read beside it
+/// meets the removal; any other failure is logged and the answer is cut off
+/// before its JSON closes, so the client takes it as the fault it is.
+fn column_first(
+    reader: *store.Connection,
+    worker: *Worker,
+    request: *Request,
+    read_column: store.levels.Column,
+    card_count: u32,
+) RouteError!void {
+    const page_card_count = board.limits.column_page_card_count;
+    std.debug.assert(card_count >= 1);
+    std.debug.assert(card_count <= board.limits.column_first_card_count_max);
+    var page = try operations.list_column_first(
+        reader,
+        &worker.result,
+        read_column,
+        @min(card_count, page_card_count),
+    );
+    var body_writer = try respond.json_start(request, .ok);
+    var json: answer.Json = .{ .writer = &body_writer.writer, .options = answer.options };
+    var column_writer = try answer.ColumnPageWriter.begin(&json);
+    try column_writer.add(page.slice());
+    const page_count_max = @divExact(board.limits.column_first_card_count_max, page_card_count);
+    var page_index: u32 = 1;
+    while (page.next) |*cursor| : (page_index += 1) {
+        std.debug.assert(column_writer.card_count <= card_count);
+        if (column_writer.card_count == card_count) break;
+        std.debug.assert(page_index < page_count_max);
+        // The next read reuses the result slot, which holds `cursor`.
+        const after = cursor.*;
+        const card_count_limit = @min(card_count - column_writer.card_count, page_card_count);
+        const read = operations.list_column(
+            reader,
+            &worker.result,
+            read_column,
+            &after,
+            card_count_limit,
+        );
+        page = read catch |cause| {
+            if (cause == error.NotFound) {
+                try column_writer.end(&after);
+            } else {
+                log.Logger.err("column page failed: {t}", .{cause}, @src());
+            }
+            return body_writer.end();
+        };
+        try column_writer.add(page.slice());
+    }
+    std.debug.assert(column_writer.card_count <= card_count);
+    if (page.next != null) std.debug.assert(column_writer.card_count == card_count);
+    try column_writer.end(if (page.next) |*cursor| cursor else null);
+    try body_writer.end();
 }
 
 /// `GET /api/tickets/{id}`: the ticket with the tickets above it.
@@ -623,6 +696,11 @@ test "the level reads refuse in the error order" {
         .{ .target = "/api/levels/tl-1/columns/done?after=x", .status = 400, .body = "" },
         .{ .target = "/api/levels/tl-1/columns/todo?after=1.0.V", .status = 422, .body = bad_id },
         .{ .target = "/api/levels/TL-9/columns/todo?after=1.0.V", .status = 404, .body = missing },
+        .{ .target = "/api/levels/tl-1/columns/done?first=0", .status = 400, .body = "" },
+        .{ .target = "/api/levels/tl-1/columns/done?first=2001", .status = 400, .body = "" },
+        .{ .target = "/api/levels/tl-1/columns/done?first=1&after=1", .status = 400, .body = "" },
+        .{ .target = "/api/levels/tl-1/columns/todo?first=5", .status = 422, .body = bad_id },
+        .{ .target = "/api/levels/TL-9/columns/todo?first=5", .status = 404, .body = missing },
     };
     for (cases) |case| {
         const got = try board_test.get(case.target);
@@ -647,6 +725,134 @@ test "a column is paged to its end with its cursors" {
 
     try expect_column_paged(board_test, "top", 1, ticket_count + 1);
     try expect_column_paged(board_test, "TL-1", ticket_count + 2, ticket_count);
+}
+
+// 260 tickets in one column, at the top and under a ticket: `first=n` gives
+// the first n in order, for n of 1, inside a page, at a page's end, across
+// pages and past the column's end. Its cursor is past the last card given:
+// the page after it starts at the next ticket. Past the end, all come and
+// `next` is null. At the ends of the level's page and the pages after it,
+// the answer is the same text as those reads joined: every card's fields and
+// the cursor, with its re-key count.
+test "a column's first cards come in one read, with the cursor past them" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    const ticket_count: u32 = 260;
+    try board_test.add_ticket(null, "Parent");
+    for (0..ticket_count) |_| try board_test.add_ticket(null, "Card");
+    for (0..ticket_count) |_| try board_test.add_ticket(1, "Card");
+
+    const counts = [_]u32{ 1, 30, 50, 100, 150, 200, 250, 260, 261, 2000 };
+    for (counts) |count| {
+        try expect_column_first(board_test, &.{
+            .parent = "top",
+            .number_first = 1,
+            .ticket_count = ticket_count + 1,
+            .count = count,
+        });
+        try expect_column_first(board_test, &.{
+            .parent = "TL-1",
+            .number_first = ticket_count + 2,
+            .ticket_count = ticket_count,
+            .count = count,
+        });
+    }
+    for ([_]u32{ 50, 150, 250 }) |count| {
+        try expect_column_first_joined(board_test, count);
+    }
+}
+
+/// A column read of the first `count` cards of the backlog of the level
+/// `parent`, which holds `ticket_count` tickets numbered from
+/// `number_first`. Named, so the three counts cannot be swapped.
+const ColumnFirstCase = struct {
+    parent: []const u8,
+    number_first: u32,
+    ticket_count: u32,
+    count: u32,
+};
+
+/// Reads the first cards `case` names, and checks them, and the page after
+/// their cursor.
+fn expect_column_first(board_test: *test_routes.Board, case: *const ColumnFirstCase) !void {
+    var target_buffer: [256]u8 = undefined;
+    const format = "/api/levels/{s}/columns/backlog?first={d}";
+    const target = try std.fmt.bufPrint(&target_buffer, format, .{ case.parent, case.count });
+    const got = try board_test.get(target);
+    try std.testing.expectEqual(200, got.status);
+    const got_json = try test_routes.parse(got.body);
+    defer got_json.deinit();
+
+    const cards = got_json.value.object.get("cards").?.array.items;
+    try std.testing.expectEqual(@min(case.count, case.ticket_count), cards.len);
+    const number_next = try expect_cards(cards, case.number_first);
+    var next_buffer: [column_cursor.text_bytes_max]u8 = undefined;
+    const next = try next_copy(got_json.value.object.get("next").?, &next_buffer) orelse {
+        try std.testing.expect(case.count >= case.ticket_count);
+        return;
+    };
+    try std.testing.expect(case.count < case.ticket_count);
+    const after_format = "/api/levels/{s}/columns/backlog?after={s}";
+    const after_target = try std.fmt.bufPrint(&target_buffer, after_format, .{
+        case.parent,
+        next,
+    });
+    const after = try board_test.get(after_target);
+    try std.testing.expectEqual(200, after.status);
+    const after_json = try test_routes.parse(after.body);
+    defer after_json.deinit();
+
+    const after_cards = after_json.value.object.get("cards").?.array.items;
+    try std.testing.expect(after_cards.len >= 1);
+    _ = try expect_cards(after_cards[0..1], number_next);
+}
+
+/// Checks that `first=count` on the top level's backlog is the same text as
+/// the level's first page and the pages after it, read one by one up to
+/// `count` cards, joined: `count` is the end of one of those pages.
+fn expect_column_first_joined(board_test: *test_routes.Board, count: u32) !void {
+    const allocator = std.testing.allocator;
+    var joined: std.Io.Writer.Allocating = .init(allocator);
+    defer joined.deinit();
+
+    const level_answer = try board_test.get("/api/levels/top");
+    const level_json = try test_routes.parse(level_answer.body);
+    defer level_json.deinit();
+
+    var page = level_json.value.object.get("columns").?.object.get("backlog").?.object;
+    var page_cards = page.get("cards").?.array.items;
+    var card_count: u32 = 0;
+    var target_buffer: [256]u8 = undefined;
+    var page_index: u32 = 0;
+    var page_json: ?std.json.Parsed(std.json.Value) = null;
+    defer if (page_json) |*parsed| parsed.deinit();
+    while (true) : (page_index += 1) {
+        try std.testing.expect(page_index < 10);
+        for (page_cards) |card| {
+            try joined.writer.writeAll(if (card_count == 0) "{\"cards\":[" else ",");
+            try std.json.Stringify.value(card, .{}, &joined.writer);
+            card_count += 1;
+        }
+        if (card_count >= count) break;
+        const next = page.get("next").?.string;
+        const format = "/api/levels/top/columns/backlog?after={s}";
+        const target = try std.fmt.bufPrint(&target_buffer, format, .{next});
+        const got = try board_test.get(target);
+        if (page_json) |*parsed| parsed.deinit();
+        page_json = try test_routes.parse(got.body);
+        page = page_json.?.value.object;
+        page_cards = page.get("cards").?.array.items;
+    }
+    try std.testing.expectEqual(count, card_count);
+    try joined.writer.writeAll("],\"next\":");
+    try std.json.Stringify.value(page.get("next").?, .{}, &joined.writer);
+    try joined.writer.writeAll("}");
+
+    const format = "/api/levels/top/columns/backlog?first={d}";
+    const first = try board_test.get(try std.fmt.bufPrint(&target_buffer, format, .{count}));
+    try std.testing.expectEqual(200, first.status);
+    try std.testing.expectEqualStrings(joined.written(), first.body);
 }
 
 /// Pages the backlog of the level `parent`, and checks it holds

@@ -42,6 +42,7 @@
 //! D's, E's and F's counting and walking run in the test step.
 
 const std = @import("std");
+const board = @import("board");
 const store = @import("store");
 const sqlite = @import("sqlite");
 const Histogram = @import("Histogram.zig");
@@ -1289,7 +1290,13 @@ fn read_walk(
     var duration_microseconds_max: u32 = 0;
     for (0..walk_page_count) |index| {
         const started_at = std.Io.Clock.awake.now(io);
-        try store.levels.list_column(reader, walk_column, &cursor, buffers.page);
+        try store.levels.list_column(
+            reader,
+            walk_column,
+            &cursor,
+            board.limits.column_page_card_count,
+            buffers.page,
+        );
         const duration_microseconds = Histogram.microseconds_since(io, started_at);
         times.record(duration_microseconds);
         if (duration_microseconds > targets.read_microseconds_max) walk.missed_count += 1;
