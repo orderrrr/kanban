@@ -18,7 +18,7 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   replaced.
 - The board: Backlog, To do, In progress and Done columns reaching the bottom of the window, each
   headed by its stage's box, its name and a count. Cards show the ID, name, dates as DD/MM/YYYY,
-  an Overdue label (and a red border; no other card has one) and a progress bar of its sub-tickets
+  an Overdue label (and a red border, in place of a coloured card's own) and a progress bar of its sub-tickets
   split by stage ("2 done, 1 in progress, 1 to do" on hover); dates and progress show only when
   there are any.
 - Tickets nest: a sub-ticket is a whole ticket under a parent, up to 32 levels deep, with no
@@ -120,7 +120,7 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 
 ### Changed
 
-- The square behind the trash icon under the pointer is a shade darker (`#ffcecb`), so it shows
+- The square behind the trash icon under the pointer is a shade darker (the red tint's border), so it shows
   on a red card too (M22a).
 - The description editor's hint shows only under the open box, which points to it: "Cmd+Enter
   saves · Esc cancels", or "Tap outside to save" on a touch screen. The shown text has no hint;
