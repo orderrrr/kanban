@@ -462,7 +462,9 @@ fn ticket_fields(json: *Json, given: *const Ticket) Json.Error!void {
 }
 
 /// `{ id, name, column, schedule, parent, progress, commentCount, openDecisions,
-/// rank, colour }`.
+/// rank, colour }`. `progress` counts the tickets below the card's ticket, at
+/// any depth; `commentCount` and `openDecisions` count those on it and on every
+/// ticket below it.
 fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     std.debug.assert(given.number >= 1);
     std.debug.assert(board.rank.is_key(given.rank()));
