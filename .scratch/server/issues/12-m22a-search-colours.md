@@ -634,7 +634,7 @@ uncommitted item 9 work, rebased onto main at `903d9cc` (M22 in).
   STYLE.md: nothing. TIGER_STYLE: assertions in the answer writers (the
   ticket number, the mark count and each mark's end) and a postcondition in
   each new route; a comment as a sentence; a test comment made exact.
-- **M22a.10** (`34f052d`). Decided: the search tool's argument is `query`
+- **M22a.10** (`195f167`). Decided: the search tool's argument is `query`
   (plainer for an agent than the route's `q`); `set_ticket_colour` takes
   `colour` always, null to clear it, as the route's body does; the
   `too_long` sentence names the search's 100 too. mr-review: the schema's
@@ -650,3 +650,41 @@ uncommitted item 9 work, rebased onto main at `903d9cc` (M22 in).
   decision's question, option or note can be too long too, and the
   sentence does not name theirs (before this item; it fits its 128-byte
   buffer at about 103 bytes).
+- **M22a.11** (`3236c10`, round 7 fixes `6a4df50`). Seven review rounds.
+  Round 1 mr-review: the six search kinds missed the worst case (a word
+  whose half is in every name or comment but which matches none reads
+  every row that half finds); the search time held the connect; probe G
+  merged once a round, not every 4 changes; cold clones; one histogram for
+  all kinds. Decided: the worst-case searches ("ticketing", "commentary")
+  are timed on the store in probe G, not over HTTP, as at full size one may
+  outlast a client's 10 s wait and hold a request thread; the bench's case
+  times found and fuzzy searches as `search_found` and `search_fuzzy`, 300
+  each (600 samples, so each p99 is about the third-longest), after an
+  untimed pass of the same searches, connect untimed; probe G's two clones
+  take turns, one seed, with a merge step every
+  `search_merge_commit_count` changes and a log fold after each (more often
+  than the server, said in its header); a clone with the wrong trigger
+  count is refused; the index size from `dbstat` by named shadow tables,
+  printed last. Later rounds: a failed search is counted and the case goes
+  on, so the load run's results are kept (a failed search still misses the
+  run); the 2xx check in one place in `Client` (`send_now_connect_untimed`);
+  `Merger`, `Times`, `Clones` (with `Paths`) as their own types; shared
+  helpers (`write_probe.integer_read`, `store_open`, `load.test_shape`,
+  `seed.name_prefix`, `comment_filler`, `number_digits_max`); compile-time
+  ties; names, order, blank lines and assertions by TIGER_STYLE. Round 7:
+  nothing must-fix; one rename and one dead `errdefer`. Not run (the brief):
+  the full-size bench and probe G. To record when the operator runs them:
+  the search p99s, probe G's table, the slow searches' times and the index
+  size. Note for that run: the histogram's buckets stop at 1 s, so a p99
+  over 1 s shows as the longest time.
+- **M22a.12** (`1879ffa`). design.md sections 3 (migrations 7, 9 and 10
+  and the search read), 4 (the search case and probe G), 6 (routes, shapes,
+  `bad_colour`, the 2 KiB target, the worker at about 745 KB, measured), 7
+  (the two tools and their hints) and 10 (an M22a row); server/BRIEF.md
+  (eighteen tools, the search case, probe G and how to run it, the modules);
+  server/MILESTONES.md (an M22a row). Review: mr-review, with the STYLE.md
+  and TIGER_STYLE.md checks that apply to prose in the same pass (no
+  separate code passes: the item changes no code). Round 1 found the stale
+  worker size (626 KB since M21b), the `bad_colour` sentence, the missing
+  section 10 row, section 3 and BRIEF; all applied. Sections 3 and 10 and
+  BRIEF were outside the plan's named sections; updated as they were stale.
