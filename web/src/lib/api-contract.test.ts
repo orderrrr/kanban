@@ -16,6 +16,7 @@ import type {
 import {
 	ApiError,
 	answerCharsMax,
+	columnFirstCardsMax,
 	columnPageCards,
 	columns,
 	commentCharsMax,
@@ -100,6 +101,11 @@ async function topLevelTickets(api: Api, count: number): Promise<void> {
 	for (let number = 1; number <= count; number += 1) {
 		await api.createTicket(`Ticket ${number}`, null, null);
 	}
+}
+
+// Gives the IDs `topLevelTickets` makes for `count`, in board order.
+function topLevelIds(count: number): string[] {
+	return Array.from({ length: count }, (_unused, index) => `TL-${index + 1}`);
 }
 
 // Makes a chain `length` deep, TL-1 at the top down to TL-(length), on an
@@ -688,9 +694,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				columnPageCards,
 				260 - levelPageCards - 2 * columnPageCards
 			]);
-			expect(cards.map((card) => card.id)).toEqual(
-				Array.from({ length: 260 }, (_unused, index) => `TL-${index + 1}`)
-			);
+			expect(cards.map((card) => card.id)).toEqual(topLevelIds(260));
 			const ranks = cards.map((card) => card.rank);
 			expect(ranks.every((rank, index) => index === 0 || ranks[index - 1]! < rank)).toBe(true);
 		});
@@ -711,6 +715,59 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(next).not.toBeNull();
 			await expectRefused(api.listColumn('TL-0', 'backlog', next ?? ''), 'invalid_id');
 			await expectRefused(api.listColumn('TL-5555', 'backlog', next ?? ''), 'not_found');
+		});
+	});
+
+	describe("a column's first cards", () => {
+		it('gives the same cards and cursor as the level and its pages, and all at or past the end', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 260);
+			const first = (await api.getLevel(null)).columns.backlog;
+			const page = await api.listColumn(null, 'backlog', first.next!);
+			const joined = await api.listColumnFirst(null, 'backlog', levelPageCards + columnPageCards);
+			expect(joined).toEqual({ cards: [...first.cards, ...page.cards], next: page.next });
+
+			const one = await api.listColumnFirst(null, 'backlog', 1);
+			expect(one.cards).toEqual(first.cards.slice(0, 1));
+			const afterOne = await api.listColumn(null, 'backlog', one.next!);
+			expect(afterOne.cards[0]?.id).toBe('TL-2');
+
+			const cut = await api.listColumnFirst(null, 'backlog', 200);
+			expect(cut.cards.map((card) => card.id)).toEqual(topLevelIds(200));
+			const afterCut = await api.listColumn(null, 'backlog', cut.next!);
+			expect(afterCut.cards.map((card) => card.id)).toEqual(topLevelIds(260).slice(200));
+
+			for (const count of [260, 261, columnFirstCardsMax]) {
+				const all = await api.listColumnFirst(null, 'backlog', count);
+				expect(all.cards.map((card) => card.id)).toEqual(topLevelIds(260));
+				expect(all.next).toBeNull();
+			}
+		});
+
+		it('gives an empty column as no cards and no cursor, under a ticket too, and a short one whole', async () => {
+			const { api } = await target.start();
+			await chain(api, 2);
+			expect(await api.listColumnFirst(null, 'done', 5)).toEqual({ cards: [], next: null });
+			expect(await api.listColumnFirst('TL-1', 'done', 5)).toEqual({ cards: [], next: null });
+			const under = await api.listColumnFirst('TL-1', 'backlog', 5);
+			expect(under.cards.map((card) => card.id)).toEqual(['TL-2']);
+			expect(under.next).toBeNull();
+		});
+
+		it.each([0, -1, 1.5, columnFirstCardsMax + 1, Number.NaN, Infinity])(
+			'refuses the count %d as malformed, before a malformed ID',
+			async (count) => {
+				const { api } = await target.start();
+				await expectMalformed(target, api.listColumnFirst(null, 'backlog', count));
+				await expectMalformed(target, api.listColumnFirst('TL-0', 'backlog', count));
+			}
+		);
+
+		it('refuses a malformed ID, then a ticket that is not there', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			await expectRefused(api.listColumnFirst('TL-0', 'backlog', 1), 'invalid_id');
+			await expectRefused(api.listColumnFirst('TL-5555', 'backlog', 1), 'not_found');
 		});
 	});
 

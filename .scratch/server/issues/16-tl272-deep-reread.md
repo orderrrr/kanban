@@ -254,7 +254,7 @@ Web:
   an answer with more cards than asked or a card from another column or
   parent (`notTheShape`), as `listColumn` does. Tests in
   `http-api.test.ts`.
-- [ ] 8. **Contract cases.** In `api-contract.test.ts`, run against the
+- [x] 8. **Contract cases.** In `api-contract.test.ts`, run against the
   fake and the real server: the first `n` cards equal the level and pages;
   `n` past the end; each malformed form; `invalid_id`; `not_found`.
 - [ ] 9. **The page's re-read.** `readPage` sends one `listColumnFirst`
@@ -325,6 +325,10 @@ Web:
 - **TL-272.7 `http-api.ts`** (01/12/2026). `listColumnFirst` sends `?first=<count>` through `levelPath` (so `top` is refused unsent); it and `listColumn` share `columnPageAt`, which refuses more cards than asked, or a card of another column or parent, as not the shape. Tests, red first (6 failed): the path, the top level, `top` refused unsent, as many cards as asked and one more, another column or parent, not a page. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
   - Applied: a test that `listColumn` takes a page of `columnPageCards` and fails one more (its cap is now an argument); one card fixture for the column tests; the `columnPageAt` comment says what it compares with.
   - `npm run check`: 0 errors, 0 warnings. `http-api.test.ts` and `fake-api.test.ts`: 211 tests pass.
+
+- **TL-272.8 Contract cases** (01/12/2026). In `api-contract.test.ts`, run against the fake and the real server: on 260 top-level tickets, `first=150` equals the level and its next page joined, cards and cursor; `first=1` and `first=200` (cut inside the second page) give the first cards, and the page after their cursor starts at the next ticket; 260, 261 and the cap give all with no cursor; an empty column at the top and under a ticket, and a short one whole; 0, -1, 1.5, the cap plus one, NaN and Infinity malformed, before a malformed ID; `invalid_id`, then `not_found`. Reviews (mr-review, WEB_STYLE.md with code-style, each in its own subagent):
+  - Applied: a cut inside a later page (mr-review 1), the hardest part of the route; an empty column under a ticket, and a name that says the short column too (Web 7.1); "at or past the end"; Infinity among the malformed counts; `topLevelIds` beside `topLevelTickets`, one source for the IDs.
+  - `api-contract.test.ts`: 192 tests pass, both targets.
 
 ## Decided (the operator may change any of them)
 
