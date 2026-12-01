@@ -23,7 +23,7 @@ export function toAsk(question: Question, askedBy: string): Ask | null {
   const recommendedAt = recommendedIndex(question.options)
   const options = question.options.map((option, index) => ({
     label: cut(withoutMark(option.label), optionLabelCharsMax),
-    cost: cut(option.description, optionCostCharsMax),
+    cost: cut(costOf(option.description), optionCostCharsMax),
     recommended: index === recommendedAt,
   }))
   return { question: cut(question.question, questionCharsMax), options, askedBy }
@@ -46,6 +46,21 @@ function withoutMark(label: string): string {
   if (!trimmed.endsWith(recommendedMark)) return trimmed
   return trimmed.slice(0, -recommendedMark.length)
 }
+
+// The board's cost is one line on what choosing the option costs. Questions
+// asked by the operator's rules end each description with "Cost: …", which
+// nearly always fits the field (`cut` handles the rest); a description
+// without one is the cost whole. The board refuses a blank cost.
+function costOf(description: string): string {
+  const costAt = description.lastIndexOf(costMark)
+  const costPart = costAt === -1 ? '' : description.slice(costAt + costMark.length).trim()
+  if (costPart !== '') return costPart
+  if (description.trim() !== '') return description.trim()
+  return costNotGiven
+}
+
+const costMark = 'Cost:'
+const costNotGiven = 'Not given.'
 
 // The text trimmed and, when it is longer than `charsMax`, cut to that many
 // characters with an ellipsis last, so the board takes it whole.

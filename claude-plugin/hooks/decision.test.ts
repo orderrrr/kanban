@@ -102,3 +102,49 @@ describe('toAsk: the recommended option', () => {
     expect(recommended({ ...cacheQuestion, options })).toEqual([true, false])
   })
 })
+
+describe('toAsk: the cost', () => {
+  function costs(question: Question): string[] {
+    return toAsk(question, 'claude-1a2b3c4d')!.options.map((option) => option.cost)
+  }
+
+  test('takes a short description whole', () => {
+    expect(costs(noRecommended.input.questions[0]!)).toEqual([
+      'Easier to read on paper.',
+      'Matches the screen.',
+    ])
+  })
+
+  test('takes the "Cost:" part of a description', () => {
+    expect(costs(cacheQuestion)[0]).toBe('a restart empties it.')
+  })
+
+  test('takes the "Cost:" part of a long description, which fits', () => {
+    const cost = costs(longTexts.input.questions[0]!)[0]!
+    expect(cost).toBe('more files to keep, and a moved card is in two files until the next run.')
+  })
+
+  test('cuts a long description without a "Cost:" part to 200', () => {
+    const question = longTexts.input.questions[0]!
+    const cost = costs(question)[1]!
+    expect(chars(cost)).toBe(200)
+    expect(cost.endsWith('…')).toBe(true)
+    expect(question.options[1]!.description.startsWith(cost.slice(0, -1))).toBe(true)
+  })
+
+  test('takes the whole description when "Cost:" ends it with nothing after', () => {
+    const options = [
+      { label: 'A', description: 'Fast. Cost:' },
+      { label: 'B', description: 'Slow.' },
+    ]
+    expect(costs({ ...cacheQuestion, options })).toEqual(['Fast. Cost:', 'Slow.'])
+  })
+
+  test('gives a blank description a cost, as the board refuses a blank one', () => {
+    const options = [
+      { label: 'A', description: '  ' },
+      { label: 'B', description: 'Slow.' },
+    ]
+    expect(costs({ ...cacheQuestion, options })).toEqual(['Not given.', 'Slow.'])
+  })
+})

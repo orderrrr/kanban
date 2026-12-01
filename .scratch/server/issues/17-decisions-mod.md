@@ -312,7 +312,7 @@ Mod, TL-241 (mirror):
   no options.
 - [x] 4. **`toAsk`, the recommended option.** Tests: the "(Recommended)"
   label; none marked gives the first; marked on a later option.
-- [ ] 5. **`toAsk`, the cost** (as real decision 2 settles). Tests: a
+- [x] 5. **`toAsk`, the cost** (as real decision 2 settles). Tests: a
   short description whole; a long one with a "Cost:" part; a long one
   without.
 - [ ] 6. **`boardFetch`.** One request with the JSON headers and a time
@@ -437,6 +437,15 @@ Close:
   the match is exact and at the end, as the tool's description sets it; a
   variant falls back to the first option. WEB_STYLE.md and code-style: one
   nit, applied (the index is `recommendedAt`, not the field's name).
+
+- **5. `toAsk`, the cost.** The text after the last "Cost:" when it is not
+  blank, else the description, else "Not given." (the board refuses a blank
+  cost; from item 3's review), cut to 200. mr-review: pass, three nits
+  applied (the comment no longer says the "Cost:" part always fits: 7 of
+  1,368 recorded parts are over 200; the comment says the agent asks by
+  the operator's rules; the cut test checks the text's start). WEB_STYLE.md
+  and code-style: two nits applied ("Not given." is a named constant; both
+  returns trimmed).
 
 ## Decided (the operator may change any of them)
 
