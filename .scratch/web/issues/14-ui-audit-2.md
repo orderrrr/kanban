@@ -63,7 +63,7 @@ Between the items: items 3, 8 and 10 all use the page's message banner. Item 8 m
 
 Each item is one finding and one commit (`TL-219: one-line header trail`), as TL-217 asks. The steps inside an item are small and test first. Files are under `web/src/` unless named otherwise.
 
-- [ ] 1. **V3 One-line header trail (TL-219).** Files: `lib/board/trail.ts` (new), `lib/board/trail.test.ts` (new), `lib/board/PageHeader.svelte`, `lib/board/PageHeader.svelte.test.ts`.
+- [x] 1. **V3 One-line header trail (TL-219).** Files: `lib/board/trail.ts` (new), `lib/board/trail.test.ts` (new), `lib/board/PageHeader.svelte`, `lib/board/PageHeader.svelte.test.ts`.
   1. Test, then `trailParts(steps, phone)` in `trail.ts`: gives the steps hidden behind "…" and the steps shown. Desktop: "All tickets", then "…" for every step above the parent, then the parent. Phone: "…" for every step above the parent, "All" included, then the parent. A trail with no steps above the parent hides nothing and shows no "…".
   2. Test, then the "…" button in `PageHeader`: `aria-expanded`, and a list of the hidden steps as links under it. Escape, a press outside or a chosen link closes it; Escape puts focus back on "…". It reuses the sidebars' Escape and focus helpers (`escapeIsFree`, `closeKeepingFocus` in `sidebar-keys.ts`). If the outside-press rule in `Sidebar.svelte` fits, it moves to `sidebar-keys.ts` and both use it, not a copy.
   3. Styles: the trail does not wrap (`flex-wrap: nowrap`); a long name is cut with an ellipsis, the open ticket's last. Browser check: at depth 10 the header is one line at 1440, 750 and 390 px (the audit's `desktop-deep`, `mid-deep`, `phone-deep`).
@@ -135,6 +135,25 @@ Each item is one finding and one commit (`TL-219: one-line header trail`), as TL
 - **V2 and M23.1 together.** Both change `watch`. If M23.1 changes the stream states it reports, item 10's tests change with it.
 
 ## Item reviews
+
+### 1. V3 One-line header trail (TL-219)
+
+Commit "UI2.V3: one-line header trail". Tests first: the seven `trailParts` tests in `trail.test.ts` failed (no module), then passed; the new `PageHeader.svelte.test.ts` tests failed on main (seven of them), then passed. The new test that the list takes the Escape before a sidebar hears it was seen to fail with the `preventDefault` taken out. `npm run check` (0 errors, 0 warnings) and `npm test` (1103 tests, after the rebase on V6) pass.
+
+What changed beyond the plan's words: the "…" button and its list are their own component, `HiddenSteps.svelte` (Web 1.2), and `sidebar-keys.ts` is renamed `overlay-keys.ts`, as it now holds the rules for the list too (Web 1.2). Step 1.2's outside-press rule fitted: it moved there as `closeOnPressOutside`, and the sidebars and the list both use it. A press on a sidebar's opener while the list is open closes the list and does nothing else, as for any press outside it (the sidebars leave those presses to the opener, as they toggle their own sidebar).
+
+Browser check, on a fresh server of its own (port 4191, its own board file) with a chain of ten tickets, and a private copy of `browser.mjs` on its own debugging ports (9371, 9372). Chromium and Zen at 1440, 750 and 390 px: the trail is one row with no sideways scroll; the header keeps its height (52 px, 67 px on a phone, as with a short trail); the list opens over the page with the expected steps ("All tickets" first on a phone); a press outside closes it and changes nothing else; Escape with focus in the list closes it and puts focus on "…"; a chosen step opens that ticket and closes the list. At 750 px the parent is cut first and the open ticket's ID last. All pass in Chromium (27 of 27). In Zen, one case fails only when the 750 px pass runs after the 1440 px pass in the same browser: Tab from "…" goes to "All tickets", not into the list. Run on its own in a fresh Zen, the 750 px pass passes, twice; the Zen harness's Tab is not reliable here (it also failed to follow a link on Enter). Not checked: Search in the same header row at 390 px, as M22a's Search is not on main yet (see Risks); Safari.
+
+Reviews, in separate subagents:
+
+- Round 1, `mr-review`: (1) Web 7.2: a test found links by structure (`closest('ul')`). Fixed: the helper takes the trail's links while the list is closed. (2) No `CHANGELOG.md` line. Added under "Changed". (3) The keys module's comments spoke only of a sidebar. Fixed with the rename and "a sidebar or a list". (4) No test proved Escape closes the list before a sidebar. Added. (5) The list's width rested on an inherited `white-space`. Fixed: its own `white-space: nowrap` and `width: max-content`. (6) Keys by index. Fixed: keyed by place. (7) Web 6.2: some comments were phrases. Fixed.
+- Round 1, `docs/WEB_STYLE.md`: (1) Web 7.2, as above. (2) Web 6.1: a one-letter name in `trail.test.ts`. Renamed. (3) Web 1.2: `sidebar-keys.ts` no longer named what it holds. Renamed `overlay-keys.ts`. Borderline, applied: Web 1.2 for `PageHeader`, so the "…" and its list moved to `HiddenSteps.svelte`.
+- Round 1, `code-style`: (1) The open state could outlive the "…" button when a resize removed it, and then take an Escape from a sidebar. Fixed by the split: the state goes with `HiddenSteps`. (2) `kind: 'hidden'` read as a hidden place. Renamed `'more'`. (3) The comments, as above. (4) `phone` was checked twice in `trailParts`. Fixed.
+- Round 2, `mr-review`: pass. Nits: (1) a ragged comment in `overlay-keys.ts`. Rewrapped. (2) The list stays open when Tab takes focus out of it. Not changed: Escape or a press closes it, the sidebars behave the same, and no rule asks for it.
+- Round 2, `docs/WEB_STYLE.md`: (1) Web 2.1: the `'All' | 'All tickets'` label type was written twice. Now `AllLabel` in `trail.ts`. (2) Web 6.1: four test names put the qualifier first. Renamed (`linksShown`, `linksHidden`, `stepsDeep`, `currentDeep`).
+- Round 2, `code-style`: (1) the key of a place was worked out in two places. Now `keyOf` in `trail.ts`. (2) `trailParts` added all tickets and took it off again. Simplified.
+
+The round 2 fixes were a type, a function moved, a simpler body for `trailParts` with its tests unchanged, and renames, so no third round.
 
 ### 3. V6 Say when a ticket is missing (TL-222)
 
