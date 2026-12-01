@@ -79,14 +79,15 @@ const look = () =>
 		for (const section of document.querySelectorAll('[data-column]')) {
 			const rows = [...section.querySelectorAll(':scope > ul > li')].filter((row) => !row.inert).map((row) => {
 				const box = row.getBoundingClientRect();
-				const top = box.top - glideDown(getComputedStyle(row).transform);
+				const transform = getComputedStyle(row).transform;
+				const top = box.top - glideDown(transform);
 				return {
 					id: row.dataset.ticket ?? null,
 					left: box.left,
 					top,
 					bottom: top + box.height,
 					middle: top + box.height / 2,
-					gliding: getComputedStyle(row).transform !== 'none' || row.getAnimations().length > 0
+					gliding: transform !== 'none' || row.getAnimations().length > 0
 				};
 			});
 			const gap = rows.findIndex((row) => row.id === null);
