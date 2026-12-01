@@ -496,7 +496,7 @@ colour half of 17.
 Items 9 to 12 were taken over by a new session on 01/12/2026, from the
 uncommitted item 9 work, rebased onto main at `903d9cc` (M22 in).
 
-- **M22a.9** (`d2e32b1`). Decided: the request target rises from 1 KiB to
+- **M22a.9** (`705411f`). Decided: the request target rises from 1 KiB to
   2 KiB, and a query value may be as long as the target, so a search of 100
   characters of 4 bytes, percent-encoded (1,214 bytes), is read, and any
   longer search that fits a target is `too_long` (422); a target over 2 KiB
@@ -513,3 +513,19 @@ uncommitted item 9 work, rebased onto main at `903d9cc` (M22 in).
   STYLE.md: nothing. TIGER_STYLE: assertions in the answer writers (the
   ticket number, the mark count and each mark's end) and a postcondition in
   each new route; a comment as a sentence; a test comment made exact.
+- **M22a.10** (`34f052d`). Decided: the search tool's argument is `query`
+  (plainer for an agent than the route's `q`); `set_ticket_colour` takes
+  `colour` always, null to clear it, as the route's body does; the
+  `too_long` sentence names the search's 100 too. mr-review: the schema's
+  colour enum and the description's colour words built from `board.Colour`;
+  the description says a query is trimmed and needs a word of 3 or more; a
+  contract case for a comment match (`text`, `commentId`, `at`); a refusal
+  case for "Red". STYLE.md: nothing (its note on literal limits applied).
+  TIGER_STYLE: the search description's five numbers built from the
+  board's limits; the test's expected sentence from the limit; a paired
+  assertion that null clears the colour; one name, `query_long`, for the
+  too-long query in both test files. Deferred to the gate: the `too_long`
+  sentence names the name, description, comment and search limits, but a
+  decision's question, option or note can be too long too, and the
+  sentence does not name theirs (before this item; it fits its 128-byte
+  buffer at about 103 bytes).
