@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import ColourPicker from './ColourPicker.svelte';
 	import Problem from './Problem.svelte';
 	import type { Ticket } from '../types';
 	import { textCharsMax } from '../types';
@@ -7,7 +8,7 @@
 	import type { OnEdit } from './edits';
 
 	interface Props {
-		ticket: Pick<Ticket, 'id' | 'name' | 'schedule'>;
+		ticket: Pick<Ticket, 'id' | 'name' | 'schedule' | 'colour'>;
 		onEdit: OnEdit;
 		onClose: () => void;
 		// The name field takes the size of the heading it stands in for: a
@@ -70,12 +71,15 @@
 		void save();
 	}
 
-	// A press inside the editor that isn't on a field (the ×, the gaps, the
-	// "to") keeps focus where it is. Otherwise browsers that don't focus a
-	// pressed button (Firefox and Safari on macOS) would see focus leave, and
-	// the editor would save and close before the press did anything.
+	// A press inside the editor that isn't on a typed field (the ×, a colour
+	// swatch, the gaps, the "to") keeps focus where it is. Otherwise browsers
+	// that don't focus a pressed button or radio (Firefox and Safari on
+	// macOS) would see focus leave, and the editor would save and close before
+	// the press did anything. The press still clicks.
 	function keepFocus(event: PointerEvent): void {
-		if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+		const target = event.target;
+		if (target instanceof HTMLInputElement && target.type !== 'radio') return;
+		event.preventDefault();
 	}
 
 	function undoOnEscape(event: KeyboardEvent): void {
@@ -95,7 +99,12 @@
      the fields take the place, font and look of the text, so a one-line name
      and its line of dates stay where they were. Two things change the height:
      a long name that wraps is one line in its field, and a card with no dates
-     gets a dates row. A dashed outline shows the fields are being edited. -->
+     gets a dates row. A dashed outline shows the fields are being edited. On a
+     card the colour row is in the form too; a colour is sent as it is picked,
+     so Escape does not undo it. -->
+<!-- The form hears Escape from every field in it, as a key press bubbles up;
+     the fields themselves are the controls. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <form
 	class="editor"
 	class:view={size === 'view'}
@@ -103,50 +112,52 @@
 	onsubmit={submit}
 	onfocusout={leave}
 	onpointerdown={keepFocus}
+	onkeydown={undoOnEscape}
 	data-no-lift
 >
 	<label class="name-row">
 		<span class="visually-hidden">Name</span>
-		<input
-			class="name"
-			bind:value={name}
-			maxlength={textCharsMax}
-			onkeydown={undoOnEscape}
-			{@attach focusName}
-		/>
+		<input class="name" bind:value={name} maxlength={textCharsMax} {@attach focusName} />
 	</label>
 	<div class="dates">
 		<label>
 			<span class="visually-hidden">Start</span>
-			<input type="date" bind:value={start} title="Start" onkeydown={undoOnEscape} />
+			<input type="date" bind:value={start} title="Start" />
 		</label>
 		<span class="to" aria-hidden="true">to</span>
 		<label>
 			<span class="visually-hidden">Due</span>
-			<input type="date" bind:value={due} title="Due" onkeydown={undoOnEscape} />
+			<input type="date" bind:value={due} title="Due" />
 		</label>
 		<button
 			type="button"
 			class="clear"
 			aria-label="Clear the dates"
 			title="Not scheduled"
-			onkeydown={undoOnEscape}
 			onclick={() => {
 				start = '';
 				due = '';
 			}}>×</button
 		>
 	</div>
+	<!-- A card has no details to hold the colour row, so its edit has it. -->
+	{#if size === 'card'}
+		<ColourPicker {ticket} {onEdit} />
+	{/if}
 	{#if halfDated}
 		<div class="problem"><Problem>Give both dates, or neither.</Problem></div>
 	{/if}
 	<!-- This button lets Enter in any field submit, and names the action for screen readers. -->
-	<button type="submit" class="visually-hidden" disabled={saving} onkeydown={undoOnEscape}
-		>Save</button
-	>
+	<button type="submit" class="visually-hidden" disabled={saving}>Save</button>
 </form>
 
 <style>
+	/* On a card the colour row lines up with the name and dates, which have
+	   no inset; the open ticket's row is inset to line up with its boxes. */
+	.editor :global(.colours) {
+		padding-inline: 0;
+	}
+
 	/* The problem line keeps a little room under it, wherever the editor opens. */
 	.problem {
 		margin-bottom: 6px;

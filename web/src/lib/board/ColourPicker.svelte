@@ -114,9 +114,11 @@
 		cursor: pointer;
 	}
 
-	/* None is white, crossed by a grey line. */
+	/* None is white, crossed by a grey line. The line lets a press through to
+	   the radio under it. */
 	.swatch.none::after {
 		content: '';
+		pointer-events: none;
 		position: absolute;
 		left: 4px;
 		right: 4px;

@@ -402,3 +402,15 @@ Also taken: `zen-phone-fixture`. Not taken again, as no V2 to V11 finding names 
 ### Failures
 
 None. One thing for the operator to look at: at 750 px the board shows three of its four columns, and Done is reached by the board's sideways scroll (`chromium-mid-fixture`, `chromium-mid-deep`, `zen-mid-deep`). V4's record says four columns do not fit at 750 px, and its check passes; step 7.4 of the plan says "all four columns at full width". The audit's finding (1.4 columns in sight) is fixed either way.
+
+## TL-264: colour from a card's edit
+
+Plan:
+
+1. `TicketEditor` shows the existing `ColourPicker` inside its form when it edits a card (`size="card"`), under the dates row. The open ticket's editor does not, as its details already have the colour row.
+2. The row sits in the form, so moving focus from the fields to the swatches does not save and close the editor. A press on a swatch keeps focus where it is, as a press on the × does (Firefox and Safari on macOS do not focus a pressed radio, so focus would leave and close the editor).
+3. A pick is sent at once through `setColour`, with the row's own queueing and refusal handling; Enter and leaving still save the name and dates, and Escape undoes only those. The row is a radio group, so the arrow keys move the colour and Tab leaves the group.
+4. Escape on a swatch undoes and closes, as on every other field.
+5. Layout: the row lines up with the card's text (no inset), the swatches wrap on a phone, where they are 44px targets.
+6. Tests first, in `colour-row.svelte.test.ts`: a card's edit has the row; a pick tints the card and the editor stays open; None clears it; a refusal says why; Escape from a swatch closes; a press on a swatch keeps focus.
+7. Browser check in Chromium and Zen at 1440 and 390 px; reviews: `mr-review`, `code-style`, `docs/WEB_STYLE.md`.
