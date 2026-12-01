@@ -1,0 +1,100 @@
+# kanban: decisions on the board
+
+A Claude Code plugin for the kanban board. It has two parts:
+
+- **A mod (hooks).** Each question an agent asks the operator with the
+  AskUserQuestion tool also becomes an open decision on the board, on the
+  ticket the session works on. When the operator answers in the terminal,
+  the answer is recorded on that decision. The board keeps every decision.
+- **A skill, `kanban`.** It teaches an agent how to use the board: find or
+  create its ticket, move it through the columns, comment with commits and
+  reviews, decide or ask, search, and the board's limits.
+
+## What the mod does
+
+1. The session's ticket is the last ticket the main thread moved to In
+   progress with the kanban MCP tool `move_ticket`. A move of that ticket's
+   parent does not replace it. When the ticket leaves In progress, its
+   parent takes over (a top-level ticket clears it).
+2. When the model calls AskUserQuestion, the mod starts one ask for each
+   question with options, on the session's ticket, or on the Inbox ticket
+   when the session has none. It does not wait: the dialog opens at once.
+   If the ticket is gone, the ask goes to the Inbox ticket, when there is
+   one.
+3. After the operator answers, the mod records each answer: a label is that
+   option, any other text is an "Other" answer. The result waits for the
+   board at most 2 seconds; an ask that lands later sends no answer.
+4. The model's result ends with one line, such as
+   `Board: D-41 on TL-12 answered.` The skill tells the agent not to record
+   that decision again. A rejected dialog, or one that closed itself,
+   leaves its decisions open.
+5. When the board is down or slow, the dialog and the operator's answers do
+   not change; the result gains one line. The line says what is not on the
+   board and, when the operator answered, asks the agent to record those
+   answers with `record_decision`. An answer sent but not confirmed in time
+   is named "answered but not confirmed", and the agent checks it with
+   `get_decision`. The debug log (`claude --debug`) says why.
+
+A call refused before the dialog opens (a deny rule, a hook) still leaves
+its decisions open on the board, because the mod asks before the
+permission check. Use a scratch `boardUrl`, or do not load the plugin, for runs that
+must not write to the live board.
+
+Questions and texts are fitted to the board's limits: a question of 500
+characters, a label of 100, a cost of 200 (the text after "Cost:" in the
+option's description, when it has one) and an "Other" answer of 2,000. A
+longer text is cut and ends in "…".
+
+Answering from the board while the dialog is open is not part of this
+plugin yet (TL-243).
+
+## Options
+
+| Option | Default | What it is |
+|---|---|---|
+| `boardUrl` | `http://127.0.0.1:4180` | Where the board's HTTP API answers. |
+| `inboxTicket` | empty | The ID of the ticket that takes a question when the session works on no ticket. Empty: such questions are not on the board. |
+
+Set them in the `/config` menu, or in settings under
+`pluginConfigs.kanban`.
+
+## Install
+
+The operator installs it once, for every session:
+
+1. Name the folder, as an absolute path, in `CLAUDE_CODE_PLUGIN_DIRS` in
+   the `env` of `~/.claude/settings.json`, for example
+   `"CLAUDE_CODE_PLUGIN_DIRS": "/abs/path/to/kanban/claude-plugin"`. To try
+   it in one session first, start `claude --plugin-dir <that path>`.
+2. Make a top-level ticket named "Inbox" on the board, and set
+   `inboxTicket` to its ID.
+3. In a session, move a ticket to In progress, ask one question, and
+   answer it. Check that the decision shows as answered on that ticket,
+   and that the session shows a `Board: … answered.` line.
+
+The skill loads as `kanban:kanban`.
+
+## Develop
+
+From this folder:
+
+- Types: the engine lays them in `.claude-plugin/types/` when it hot-reloads
+  the plugin from a folder. Otherwise copy the plugin-authoring skill's
+  `types/claude-code.d.ts` to `.claude-plugin/types/claude-code/index.d.ts`.
+  The folder is git-ignored.
+- `../web/node_modules/.bin/tsc -p .`, `claude plugin validate .` and
+  `claude plugin test .`. The tests feed recorded AskUserQuestion calls
+  (`hooks/fixtures.ts`) and fake the board. Validate warns (TS5097) about
+  the `.ts` endings of local imports: they stay, as Node needs them for the
+  contract check.
+- Prettier with `.prettierrc`.
+- The contract check sends every ask and answer the fixtures give to a real
+  server on a scratch port and file, never the live board:
+  `node checks/contract.mjs <server binary> 4211`.
+- The skill's eval cases are in `skills/kanban/evals/`. Each has the board
+  it starts from in `files/board.json`: a runner (not in this repo) creates
+  those tickets in
+  order on a fresh scratch server (so the first is TL-1), points the kanban
+  MCP at it (`claude -p --strict-mcp-config --mcp-config …`), and copies the
+  skill alone into the run's folder, without the plugin's hooks. Never run
+  them against the live board.

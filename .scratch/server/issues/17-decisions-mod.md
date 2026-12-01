@@ -361,7 +361,7 @@ Mod, TL-242 (record):
   sends every ask and answer the fixtures give through the plugin's own
   `askOnBoard` and `recordAnswer`, texts cut to each limit, and an ask on a
   missing ticket, and reads each decision back. Never the live board.
-- [ ] 13. **README.** What the mod does, the two options, how the
+- [x] 13. **README.** What the mod does, the two options, how the
   operator installs it (real decision 1) and how to check it, and that
   answering from the board is TL-243.
 
@@ -568,6 +568,18 @@ Close:
   say what they prove. Nits: the README says how a runner seeds the board
   from `board.json` (in order, so the first is TL-1); the "searched
   first" grader reads the run's tool calls, which the grading script does.
+
+- **13. README.** mr-review: one blocker, applied: the folder marketplace
+  route needed a `marketplace.json` the folder does not have, so the
+  README gives one route, `CLAUDE_CODE_PLUGIN_DIRS` with an absolute path
+  (and `claude --plugin-dir` to try it in one session); `pluginConfigs`
+  then applies as written. Should-fix findings applied: the tsc path from
+  the plugin folder; the failure text (the result gains one line; the
+  "answered but not confirmed" case). Nits applied: the Inbox move needs an
+  Inbox; the eval runner is not in the repo; the install check answers the
+  question and looks for the "Board:" line. Deferred: the module line in
+  `kanban/CLAUDE.md` (standing approval in the operator's memory, but the
+  operator's word for this work was not to change CLAUDE.md).
 
 ## Decided (the operator may change any of them)
 
