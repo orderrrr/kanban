@@ -562,6 +562,56 @@ colour half of 17.
   `ab81049`, 19 `b52abf0`, 26 (docs) `9f42e8d`, 24 `f5aabc3` (was
   `d273166`), 25 `9337709` (was `db39dac`), 26 `47a7fb8`.
 
+## Web gate
+
+Run on 01/12/2026 in a worktree from main at `9d85ce8`, over the web items
+13 to 26. Each round: `mr-review` and a `WEB_STYLE.md` pass, in separate
+subagents; `npm run check` and `npm test` after each chunk; `search.mjs` in
+Chromium and Zen on its own server (port 4198) with a private copy of
+`browser.mjs` (ports 9391 and 9392).
+
+- **Round 1.** WEB_STYLE: the trash hover's `#ffcecb` copied
+  `ticketTints.red.border` (2.1): now passed as `--remove-shade`
+  (`7944a01`). mr-review: the selection outline and the decision line's
+  border were literals, while the tint test checks `pageColours.link` and
+  `stageColours.in_progress` (2.1): the card now uses those values
+  (`73b6457`); the browser's own clear button beside the Close button on a
+  phone: the box is now `type="text"` with `enterkeyhint="search"` and
+  `autocomplete="off"` (`3b7f90c`); the colour row's check went back to an
+  answered colour while a later choice waited: it now stays on the waiting
+  choice, with a test that fails without the fix (`3f34f36`); two stale
+  changelog lines (`88f2173`). Decided: "ab cd" shows "Nothing found", not
+  the hint (rule 1 allows it; left).
+- **Round 2.** WEB_STYLE: the header's Decisions count and button border
+  still copied the In progress orange (2.1): the layout passes it once as
+  `--waiting` for the card, `HeaderButton` and `DecisionsButton`
+  (`0649086`); the colour row's header comment (6.2) and a test for a refused
+  last choice in a queue (7.1) (`ccc7cbb`). mr-review: the editor's dashed
+  outline comment said 3:1 on a card, but it is 2.65 to 2.82 on the tints
+  (comment corrected, the outline kept light by its stated choice); a note
+  on `autocomplete`; changelog wrap (`3c0b901`).
+- **Round 3.** WEB_STYLE: the card's comment said "the pill" where the
+  ticket and `stages.ts` say "the decision line" (6.1) (`963e29f`).
+  mr-review: nothing new.
+- **Round 4.** mr-review and WEB_STYLE: nothing new.
+- **Points left for the gate.** The clear button: fixed (above). The trash
+  literal: fixed (above). Item 19's arrow keys: still no committed browser
+  check, as `page.key` is uncommitted in the main checkout; a private run
+  with it passed in Chromium and Zen after the gate's fixes (Right three
+  times from None checks Yellow with focus on it, Left three times back to
+  None; Down then Enter in the search opens the second result). The mockup's
+  second line under a name match: not built (a scope question for the
+  operator). The server's search budget: confirmed on the binary: 100 "🙂"
+  after 278 encoded spaces is a 2,048-byte target and answers 200; after 280
+  spaces, 2,054 bytes, it answers 400, where the fake trims and answers. The
+  page cannot send it (its box stops at 100 UTF-16 units); server code, for
+  the server gate.
+- **Seen, not M22a.** `Board.svelte.test.ts`'s "scrolls as far in the same
+  time at 60 and at 120 frames a second" (UI2.V5) timed out at 5 s twice
+  under a loaded machine and passed on rerun, on main's code too.
+- `search.mjs` passes in Chromium and Zen at 390 and 1440 px after the last
+  fix; `npm run check` 0 errors, 0 warnings; `npm test` 1,296 passed.
+
 ## Server item reviews
 
 Items 9 to 12 were taken over by a new session on 01/12/2026, from the
