@@ -36,13 +36,18 @@ const seed_settings = std.fmt.comptimePrint(
 , .{cache_kib});
 
 /// A comment's text: a filler and its number, as long as a real one.
-const comment_filler = "A comment the bench seeds, about the work, number ";
+pub const comment_filler = "A comment the bench seeds, about the work, number ";
 /// The bytes of each comment's text: about 60, as the shape decided.
 const comment_text_bytes: u32 = comment_filler.len + number_digits_max;
 /// The digits of the largest `u32`, so `bufPrint` always fits.
-const number_digits_max: u32 = 10;
-/// A ticket's name: "Ticket " and its number.
-const name_bytes_max: u32 = "Ticket ".len + number_digits_max;
+pub const number_digits_max: u32 = 10;
+/// A comment's text: the filler, then its number padded to
+/// `number_digits_max` digits.
+const comment_format = std.fmt.comptimePrint("{{s}}{{d:0>{d}}}", .{number_digits_max});
+/// A ticket's name: `name_prefix` and its number.
+pub const name_prefix = "Ticket ";
+/// The longest name: the prefix and any `u32`.
+const name_bytes_max: u32 = name_prefix.len + number_digits_max;
 
 /// The SQL both boards' seeds run, one text for each table, so the two
 /// cannot drift apart. A ticket is made and last changed at the same time.
@@ -190,8 +195,8 @@ fn search_optimize(database: *sqlite.Database) !void {
 /// Ticket `number`'s name, written into `buffer`.
 fn ticket_name(buffer: *[name_bytes_max]u8, number: u32) []const u8 {
     std.debug.assert(number >= 1);
-    // The buffer holds "Ticket " and any `u32` (comptime above).
-    return std.fmt.bufPrint(buffer, "Ticket {d}", .{number}) catch unreachable;
+    // The buffer holds the prefix and any `u32` (comptime above).
+    return std.fmt.bufPrint(buffer, name_prefix ++ "{d}", .{number}) catch unreachable;
 }
 
 /// Makes and migrates the file at `path` through the store, as the server
@@ -348,7 +353,7 @@ fn comments_write(batch: *Batch, shape: *const Shape) !void {
     while (number <= shape.comment_count()) : (number += 1) {
         // The buffer holds the filler and any `u32`, zero-padded (comptime
         // above).
-        const text = std.fmt.bufPrint(&text_buffer, "{s}{d:0>10}", .{
+        const text = std.fmt.bufPrint(&text_buffer, comment_format, .{
             comment_filler,
             number,
         }) catch unreachable;

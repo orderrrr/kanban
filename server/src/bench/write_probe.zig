@@ -29,6 +29,8 @@
 //!   packed copies it first makes beside it, at the store's page size and
 //!   at SQLite's default. Delete the copies, `probe-read-1k.db` and
 //!   `probe-read-4k.db`, after each run: a run refuses to start over them.
+//! - G, in `search_probe.zig`, run on its own with `KANBAN_PROBE_SEARCH_DIR`:
+//!   the write time and size of the search index, and its slowest searches.
 //!
 //! Each run changes its clones and, as the store closes, folds their logs
 //! in: make fresh clones before every run (macOS's `/bin/cp -c`), of kept
@@ -168,7 +170,7 @@ fn rounds_run(board_store: *store.Store, io: std.Io, recorder: anytype) !void {
 /// Opens the store on an existing clone at `path`: a missing one is an
 /// error, not a new empty board. A failure's words go in `diagnostics`, for
 /// the test to print once with the error.
-fn store_open(
+pub fn store_open(
     board_store: *store.Store,
     io: std.Io,
     path: [:0]const u8,
@@ -507,7 +509,7 @@ const Pages = struct {
         // The store opened the file at its page size, the log buffer's.
         const page_bytes_opened = try store.migrations.page_bytes_read(database);
         std.debug.assert(page_bytes_opened == page_bytes);
-        const page_count: u32 = @intCast(try pragma_integer(database, "PRAGMA page_count"));
+        const page_count: u32 = @intCast(try integer_read(database, "PRAGMA page_count"));
         std.debug.assert(page_count >= 1);
 
         const page_names = try allocator.alloc(?u8, page_count);
@@ -657,16 +659,19 @@ const Share = struct {
     }
 };
 
-/// The one integer a pragma gives.
-fn pragma_integer(database: *sqlite.Database, pragma: [:0]const u8) !i64 {
-    std.debug.assert(std.mem.startsWith(u8, pragma, "PRAGMA "));
-    var statement = try database.prepare(pragma);
+/// The one integer that `sql`, a pragma or a query of one value, gives: in
+/// one row.
+pub fn integer_read(database: *sqlite.Database, sql: [:0]const u8) !i64 {
+    std.debug.assert(sql.len >= 1);
+    var statement = try database.prepare(sql);
     defer statement.finalize();
 
-    // A pragma that gives a value gives it in one row.
     const answer = try statement.step();
     std.debug.assert(answer == .row);
-    return statement.column_integer(0);
+    const value = statement.column_integer(0);
+    const end = try statement.step();
+    std.debug.assert(end == .done);
+    return value;
 }
 
 /// D: the log frames of each kind of change, by table or index.

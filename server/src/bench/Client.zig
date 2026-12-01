@@ -187,10 +187,27 @@ fn connection_open(io: std.Io, connection: Connection) !std.Io.net.Stream {
 /// `AnswerStatus`.
 pub fn send_now(client: *Client, io: std.Io, request: *const Request) !Answer {
     const answer = try client.send(io, request, std.Io.Clock.awake.now(io));
+    return send_now_checked(&answer);
+}
+
+/// Connects, then sends `request`, timed from when it is sent, so the
+/// connect is left out, as the load's sends are; an answer that is not 2xx
+/// is `AnswerStatus`.
+pub fn send_now_connected(client: *Client, io: std.Io, request: *const Request) !Answer {
+    const stream = try client.connect(io);
+    defer stream.close(io);
+
+    const answer = try client.send_on(io, stream, request, std.Io.Clock.awake.now(io));
+    return send_now_checked(&answer);
+}
+
+/// `answer` when it is 2xx, else `AnswerStatus`.
+fn send_now_checked(answer: *const Answer) error{AnswerStatus}!Answer {
     if (!answer.success()) return error.AnswerStatus;
     std.debug.assert(answer.status >= 200);
+    std.debug.assert(answer.status <= 299);
     std.debug.assert(answer.body.len <= answer_bytes_max);
-    return answer;
+    return answer.*;
 }
 
 /// Writes the request's head, with the Host the server answers (its own

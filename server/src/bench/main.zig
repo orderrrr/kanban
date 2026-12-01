@@ -1,7 +1,8 @@
 //! The bench's entry point: reads the arguments, makes sure both boards are
-//! kept in `--dir`, runs the load on the full board and the one-level case
-//! on the other, each with its own server, then prints the report, writes it
-//! to `--dir`, and exits 1 when a target is missed.
+//! kept in `--dir`, runs the load and then the search case on the full
+//! board, and the one-level case on the other, each board with its own
+//! server, then prints the report, writes it to `--dir`, and exits 1 when a
+//! target is missed.
 
 const std = @import("std");
 const log = @import("log");
@@ -15,6 +16,7 @@ const files = @import("files.zig");
 const sqlite = @import("sqlite");
 const load = @import("load.zig");
 const one_level = @import("one_level.zig");
+const search = @import("search.zig");
 const seed = @import("seed.zig");
 const bench_options = @import("bench_options");
 
@@ -193,6 +195,11 @@ fn serve_case_run(
     case: *const Case,
 ) !void {
     std.debug.assert(port >= 1);
+
+    const answer_buffer = try gpa.create([Client.answer_bytes_max]u8);
+    defer gpa.destroy(answer_buffer);
+
+    var client: Client = .{ .port = port, .answer_buffer = answer_buffer };
     switch (case.*) {
         .load => |load_case| {
             std.debug.assert(load_case.shape.ticket_count >= 1);
@@ -203,13 +210,10 @@ fn serve_case_run(
                 .client_count = load_case.client_count,
             };
             try load.run(records, gpa, io, &options);
+            search.run(records, io, &client, load_case.shape);
         },
         .one_level => |sub_ticket_count| {
             std.debug.assert(sub_ticket_count >= 2);
-            const answer_buffer = try gpa.create([Client.answer_bytes_max]u8);
-            defer gpa.destroy(answer_buffer);
-
-            var client: Client = .{ .port = port, .answer_buffer = answer_buffer };
             try one_level.run(records, io, &client, sub_ticket_count);
         },
     }

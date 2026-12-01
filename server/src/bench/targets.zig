@@ -31,11 +31,16 @@ pub const Operation = enum {
     // Live updates, during the load mix.
     sse_delivery,
     re_read,
+    // On the full-size file, after the load mix: searches that find their
+    // text exactly, and those that match by the fuzzy rule or not at all.
+    search_found,
+    search_fuzzy,
 
     /// Its 99th percentile target, or null for one that is only recorded: the
     /// move to the middle of a column and the re-key grow with the column
-    /// (design section 3), and the re-read informs the choice of how live
-    /// updates work after this (design section 10).
+    /// (design section 3), the re-read informs the choice of how live
+    /// updates work after this (design section 10), and search has no target
+    /// (M22a: its times at full size are recorded).
     pub fn target_microseconds(operation: Operation) ?u32 {
         return switch (operation) {
             .level_read,
@@ -60,6 +65,7 @@ pub const Operation = enum {
             => change_microseconds_max,
             .sse_delivery => delivery_microseconds_max,
             .one_level_move_middle, .one_level_rekey, .re_read => null,
+            .search_found, .search_fuzzy => null,
         };
     }
 
@@ -149,6 +155,8 @@ test "each operation has its section 4 target" {
         .{ .operation = .one_level_rekey, .target = null },
         .{ .operation = .sse_delivery, .target = 200_000 },
         .{ .operation = .re_read, .target = null },
+        .{ .operation = .search_found, .target = null },
+        .{ .operation = .search_fuzzy, .target = null },
     };
     try std.testing.expectEqual(std.enums.values(Operation).len, cases.len);
     for (cases) |case| {

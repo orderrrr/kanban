@@ -102,8 +102,9 @@ pub const Records = struct {
         records.held_up_count += 1;
     }
 
-    /// Counts `count` failures of `operation` that no send made: changes a
-    /// stream never had an event for.
+    /// Counts `count` failures of `operation` outside the load mix's own
+    /// sends: changes a stream never had an event for, failed re-reads and
+    /// failed searches.
     pub fn failures_add(
         records: *Records,
         io: std.Io,
@@ -664,10 +665,10 @@ fn request_build_body(
     };
 }
 
-/// The small board of the seam tests: 4 levels of 1,600, 50 children a
-/// parent, so its top columns of 400 hold a level's first 50 and three next
-/// pages of 100, as the re-reader reads.
-const test_shape: Shape = .{
+/// The small board of the seam tests, the search case's and probe G's too:
+/// 4 levels of 1,600, 50 children a parent, so its top columns of 400 hold a
+/// level's first 50 and three next pages of 100, as the re-reader reads.
+pub const test_shape: Shape = .{
     .ticket_count = 6_400,
     .level_count = 4,
     .children_per_parent = 50,

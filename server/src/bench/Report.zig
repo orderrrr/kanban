@@ -24,7 +24,7 @@ board_server: Served,
 one_level_server: ?Served,
 
 /// The longest report: a line for each operation and a few more.
-pub const text_bytes_max: u32 = 8 * 1024;
+pub const text_bytes_max: u32 = 12 * 1024;
 const table_head = "Operation                Count   p50 ms   p99 ms   Max ms Target ms Failures" ++
     "  Verdict\n";
 const table_line_format = "{s:<22}{d:>8}{s:>9}{s:>9}{s:>9}{s:>10}{d:>9}  {t}\n";
@@ -38,9 +38,9 @@ const operation_name_bytes_max: u32 = 21;
 const table_line_bytes_max: u32 = 128;
 const other_line_bytes_max: u32 = 512;
 /// The report's lines past the table: its head, a blank line, two servers,
-/// the slow connects, the held-up sends, the changes, the re-read's two and
-/// the result.
-const other_line_count: u32 = 10;
+/// the slow connects, the held-up sends, the changes, the re-read's two, the
+/// search's one and the result.
+const other_line_count: u32 = 11;
 
 comptime {
     for (std.enums.values(targets.Operation)) |operation| {
@@ -203,6 +203,8 @@ pub fn write(report: *const Report, writer: *std.Io.Writer) !void {
     try writer.writeAll("The re-read (re_read) runs during the load run, so the load's times" ++
         " include its requests.\nIt joins the costliest level and sidebar re-reads, so it is an" ++
         " upper bound on a page's re-read.\n");
+    try writer.writeAll("The searches (search_found, search_fuzzy) run after the load run," ++
+        " from one client, with no other load.\n");
     const result = if (report.passed()) "passed" else "missed";
     try writer.print("Result: {s}\n", .{result});
 }
@@ -315,6 +317,8 @@ test "a report from known records writes each line" {
         "The re-read (re_read) runs during the load run, so the load's times include its requests.",
         "It joins the costliest level and sidebar re-reads, so it is an upper bound on a page's" ++
             " re-read.",
+        "The searches (search_found, search_fuzzy) run after the load run, from one client," ++
+            " with no other load.",
         "Result: missed",
     };
     // Each is a whole line of the report.
