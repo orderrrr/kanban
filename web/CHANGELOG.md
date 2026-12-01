@@ -106,6 +106,9 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
 - An address that names no ticket on the board says so in the message banner, "TL-99999 is not
   on the board." or, when it is not a ticket ID, "That address names no ticket.", and is replaced
   with all tickets, so Back skips it.
+- A carried card held within 40px of a column's top or bottom edge scrolls the column, faster
+  nearer the edge, so it can land below the cards in sight; near the board's sides the board
+  scrolls sideways, and on a phone the page scrolls.
 - Level reads (M20): the page reads one level at a time and never the whole board.
   - Each column shows its first 50 cards and its total count; scrolling near a column's end
     loads 100 more. Headers and stage tabs give the total count, and Alt with Left or Right, or a

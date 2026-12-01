@@ -11,7 +11,7 @@
 	import { phoneQuery } from './layout';
 	import type { OnEdit } from './edits';
 	import type { Lifted } from './lift';
-	import { contains, landingIndex, middlesOf, pressToLift } from './lift';
+	import { contains, edgeSpeed, landingIndex, middlesOf, pressToLift } from './lift';
 	import type { Box } from './select';
 	import { overlaps, visiblePart, pressToSelect } from './select';
 	import StageTabs from './StageTabs.svelte';
@@ -120,8 +120,15 @@
 		return Math.max(-tiltMax, Math.min(tiltMax, sideways * tiltPerPixel));
 	}
 
+	// The cards carried, which stay the same through a carry while `carried`
+	// changes on every move of the pointer. A column's cards follow this, not
+	// `carried`, so a column is drawn again only when what it holds changes:
+	// each drawing starts its cards' glides afresh, and a glide started afresh
+	// on every move drifts out of place.
+	const carriedGroup = $derived(carried === null ? null : carried.group);
+
 	function isCarried(ticket: ShownCard): boolean {
-		return carried?.group.some((member) => member.id === ticket.id) ?? false;
+		return carriedGroup?.some((member) => member.id === ticket.id) ?? false;
 	}
 
 	function shownIn(column: ColumnName): ShownCard[] {
@@ -175,6 +182,79 @@
 		);
 	}
 
+	// While a card is carried, what is under the pointer scrolls when the
+	// pointer is near its edge, so the card can land in a part not yet in
+	// sight. One frame of it is waiting at a time.
+	let edgeFrame = 0;
+
+	function startEdgeScroll(): void {
+		cancelAnimationFrame(edgeFrame);
+		edgeFrame = requestAnimationFrame(scrollAtEdges);
+	}
+
+	function stopEdgeScroll(): void {
+		cancelAnimationFrame(edgeFrame);
+	}
+
+	// The board may go while a card is carried, as when another ticket opens.
+	$effect(() => stopEdgeScroll);
+
+	// Scrolls one frame's worth. When anything moved, the cards moved under a
+	// pointer that stayed still, so where the card would land is found again,
+	// as after a pointer move. The carry changes only when that place does:
+	// each change draws the columns again and starts their cards' glides
+	// afresh, so a change on every frame would keep them gliding without end.
+	function scrollAtEdges(): void {
+		if (carried === null) return;
+		if (scrollUnder(carried.x, carried.y)) {
+			const target = targetAt(carried.x, carried.y, carried.group);
+			if (!sameTarget(target, carried.target)) carried = { ...carried, target };
+		}
+		edgeFrame = requestAnimationFrame(scrollAtEdges);
+	}
+
+	function sameTarget(one: Target | null, other: Target | null): boolean {
+		if (one === null || other === null) return one === other;
+		if (one.onTab || other.onTab) return one.onTab === other.onTab && one.column === other.column;
+		return one.column === other.column && one.index === other.index;
+	}
+
+	// Scrolls what is under the point by its `edgeSpeed`, and says whether
+	// anything moved. On a narrow screen the page is what scrolls up and down,
+	// as it holds the one column shown. Otherwise the column's list under the
+	// point scrolls up and down, and the board sideways.
+	function scrollUnder(x: number, y: number): boolean {
+		if (board === null) return false;
+		if (narrow) {
+			return scrollAlong(document.documentElement, 'scrollTop', edgeSpeed(y, 0, innerHeight));
+		}
+		let sideways = false;
+		if (contains(board, x, y)) {
+			const area = board.getBoundingClientRect();
+			sideways = scrollAlong(board, 'scrollLeft', edgeSpeed(x, area.left, area.right));
+		}
+		const list = [...board.querySelectorAll('[data-column] > ul')].find((each) =>
+			contains(each, x, y)
+		);
+		if (list === undefined) return sideways;
+		const box = list.getBoundingClientRect();
+		const down = scrollAlong(list, 'scrollTop', edgeSpeed(y, box.top, box.bottom));
+		return sideways || down;
+	}
+
+	// Scrolls `element` by `distance` along one axis, and says whether it
+	// moved: at its end it does not.
+	function scrollAlong(
+		element: Element,
+		axis: 'scrollTop' | 'scrollLeft',
+		distance: number
+	): boolean {
+		if (distance === 0) return false;
+		const before = element[axis];
+		element[axis] = before + distance;
+		return element[axis] !== before;
+	}
+
 	function press(event: PointerEvent, ticket: ShownCard): void {
 		if (!(event.currentTarget instanceof HTMLElement)) return;
 		pressToLift(event, event.currentTarget, {
@@ -184,6 +264,7 @@
 				const group = groupFor(ticket);
 				const target: Target = { onTab: false, ...placeOf(ticket) };
 				carried = { ticket, group, lifted, x, y, target, tilt: 0, landing: null };
+				startEdgeScroll();
 			},
 			onMove: (x, y) => {
 				if (carried === null) return;
@@ -196,9 +277,11 @@
 				}, tiltRestMilliseconds);
 			},
 			onDrop: () => {
+				stopEdgeScroll();
 				void drop();
 			},
 			onCancel: () => {
+				stopEdgeScroll();
 				clearTimeout(straighten);
 				carried = null;
 			}

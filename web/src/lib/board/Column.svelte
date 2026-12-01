@@ -259,6 +259,9 @@
 		flex: 0 1 auto;
 		min-height: 0;
 		overflow-y: auto;
+		/* Cards glide up and down only; a glide cut short can lean a card
+		   sideways for a moment, which must not bring a sideways scroll bar. */
+		overflow-x: hidden;
 		display: flex;
 		flex-direction: column;
 		gap: 10px;

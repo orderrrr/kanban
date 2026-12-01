@@ -13,6 +13,7 @@ const today = '2026-11-03';
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 function renderBoard() {
@@ -510,7 +511,9 @@ describe('a level with more tickets than it has loaded', () => {
 		});
 	}
 
-	async function carry(name: string, toX: number, toY: number): Promise<void> {
+	// Lifts the card named `name`, pressed in the In progress column, and
+	// holds it at (toX, toY).
+	async function hold(name: string, toX: number, toY: number): Promise<void> {
 		const card = screen.getByRole('heading', { name });
 		await fireEvent.pointerDown(card, { button: 0, isPrimary: true, clientX: 700, clientY: 150 });
 		const moveTo = (x: number, y: number) =>
@@ -519,8 +522,195 @@ describe('a level with more tickets than it has loaded', () => {
 			);
 		moveTo(700, 170);
 		moveTo(toX, toY);
+	}
+
+	async function carry(name: string, toX: number, toY: number): Promise<void> {
+		await hold(name, toX, toY);
 		window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
 	}
+
+	function renderWideLevel(onEdit = vi.fn(async () => true)) {
+		return render(Board, {
+			level: wideLevel(),
+			today,
+			onEdit,
+			onOpen: () => {},
+			onCardDecisions: () => {},
+			onMore: () => {}
+		});
+	}
+
+	describe('held at an edge', () => {
+		afterEach(() => {
+			document.documentElement.scrollTop = 0;
+		});
+
+		// Animation frames run only when the test runs them.
+		function stubFrames(): { run: (count: number) => void } {
+			const waiting = new Map<number, FrameRequestCallback>();
+			let made = 0;
+			vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+				made++;
+				waiting.set(made, callback);
+				return made;
+			});
+			vi.stubGlobal('cancelAnimationFrame', (id: number) => waiting.delete(id));
+			return {
+				run(count) {
+					for (let frame = 0; frame < count; frame++) {
+						const due = [...waiting.values()];
+						waiting.clear();
+						for (const callback of due) callback(frame * 16);
+					}
+				}
+			};
+		}
+
+		// jsdom has no layout: as `useLayout`, but the board is `boardWidth`
+		// wide and 2000px high, its columns moved left by how far it is
+		// scrolled, and each row of a list is 100px high, one under the other,
+		// moved up by how far its list is scrolled.
+		function useScrollingLayout(boardWidth = 1200): void {
+			vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+				this: Element
+			) {
+				const tab = this.closest('[role="tab"]');
+				if (tab !== null) {
+					const at = columns.findIndex((column) =>
+						tab.textContent?.trim().startsWith(columnTitles[column])
+					);
+					return DOMRect.fromRect({ x: at * 100, y: 2100, width: 100, height: 48 });
+				}
+				if (this.querySelector(':scope > [data-column]') !== null) {
+					return DOMRect.fromRect({ x: 0, y: 0, width: boardWidth, height: 2000 });
+				}
+				const area = this.closest('[data-column]');
+				const at = columns.findIndex((column) => area?.getAttribute('data-column') === column);
+				const left = at * 300 - (area?.parentElement?.scrollLeft ?? 0);
+				const row = this.closest('li');
+				const list = row?.parentElement;
+				if (row !== null && list !== null && list !== undefined) {
+					const top = [...list.children].indexOf(row) * 100 - list.scrollTop;
+					return DOMRect.fromRect({ x: left + 10, y: top, width: 270, height: 100 });
+				}
+				if (area !== null) return DOMRect.fromRect({ x: left, y: 0, width: 290, height: 2000 });
+				return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+			});
+		}
+
+		function toDoList(): HTMLElement {
+			return within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
+		}
+
+		// 10px above the To do list's bottom edge, where it scrolls 15px a frame.
+		const nearToDoBottom = [450, 1990] as const;
+
+		it('scrolls the column under the card each frame', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(3);
+			expect(toDoList().scrollTop).toBe(45);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('does not scroll a column while the card is away from its edges', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', 450, 1000);
+			frames.run(3);
+			expect(toDoList().scrollTop).toBe(0);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('lands the card where the scroll brought it, though the pointer stayed still', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			const onEdit = vi.fn(async () => true);
+			renderWideLevel(onEdit);
+			// Before the scroll it would land 20th, after the last row in sight.
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(12);
+			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+			await vi.waitFor(() =>
+				expect(onEdit).toHaveBeenCalledWith({
+					kind: 'moveTicket',
+					ticketId: 'TL-1',
+					column: 'todo',
+					index: 21
+				})
+			);
+		});
+
+		it('scrolls the board sideways under a card held at its right edge, to land in the column brought there', async () => {
+			// The board ends 10px right of the pointer, which is in the space
+			// between In progress (600 to 890) and Done (900 to 1190).
+			useScrollingLayout(905);
+			const frames = stubFrames();
+			const onEdit = vi.fn(async () => true);
+			renderWideLevel(onEdit);
+			await hold('Moving', 895, 1000);
+			frames.run(1);
+			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+			await vi.waitFor(() =>
+				expect(onEdit).toHaveBeenCalledWith({
+					kind: 'moveTicket',
+					ticketId: 'TL-1',
+					column: 'done',
+					index: 1
+				})
+			);
+		});
+
+		it('scrolls the page on a narrow screen, where the page holds the column', async () => {
+			window.innerWidth = 699;
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', 700, window.innerHeight - 10);
+			frames.run(3);
+			expect(document.documentElement.scrollTop).toBe(45);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+		});
+
+		it('stops scrolling at the drop', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			const onEdit = vi.fn(async () => true);
+			renderWideLevel(onEdit);
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(1);
+			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));
+			await vi.waitFor(() => expect(onEdit).toHaveBeenCalled());
+			frames.run(3);
+			expect(toDoList().scrollTop).toBe(15);
+		});
+
+		it('stops scrolling when the carry is given up', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			frames.run(1);
+			window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
+			frames.run(3);
+			expect(toDoList().scrollTop).toBe(15);
+		});
+
+		it('stops scrolling when the board is taken off the page', async () => {
+			useScrollingLayout();
+			const frames = stubFrames();
+			const { unmount } = renderWideLevel();
+			await hold('Moving', ...nearToDoBottom);
+			const list = toDoList();
+			frames.run(1);
+			unmount();
+			frames.run(3);
+			expect(list.scrollTop).toBe(15);
+		});
+	});
 
 	it('drops a card below the last loaded card just after it, in sight', async () => {
 		useLayout();
