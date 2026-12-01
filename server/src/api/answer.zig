@@ -480,7 +480,7 @@ fn card(json: *Json, given: *const TicketCard) Json.Error!void {
     try json.objectField("progress");
     try progress(json, &given.progress);
     try json.objectField("commentCount");
-    try json.write(given.comment_count);
+    try json.write(given.comment_total);
     try json.objectField("openDecisions");
     std.debug.assert(given.decision_open_count <= board.limits.decision_count_max);
     try json.write(given.decision_open_count);
@@ -630,7 +630,7 @@ const testing = struct {
             .name_bytes = name.len,
             .rank_buffer = undefined,
             .rank_bytes = @intCast(rank.len),
-            .comment_count = 2,
+            .comment_total = 2,
             .progress = .init(.{ .backlog = 1, .todo = 0, .in_progress = 3, .done = 0 }),
             .decision_open_count = 1,
             .colour = .red,

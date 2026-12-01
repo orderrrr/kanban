@@ -228,12 +228,12 @@ fn add_rollup_rows(
 /// top). Named, so the two numbers cannot be swapped.
 const TestCard = struct { parent: ?u32, number: u32 };
 
-/// The comment count shown on ticket `number`'s card in its level, for a test.
-fn test_comment_count(store: *Store, wanted: TestCard) !u32 {
+/// The comment total shown on ticket `number`'s card in its level, for a test.
+fn test_card_comment_total(store: *Store, wanted: TestCard) !u32 {
     var level: levels.Level = undefined;
     try levels.get_level(&store.readers[0], wanted.parent, &level);
     for (level.columns.getPtr(.backlog).page.slice()) |*card| {
-        if (card.number == wanted.number) return card.comment_count;
+        if (card.number == wanted.number) return card.comment_total;
     }
     return error.TestUnexpectedResult;
 }
@@ -385,7 +385,7 @@ test "a ticket remove under damaged comment totals is Corrupt and removes nothin
 
 // Adds a comment to a top-level ticket and one to a ticket at depth 3: each
 // comes back trimmed, numbered in order, on its ticket, at the time given,
-// and the ticket's card counts it.
+// and the card of its ticket and of each ticket above it counts it.
 test "a comment is added to a ticket at the top and at depth 3" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -407,9 +407,11 @@ test "a comment is added to a ticket at the top and at depth 3" {
 
     const level_top: ?u32 = null;
     const top_card: TestCard = .{ .parent = level_top, .number = 1 };
-    try std.testing.expectEqual(1, try test_comment_count(&store, top_card));
-    try std.testing.expectEqual(1, try test_comment_count(&store, .{ .parent = 2, .number = 3 }));
-    try std.testing.expectEqual(0, try test_comment_count(&store, .{ .parent = 1, .number = 2 }));
+    try std.testing.expectEqual(2, try test_card_comment_total(&store, top_card));
+    const middle_card: TestCard = .{ .parent = 1, .number = 2 };
+    try std.testing.expectEqual(1, try test_card_comment_total(&store, middle_card));
+    const deep_card: TestCard = .{ .parent = 2, .number = 3 };
+    try std.testing.expectEqual(1, try test_card_comment_total(&store, deep_card));
     try testing.expect_counts(&store);
 }
 
@@ -450,7 +452,7 @@ test "a comment is refused for a missing ticket, then for its text, in order" {
     try add(&store, 1, "Looks good", &testing.now, &comment);
     try std.testing.expectEqual(1, comment.number);
     const top_card: TestCard = .{ .parent = level_top, .number = 1 };
-    try std.testing.expectEqual(1, try test_comment_count(&store, top_card));
+    try std.testing.expectEqual(1, try test_card_comment_total(&store, top_card));
     try testing.expect_counts(&store);
 }
 
@@ -605,14 +607,14 @@ test "a comment is removed, once, and its number is never given again" {
     try remove(&store, 1);
     const level_top: ?u32 = null;
     const card: TestCard = .{ .parent = level_top, .number = 1 };
-    try std.testing.expectEqual(1, try test_comment_count(&store, card));
+    try std.testing.expectEqual(1, try test_card_comment_total(&store, card));
     try std.testing.expectError(error.NotFound, remove(&store, 1));
     try std.testing.expectError(error.NotFound, remove(&store, 9));
     try add(&store, 1, "Third", &testing.now, &comment);
     try std.testing.expectEqual(3, comment.number);
     try remove(&store, 2);
     try remove(&store, 3);
-    try std.testing.expectEqual(0, try test_comment_count(&store, card));
+    try std.testing.expectEqual(0, try test_card_comment_total(&store, card));
     try testing.expect_counts(&store);
 }
 
@@ -684,7 +686,7 @@ test "a ticket removed with its comments takes them from the board's count" {
     try std.testing.expectError(error.NotFound, remove(&store, 2));
     const level_top: ?u32 = null;
     const parent_card: TestCard = .{ .parent = level_top, .number = 1 };
-    try std.testing.expectEqual(1, try test_comment_count(&store, parent_card));
+    try std.testing.expectEqual(1, try test_card_comment_total(&store, parent_card));
     // Two places again, and no more.
     try add(&store, 1, "Room", &testing.now, &comment);
     try add(&store, 1, "Room", &testing.now, &comment);
@@ -711,7 +713,7 @@ test "a ticket remove under a board count below its own comments is Corrupt" {
     try std.testing.expectError(error.Corrupt, tickets.remove(&store, 1));
     const level_top: ?u32 = null;
     const card: TestCard = .{ .parent = level_top, .number = 1 };
-    try std.testing.expectEqual(2, try test_comment_count(&store, card));
+    try std.testing.expectEqual(2, try test_card_comment_total(&store, card));
 }
 
 // Damaged counts set by SQL, one at a time: the board counting more comments

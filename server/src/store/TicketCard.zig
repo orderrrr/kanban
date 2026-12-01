@@ -1,5 +1,5 @@
 //! One ticket as a card on a level: no description, but its position key, its
-//! comment count and its sub-tickets' counts by stage.
+//! comment total and the counts by stage of the tickets below it.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -19,8 +19,8 @@ name_bytes: u8,
 /// Clients only compare it, to place a ticket among the cards they hold.
 rank_buffer: [board.limits.rank_bytes_max]u8,
 rank_bytes: u8,
-/// The comments on this ticket itself.
-comment_count: u32,
+/// The comments on this ticket and on every ticket below it.
+comment_total: u32,
 /// The tickets below it at any depth, by stage.
 progress: Progress,
 /// The open decisions on it and on every ticket below it.
@@ -32,7 +32,7 @@ colour: ?board.Colour,
 pub const Progress = std.enums.EnumArray(board.Stage, u32);
 
 /// The columns `read` takes, in its order, for a `SELECT` on `ticket`.
-pub const columns = "number, parent, stage, name, start_date, due_date, rank, comment_count, " ++
+pub const columns = "number, parent, stage, name, start_date, due_date, rank, comment_total, " ++
     "colour";
 
 const TicketCard = @This();
@@ -54,7 +54,8 @@ pub fn read(
     card.name_bytes = try row.name(statement, 3, &card.name_buffer);
     card.schedule = try row.schedule(statement, 4);
     card.rank_bytes = try row.rank(statement, 6, &card.rank_buffer);
-    card.comment_count = try row.count(statement, 7);
+    card.comment_total = try row.count(statement, 7);
+    if (card.comment_total > board.limits.comment_count_max) return error.Corrupt;
     card.colour = try row.colour(statement, 8);
     card.progress = progress;
     card.decision_open_count = decision_open_count;
@@ -78,18 +79,24 @@ pub fn rank(card: *const TicketCard) []const u8 {
 const test_insert = "INSERT INTO ticket (number, parent, depth, stage, rank, name, " ++
     "start_date, due_date, description, comment_count, created_at, updated_at) VALUES ";
 
+/// The `ticket` table with every column a card reads.
+fn test_schema(database: *sqlite.Database) !void {
+    try database.exec(migrations.all[0].sql);
+    // Migration 4 (index 3) adds the comment total, and 7 (index 6) the colour.
+    try database.exec(migrations.all[3].sql);
+    try database.exec(migrations.all[6].sql);
+}
+
 test "a ticket row reads back into a TicketCard" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
 
-    try database.exec(migrations.all[0].sql);
-    // Migration 7 (index 6) adds the colour column.
-    try database.exec(migrations.all[6].sql);
+    try test_schema(&database);
     try database.exec(test_insert ++
         \\(7, NULL, 1, 1, 'V001', 'Search index', '2026-11-29', '2026-12-06',
         \\  'Not on a card.', 3, 't', 't'),
         \\(8, NULL, 1, 1, printf('%.64c', 'V'), 'Longest key', NULL, NULL, '', 0, 't', 't');
-        \\UPDATE ticket SET colour = 4 WHERE number = 7;
+        \\UPDATE ticket SET colour = 4, comment_total = 12 WHERE number = 7;
     );
     var rows = try database.prepare("SELECT " ++ columns ++ " FROM ticket ORDER BY number");
     defer rows.finalize();
@@ -103,7 +110,8 @@ test "a ticket row reads back into a TicketCard" {
     try std.testing.expectEqualStrings("Search index", card.name());
     try std.testing.expectEqualStrings("2026-11-29", &card.schedule.dates.start);
     try std.testing.expectEqualStrings("V001", card.rank());
-    try std.testing.expectEqual(3, card.comment_count);
+    // The card counts the comments below it too, not only its own 3.
+    try std.testing.expectEqual(12, card.comment_total);
     try std.testing.expectEqual(3, card.progress.get(.done));
     try std.testing.expectEqual(board.Colour.blue, card.colour.?);
 
@@ -113,21 +121,23 @@ test "a ticket row reads back into a TicketCard" {
     try std.testing.expectEqual(null, card.colour);
 }
 
-// Each row breaks one thing only cards read: the key and the comment count.
+// Each row breaks one thing only cards read: the key and the comment total.
 // The columns cards share with tickets are tested in `Ticket.zig`.
 test "a card row the store could not have written is Corrupt" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
 
-    try database.exec(migrations.all[0].sql);
-    // Migration 7 (index 6) adds the colour column.
-    try database.exec(migrations.all[6].sql);
+    try test_schema(&database);
+    const sound = "(1, NULL, 1, 0, 'V', 'Name', NULL, NULL, '', 0, 't', 't');";
     const damaged = [_][:0]const u8{
         "(1, NULL, 1, 0, 'V0', 'Name', NULL, NULL, '', 0, 't', 't')",
         "(1, NULL, 1, 0, printf('%.65c', 'V'), 'Name', NULL, NULL, '', 0, 't', 't')",
         "(1, NULL, 1, 0, 'V-1', 'Name', NULL, NULL, '', 0, 't', 't')",
-        "(1, NULL, 1, 0, 'V', 'Name', NULL, NULL, '', -1, 't', 't')",
-        "(1, NULL, 1, 0, 'V', 'Name', NULL, NULL, '', 'x', 't', 't')",
+        sound ++ "UPDATE ticket SET comment_total = 'x'",
+        sound ++ std.fmt.comptimePrint(
+            "UPDATE ticket SET comment_total = {d}",
+            .{board.limits.comment_count_max + 1},
+        ),
     };
     for (damaged) |values| {
         try database.exec("DELETE FROM ticket");
