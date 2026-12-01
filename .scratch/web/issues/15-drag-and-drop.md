@@ -1,8 +1,10 @@
 # TL-271 Better drag and drop placing
 
-The operator asked on 01/12/2026 for better drag and drop, "specifically the moving stuff around when I drag into spots in between cards". This file has three parts: what is wrong with ours (measured), what four open-source projects do at a gap, and a plan of small test-first items. It is research and a plan; no code changed. The operator approves the plan before code.
+The operator asked on 01/12/2026 for better drag and drop, "specifically the moving stuff around when I drag into spots in between cards". This file has three parts: what is wrong with ours (measured), what four open-source projects do at a gap, and a plan of small test-first items.
 
-Branch `tl271` from main eae0801.
+Status: in progress. Plan approved by the operator on 01/12/2026 as written, items 1 to 9, with no flash after a drop.
+
+Branch `tl271` from main eae0801, rebased onto main 32b1894.
 
 ## 1. Ours today
 
