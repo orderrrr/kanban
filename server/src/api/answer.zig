@@ -141,7 +141,8 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
         try json.beginObject();
         try json.objectField("count");
         try json.write(column.count);
-        try page_cards(json, column.page.slice(), column.page.next);
+        const next = if (column.page.next) |*cursor| cursor else null;
+        try page_cards(json, column.page.slice(), next);
         try json.endObject();
     }
     try json.endObject();
@@ -151,10 +152,59 @@ pub fn level(json: *Json, given: *const levels.Level) Json.Error!void {
 /// `{ cards, next }`: `next` is the cursor text, or null at the column's end.
 pub fn column_page(json: *Json, page: *const levels.ColumnPage) Json.Error!void {
     std.debug.assert(page.card_count <= board.limits.column_page_card_count);
-    try json.beginObject();
-    try page_cards(json, page.slice(), page.next);
-    try json.endObject();
+    // One writer makes every column answer, whole or a page at a time.
+    var column_writer = try ColumnPageWriter.begin(json);
+    try column_writer.add(page.slice());
+    try column_writer.end(if (page.next) |*cursor| cursor else null);
 }
+
+/// A `column_page` answer written as its cards are read, one store page at a
+/// time, so an answer of many pages needs only one page's memory: `begin`,
+/// then `add` for each page in board order, then `end` with the cursor past
+/// the last card added.
+pub const ColumnPageWriter = struct {
+    json: *Json,
+    card_count: u32 = 0,
+    /// The last card added: the one a cursor at the end must name. Null
+    /// exactly while no card is added.
+    number_last: ?u32 = null,
+
+    /// Opens the page and its `cards`.
+    pub fn begin(json: *Json) Json.Error!ColumnPageWriter {
+        try json.beginObject();
+        try json.objectField("cards");
+        try json.beginArray();
+        return .{ .json = json };
+    }
+
+    /// Writes `cards`, the next in the column after those added before.
+    pub fn add(column_writer: *ColumnPageWriter, cards: []const TicketCard) Json.Error!void {
+        std.debug.assert(cards.len <= board.limits.column_page_card_count);
+        std.debug.assert(column_writer.card_count + cards.len <=
+            board.limits.column_first_card_count_max);
+        for (cards) |*given| try card(column_writer.json, given);
+        column_writer.card_count += @intCast(cards.len);
+        if (cards.len >= 1) column_writer.number_last = cards[cards.len - 1].number;
+    }
+
+    /// Closes `cards` and writes `next`: the cursor past the last card
+    /// added, or null at the column's end.
+    pub fn end(column_writer: *ColumnPageWriter, next: ?*const levels.Cursor) Json.Error!void {
+        std.debug.assert(column_writer.card_count <= board.limits.column_first_card_count_max);
+        if (column_writer.card_count == 0) std.debug.assert(column_writer.number_last == null);
+        if (column_writer.card_count >= 1) std.debug.assert(column_writer.number_last != null);
+        if (next) |cursor| {
+            std.debug.assert(column_writer.card_count >= 1);
+            std.debug.assert(cursor.number == column_writer.number_last.?);
+        }
+        try column_writer.json.endArray();
+        try column_writer.json.objectField("next");
+        try cursor_or_null(column_writer.json, next);
+        try column_writer.json.endObject();
+        // Poisoned, so a use after `end` traps in a safe build.
+        column_writer.* = undefined;
+    }
+};
 
 /// `{ comments, next }`: `next` is the last comment's ID, for `before=`, or
 /// null at the end.
@@ -448,8 +498,12 @@ fn colour(json: *Json, given: ?board.Colour) Json.Error!void {
 }
 
 /// The `cards` and `next` fields of a page of cards, inside its object.
-fn page_cards(json: *Json, cards: []const TicketCard, next: ?levels.Cursor) Json.Error!void {
-    if (next) |*cursor| {
+fn page_cards(
+    json: *Json,
+    cards: []const TicketCard,
+    next: ?*const levels.Cursor,
+) Json.Error!void {
+    if (next) |cursor| {
         std.debug.assert(cards.len >= 1);
         std.debug.assert(cursor.number == cards[cards.len - 1].number);
     }
@@ -458,7 +512,12 @@ fn page_cards(json: *Json, cards: []const TicketCard, next: ?levels.Cursor) Json
     for (cards) |*given| try card(json, given);
     try json.endArray();
     try json.objectField("next");
-    if (next) |*cursor| {
+    try cursor_or_null(json, next);
+}
+
+/// A column's cursor as its text, or null at the column's end.
+fn cursor_or_null(json: *Json, next: ?*const levels.Cursor) Json.Error!void {
+    if (next) |cursor| {
         var buffer: [column_cursor.text_bytes_max]u8 = undefined;
         try json.write(column_cursor.format(cursor, &buffer));
     } else {
@@ -713,6 +772,44 @@ test "a column page gives its cards and the cursor past them" {
     };
     const expected = "{\"cards\":[" ++ card_json ++ "],\"next\":\"7.2.V0V\"}";
     try testing.expect_json(expected, &page, column_page);
+}
+
+// Three cards written in two adds with an empty add between them, with a
+// cursor on the last, and an empty column's one empty add: each is the same
+// JSON as one `column_page` of those cards, which writes them in one add.
+test "a column page written a page at a time is the same as one written whole" {
+    var page: levels.ColumnPage = .{ .cards = undefined, .card_count = 3, .next = null };
+    for (page.cards[0..3], 7..) |*made, number| {
+        testing.card_make(made, @intCast(number), 4, "V0V");
+    }
+    page.next = .{
+        .number = 9,
+        .rekey_count = 2,
+        .rank_buffer = page.cards[2].rank_buffer,
+        .rank_bytes = 3,
+    };
+    const Pieces = struct {
+        fn write(json: *Json, given: *const levels.ColumnPage) Json.Error!void {
+            var column_writer = try ColumnPageWriter.begin(json);
+            try column_writer.add(given.slice()[0..2]);
+            try column_writer.add(given.slice()[0..0]);
+            try column_writer.add(given.slice()[2..]);
+            try column_writer.end(&given.next.?);
+        }
+        fn write_empty(json: *Json, given: *const levels.ColumnPage) Json.Error!void {
+            var column_writer = try ColumnPageWriter.begin(json);
+            try column_writer.add(given.slice());
+            try column_writer.end(null);
+        }
+    };
+    var whole_buffer: [16 * 1024]u8 = undefined;
+    var whole_writer: std.Io.Writer = .fixed(&whole_buffer);
+    var whole_json: Json = .{ .writer = &whole_writer, .options = options };
+    try column_page(&whole_json, &page);
+    try testing.expect_json(whole_writer.buffered(), &page, Pieces.write);
+
+    const empty: levels.ColumnPage = .{ .cards = undefined, .card_count = 0, .next = null };
+    try testing.expect_json("{\"cards\":[],\"next\":null}", &empty, Pieces.write_empty);
 }
 
 // The last page has no `next`; a full page with more after it names its last

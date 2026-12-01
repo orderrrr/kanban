@@ -232,7 +232,7 @@ Server:
   asserts), read from the query. `Query` takes `first` as a name, and the
   column route takes either name but not both. Tests: each case under "The
   new read" that is malformed, and the two good forms.
-- [ ] 4. **The answer, page by page.** A writer in `answer.zig` that begins
+- [x] 4. **The answer, page by page.** A writer in `answer.zig` that begins
   a `ColumnPage`, adds one page's cards at a time and ends it with `next`.
   Test: two pages written through it give the same JSON as one
   `column_page` with the same cards.
@@ -303,6 +303,13 @@ Web:
   - Applied, TIGER_STYLE.md: `name_first` gives `Malformed` for a missing or empty query in place of null, as its one caller did that (simpler return type); asserts on the slicing in `name_first`, and on the count's upper bound in `read`; the name's text named once.
   - Applied, mr-review: the comptime comment said a read "gives whole pages", which `first=150` does not; it now says the cap is a whole number of pages. `parse_count`'s comment no longer names a caller.
   - `zig build test-api test-board`: exit 0.
+
+- **TL-272.4 The answer, page by page** (01/12/2026). `answer.ColumnPageWriter`: `begin` opens the page, `add` writes one store page's cards, `end` writes `next`, checked against the last card added; `column_page` is now `begin`, one `add` and `end`, so one writer makes every column answer. Test, red first (it did not compile): three cards in two adds with an empty add between, and an empty column's one empty add, give the same JSON as `column_page`, whose own literal test is unchanged. Reviews (mr-review, STYLE.md, TIGER_STYLE.md, each in its own subagent):
+  - Applied, STYLE.md 3.6: `card_count` and `number_last` take their defaults where declared.
+  - Applied, TIGER_STYLE.md: the cursor goes by `*const` (76 bytes) to `end`, `cursor_or_null` and `page_cards`; the compound assert in `end` split; `end` asserts the count's cap and that `number_last` is null exactly while no card is added; a comment on why `end` poisons the writer; the test adds an empty page.
+  - Applied, mr-review: the empty case calls `add` as the route will; `column_page` made with the writer, so the two paths cannot drift.
+  - Not applied: a literal in place of the second writer in the test (mr-review nit). The test now proves that split adds equal one add; the literal test above it pins the JSON.
+  - `zig build test-api`: exit 0.
 
 ## Decided (the operator may change any of them)
 
