@@ -28,7 +28,13 @@
 	import SearchDialog from '../lib/board/SearchDialog.svelte';
 	import TicketView from '../lib/board/TicketView.svelte';
 	import type { Edit, PageData } from '../lib/board/edits';
-	import { failureMessage, isPageFault, readsComments, send } from '../lib/board/edits';
+	import {
+		editFailureMessage,
+		failureMessage,
+		isPageFault,
+		readsComments,
+		send
+	} from '../lib/board/edits';
 	import { getApi, getToday } from '../lib/context';
 	import { durationLong, durationShort, easing, motion } from '../lib/motion';
 	import type { Column, ColumnPage, Level, SearchResult } from '../lib/types';
@@ -747,7 +753,7 @@
 			return true;
 		} catch (error) {
 			if (isPageFault(error)) console.error(error);
-			message = { text: failureMessage(error), from: 'other' };
+			message = { text: editFailureMessage(error, change), from: 'other' };
 			return false;
 		}
 	}
@@ -869,27 +875,31 @@
 	{:else if load.status === 'loading'}
 		<p class="status">Loading the board…</p>
 	{:else}
-		{#if newVersionReady}
-			<div
-				class="message"
-				role="alert"
-				transition:slide={{ duration: motion(durationShort), easing }}
-			>
-				<p>A new version of the board is ready.</p>
-				<SmallButton onclick={reloadPage}>Reload</SmallButton>
-				<SmallButton onclick={() => (newVersionReady = false)}>Dismiss</SmallButton>
-			</div>
-		{/if}
-		{#if shownMessage !== null}
-			<div
-				class="message"
-				role="alert"
-				transition:slide={{ duration: motion(durationShort), easing }}
-			>
-				<p>{shownMessage}</p>
-				<SmallButton onclick={dismiss}>Dismiss</SmallButton>
-			</div>
-		{/if}
+		<!-- Both banners lie over the top of the page, so nothing under them
+		     moves when one shows or goes. -->
+		<div class="messages">
+			{#if newVersionReady}
+				<div
+					class="message"
+					role="alert"
+					transition:slide={{ duration: motion(durationShort), easing }}
+				>
+					<p>A new version of the board is ready.</p>
+					<SmallButton onclick={reloadPage}>Reload</SmallButton>
+					<SmallButton onclick={() => (newVersionReady = false)}>Dismiss</SmallButton>
+				</div>
+			{/if}
+			{#if shownMessage !== null}
+				<div
+					class="message"
+					role="alert"
+					transition:slide={{ duration: motion(durationShort), easing }}
+				>
+					<p>{shownMessage}</p>
+					<SmallButton onclick={dismiss}>Dismiss</SmallButton>
+				</div>
+			{/if}
+		</div>
 		{#if openLevel === undefined}
 			<div class="view" in:fly={{ y: 8, duration: motion(durationLong), easing }}>
 				<PageHeader steps={[]} current={null}>
@@ -1017,6 +1027,28 @@
 		min-height: 0;
 	}
 
+	/* It holds the banners over the board and the sidebars, as they say what
+	   just went wrong, but under a list the user opens from the header. It
+	   lies over the top of the board, just under the header, so the trail
+	   and the header's buttons stay in sight. It is centred on the window,
+	   and keeps as far from each edge as a sidebar's Close button reaches
+	   (the sidebar's 16 px padding, the button and a 12 px gap), so the
+	   button stays free. Only the banners take the pointer, not the space
+	   between and beside them. */
+	.messages {
+		position: fixed;
+		top: calc(var(--header-height) + 8px);
+		left: 16px;
+		right: 16px;
+		z-index: 25;
+		max-width: min(720px, calc(100% - 2 * (16px + var(--close-button-size) + 12px)));
+		margin: 0 auto;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		pointer-events: none;
+	}
+
 	.message {
 		display: flex;
 		gap: 12px;
@@ -1025,7 +1057,8 @@
 		border: 1px solid var(--danger);
 		border-radius: 6px;
 		padding: 4px 12px;
-		margin: 12px 16px;
+		box-shadow: 0 8px 24px rgb(31 35 40 / 0.12);
+		pointer-events: auto;
 	}
 
 	/* The loading and failure lines sit inside the page's margin. */
@@ -1049,6 +1082,12 @@
 
 		.board-area {
 			padding: 12px;
+		}
+
+		/* The page scrolls here, and the header with it, so the banners lie
+		   at the top of the window. */
+		.messages {
+			top: 8px;
 		}
 	}
 </style>

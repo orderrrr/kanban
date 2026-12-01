@@ -104,6 +104,9 @@ function replaceWith(ticket: Ticket): PageChange {
 	return ({ level, comments }) => ({ level: withChanged(level, ticket), comments });
 }
 
+// What a refused remove says after the ticket it names.
+const hasSubTicketsAdvice = 'still has sub-tickets: remove or move them first.';
+
 const messages: Record<ApiErrorCode, string> = {
 	invalid_id: 'That ID is not one the board gives.',
 	not_found: 'That ticket, comment or decision is no longer on the board.',
@@ -114,7 +117,7 @@ const messages: Record<ApiErrorCode, string> = {
 	bad_options: `A decision offers ${optionsMin} to ${optionsMax} options, exactly one recommended, each with its own label.`,
 	bad_answer: 'That option is not one this decision offers.',
 	bad_colour: 'That colour is not one the board offers.',
-	has_sub_tickets: 'That ticket still has sub-tickets: remove or move them first.',
+	has_sub_tickets: `That ticket ${hasSubTicketsAdvice}`,
 	already_decided:
 		'That decision was already decided with another answer. Reopen it to change the answer.',
 	ticket_limit: `The board is full: it holds up to ${ticketsMax} tickets.`,
@@ -131,6 +134,16 @@ export function failureMessage(
 ): string {
 	if (error instanceof ApiError) return messages[error.code];
 	return otherwise;
+}
+
+// Says what to tell the user when `edit` fails. A refused remove names the
+// ticket that still has sub-tickets, as the user may not know which one the
+// press was on; every other failure gives `failureMessage`.
+export function editFailureMessage(error: unknown, edit: Edit): string {
+	if (edit.kind !== 'removeTicket') return failureMessage(error);
+	if (!(error instanceof ApiError)) return failureMessage(error);
+	if (error.code !== 'has_sub_tickets') return failureMessage(error);
+	return `${edit.ticketId} ${hasSubTicketsAdvice}`;
 }
 
 // Users never type an ID, so `invalid_id` and `bad_position` mean the page

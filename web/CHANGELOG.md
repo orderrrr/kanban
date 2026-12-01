@@ -192,3 +192,6 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   all levels". The same words end the bar's name for screen readers and its hover text. The line
   under the ticket's name still counts only the sub-tickets directly under it ("40 sub-tickets");
   the cards' bars do not change.
+- A refused remove names the ticket: "TL-209 still has sub-tickets: remove or move them first."
+  The message banner and the new-version banner lie over the top of the page, under the header
+  (on a phone, at the top of the window), so nothing on the page moves when one shows or goes.

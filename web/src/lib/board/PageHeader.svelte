@@ -76,7 +76,7 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		min-height: 52px;
+		height: var(--header-height);
 		box-sizing: border-box;
 		padding: 0 20px;
 		background: #ffffff;
@@ -144,7 +144,7 @@
 	@media (max-width: 699px) {
 		.page-header {
 			padding: 12px 16px 10px;
-			min-height: auto;
+			height: auto;
 		}
 
 		.trail {

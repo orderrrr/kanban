@@ -15,8 +15,8 @@
 <style>
 	.close {
 		flex: none;
-		width: 36px;
-		height: 36px;
+		width: var(--close-button-size);
+		height: var(--close-button-size);
 		padding: 0;
 		border: none;
 		border-radius: 6px;

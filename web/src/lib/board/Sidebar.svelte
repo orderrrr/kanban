@@ -109,6 +109,7 @@
 		top: 0;
 		right: 0;
 		bottom: 0;
+		/* It lies under the page's banners (`.messages`, z-index 25). */
 		z-index: 20;
 		box-sizing: border-box;
 		display: flex;
@@ -141,6 +142,8 @@
 		flex-direction: column;
 	}
 
+	/* The banners keep clear of its right padding and Close button
+	   (`.messages` in the page). */
 	.top {
 		flex: none;
 		padding: 14px 16px;

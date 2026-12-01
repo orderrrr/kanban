@@ -87,6 +87,7 @@
 		position: absolute;
 		top: calc(100% + 6px);
 		left: 0;
+		/* It lies over the page's banners (`.messages`, z-index 25). */
 		z-index: 30;
 		box-sizing: border-box;
 		width: max-content;

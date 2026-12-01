@@ -15,7 +15,7 @@ import { readSchedule } from './dates';
 import type { Edit, PageData } from './edits';
 import { commentPagesFrom } from './comment-pages';
 import { levelFrom, type LevelState } from './level';
-import { failureMessage, isPageFault, readsComments, send } from './edits';
+import { editFailureMessage, failureMessage, isPageFault, readsComments, send } from './edits';
 
 const today = '2026-11-03';
 
@@ -260,6 +260,33 @@ describe('failureMessage', () => {
 		);
 		expect(failureMessage('not even an error')).toBe(
 			'Something went wrong, and the change was not saved.'
+		);
+	});
+});
+
+describe('editFailureMessage', () => {
+	const remove: Edit = { kind: 'removeTicket', ticketId: 'TL-209' };
+
+	it('names the ticket a refused remove still has sub-tickets under', () => {
+		expect(editFailureMessage(new ApiError('has_sub_tickets'), remove)).toBe(
+			'TL-209 still has sub-tickets: remove or move them first.'
+		);
+	});
+
+	it('says what failureMessage says for any other refusal of a remove', () => {
+		expect(editFailureMessage(new ApiError('not_found'), remove)).toBe(
+			failureMessage(new ApiError('not_found'))
+		);
+	});
+
+	it('says what failureMessage says for a failure that is not a refusal', () => {
+		expect(editFailureMessage(new Error('down'), remove)).toBe(failureMessage(new Error('down')));
+	});
+
+	it('says what failureMessage says for a refusal of another edit', () => {
+		const rename: Edit = { kind: 'renameTicket', ticketId: 'TL-209', name: '' };
+		expect(editFailureMessage(new ApiError('blank'), rename)).toBe(
+			failureMessage(new ApiError('blank'))
 		);
 	});
 });

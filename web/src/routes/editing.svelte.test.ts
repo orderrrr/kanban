@@ -248,11 +248,11 @@ describe('removing a ticket', () => {
 		expect(screen.queryByRole('article', { name: /^TL-17 / })).toBeNull();
 	});
 
-	it('refuses one that has sub-tickets, and says why', async () => {
+	it('refuses one that has sub-tickets, and says why, naming it', async () => {
 		await openBoard();
 		await fireEvent.click(card(/^TL-1 /).getByRole('button', { name: 'Remove TL-1' }));
 		expect((await screen.findByRole('alert')).textContent).toContain(
-			'That ticket still has sub-tickets'
+			'TL-1 still has sub-tickets: remove or move them first.'
 		);
 		expect(screen.getByRole('article', { name: /^TL-1 / })).toBeTruthy();
 	});

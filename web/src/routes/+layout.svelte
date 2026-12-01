@@ -49,10 +49,14 @@
 </div>
 
 <style>
-	/* Only passes the timing and the colours down; it adds no box of its own. */
+	/* Only passes the timing, the colours and two sizes down; it adds no box
+	   of its own. The header is `--header-height` high from 700 px, and the
+	   page's banners lie just under it, clear of a sidebar's Close button. */
 	.app {
 		display: contents;
 		color: var(--text);
+		--header-height: 52px;
+		--close-button-size: 36px;
 	}
 
 	/* When the system asks for reduced motion, nothing moves. */
