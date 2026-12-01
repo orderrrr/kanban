@@ -1,0 +1,459 @@
+# TL-240: decisions on the board (a Claude Code mod and a kanban skill)
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan written 01/12/2026, waiting for the operator's approval.
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Board: TL-240 (under TL-2), In progress. Sub-tickets: TL-241 "Mirror
+questions to decisions", TL-242 "Record terminal answers", TL-243 "Answer
+from the board" (deferred), TL-275 "Kanban skill for agents".
+Blocked by: none for the plan. Builds on M21b ([decisions](11-m21b-decisions.md)).
+
+## Goal
+
+Every question an agent asks the operator in the terminal (the
+AskUserQuestion dialog) is also a decision on the board, and the board
+keeps the operator's answer. Any agent that uses the board follows the
+same rules, taught by one kanban skill that ships with the mod.
+
+1. TL-241: before the dialog shows, each question becomes an open decision
+   on the ticket the session works on, or on an Inbox ticket.
+2. TL-242: when the operator answers in the terminal, the answer is recorded
+   on that decision, decided by the operator.
+3. TL-275: a `kanban` skill tells an agent how to use the board: find or
+   create its ticket, the stage rules, comments with commits and reviews,
+   decisions, search, and the limits.
+4. TL-243 (deferred by the operator on 01/12/2026, not in this plan): answer
+   from the board as well as the terminal. A hook cannot close an open
+   terminal dialog, so it needs a spike first. Nothing in this design blocks
+   it: the hook holds each question's decision ID while the dialog is open.
+
+## Done when
+
+- `claude plugin validate`, `tsc -p` and `claude plugin test` pass on the
+  plugin folder; the tests feed recorded AskUserQuestion payloads.
+- With the board stopped or hung, the dialog opens with no delay, and the
+  answer reaches the model at most 2 s later than without the mod.
+- The contract check (item 12) passes against a scratch server on its own
+  port: every request the mod builds from the recorded payloads is accepted.
+- The skill's eval cases pass with the skill and show a difference without
+  it, and the operator has reviewed the outputs in the eval viewer.
+- The gate (see Decided) has passed until a round finds nothing new.
+  TL-240 is resolved only after the operator signs it off.
+- The operator installs the plugin (the agent does not: it changes the
+  operator's settings). After that, one real question in a session shows
+  on the board and its answer is recorded.
+
+## Findings
+
+All from the plugin-authoring skill of this build (2.1.332): its
+`reference.md` and `types/claude-code.d.ts` (cited by line), and from the
+operator's own transcripts in `~/.claude/projects/*/*.jsonl`.
+
+### One `tool.call` hook is both "PreToolUse" and "PostToolUse"
+
+- A mod hooks a tool with `on('tool.call', { tool: 'AskUserQuestion' },
+  ($, e, next) => …)`. Code before `next(e)` runs before the tool (the
+  dialog); `await next(e)` runs the tool and resolves to its result
+  (`ToolCallResult`, types line 18660). So one hook, with one closure, sees
+  the questions, then the answers. No state is needed to join the two
+  halves.
+- `e` is the tool's input spread beside `tool`, `tool_use_id` and
+  `agentId` (`ToolCallInput`, line 18620): `e.questions`.
+- The settings hooks (`PreToolUse`, `PostToolUse`) are also reachable as
+  `classic.*` events, but the brief forbids editing settings, and a mod
+  needs none of them.
+
+### The payloads (input types line 23739, result line 28195; recorded)
+
+Input: `questions` (1 to 4), each `{ question, header (12 chars),
+options: [{ label, description, preview? }] (2 to 4), multiSelect }`.
+
+Result, when answered: `result` is the tool's record, `{ questions,
+answers, annotations, response?, afkTimeoutMs?, followUp? }`. `answers`
+maps the question text to the answer string; a multi-select answer is the
+labels joined with ", "; an "Other" answer is the typed text. Rejected:
+`isError: true` and `result` "User rejected tool use". The output type also
+allows `kind: "text" | "number"` questions with no options.
+
+The tool's own description says: "If you recommend a specific option, make
+that the first option in the list and add "(Recommended)" at the end of the
+label."
+
+Recorded: 3,379 answered or rejected calls in the operator's transcripts
+(script in the planning session's scratchpad, not committed):
+
+| What | Count |
+|---|---|
+| Calls with 2 or more questions | 13 |
+| Rejected in the terminal (`is_error`) | 121 (3.6 %) |
+| "Other" answers (text not a label) | 656 (19 %) |
+| Multi-select questions | 25 |
+| Questions with notes (`annotations`) | 22 |
+| Questions with no "(Recommended)" label | 85 |
+| "(Recommended)" not on the first option | 6 |
+| Questions over 500 characters (the board's limit) | 83 of 3,420 (p50 211, p99 578, max 891) |
+| Option descriptions over 200 characters (the board's cost limit) | 2,916 of 9,124 (32 %) |
+| Descriptions with a "Cost:" part | 1,368; the part fits 200 in 1,361 |
+| Labels over 100 characters | 0 |
+| Options with no description | 0 |
+
+An example (a teams-api session), answered with a label:
+
+```
+input:  { questions: [{ question: "Should the M6 MCP server include a `send` tool? …",
+          header: "Send tool", multiSelect: false,
+          options: [{ label: "Read-only for M6 (Recommended)", description: "… Cost: agents must ask …" },
+                    { label: "Include send", description: "…" }, …] }] }
+result: { questions: […], answers: { "Should the M6 MCP server …": "Include send" }, annotations: {} }
+```
+
+### The board's side (M21b, design sections 6 to 8)
+
+- Ask: `POST /api/tickets/{id}/decisions` `{ question, options: [{ label,
+  cost, recommended }], askedBy }`, `201` and the `Decision`.
+- The operator's answer: `PUT /api/decisions/{id}/answer` `{ answer: {
+  option: n } | { other: "text" } }`, `200`, decided by the operator. There
+  is no note on this route.
+- Limits: question 500, label 100, cost 200 (not blank), "Other" 2,000,
+  `askedBy` 32 (name rules), 2 to 6 options, exactly one recommended, no
+  two labels the same.
+- Access: Host must be `127.0.0.1:<port>` or `localhost:<port>`; an Origin,
+  if sent, must be the server's own; `POST` and `PUT` need
+  `Content-Type: application/json`. The mod sends no Origin.
+- No ticket named Inbox exists yet (searched 01/12/2026).
+
+### Network, time and failure
+
+- `$.http.fetch(url, { method, headers, body })` goes through the host and
+  resolves `{ status, ok, headers, text }` (line 4570). It has no timeout
+  and cannot be aborted.
+- A `$` call does not count against the hook's budget; `$.clock.sleep`
+  does (line 7146). On `tool.call` the budget is 20 minutes of the hook's
+  own time, so a short race against `$.clock.sleep` is safe.
+- A hook that throws is skipped and the chain goes on without it
+  (reference.md, "Developing one"), so a failing mod cannot block the
+  dialog; it may only lose the mirror.
+- A hook may add `context` to the result: text the model reads after the
+  tool's result and the operator never sees (line 18700).
+
+### Which ticket the session works on
+
+- `$.state` keeps a session's values across a hot reload; `$.store` keeps
+  values across sessions (line 4451).
+- The kanban MCP tool `move_ticket` takes `{ id, column, index? }` and
+  gives the ticket after the change, with its `parent`. A mod hook on
+  `tool.call` for `mcp__kanban__move_ticket` sees both.
+- The operator's rule (memory: board-is-source-of-truth) is that an agent
+  moves its ticket to In progress before any work, its milestone parent
+  too. So the last ticket the session moved to In progress is the ticket
+  it works on.
+- The branch name does not help here: the kanban repo works on `main`.
+- There is no session name in the API; `$.session.id()` gives the
+  transcript's ID.
+
+### Tests
+
+- `claude plugin test <folder>` runs the plugin's `*.test.ts` against the
+  engine. A test calls `$.tool.call({ tool: 'AskUserQuestion', … })`, and
+  its own `tool.call` hook stands for the engine beneath the plugin, so it
+  answers with a recorded result. Nothing sits beneath `http.fetch`, so a
+  test hook on `http.fetch` is the fake board: it records each request and
+  answers, refuses or never answers. The clock is mocked, so a timeout is
+  tested by moving the clock.
+- A plugin carries skills in its own `skills/` folder, and they load with
+  it.
+
+## The design
+
+One plugin, `kanban`, holds the mod and the skill (where it lives is real
+decision 1):
+
+```
+<plugin>/
+  .claude-plugin/plugin.json   name, version, userConfig: boardUrl, inboxTicket
+  hooks/hooks.json             { "modules": ["./register.ts"] }
+  hooks/register.ts            the two tool.call hooks
+  hooks/decision.ts            pure functions: no $
+  hooks/board.ts               boardFetch: one request with a time limit
+  hooks/*.test.ts              tests, fed by hooks/fixtures/*.json
+  types/index.d.ts             PluginState: kanban.sessionTicket
+  skills/kanban/SKILL.md       the skill
+  skills/kanban/evals/         its eval cases
+  checks/contract.ts           item 12, against a scratch server
+  README.md                    install and options
+```
+
+**Options** (`userConfig`): `boardUrl`, default `http://127.0.0.1:4180`;
+`inboxTicket`, a ticket ID, empty by default. The kanban MCP server's name
+is `kanban`, as design section 7 connects it.
+
+**The session's ticket** (real decision 3): a hook on `tool.call` for
+`mcp__kanban__move_ticket`, in the main thread only (no `agentId`), after
+`next(e)`, when the move was not refused:
+
+- a move to `in_progress` makes that ticket the session's ticket, unless it
+  is the parent of the current one (a milestone moved after its item);
+- a move of the session's ticket to any other column clears it.
+
+It is kept in `$.state` (`kanban.sessionTicket`, `{ id, parent } | null`).
+
+**The AskUserQuestion hook:**
+
+1. Read the ticket: the session's, else `inboxTicket`, else none (then
+   nothing is mirrored, and one debug line says why).
+2. For each question that has options, build the ask (`toAsk`) and start
+   `POST /decisions` for it. Do not wait: call `next(e)` at once, so the
+   dialog never waits for the board. A `not_found` ticket (removed since)
+   is tried once more on the Inbox.
+3. When `next(e)` resolves: if the result is an error (rejected), or the
+   dialog closed itself (`afkTimeoutMs`) or asked for a follow-up
+   (`followUp`), record nothing; the decisions stay open.
+4. Else, for each question with an answer, build it (`toAnswer`) and send
+   `PUT /answer` once its ask has given the decision's ID.
+5. Steps 4's waits share one limit of 2 s from the answer. What has not
+   finished by then is dropped (a dropped ask may still land as an open
+   decision; the operator can answer it on the board).
+6. Return the result with one `context` line for the model, such as
+   "Board: D-41 on TL-242 (answered); D-42 on TL-242 left open." or
+   "Board: not reached; nothing recorded." The skill tells the agent what
+   the line means, so it does not record the same decision twice.
+7. On any failure, one `$.ui.log` line to the debug log, never to the
+   operator's transcript.
+
+**`toAsk(question)`** gives the ask body or "skip":
+
+- skip a question with no options (`kind` "text" or "number");
+- `question`: the text, cut to 500 characters with "…" at the end;
+- `options`: each label (cut to 100), `cost` by real decision 2, and
+  `recommended` on the label that ends in "(Recommended)", else on the
+  first option;
+- `askedBy`: `claude-` and the first 8 characters of the session's ID.
+
+**`toAnswer(question, answers)`** gives `{ option: n }` when the answer is
+one label exactly, `{ other: text }` (cut to 2,000) for any other text,
+multi-select answers included, and "none" when the question has no answer.
+Notes from `annotations` are not sent (the route has no note).
+
+**The skill** (`skills/kanban/SKILL.md`, under 200 lines, the board's own
+words, no ZSS content). Its rules come from the operator's memory files
+(board-is-source-of-truth, keep-workers-moving, grab-next-ticket,
+decide-when-confident, resolve-after-sign-off, kill-own-pids-only) and
+`kanban/CLAUDE.md`, made general:
+
+- Every piece of work is a ticket. Search first (`search_tickets`); else
+  `create_ticket` under the parent it belongs to. Names: 32 characters.
+- Columns: Backlog holds ideas not approved, or deferred; To do holds
+  approved work waiting its turn; In progress holds only what is worked on
+  now (one item per agent, plus its milestone parent); Done holds what is
+  committed. A parent is In progress only while one of its items is: move
+  both back to To do when work pauses, with a comment saying why.
+- Move the ticket to In progress before the work starts (this also tells
+  the mod which ticket the session works on).
+- At each commit: a comment with the commit, its review results and what
+  was deferred; then Done.
+- Plans: big work gets a plan on its ticket and the operator's approval
+  before code; approval does not carry over to the next milestone.
+- Decisions: decide and record (`record_decision`, with a note) when the
+  answer is clear; ask only real decisions (scope, behaviour the operator
+  would notice, a real trade-off). Ask in the terminal with AskUserQuestion,
+  recommended option first with "(Recommended)" and a "Cost:" part in each
+  description; the mod mirrors it. A "Board: …" line after the answer means
+  it is recorded; without it, record it yourself. Use `ask_decision` only
+  when the operator is not at the terminal.
+- Reads: `get_level`, `list_column` (100 a page), `list_comments`,
+  `list_decisions` (20 a page), `get_decision`.
+- Limits: name 32; question 500; label 100; cost 200; "Other" and note
+  2,000; 2 to 6 options, exactly one recommended; search 3 to 100
+  characters, at most 50 results.
+- Never write to the board from test or check scripts; use a scratch
+  server on its own port, and stop only its PID.
+- Resolve a milestone only after the operator signs it off.
+
+## Plan
+
+Tests come first (the `tdd` skill). Each item gets its reviews in separate
+subagents (see Decided), its findings applied, its own commit (`TL-241.1:
+…`) on `main` in the kanban repo, and its results on its sub-ticket. Never
+push. The agent writes the plugin in the kanban repo, not in the
+session's mods folder, so nothing loads in a session until the operator
+installs it.
+
+Mod, TL-241 (mirror):
+
+- [ ] 1. **Recorded payloads.** `hooks/fixtures/`: eight input and result
+  pairs taken from the operator's transcripts, with every text replaced by
+  neutral text (no ZSS content) and the shapes kept: a label answer; the
+  "(Recommended)" answer; an "Other" answer; a multi-select answer; a
+  rejected call; two questions in one call; a question over 500
+  characters with descriptions over 200, one with a "Cost:" part; one with
+  no "(Recommended)" label. A ninth, marked as made from the types, has a
+  `kind: "text"` question. Test: each file parses into the input and
+  result types.
+- [ ] 2. **Skeleton.** `plugin.json` with the two options,
+  `hooks/hooks.json`, an empty `register`, `types/index.d.ts` with
+  `kanban.sessionTicket`, a `tsconfig.json`. Check: `claude plugin
+  validate` and `tsc -p` pass.
+- [ ] 3. **`toAsk`, question and options.** Tests from the fixtures: the
+  texts kept; a question cut at 500 with "…"; a label cut at 100; skip for
+  no options.
+- [ ] 4. **`toAsk`, the recommended option.** Tests: the "(Recommended)"
+  label; none marked gives the first; marked on a later option.
+- [ ] 5. **`toAsk`, the cost** (as real decision 2 settles). Tests: a
+  short description whole; a long one with a "Cost:" part; a long one
+  without.
+- [ ] 6. **`boardFetch`.** One request with the JSON headers and a time
+  limit, raced with `$.clock.sleep`: gives the parsed body, `{ refused:
+  code }` or `{ failed: reason }`. Tests (fake `http.fetch`, mocked clock):
+  `201`; `422` with a code; a thrown fetch (board down); a fetch that never
+  answers gives `failed` at the limit.
+- [ ] 7. **`ticketFromMove`.** Tests: a move to `in_progress` sets it; the
+  current ticket's parent does not replace it; the current ticket moved
+  to Done clears it; a refused move and a subagent's move change nothing.
+- [ ] 8. **The move hook.** `tool.call` on `mcp__kanban__move_ticket`
+  writes `$.state`. Test through `$.tool.call` with a recorded MCP
+  result.
+- [ ] 9. **The ask half of the AskUserQuestion hook.** Tests: one `POST`
+  for each question with options, on the session's ticket; on
+  `inboxTicket` when there is none; none and one debug line when neither
+  is set; `not_found` tried once on the Inbox; the dialog (the test's hook
+  beneath) runs before any fake answer arrives, and still runs when the
+  fake board never answers.
+
+Mod, TL-242 (record):
+
+- [ ] 10. **`toAnswer`.** Tests from the fixtures: a label gives its
+  index (a "(Recommended)" label too); "Other" text; a multi-select answer
+  as `other`; a question with no answer gives none.
+- [ ] 11. **The record half.** Tests: one `PUT` for each answered question
+  with its decision's ID; a rejected call, `afkTimeoutMs` and `followUp`
+  send none; the board down or hung: the result is the tool's result,
+  given back at most 2 s (mocked clock) after the answer, with the "not
+  reached" context line; the "Board: …" context line names each decision.
+- [ ] 12. **Contract check.** `checks/contract.ts`: start a scratch kanban
+  server on its own port and a temporary file (keep its PID, stop only
+  that PID), create a ticket, send every ask and answer the fixtures give
+  through `boardFetch`'s request shape, and check `201` and `200` and the
+  decision's state. Never the live board.
+- [ ] 13. **README.** What the mod does, the two options, how the
+  operator installs it (real decision 1) and how to check it, and that
+  answering from the board is TL-243.
+
+Skill, TL-275 (the `skill-creator` steps):
+
+- [ ] 14. **Eval cases first.** Three case folders in
+  `skills/kanban/evals/` in the skill-creator's format, with graders:
+  start work on a request (finds or creates the ticket under the right
+  parent, name under 32 characters, moves it and its parent to In
+  progress); finish an item (comment with commit and reviews, Done, the
+  parent back to To do when nothing else is in progress); a choice to
+  make (records a clear one with `record_decision` and a note; asks a real
+  one with AskUserQuestion, recommended first, "Cost:" in each
+  description).
+- [ ] 15. **SKILL.md.** The draft from "The skill" above, with a "pushy"
+  description that names the board, tickets, columns and decisions.
+- [ ] 16. **Runs.** Each case with and without the skill, through
+  `claude -p --strict-mcp-config` with the kanban MCP pointed at a scratch
+  server (never 4180), outputs and the scratch board's state saved in a
+  workspace outside both repos; graded, benchmarked, and shown to the
+  operator in the eval viewer. Iterate on the operator's feedback.
+
+Close:
+
+- [ ] 17. **The gate.** `mr-review` and a `WEB_STYLE.md` pass (its
+  TypeScript rules) over items 1 to 13, and `mr-review` over the skill,
+  each in its own subagent, until a round finds nothing new;
+  `claude plugin validate`, `tsc -p` and `claude plugin test` pass, and
+  item 12 again. Then report "gate passed" and wait for the operator's
+  sign-off and install.
+
+## Decided (the operator may change any of them)
+
+- **One `tool.call` hook, not two events.** Code before and after
+  `next(e)` sees the questions and the answers in one closure, so there is
+  no map from questions to decisions to keep or lose.
+- **The dialog never waits.** The asks start and `next(e)` is called at
+  once. The cost: in the first milliseconds the board may not yet show the
+  decision. TL-243 will need the ID before the dialog; that is its spike.
+- **One limit of 2 s after the answer**, only for the board's work; a
+  board that is down refuses at once, so only a hung board costs the 2 s.
+- **Failures go to the debug log**, not to the operator's transcript; the
+  model gets one context line, so the agent can record the decision itself.
+- **A rejected or self-closed dialog leaves its decisions open.** The
+  operator did not choose, so the board shows that a choice is still
+  needed (121 of 3,379 calls were rejected). The operator answers or
+  removes them on the board.
+- **One decision for each question**, also when a call holds several.
+- **Multi-select and "Other" answers are `other` text**; the board has no
+  multi-choice answer, and its text keeps the labels.
+- **Notes (`annotations`) are not sent**: the answer route has no note, and
+  22 of 3,379 calls had one.
+- **`askedBy` is `claude-` and 8 characters of the session's ID**: there is
+  no session name in the API, and the ID finds the transcript.
+- **The Inbox is an option, not made by the mod.** After install the
+  operator (or the agent, on the operator's word) creates a top-level
+  ticket "Inbox" and sets `inboxTicket`. The mod never creates tickets.
+- **Text cut with "…"** where a limit is passed; the whole text stays in
+  the transcript.
+- **The HTTP API, not MCP.** The mod is code, and the routes give the
+  same operations with simpler requests.
+- **No ZSS content.** The fixtures are rewritten; the skill speaks only of
+  the board. Project rules (TL-2 as the parent, deploys to 4180, the Zig
+  gates) stay in the projects' own CLAUDE.md and memory.
+- **The gate for TypeScript outside `web/`** is `mr-review` and
+  `WEB_STYLE.md`'s TypeScript rules: it is the repo's only TypeScript
+  guide.
+- **Commits** go on `main` in the kanban repo, named by sub-ticket
+  (`TL-241.n`, `TL-242.n`, `TL-275.n`); each sub-ticket moves to In
+  progress and Done as its items run.
+
+## Real decisions for the operator
+
+1. **Where the mod and the skill live.**
+   Recommended: one plugin in the kanban repo, `kanban/claude-plugin/`,
+   with the skill in its `skills/kanban/`.
+   - Why: the mod calls the board's HTTP API and the skill teaches its MCP
+     tools and limits, so both change with the board in one repo, and a
+     contract change shows in the same commit. One install gives every
+     session the mod and the skill, also sessions in other repos that use
+     the board. The mod and the skill cannot drift, which TL-275 asks for.
+     Both are board-only, so the kanban repo stays free of ZSS content.
+   - Cost: the operator installs it once, user-wide: either
+     `CLAUDE_CODE_PLUGIN_DIRS` in the `env` of `~/.claude/settings.json`
+     (through nix), or `claude plugin marketplace add` of the folder and
+     `/plugin install` (a folder marketplace reads the folder itself, so
+     `/reload-plugins` takes edits). The skill's name is then
+     `kanban:kanban`.
+   - `kanban/.claude/skills/kanban/` (a project skill): loads only in
+     sessions started in `kanban/`; the coordinating sessions start in
+     `ticket-lifetime/`, so they would not see it.
+   - `ticket-lifetime/.claude/skills/kanban/` and a mod there: loads only
+     under `ticket-lifetime/`, which holds ZSS content; agents in other
+     repos that use the board would not get it.
+   - `~/.claude/` only: not in version control, which TL-275 rules out.
+2. **How an option's long description fits the board's 200-character
+   cost.** 32 % of the recorded descriptions are longer.
+   Recommended: the text after "Cost:" when the description has one (it
+   fits in 1,361 of 1,368), else the description cut to 200 with "…".
+   - Why: the board's field is the option's cost, and the operator's
+     questions already write it as "Cost: …". No server change.
+   - Cut every description to 200: simpler, but for the descriptions with
+     a "Cost:" part it cuts off the cost, the part the field is for.
+   - Raise the board's limits (cost and question): a server, web and
+     contract change outside this ticket; the decision cards grow.
+3. **How the mod knows the session's ticket.**
+   Recommended: the last ticket the session's main thread moved to In
+   progress with `move_ticket`, a move of its parent ignored, cleared when
+   it leaves In progress; else the Inbox.
+   - Why: agents already move their ticket to In progress before work (the
+     operator's rule), so it needs no new step and cannot be forgotten
+     apart from that rule.
+   - Cost: a session that works without moving a ticket (or before moving
+     it) asks on the Inbox; a session that moves several items at once
+     asks on the last one.
+   - A mod command or tool the agent calls to name its ticket: exact, but
+     one more step that agents forget, and the skill must teach it.
+   - The branch name (`feature/TL-n-…`): the kanban repo works on `main`,
+     so it would rarely give a ticket.
