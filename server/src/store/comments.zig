@@ -388,7 +388,7 @@ test "a ticket remove under damaged comment totals is Corrupt and removes nothin
 // and the card of its ticket and of each ticket above it counts it. The
 // comment on 3 removed, and then a new one removed with 3 itself, each card
 // counts only what is left on and below it.
-test "a comment at the top and at depth 3 counts on each card above it, until removed" {
+test "a comment counts on its ticket's card and each card above it, until removed" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;

@@ -391,6 +391,7 @@ pub const Level = struct {
         else
             board.limits.comment_count_max;
         std.debug.assert(total_max <= board.limits.comment_count_max);
+        if (level.parent == null) std.debug.assert(total_max == board.limits.comment_count_max);
         return total_max;
     }
 };
