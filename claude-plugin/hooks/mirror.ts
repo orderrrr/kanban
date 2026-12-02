@@ -102,7 +102,7 @@ export const notAnsweredInTime: Outcome = {
 
 const recordAdvice = 'Record the answers that are not on the board with record_decision.'
 
-export const noTicketLine = `Board: this session has no ticket and there is no Inbox ticket, so nothing is on the board. ${recordAdvice}`
+export const noTicketLine = `Board: this session has no ticket and the plugin's inboxTicket option is empty, so nothing is on the board. ${recordAdvice}`
 
 // The line the model reads after the tool's result, or null when no
 // question could be a decision. It names each decision, so the agent does

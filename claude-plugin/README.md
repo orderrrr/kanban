@@ -55,10 +55,18 @@ plugin yet (TL-243).
 | Option | Default | What it is |
 |---|---|---|
 | `boardUrl` | `http://127.0.0.1:4180` | Where the board's HTTP API answers. |
-| `inboxTicket` | empty | The ID of the ticket that takes a question when the session works on no ticket. Empty: such questions are not on the board. |
+| `inboxTicket` | empty | The ID of the ticket that takes a question when the session works on no ticket. Empty: such questions are not mirrored. |
 
-Set them in the `/config` menu, or in settings under
-`pluginConfigs.kanban`.
+Set them in the `/config` menu, or in `~/.claude/settings.json` under
+`pluginConfigs.kanban.options`. Put each value under `options`. The
+plugin does not read a value placed directly under `pluginConfigs.kanban`,
+and the option keeps its default:
+
+```json
+"pluginConfigs": {
+  "kanban": { "options": { "inboxTicket": "TL-295" } }
+}
+```
 
 ## Install
 
@@ -71,7 +79,7 @@ The operator installs it once, for every session:
    `"CLAUDE_CODE_PLUGIN_DIRS": "/abs/path/to/kanban/claude-plugin"`. To try
    it in one session first, start `claude --plugin-dir <that path>`.
 3. Make a top-level ticket named "Inbox" on the board, and set
-   `inboxTicket` to its ID.
+   `inboxTicket` to its ID (see Options).
 4. In a session, move a ticket to In progress, ask one question, and
    answer it. Check that the decision shows as answered on that ticket,
    and that the session shows a `Board: … answered.` line.

@@ -62,7 +62,7 @@ export const register: Register = (on, options) => {
     const { value: current = null } = await $.state.get(sessionTicketKey)
     const ticket = current?.id ?? inbox
     if (ticket === null) {
-      $.ui.log('kanban: no session ticket and no Inbox ticket', { to: 'debug' })
+      $.ui.log('kanban: no session ticket and the inboxTicket option is empty', { to: 'debug' })
       const result = await next(e)
       if (answersOf(result) === null) return result
       if (!e.questions.some(isDecision)) return result

@@ -148,7 +148,7 @@ describe('the AskUserQuestion hook: asking', () => {
     const engine = host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
     const result = await $.tool.call(call(labelAnswer))
     expect(engine.sent).toEqual([])
-    expect(engine.logged).toEqual(['kanban: no session ticket and no Inbox ticket'])
+    expect(engine.logged).toEqual(['kanban: no session ticket and the inboxTicket option is empty'])
     expect(result.result).toEqual(labelAnswer.result.result)
   })
 
@@ -359,7 +359,7 @@ describe('the AskUserQuestion hook: recording', () => {
     host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
     const result = await $.tool.call(call(labelAnswer))
     expect(result.context).toEqual([
-      'Board: this session has no ticket and there is no Inbox ticket, so nothing is on the board. Record the answers that are not on the board with record_decision.',
+      "Board: this session has no ticket and the plugin's inboxTicket option is empty, so nothing is on the board. Record the answers that are not on the board with record_decision.",
     ])
   })
 
