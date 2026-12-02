@@ -716,14 +716,14 @@ describe('a level with more tickets than it has loaded', () => {
 		renderWideLevel({ onEdit });
 		// Wide 2 is leaving: inert, and held where it was drawn by a translate
 		// of 100px. Without it, Wide 3 is the second card, resting at 200 to
-		// 300; the carried card, pressed 150px below its top, is at 150 to
-		// 250, and its top, 150, is short of Wide 3's middle (250), so it
-		// lands at 1.
+		// 300; the carried card, pressed 150px below its top, is at 170 to
+		// 270. Its top, 170, is past where Wide 2 would rest (middle 150) but
+		// short of Wide 3's middle (250), so it lands at 1.
 		const wideTwo = within(toDoList()).getAllByRole('listitem')[1];
 		if (wideTwo === undefined) throw new Error('To do has no second card');
 		wideTwo.setAttribute('inert', '');
 		wideTwo.style.transform = 'matrix(1, 0, 0, 1, 0, 100)';
-		await carry('Moving', 450, 300);
+		await carry('Moving', 450, 320);
 		await vi.waitFor(() =>
 			expect(onEdit).toHaveBeenCalledWith({
 				kind: 'moveTicket',

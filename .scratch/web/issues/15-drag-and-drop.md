@@ -292,3 +292,10 @@ Commit "TL-271 gate round 2". The board tests (376) and `npm run check` pass.
 | 30 to 60 | 627, 848, 413, 156, 0 | 838, 1055, 893 |
 
 At low load this branch reads about 12% slower in Zen. The likely cause, not proven: each frame of the edge scroll now reads every row's computed transform (`middlesOf` through `glideDown`), and Gecko is slower at this than Chromium. A run with that read taken out could not be measured cleanly under the load at the time. The other nine parts of `drag-scroll.mjs` pass in Zen, and so does every other check.
+
+### Round 3
+
+- `code-style`: (1) the inert test still told its two cases apart only at a tie (its top, 150, on Wide 2's resting middle). It now carries to 320 (top 170): counted, the leaving card would land it at 2; left out, it lands at 1. (2) Web 6.1 again in the check: `grabOffset` and `lineY` are `offsetGrab` and `yLine`.
+- `docs/WEB_STYLE.md`: no findings.
+
+Commit "TL-271 gate round 3".

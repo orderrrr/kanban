@@ -226,10 +226,10 @@ async function checkNoBackAndForth(probe, cards, size, at) {
 	const seen = await look();
 	const target = seen.columns[column].rows[gapOf(seen) + 3];
 	const bottomBelowPointer = seen.carried.bottom - pressed.pointerY;
-	const lineY = Math.round(target.middle - bottomBelowPointer);
+	const yLine = Math.round(target.middle - bottomBelowPointer);
 	const gaps = new Set();
 	for (let move = 0; move < 20; move++) {
-		await page.quickPointerTo(pressed.pointerX, lineY + (move % 2 === 0 ? -1 : 1));
+		await page.quickPointerTo(pressed.pointerX, yLine + (move % 2 === 0 ? -1 : 1));
 		await pause(20);
 		if (move >= 2) gaps.add((await look()).columns[column].gap);
 	}
@@ -248,9 +248,9 @@ async function checkGlide(probe, cards, size, at) {
 	const next = start.columns[column].rows[gapOf(start) + 1];
 	// Far enough down that the carried card's bottom and the pointer are both
 	// past the next card's middle, however the gap is decided.
-	const grabOffset = pressed.pointerY - start.carried.top;
+	const offsetGrab = pressed.pointerY - start.carried.top;
 	const heightCarried = start.carried.bottom - start.carried.top;
-	const bottomPastMiddle = next.middle - heightCarried + grabOffset + 20;
+	const bottomPastMiddle = next.middle - heightCarried + offsetGrab + 20;
 	const pointerPastMiddle = next.middle + 6;
 	let pointerY = Math.round(Math.max(bottomPastMiddle, pointerPastMiddle));
 	await page.quickPointerTo(pressed.pointerX, pointerY);
