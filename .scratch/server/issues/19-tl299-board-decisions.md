@@ -292,14 +292,14 @@ Web:
 
 Plugin:
 
-- [ ] 16. **Ask on the board.** `askOnBoard` takes a ticket or none: none
+- [x] 16. **Ask on the board.** `askOnBoard` takes a ticket or none: none
   posts to `/api/decisions`; a gone ticket asks once more on the board.
   `Asked` and `Outcome` name the place; the answer lines say "on the board".
   Tests in the mirror's and the hook's tests.
-- [ ] 17. **`inboxTicket` goes.** `plugin.json`, `register.ts`,
+- [x] 17. **`inboxTicket` goes.** `plugin.json`, `register.ts`,
   `noTicketLine` and their tests: a session with no ticket asks on the
   board.
-- [ ] 18. **README, skill and contract check.** The README's options and
+- [x] 18. **README, skill and contract check.** The README's options and
   set-up lose the Inbox; `SKILL.md` says `ask_decision` goes on your ticket,
   or on the board with no `ticket_id` when you have none;
   `checks/contract.mjs` asks on the board in place of a made Inbox, and
@@ -412,3 +412,59 @@ A `.backup` copy taken at 18:35; the live file was only read. Before: version 11
 **Round 2** (over b9bc65e, the three reviews again). STYLE.md: no findings. Applied: both `ticket_number` methods assert the upper bound too, as `AskPlace.of` does (TIGER_STYLE.md); the restore's doc comment covers a failed write after a migration that succeeded, when the `errdefer` tries once more (TIGER_STYLE.md and mr-review); the module comment of `decisions.zig` rewrapped.
 
 **Round 3** (over 7f30cd1, the three reviews again): no new findings; `zig build test` exits 0. The server half of the gate has passed (02/12/2026). TL-299 waits for the web and plugin branches' gates, the main agent's merge and deploy (item 20), and the operator's sign-off.
+
+## Plugin record (items 16 to 18)
+
+Built on branch `tl299-plugin` (worktree
+`~/wrk/devex/kanban-worktrees/tl299-plugin`), from 7ea7322. Each item had
+`mr-review`, `code-style` and a `WEB_STYLE.md` TypeScript pass in
+separate subagents, until a round found nothing new. After each commit:
+tsc, `claude plugin test` and `claude plugin validate` pass (97 tests
+at the end; validate warns only about the marketplace install line).
+
+- **16. Ask on the board** (5fcdb9a, then ac9fcdd and 179ebda).
+  `askOnBoard(fetch, boardUrl, ticket, ask)` takes a `TicketOrBoard`
+  (`string | null`, null as the board's `ticketId`): null posts to
+  `/api/decisions`, and a `not_found` ticket asks once more on the board.
+  The lines say "D-41 on the board answered". New `hooks/mirror.test.ts`.
+  Round 1: no must-fix or should-fix. Applied: the type named
+  `TicketOrBoard` to match the `ticket` field; a test that the board's own
+  `not_found` is not asked again; a gone ticket's failed fallback says
+  "TL-x is gone; …"; the test fake names an unknown path. Round 2:
+  applied: each failure reason names the board as its subject ("the board
+  was not reached: …", "the board answered 500"), so the joined debug line
+  reads as a sentence; a test for a fallback that is not reached. Round 3:
+  applied: that test throws on purpose, not through the fake's missing
+  route. Round 4: nothing new.
+- **17. `inboxTicket` goes** (f88d17a, 941eb52). The option, its read in
+  `register.ts`, `noTicketLine` and its tests go; a session with no ticket
+  asks on the board through the general path. Round 1: one nit, applied
+  (`isDecision` no longer exported). Round 2: nothing new.
+- **18. README, skill and contract check** (29d3238, 61b5cc5, f748ad8,
+  b5bae94, 2e9a94a, b5b2753, 02c528c, 2f4bf7e). README: no Inbox option or set-up step; a set-up step
+  that a question from a new session lands on the board. `SKILL.md`:
+  `record_decision` and `ask_decision` leave `ticket_id` out only for a
+  question that belongs to no ticket (section 1 still says every piece of
+  work has a ticket); the plugin line says a question goes on the board
+  when this session has not moved a ticket to In progress, or its ticket
+  is gone. `checks/contract.mjs`: every fixture and the limits question
+  asked on a ticket and on the board, each decision's `ticketId` and
+  question read back before the answer, and an ask on a really removed
+  ticket (`DELETE /api/tickets/{id}`) read back on the board. Review
+  fixes applied over four rounds: the skill tied to section 1 and to what
+  the mod tracks; read-backs for unanswered asks and the removed ticket;
+  the limits question on the board too; a read that fails stops with the
+  decision's ID; failures recorded before a stop are printed. Rounds 4
+  to 7 each found the skill's plugin line out of step with the mod's
+  session-ticket rules in one more edge case; round 8 found nothing new. Decided: the skill no longer
+  restates those rules; it says a question goes on your ticket or a
+  ticket above it, or on the board when the plugin follows no ticket or
+  that ticket is gone, and that the result line names where it went. The
+  README keeps the exact rules.
+  **Deferred** (found in round 6, older than TL-299): `ticketAfterMove`
+  (`hooks/session-ticket.ts`) ignores only a move of the direct parent.
+  An agent that moves a sub-ticket, its parent and then its grandparent
+  to In progress (as the skill's section 2 says) has its questions go on
+  the grandparent. Needs its own ticket.
+  **Open:** the contract check against the real binary waits for the
+  server items (1 to 8) on a branch to rebase onto.
