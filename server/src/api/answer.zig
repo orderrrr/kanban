@@ -922,6 +922,20 @@ test "a decision is written in each state and each kind of answer, its text esca
         "\"decidedAt\":\"2026-11-25T09:41:00.000Z\",\"note\":\"Why\\nso\"}}", &given, decision);
 }
 
+// A decision on the board has no ticket: both of its ticket fields are null,
+// and the rest is written as for one on a ticket.
+test "a decision on the board is written with a null ticket and ticket name" {
+    var given: Decision = undefined;
+    testing.decision_make(&given, 3);
+    given.place = .board;
+    const on_ticket = "\"ticketId\":\"TL-80\",\"ticketName\":\"Disk\",";
+    const on_board = "\"ticketId\":null,\"ticketName\":null,";
+    const head = comptime testing.decision_head(3);
+    const start = comptime std.mem.indexOf(u8, head, on_ticket).?;
+    const head_board = head[0..start] ++ on_board ++ head[start + on_ticket.len ..];
+    try testing.expect_json(head_board ++ "{\"open\":true}}", &given, decision);
+}
+
 test "a decision page gives its decisions, the cursor past them and the scope's counts" {
     var page: decisions.Page = undefined;
     page.decision_count = 0;
