@@ -687,10 +687,11 @@ fn migrate_apply_foreign_keys_read(database: *sqlite.Database) sqlite.Error!Fore
     return if (value == 1) .on else .off;
 }
 
-/// Puts back the setting `foreign_keys` after `migration` failed. A failed
-/// rollback leaves the transaction open, and the caller then closes the
-/// connection, which drops the setting anyway. The migration's own failure
-/// is the one to report: if this fails as well, the log says so, and as the
+/// Puts back the setting `foreign_keys` after `migration` failed, or after
+/// the write that puts it back on success failed (then it tries once more).
+/// A failed rollback leaves the transaction open, and the caller then closes
+/// the connection, which drops the setting anyway. The first failure is the
+/// one to report: if this fails as well, the log says so, and as the
 /// caller closes the connection after the error, no later write runs with
 /// foreign keys off.
 fn migrate_apply_foreign_keys_restore(

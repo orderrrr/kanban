@@ -33,6 +33,7 @@ pub const Place = union(enum) {
             .board => null,
             .ticket => |*ticket| number: {
                 std.debug.assert(ticket.number >= 1);
+                std.debug.assert(ticket.number <= board.limits.generated_number_max);
                 break :number ticket.number;
             },
         };

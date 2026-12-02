@@ -1,8 +1,7 @@
 //! The decisions: questions agents ask the operator on a ticket or on the
 //! board. The changes each run in one transaction on the writer: their checks
 //! in the order of `board.refusal.order`, then their writes, then the commit,
-//! or nothing at
-//! all. The reads each run in one read transaction.
+//! or nothing at all. The reads each run in one read transaction.
 
 const std = @import("std");
 const sqlite = @import("sqlite");
@@ -50,6 +49,7 @@ pub const AskPlace = union(enum) {
             .board => null,
             .ticket => |number| number: {
                 std.debug.assert(number >= 1);
+                std.debug.assert(number <= board.limits.generated_number_max);
                 break :number number;
             },
         };
