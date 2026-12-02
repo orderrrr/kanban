@@ -285,7 +285,7 @@ pub const Board = struct {
             .{ .label = "B", .cost = "C", .recommended = false },
         };
         const request: store.decisions.Ask = .{
-            .ticket = ticket,
+            .place = .{ .ticket = ticket },
             .question = "Q",
             .options = &options,
             .asked_by = "a",

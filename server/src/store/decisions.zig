@@ -1,4 +1,5 @@
-//! The decisions: questions agents ask the operator on a ticket. The changes
+//! The decisions: questions agents ask the operator on a ticket or on the
+//! board. The changes
 //! each run in one transaction on the writer: their checks in the order of
 //! `board.refusal.order`, then their writes, then the commit, or nothing at
 //! all. The reads each run in one read transaction.
@@ -18,15 +19,33 @@ const Ticket = @import("Ticket.zig");
 const levels = @import("levels.zig");
 const testing = @import("testing.zig");
 
-/// What an agent gives to ask the operator a question on a ticket: the texts
-/// as given, which `ask` cleans.
+/// What an agent gives to ask the operator a question on a ticket or on the
+/// board: the texts as given, which `ask` cleans.
 pub const Ask = struct {
-    ticket: u32,
+    place: Place,
     question: []const u8,
     /// Each option's label and cost as given; exactly one is recommended.
     options: []const board.decision.Option,
     /// The asking agent's name.
     asked_by: []const u8,
+};
+
+/// Where a question is asked: on the board itself, or on a ticket by its
+/// number.
+pub const Place = union(enum) {
+    board,
+    ticket: u32,
+
+    /// The ticket's number, or null on the board.
+    pub fn ticket_number(place: *const Place) ?u32 {
+        return switch (place.*) {
+            .board => null,
+            .ticket => |number| number: {
+                std.debug.assert(number >= 1);
+                break :number number;
+            },
+        };
+    }
 };
 
 /// What `ask` can refuse, and its failures.
@@ -38,19 +57,20 @@ pub const AskError = error{
     DecisionLimit,
 } || Connection.Error;
 
-/// Asks the question `request` describes on its ticket, at time `now`, and
-/// gives the new open decision back in `decision`. Refused, in order: a
-/// ticket not on the board (`NotFound`), any text blank, then any text too
-/// long, the options (`BadOptions`), then the limits: the board is full of
-/// decisions, or the numbers are used up (`DecisionLimit`). The decision is
-/// rolled up to its ticket, every ticket above it and the board.
+/// Asks the question `request` describes on its ticket or on the board, at
+/// time `now`, and gives the new open decision back in `decision`. Refused, in
+/// order: a ticket not on the board (`NotFound`), any text blank, then any
+/// text too long, the options (`BadOptions`), then the limits: the board is
+/// full of decisions, or the numbers are used up (`DecisionLimit`). The
+/// decision is rolled up to its ticket, every ticket above it and the board,
+/// or, on the board, to the board alone.
 pub fn ask(
     store: *Store,
     request: *const Ask,
     now: *const time.Time,
     decision: *Decision,
 ) AskError!void {
-    std.debug.assert(request.ticket >= 1);
+    if (request.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     std.debug.assert(time.is_time(now));
     store.writer.change(insert_locked, .{ request, null, now, decision }) catch |failure| {
         return switch (failure) {
@@ -76,18 +96,20 @@ pub const Record = struct {
 /// What `record` can refuse, and its failures.
 pub const RecordError = AskError || error{BadAnswer};
 
-/// Records the decision `request` describes, decided at once by its agent at
-/// time `now`, and gives it back in `decision`. Refused as `ask` is, with the
-/// answer's and the note's texts among the texts, and an answer naming an
-/// option past the last (`BadAnswer`) after the options. The decision is
-/// rolled up, as decided, to its ticket, every ticket above it and the board.
+/// Records the decision `request` describes, on its ticket or on the board,
+/// decided at once by its agent at time `now`, and gives it back in
+/// `decision`. Refused as `ask` is, with the answer's and the note's texts
+/// among the texts, and an answer naming an option past the last
+/// (`BadAnswer`) after the options. The decision is rolled up, as decided, to
+/// its ticket, every ticket above it and the board, or, on the board, to the
+/// board alone.
 pub fn record(
     store: *Store,
     request: *const Record,
     now: *const time.Time,
     decision: *Decision,
 ) RecordError!void {
-    std.debug.assert(request.ask.ticket >= 1);
+    if (request.ask.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     std.debug.assert(time.is_time(now));
     const answered: Answered = .{ .answer = request.answer, .note = request.note };
     try store.writer.change(insert_locked, .{ &request.ask, &answered, now, decision });
@@ -376,16 +398,13 @@ fn insert_locked(
     decision: *Decision,
 ) RecordError!void {
     std.debug.assert(writer.database.in_transaction());
-    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
-    const location = try lookup.location_of(writer, request.ticket, &rank_buffer) orelse {
-        return error.NotFound;
-    };
-    const depth = try lookup.depth_of(writer, request.ticket) orelse return error.Corrupt;
+    var ancestors_buffer: [lookup.ancestor_count_max]u32 = undefined;
+    const ancestors = try insert_locked_ancestors(writer, &request.place, &ancestors_buffer);
     var cleaned: Cleaned = undefined;
     try cleaned.fill(request, answered);
     try limits_check(writer);
 
-    const number = try decision_insert(writer, request.ticket, &cleaned, now);
+    const number = try decision_insert(writer, &request.place, &cleaned, now);
     for (cleaned.options[0..cleaned.option_count], 0..) |option, index| {
         try writer.run(.decision_option_insert, &.{
             .{ .integer = number },
@@ -394,10 +413,13 @@ fn insert_locked(
             .{ .text = option.cost },
         });
     }
-    var ancestors_buffer: [lookup.ancestor_count_max]u32 = undefined;
-    const ancestors = try lookup.ancestors_of(writer, location.parent, depth, &ancestors_buffer);
     const open = cleaned.answered == null;
-    try rollup_add(writer, &.{ .ticket = request.ticket, .decision = number, .open = open });
+    switch (request.place) {
+        .board => {},
+        .ticket => |ticket| {
+            try rollup_add(writer, &.{ .ticket = ticket, .decision = number, .open = open });
+        },
+    }
     for (ancestors) |ancestor| {
         try rollup_add(writer, &.{ .ticket = ancestor, .decision = number, .open = open });
     }
@@ -410,7 +432,7 @@ fn insert_locked(
 
     // The decision read back is the one written, at a number never given before.
     if (!try read(writer, number, decision)) return error.Corrupt;
-    std.debug.assert(decision.place.ticket.number == request.ticket);
+    std.debug.assert(std.meta.eql(decision.place.ticket_number(), request.place.ticket_number()));
     std.debug.assert(std.mem.eql(u8, decision.question.slice(), cleaned.question));
     std.debug.assert(decision.option_count == cleaned.option_count);
     std.debug.assert(decision.recommended == cleaned.recommended());
@@ -418,16 +440,37 @@ fn insert_locked(
     std.debug.assert((decision.state == .open) == open);
 }
 
-/// Writes the decision row of `cleaned` on `ticket` at time `now`, and gives
-/// its number.
+/// The tickets above the ticket `place` names, into `buffer`: none on the
+/// board. A ticket not on the board is `NotFound`.
+fn insert_locked_ancestors(
+    writer: *Connection,
+    place: *const Place,
+    buffer: *[lookup.ancestor_count_max]u32,
+) (error{NotFound} || Connection.Error)![]const u32 {
+    std.debug.assert(writer.database.in_transaction());
+    const ticket = switch (place.*) {
+        .board => return buffer[0..0],
+        .ticket => |number| number,
+    };
+    std.debug.assert(ticket >= 1);
+    var rank_buffer: [board.limits.rank_bytes_max]u8 = undefined;
+    const location = try lookup.location_of(writer, ticket, &rank_buffer) orelse {
+        return error.NotFound;
+    };
+    const depth = try lookup.depth_of(writer, ticket) orelse return error.Corrupt;
+    return lookup.ancestors_of(writer, location.parent, depth, buffer);
+}
+
+/// Writes the decision row of `cleaned` on `place` at time `now`, and gives
+/// its number. On the board its ticket is null.
 fn decision_insert(
     writer: *Connection,
-    ticket: u32,
+    place: *const Place,
     cleaned: *const Cleaned,
     now: *const time.Time,
 ) Connection.Error!u32 {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(ticket >= 1);
+    if (place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     const insert = writer.statements.get(.decision_insert);
     defer insert.reset();
     // An open decision binds null for each part of an answer, and an empty
@@ -446,8 +489,12 @@ fn decision_insert(
         decided_by_agent = .{ .text = cleaned.asked_by };
         note = .{ .text = answered.note };
     }
+    const ticket_value: sqlite.Statement.Value = switch (place.*) {
+        .board => .null,
+        .ticket => |number| .{ .integer = number },
+    };
     try insert.bind_all(&.{
-        .{ .integer = ticket },
+        ticket_value,
         .{ .text = cleaned.question },
         .{ .integer = cleaned.option_count },
         .{ .integer = cleaned.recommended() },
@@ -648,7 +695,7 @@ const Cleaned = struct {
 /// Refuses `request` and `answered` as `Blank` when any of their texts is
 /// blank, whatever their lengths. The note may be empty, so it is not checked.
 fn blank_check(request: *const Ask, answered: ?*const Answered) error{Blank}!void {
-    std.debug.assert(request.ticket >= 1);
+    if (request.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     try blank_check_text(board.text.clean_question(request.question));
     try blank_check_text(board.text.clean_name(request.asked_by));
     for (request.options) |option| {
@@ -974,7 +1021,7 @@ fn test_totals_snapshot(reader: *Connection, ticket: i64, totals: *Totals) Conne
 
 /// A question on TL-1, for the tests.
 const test_question: Ask = .{
-    .ticket = 1,
+    .place = .{ .ticket = 1 },
     .question = "Q",
     .options = &test_options,
     .asked_by = "a",
@@ -999,7 +1046,7 @@ test "a decision is asked at the top and at depth 3, and counts as open up its t
 
     var decision: Decision = undefined;
     const top: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = "  Where should the board go?\n",
         .options = &test_options,
         .asked_by = " work-server ",
@@ -1016,7 +1063,7 @@ test "a decision is asked at the top and at depth 3, and counts as open up its t
     try std.testing.expect(decision.state == .open);
 
     var deep = top;
-    deep.ticket = 3;
+    deep.place = .{ .ticket = 3 };
     try ask(&store, &deep, &testing.now, &decision);
     try std.testing.expectEqual(2, decision.number);
     var read_back: Decision = undefined;
@@ -1072,7 +1119,7 @@ const test_ask_refusals = cases: {
     break :cases [_]TestAskRefusal{
         .{
             .request = .{
-                .ticket = 9,
+                .place = .{ .ticket = 9 },
                 .question = " ",
                 .options = &one,
                 .asked_by = "a",
@@ -1081,7 +1128,7 @@ const test_ask_refusals = cases: {
         },
         .{
             .request = .{
-                .ticket = 1,
+                .place = .{ .ticket = 1 },
                 .question = question_long,
                 .options = &blank_cost,
                 .asked_by = "a",
@@ -1090,7 +1137,7 @@ const test_ask_refusals = cases: {
         },
         .{
             .request = .{
-                .ticket = 1,
+                .place = .{ .ticket = 1 },
                 .question = "Q",
                 .options = &long_label,
                 .asked_by = " ",
@@ -1099,7 +1146,7 @@ const test_ask_refusals = cases: {
         },
         .{
             .request = .{
-                .ticket = 1,
+                .place = .{ .ticket = 1 },
                 .question = question_long,
                 .options = &seven,
                 .asked_by = "a",
@@ -1108,7 +1155,7 @@ const test_ask_refusals = cases: {
         },
         .{
             .request = .{
-                .ticket = 1,
+                .place = .{ .ticket = 1 },
                 .question = "Q",
                 .options = &seven,
                 .asked_by = "a",
@@ -1117,7 +1164,7 @@ const test_ask_refusals = cases: {
         },
         .{
             .request = .{
-                .ticket = 1,
+                .place = .{ .ticket = 1 },
                 .question = "Q",
                 .options = &one,
                 .asked_by = "a",
@@ -1126,7 +1173,7 @@ const test_ask_refusals = cases: {
         },
         .{
             .request = .{
-                .ticket = 1,
+                .place = .{ .ticket = 1 },
                 .question = "Q",
                 .options = &none_recommended,
                 .asked_by = "a",
@@ -1155,7 +1202,7 @@ test "a refused question is refused for its first broken rule, and writes nothin
     const board_totals = try test_totals(&store, Statements.ticket_board);
     try std.testing.expectEqual(0, board_totals.open);
     const request: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = "Q",
         .options = &test_options,
         .asked_by = "a",
@@ -1194,7 +1241,12 @@ fn test_limit_store_open(
 
     try testing.chain_make(store, 1);
     var decision: Decision = undefined;
-    const first: Ask = .{ .ticket = 1, .question = "Q", .options = &test_options, .asked_by = "a" };
+    const first: Ask = .{
+        .place = .{ .ticket = 1 },
+        .question = "Q",
+        .options = &test_options,
+        .asked_by = "a",
+    };
     try ask(store, &first, &testing.now, &decision);
     try std.testing.expectEqual(1, decision.number);
     // With decided decisions set on the board but not on TL-1, the counts
@@ -1206,12 +1258,17 @@ fn test_limit_store_open(
 /// for the text, which comes first in the order, then for the limit alone.
 fn test_expect_limit(store: *Store) !void {
     var decision: Decision = undefined;
-    const blank: Ask = .{ .ticket = 1, .question = " ", .options = &test_options, .asked_by = "a" };
+    const blank: Ask = .{
+        .place = .{ .ticket = 1 },
+        .question = " ",
+        .options = &test_options,
+        .asked_by = "a",
+    };
     const blank_first = testing.first_in_order(&.{ error.DecisionLimit, error.Blank });
     try std.testing.expectError(blank_first, ask(store, &blank, &testing.now, &decision));
     const question_long = comptime testing.repeated("x", board.limits.question_chars_max + 1);
     const long: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = question_long,
         .options = &test_options,
         .asked_by = "a",
@@ -1219,7 +1276,7 @@ fn test_expect_limit(store: *Store) !void {
     const long_first = testing.first_in_order(&.{ error.DecisionLimit, error.TooLong });
     try std.testing.expectError(long_first, ask(store, &long, &testing.now, &decision));
     const more: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = "More",
         .options = &test_options,
         .asked_by = "a",
@@ -1242,7 +1299,7 @@ test "the 1,000,000th decision is asked and the next is refused, after its text"
 
     var decision: Decision = undefined;
     const last: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = "Last",
         .options = &test_options,
         .asked_by = "a",
@@ -1267,7 +1324,7 @@ test "decision number 99,999,999 is given and the next is refused, after its tex
 
     var decision: Decision = undefined;
     const last: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = "Last",
         .options = &test_options,
         .asked_by = "a",
@@ -1292,7 +1349,7 @@ test "an agent's own decision is recorded decided, and counts as decided up its 
     var decision: Decision = undefined;
     const by_option: Record = .{
         .ask = .{
-            .ticket = 2,
+            .place = .{ .ticket = 2 },
             .question = "Which?",
             .options = &test_options,
             .asked_by = " work-kanban",
@@ -1309,7 +1366,7 @@ test "an agent's own decision is recorded decided, and counts as decided up its 
 
     const by_other: Record = .{
         .ask = .{
-            .ticket = 2,
+            .place = .{ .ticket = 2 },
             .question = "How?",
             .options = &test_options,
             .asked_by = "work-kanban",
@@ -1346,7 +1403,7 @@ test "a refused record is refused for its first broken rule, and writes nothing"
     const other_long = comptime testing.repeated("x", board.limits.other_answer_chars_max + 1);
     const one = [_]board.decision.Option{.{ .label = "A", .cost = "C", .recommended = true }};
     const question: Ask = .{
-        .ticket = 1,
+        .place = .{ .ticket = 1 },
         .question = "Q",
         .options = &test_options,
         .asked_by = "a",
@@ -1403,7 +1460,7 @@ test "the operator decides an open decision, which moves to decided up its trail
 
     var decision: Decision = undefined;
     var question = test_question;
-    question.ticket = 3;
+    question.place = .{ .ticket = 3 };
     try ask(&store, &question, &testing.now, &decision);
     try ask(&store, &question, &testing.now, &decision);
     const later = "2026-11-23T11:00:00.000Z".*;
@@ -1524,7 +1581,7 @@ test "a decision missing a roll-up row is Corrupt to decide" {
 
     var decision: Decision = undefined;
     var question = test_question;
-    question.ticket = 2;
+    question.place = .{ .ticket = 2 };
     try ask(&store, &question, &testing.now, &decision);
     try store.writer.database.exec("DELETE FROM decision_rollup WHERE ancestor = 1");
     const answer: board.decision.Answer = .{ .option_index = 0 };
@@ -1548,7 +1605,7 @@ test "a decided decision is reopened, whoever decided it, and moves back to open
 
     var decision: Decision = undefined;
     var question = test_question;
-    question.ticket = 2;
+    question.place = .{ .ticket = 2 };
     try ask(&store, &question, &testing.now, &decision);
     try decide(&store, 1, &.{ .option_index = 0 }, &testing.now, &decision);
     const recorded: Record = .{ .ask = question, .answer = .{ .other = "Wait" }, .note = "Why" };
@@ -1616,7 +1673,7 @@ test "a removed ticket takes its decisions and their counts with it, at depth 1 
 
         var decision: Decision = undefined;
         var question = test_question;
-        question.ticket = depth;
+        question.place = .{ .ticket = depth };
         try ask(&store, &question, &testing.now, &decision);
         try ask(&store, &question, &testing.now, &decision);
         try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);
@@ -1658,7 +1715,7 @@ test "a remove under a damaged decision total is Corrupt and removes nothing" {
 
         var decision: Decision = undefined;
         var question = test_question;
-        question.ticket = 2;
+        question.place = .{ .ticket = 2 };
         try ask(&store, &question, &testing.now, &decision);
         try store.writer.database.exec(damage);
         try std.testing.expectError(error.Corrupt, tickets.remove(&store, 2));
@@ -1709,7 +1766,7 @@ test "a decision at depth 32 is listed on every ticket above it and on the board
 
     var decision: Decision = undefined;
     var question = test_question;
-    question.ticket = board.limits.depth_max;
+    question.place = .{ .ticket = board.limits.depth_max };
     try ask(&store, &question, &testing.now, &decision);
     var page: Page = undefined;
     var ticket: u32 = 0;
@@ -1835,7 +1892,7 @@ test "a list and its totals keep to their scope" {
     var decision: Decision = undefined;
     try ask(&store, &test_question, &testing.now, &decision);
     var sibling = test_question;
-    sibling.ticket = 2;
+    sibling.place = .{ .ticket = 2 };
     try ask(&store, &sibling, &testing.now, &decision);
     var page: Page = undefined;
     try list(&store.readers[0], &.{ .ticket = 1, .state = .open, .after = null }, &page);
@@ -1845,6 +1902,53 @@ test "a list and its totals keep to their scope" {
     try list(&store.readers[0], &.{ .ticket = null, .state = .open, .after = null }, &page);
     try std.testing.expectEqual(2, page.decision_count);
     try std.testing.expectEqual(2, page.totals.open);
+    try testing.expect_counts(&store);
+}
+
+// A decision asked on the board and one recorded there read back on the
+// board, are listed at the top in their states and under no ticket, and count
+// on the board alone: in the top level's totals, on no card and no ticket.
+test "a decision asked or recorded on the board counts on the board alone" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+    try testing.chain_make(&store, 2);
+
+    var decision: Decision = undefined;
+    var on_board = test_question;
+    on_board.place = .board;
+    try ask(&store, &on_board, &testing.now, &decision);
+    try std.testing.expectEqual(1, decision.number);
+    try std.testing.expect(decision.place == .board);
+    const recorded: Record = .{ .ask = on_board, .answer = .{ .option_index = 0 }, .note = "" };
+    try record(&store, &recorded, &testing.now, &decision);
+    try std.testing.expect(decision.place == .board);
+
+    var page: Page = undefined;
+    try list(&store.readers[0], &.{ .ticket = null, .state = .open, .after = null }, &page);
+    try std.testing.expectEqual(1, page.decision_count);
+    try std.testing.expect(page.decisions[0].place == .board);
+    try list(&store.readers[0], &.{ .ticket = null, .state = .decided, .after = null }, &page);
+    try std.testing.expectEqual(1, page.decision_count);
+    try std.testing.expectEqual(2, page.decisions[0].number);
+    try std.testing.expect(page.decisions[0].place == .board);
+    for ([_]board.decision.State{ .open, .decided }) |state| {
+        try list(&store.readers[0], &.{ .ticket = 1, .state = state, .after = null }, &page);
+        try std.testing.expectEqual(0, page.decision_count);
+    }
+
+    var level: levels.Level = undefined;
+    try levels.get_level(&store.readers[0], null, &level);
+    try std.testing.expectEqual(1, level.decisions.open);
+    try std.testing.expectEqual(1, level.decisions.decided);
+    try std.testing.expectEqual(0, level.columns.get(.backlog).page.cards[0].decision_open_count);
+    for ([_]i64{ 1, 2 }) |ticket| {
+        const totals = try test_totals(&store, ticket);
+        try std.testing.expectEqual(0, totals.open);
+        try std.testing.expectEqual(0, totals.decided);
+    }
     try testing.expect_counts(&store);
 }
 
@@ -1863,10 +1967,10 @@ test "a level gives its scope's decision totals and each card its open ones" {
 
     var decision: Decision = undefined;
     var on_third = test_question;
-    on_third.ticket = 3;
+    on_third.place = .{ .ticket = 3 };
     try ask(&store, &on_third, &testing.now, &decision);
     var on_second = test_question;
-    on_second.ticket = 2;
+    on_second.place = .{ .ticket = 2 };
     try ask(&store, &on_second, &testing.now, &decision);
     try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);
 
@@ -1957,7 +2061,7 @@ test "the counts check finds each decision count that disagrees" {
 
     var decision: Decision = undefined;
     var question = test_question;
-    question.ticket = 2;
+    question.place = .{ .ticket = 2 };
     try ask(&store, &question, &testing.now, &decision);
     try ask(&store, &question, &testing.now, &decision);
     try decide(&store, 2, &.{ .option_index = 0 }, &testing.now, &decision);

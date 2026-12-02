@@ -271,12 +271,13 @@ const count_checks = [_][:0]const u8{
         \\    WHERE real.count IS NULL)
     , .{lookup.ancestor_count_max}),
     // Decision roll-up rows that are not exactly a decision's ticket, every
-    // ticket above it and the board (ticket 0), each in the decision's state:
+    // ticket above it and the board (ticket 0), or the board alone for one on
+    // the board, each in the decision's state:
     // each row missing from the real chain, and each row not on it. The walk
     // stops at the deepest level, as the comment chain's does.
     std.fmt.comptimePrint(
         \\WITH RECURSIVE chain(decision, ancestor, open, hops) AS (
-        \\  SELECT number, ticket, decided_at IS NULL, 0 FROM decision
+        \\  SELECT number, ticket, decided_at IS NULL, 0 FROM decision WHERE ticket IS NOT NULL
         \\  UNION ALL
         \\  SELECT chain.decision, ticket.parent, chain.open, chain.hops + 1 FROM chain
         \\  JOIN ticket ON ticket.number = chain.ancestor

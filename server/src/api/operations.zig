@@ -355,7 +355,7 @@ pub fn ask_decision(
     result_slot: *Worker.Result,
     request: *const store.decisions.Ask,
 ) store.decisions.AskError!*const store.Decision {
-    std.debug.assert(request.ticket >= 1);
+    if (request.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     result_slot.* = .{ .decision = undefined };
     const result = &result_slot.decision;
     {
@@ -366,7 +366,7 @@ pub fn ask_decision(
         changes.end_committed();
     }
     std.debug.assert(result.number >= 1);
-    std.debug.assert(result.place.ticket.number == request.ticket);
+    std.debug.assert(std.meta.eql(result.place.ticket_number(), request.place.ticket_number()));
     std.debug.assert(result.state == .open);
     return result;
 }
@@ -377,7 +377,7 @@ pub fn record_decision(
     result_slot: *Worker.Result,
     request: *const store.decisions.Record,
 ) store.decisions.RecordError!*const store.Decision {
-    std.debug.assert(request.ask.ticket >= 1);
+    if (request.ask.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     result_slot.* = .{ .decision = undefined };
     const result = &result_slot.decision;
     {
@@ -388,7 +388,8 @@ pub fn record_decision(
         changes.end_committed();
     }
     std.debug.assert(result.number >= 1);
-    std.debug.assert(result.place.ticket.number == request.ask.ticket);
+    const asked_on = request.ask.place.ticket_number();
+    std.debug.assert(std.meta.eql(result.place.ticket_number(), asked_on));
     std.debug.assert(result.state.decided.by == .agent);
     // The answer kept is of the kind given.
     switch (request.answer) {
@@ -593,7 +594,7 @@ test "each committed decision change counts once" {
     const ticket = (try create_ticket(changes, result, &new)).number;
     try board_test.expect_count(1);
     const ask: store.decisions.Ask = .{
-        .ticket = ticket,
+        .place = .{ .ticket = ticket },
         .question = "Q",
         .options = &test_operations.options,
         .asked_by = "a",
@@ -628,7 +629,7 @@ test "a refused decision change counts nothing" {
     const result = &board_test.result;
 
     const ask: store.decisions.Ask = .{
-        .ticket = 99,
+        .place = .{ .ticket = 99 },
         .question = "Q",
         .options = &test_operations.options,
         .asked_by = "a",
@@ -647,7 +648,7 @@ test "a refused decision change counts nothing" {
 
     const new: store.tickets.New = .{ .parent = null, .name = "A card", .dates = null };
     const on_ticket: store.decisions.Ask = .{
-        .ticket = (try create_ticket(changes, result, &new)).number,
+        .place = .{ .ticket = (try create_ticket(changes, result, &new)).number },
         .question = "Q",
         .options = &test_operations.options,
         .asked_by = "a",

@@ -426,7 +426,7 @@ pub fn decision_ask(
     try query.expect_empty();
     const given = try body.parse(body.Ask, change.body_text, &worker.parse_buffer);
     const ask: store.decisions.Ask = .{
-        .ticket = try board.ticket_id.parse(change.id),
+        .place = .{ .ticket = try board.ticket_id.parse(change.id) },
         .question = given.question.value,
         .options = given.options.items(),
         .asked_by = given.askedBy.value,
@@ -448,7 +448,7 @@ pub fn decision_record(
     const given = try body.parse(body.Record, change.body_text, &worker.parse_buffer);
     const record: store.decisions.Record = .{
         .ask = .{
-            .ticket = try board.ticket_id.parse(change.id),
+            .place = .{ .ticket = try board.ticket_id.parse(change.id) },
             .question = given.question.value,
             .options = given.options.items(),
             .asked_by = given.agent.value,

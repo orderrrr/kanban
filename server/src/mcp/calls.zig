@@ -384,7 +384,7 @@ pub fn ask_decision(
         return bad_arguments(Arguments, "ask_decision");
     const number = ticket_required(given.ticket_id) catch return invalid_id;
     const request: store.decisions.Ask = .{
-        .ticket = number,
+        .place = .{ .ticket = number },
         .question = given.question.value,
         .options = given.options.items(),
         .asked_by = given.asked_by.value,
@@ -410,7 +410,7 @@ pub fn record_decision(
     const number = ticket_required(given.ticket_id) catch return invalid_id;
     const request: store.decisions.Record = .{
         .ask = .{
-            .ticket = number,
+            .place = .{ .ticket = number },
             .question = given.question.value,
             .options = given.options.items(),
             .asked_by = given.agent.value,
