@@ -140,6 +140,12 @@ describe('the move hook', () => {
     expect(engine.reads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-12'])
   })
 
+  test('does not read the board for a move out of In progress', async ($, on) => {
+    const engine = host(on, [{ text: movedText('TL-12', 'done', 'TL-10') }])
+    await $.tool.call(move('TL-12', 'done'))
+    expect(engine.reads).toEqual([])
+  })
+
   test('with the board down, knows only the parent, and logs why', async ($, on) => {
     const engine = host(
       on,

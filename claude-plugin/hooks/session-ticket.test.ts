@@ -58,6 +58,8 @@ describe('ticketAfterMove, three levels', () => {
     ['sub-ticket, grandparent, parent', [sub, grandparent, parent]],
     ['grandparent, parent, sub-ticket', [grandparent, parent, sub]],
     ['parent, grandparent, sub-ticket', [parent, grandparent, sub]],
+    ['parent, sub-ticket, grandparent', [parent, sub, grandparent]],
+    ['grandparent, sub-ticket, parent', [grandparent, sub, parent]],
   ]
   for (const [name, order] of orders) {
     test(`moved to In progress in the order ${name}: the sub-ticket is the session ticket`, () => {
