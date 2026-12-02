@@ -50,8 +50,8 @@ async function boardAnswer(
 // The engine beneath the plugin: each `move_ticket` call takes the next
 // answer; `$.state` lives in memory with a version, from `race.initial`
 // when given. `race.value`, when given, is written by another move right
-// after each of the hook's first `reads` reads. The board answers as `board` says, and the clock is mocked. The
-// debug log is kept.
+// after each of the hook's first `reads` reads. The board answers as
+// `board` says, and the clock is mocked. The debug log is kept.
 function host(
   on: On,
   answers: MoveResult[],
@@ -189,7 +189,8 @@ describe('the move hook', () => {
     await pending
     expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10'] })
     expect(engine.logged).toEqual([
-      'kanban: the trail of TL-12 is not known, so its parent alone: the board did not answer in time',
+      'kanban: the trail of TL-12 is not known, so its parent alone: ' +
+        'the board did not answer in time',
     ])
   })
 
@@ -229,6 +230,7 @@ describe('the move hook', () => {
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.tries()).toBe(2)
     expect(engine.stored()).toEqual({ id: 'TL-13', trail: ['TL-10', 'TL-2'] })
+    expect(engine.reads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-13'])
   })
 
   test('reads the trail when another move makes this one take over', async ($, on) => {

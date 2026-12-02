@@ -62,7 +62,7 @@ export const register: Register = (on, options) => {
     let isSaved = false
     for (let tries = 0; tries < stateWriteTriesMax && !isSaved; tries += 1) {
       const { value: current = null, version } = await $.state.get(sessionTicketKey)
-      if (takesOver(current, moved) && trail === null) trail = await readTrail()
+      if (takesOver(current, moved)) trail ??= await readTrail()
       const after = ticketAfterMove(current, moved, trail ?? parentOnly(moved))
       const written = await $.state.set(sessionTicketKey, after, { ifVersion: version })
       isSaved = written.isSet

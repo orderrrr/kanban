@@ -19,9 +19,10 @@ A Claude Code plugin for the kanban board. It has two parts:
    the mod never sees the moves. A move of a ticket in its trail (its
    parent, the parent's parent, and so on) does not replace it, in any
    order of moves: the mod reads the trail from the board when the ticket
-   moves to In progress (when the board does not answer in 2 seconds, it
-   knows only the parent). When the ticket leaves In progress, the ticket
-   above it takes over (a top-level ticket clears it).
+   moves to In progress (when the board does not give it, for example no
+   answer in 2 seconds, it knows only the parent). When the ticket leaves
+   In progress, the ticket above it takes over (a top-level ticket clears
+   it).
 2. When the model calls AskUserQuestion, the mod starts one ask for each
    question with options, on the session's ticket. When the session has
    no ticket, the decision goes on the board itself, with no ticket: it
