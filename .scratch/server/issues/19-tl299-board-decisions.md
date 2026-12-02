@@ -238,23 +238,49 @@ Server:
 
 Web:
 
-- [ ] 10. **Types.** `Decision` and `StoredDecision` with `ticketId` and
+- [x] 10. **Types.** `Decision` and `StoredDecision` with `ticketId` and
   `ticketName` both null on the board. Tests in `decision-shapes.test.ts`:
   both null passes; one null and one set fails.
-- [ ] 11. **The HTTP client.** `askDecision` and `recordDecision` with a
+  - Done in 035abe7 (branch `tl299-web`). `Decision` is `StoredDecision` with a
+    ticket's ID and name or both null; the fake and the level count share one
+    scope rule, `isDecisionIn`. Reviews (mr-review, code-style, WEB_STYLE), round 1:
+    the fake's saved-board check refused a null ticket (moved to item 12); the
+    comment on the fake's `given` (fixed in 495a9dc); a stray separator in the
+    pane's meta line (item 14). Round 2 (with item 11): nothing new.
+- [x] 11. **The HTTP client.** `askDecision` and `recordDecision` with a
   ticket ID or null; null posts to `/api/decisions`. Tests in
   `http-api.test.ts`.
-- [ ] 12. **The fake.** Board-level decisions roll up to the top level only.
+  - Done in 495a9dc, fixes c7e88c9. Round 1: a missing fault case (a record on
+    a ticket answered on the board); two comments wrapped again. Round 2 (with
+    item 12): nothing new.
+- [x] 12. **The fake.** Board-level decisions roll up to the top level only.
   Tests in `fake-decisions.test.ts`.
+  - Done in dde2714, fixes 3b1388d and f58db19. Round 1: the saved-board
+    predicate was named `onBoard`, which means no ticket elsewhere (renamed
+    `onKnownTicketOrBoard`); the decision limit tested on the board. Round 2
+    (with item 13): nothing new.
 - [ ] 13. **Contract cases**, against the fake and the real binary: a
   board-level ask is listed at the top only, counts in the top level's open
   count, reads back with null ticket, is decided and reopened; a board-level
   record is listed as decided.
-- [ ] 14. **The panel.** `DecisionPane.svelte` shows "on the board" in place
+  - Done in ad76194, fixes f58db19, 51a7fe6, 9853e20. Against the fake only so
+    far: the block `decisions on the board` is skipped for the server target
+    until the server items land; the skip then goes and the cases run against
+    the real binary. Round 1: a refusal case on the board (blank, bad_options,
+    bad_answer); the reload in the case's name. Round 2: a ticket's decision
+    beside the board's, so the top count must add both. Round 3: the reload
+    check split into its own case so each name says one thing.
+- [x] 14. **The panel.** `DecisionPane.svelte` shows "on the board" in place
   of the ticket link. Test with the fake: a board-level decision's meta
   line reads "on the board" and has no link.
-- [ ] 15. **Docs.** The web changelog and `web/BRIEF.md` if it says a
+  - Done in 2e7db9e, fixes 51a7fe6, 9853e20, 6e37b93. "on the board" as plain
+    text; tests for an open and a decided board-level decision. Rounds 1 to 3:
+    a test for the Decided tab; its comment made exact. Round 4 (6e37b93, all
+    three reviews): nothing new.
+- [x] 15. **Docs.** The web changelog and `web/BRIEF.md` if it says a
   decision is always on a ticket.
+  - Done in 49f9208: a CHANGELOG sub-entry under Decisions and two sentences in
+    `web/BRIEF.md`. Reviews: nothing.
 
 Plugin:
 
