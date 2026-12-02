@@ -64,9 +64,12 @@ async function createTicket(name) {
   return reply.body.id
 }
 
-// The decision as the board keeps it.
+// The decision as the board keeps it. A decision just asked that cannot be
+// read is a broken contract, so the check stops and names it.
 async function decisionKept(id) {
-  return (await fetch(`${boardUrl}/api/decisions/${encodeURIComponent(id)}`)).json()
+  const response = await fetch(`${boardUrl}/api/decisions/${encodeURIComponent(id)}`)
+  if (!response.ok) throw new Error(`could not read ${id}: ${response.status}`)
+  return response.json()
 }
 
 // Asks the question on `ticket` (null: on the board) and records its answer
