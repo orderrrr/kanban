@@ -153,7 +153,8 @@ pub const Name = enum(u8) {
     decision_insert,
     /// Adds option ?2 (its index) of decision ?1, labelled ?3, costing ?4.
     decision_option_insert,
-    /// Reads decision ?1 with its ticket's name, as `Decision` reads it.
+    /// Reads decision ?1 with its ticket's name, or none on the board, as
+    /// `Decision` reads it.
     decision_get,
     /// Reads the options of decision ?1 in order, as `Decision` reads them.
     decision_options,

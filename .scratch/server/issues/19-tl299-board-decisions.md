@@ -291,7 +291,11 @@ Last:
   merge, as the plugin loads from main; check a board-level ask; remove
   TL-295 (D-4 goes with it); remove `pluginConfigs` from
   `~/opt/nix-config/dotfiles/claude/settings.json`; the operator runs `hms`;
-  a question from a session with no ticket lands on the board.
+  a question from a session with no ticket lands on the board. To go back:
+  stop 4180, move `board.db` and its `-wal` and `-shm` files aside, put
+  `board.db.before-12` in its place, deploy the earlier main (server and
+  plugin together, as the plugin loads from main), and start it; changes
+  made since the deploy are lost.
 - [ ] 21. **The gate.** The Zig gate over items 1 to 9 and the web gate over
   items 10 to 18, until a round finds nothing new.
 
@@ -342,3 +346,31 @@ Last:
      of the ticket and its ancestors go, the board's stay), a change to
      `ticket_remove_totals`, the page's words for the remove, and tests:
      about 3 more items, and behaviour the operator would see.
+
+## Item reviews (server, items 1 to 9)
+
+Built on branch `tl299` from 7ea7322. Each item was proved red first, then reviewed in separate subagents (`mr-review`, `STYLE.md`, `TIGER_STYLE.md`) until a round found nothing new. On 02/12/2026 the operator split the work: web items 10 to 15 (branch `tl299-web`) and plugin items 16 to 18 (branch `tl299-plugin`) went to other workers; this branch holds the server items, the trial and the server half of the gate.
+
+Changed from the plan, so each commit builds: item 3 also gave `state_move` its board arm (one roll-up row) and the answer its null ticket fields; items 5 and 6 then added only their tests.
+
+- **TL-299.1** (98cc0a6, the migrator with foreign keys off). Three rounds. Applied: no restore while a failed rollback leaves the transaction open; no fallible query inside an assert (STYLE.md 4.5); helpers named after their caller; the advice names `PRAGMA foreign_key_check` and the copy to move away; the refusal test checks the full words; a line wrapped to 100 columns. Kept: the field default `.on` (STYLE.md 3.6). Deferred: any migration failure leaves the `.before-N` copy, so the next start meets `CopyExists` (true before this ticket too).
+- **TL-299.2** (644993d, migration 12). Two rounds. Applied: a wrapped line, comptime asserts in `embedded_foreign_keys_off`, a test helper that returns void, a check that the rebuilt index serves a ticket's removal. The mr-review ran the SQL in a scratch file: sequence kept, references kept, CHECKs as migration 6.
+- **TL-299.3** (ae4e9d9, `Decision.place`). Two rounds. Applied: an assert where a null ticket cannot have a name, a doc comment, the number's assert in the ticket arm, the capture `ticket_place`.
+- **TL-299.4** (acf7877, ask and record on the board). Two rounds. Applied: doc comments, the assert inside `Place.ticket_number`, `ticket_value` for the bind value, more test checks. Kept: the call sites' asserts that repeat the one in `ticket_number`, as Tiger Style's pair.
+- **TL-299.5** (8573d5c, decide and reopen on the board). Two rounds. Applied: comments, the decision read back after the refused decide, TL-1's total checked, a noun for the variable.
+- **TL-299.6** (febbeca, the null-ticket JSON). One round, no findings.
+- **TL-299.7** (34dfd85, the two routes). Three rounds. Applied: `Place.of(?u32)` on the store's `Place` (STYLE.md 2.3), shared by HTTP and MCP; asserts on both bounds; one way to turn an ID into a place; the test checks TL-1 lists neither board decision in either state. Kept: `NewDecision` repeats `DecisionAt`'s field, as `Change` does.
+- **TL-299.8** (2b4426b, MCP). Two rounds. Applied: an MCP test that a decision asked with no `ticket_id` reads back with a null ticket and is listed at the top only.
+- **TL-299.9** (06beacd, design). Two rounds. Applied: the CHECKs "made again in 0012", migration 8's triggers made again, wording, the web method column.
+
+## Trial on a copy of the live board (item 19, 02/12/2026)
+
+A `.backup` copy taken at 18:35; the live file was only read. Before: version 11, 288 tickets, 464 comments, decisions D-1 to D-3 (TL-295 and D-4 were already gone), 7 options, 10 roll-up rows, 10 total rows, sequence 4. The branch binary on port 4231 migrated it to version 12 (ready in 0.77 s, `board.db.before-12` made). After: integrity and foreign keys sound, every decision row the same, sequence 4. A board ask gave D-5 with null ticket fields, a board record D-6; both listed at the top only, the top level's totals open 1 and decided 4; D-5 decided and reopened; MCP `ask_decision` with no `ticket_id` gave D-7 on the board. A second fresh copy migrated in 0.08 s. Server stopped, copies deleted. The page and the plugin's contract check are for the web and plugin branches.
+
+## Gate (server half)
+
+**Round 1** (over 7ea7322..06beacd; mr-review with its full checklist, STYLE.md, TIGER_STYLE.md, each in its own subagent). `zig build test`: 632 of 637 passed, 5 skipped. Applied in one chunk:
+- STYLE.md 4.1: the migrator restores the foreign-keys setting through one `errdefer` (`migrate_apply_foreign_keys_restore`), not a catch block and a second copy. STYLE.md 5.4: the route's `decision_place` is one guard.
+- TIGER_STYLE.md: `migrate_apply_foreign_keys_read` named after its caller; read and write take the `ForeignKeys` enum, not a bool (`.off` at the call site); `Decision.Place.ticket_number` asserts as its twin does; the request's place is `decisions.AskPlace`, so the two `Place` types no longer share a name.
+- mr-review: `server/BRIEF.md` describes decisions on the board and `ForeignKeyBroken`; how to go back after migration 12 is in the design and in item 20; `state_move`'s, `get_decision`'s and `decision_get`'s comments say "or the board's alone" and "or none on the board"; the design's `list_decisions` and `get_decision` rows say the ticket fields are null on the board; the migration 12 test adds D-4 on TL-3 at depth 3, with its four roll-up rows, and a sequence ahead of the rows (next number 10); the HTTP test checks the top's open page and `bad_answer` on `/api/decisions/recorded`.
+- Deferred (before this ticket): the `remove_ticket` tool's description does not say a ticket's decisions go with it.

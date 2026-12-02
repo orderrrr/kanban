@@ -663,35 +663,18 @@ fn migrate_apply(
     switch (migration.foreign_keys) {
         .on => try migrate_apply_transaction(writer, migration, diagnostics),
         .off => {
-            const foreign_keys_before = try foreign_keys_read(writer);
-            try migrate_apply_foreign_keys_write(writer, false);
-            migrate_apply_transaction(writer, migration, diagnostics) catch |apply_error| {
-                // A failed rollback leaves the transaction open, and the caller
-                // then closes the connection, which drops the setting anyway.
-                if (writer.in_transaction()) return apply_error;
-                // The migration's own failure is the one to report. If putting
-                // the setting back fails as well, the log says so; the caller
-                // closes the connection after the error, so no later write
-                // runs with foreign keys off.
-                migrate_apply_foreign_keys_write(
-                    writer,
-                    foreign_keys_before,
-                ) catch |setting_error| {
-                    log.Logger.warn("foreign keys not put back after migration {d}: {t}", .{
-                        migration.number,
-                        setting_error,
-                    }, @src());
-                };
-                return apply_error;
-            };
+            const foreign_keys_before = try migrate_apply_foreign_keys_read(writer);
+            try migrate_apply_foreign_keys_write(writer, .off);
+            errdefer migrate_apply_foreign_keys_restore(writer, migration, foreign_keys_before);
+            try migrate_apply_transaction(writer, migration, diagnostics);
             try migrate_apply_foreign_keys_write(writer, foreign_keys_before);
         },
     }
     std.debug.assert(!writer.in_transaction());
 }
 
-/// Whether foreign keys are on for `database`.
-fn foreign_keys_read(database: *sqlite.Database) sqlite.Error!bool {
+/// Whether foreign keys are on or off for `database`.
+fn migrate_apply_foreign_keys_read(database: *sqlite.Database) sqlite.Error!ForeignKeys {
     var setting = try database.prepare("PRAGMA foreign_keys");
     defer setting.finalize();
 
@@ -701,14 +684,41 @@ fn foreign_keys_read(database: *sqlite.Database) sqlite.Error!bool {
     const second = try setting.step();
     std.debug.assert(second == .done);
     std.debug.assert(value == 0 or value == 1);
-    return value == 1;
+    return if (value == 1) .on else .off;
+}
+
+/// Puts back the setting `foreign_keys` after `migration` failed. A failed
+/// rollback leaves the transaction open, and the caller then closes the
+/// connection, which drops the setting anyway. The migration's own failure
+/// is the one to report: if this fails as well, the log says so, and as the
+/// caller closes the connection after the error, no later write runs with
+/// foreign keys off.
+fn migrate_apply_foreign_keys_restore(
+    writer: *sqlite.Database,
+    migration: *const Migration,
+    foreign_keys: ForeignKeys,
+) void {
+    std.debug.assert(migration.foreign_keys == .off);
+    if (writer.in_transaction()) return;
+    migrate_apply_foreign_keys_write(writer, foreign_keys) catch |setting_error| {
+        log.Logger.warn("foreign keys not put back after migration {d}: {t}", .{
+            migration.number,
+            setting_error,
+        }, @src());
+    };
 }
 
 /// Turns foreign keys on or off for `database`, outside a transaction: inside
 /// one SQLite ignores the setting without a word.
-fn migrate_apply_foreign_keys_write(database: *sqlite.Database, on: bool) sqlite.Error!void {
+fn migrate_apply_foreign_keys_write(
+    database: *sqlite.Database,
+    foreign_keys: ForeignKeys,
+) sqlite.Error!void {
     std.debug.assert(!database.in_transaction());
-    try database.exec(if (on) "PRAGMA foreign_keys = ON" else "PRAGMA foreign_keys = OFF");
+    try database.exec(switch (foreign_keys) {
+        .on => "PRAGMA foreign_keys = ON",
+        .off => "PRAGMA foreign_keys = OFF",
+    });
 }
 
 /// The part of `migrate_apply` with the migration's own setting in place:
@@ -1298,9 +1308,10 @@ const test_decision_tables = .{
 
 // Migration 12 rebuilds `decision` so that its ticket may be NULL, for a
 // decision on the board. Every row of the decision tables is the same after
-// it, the next decision still gets a number never given (D-3 was the last,
-// and is gone), a ticket's removal still takes its decisions with their
-// options and roll-up rows, and migration 8's triggers are back.
+// it, D-4 on TL-3 at depth 3 with its four roll-up rows included; the next
+// decision still gets a number never given (numbers up to 9 were given, and
+// D-3 and D-5 to D-9 are gone); a ticket's removal still takes its decisions
+// with their options and roll-up rows; and migration 8's triggers are back.
 test "migration 12 keeps every decision and lets one be on the board" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -1315,6 +1326,20 @@ test "migration 12 keeps every decision and lets one be on the board" {
     var diagnostics: Diagnostics = .{};
     try migrate(&database, all[0..11], &diagnostics);
     try database.exec("DELETE FROM decision WHERE number = 3");
+    try database.exec(
+        \\INSERT INTO ticket (number, parent, depth, stage, rank, name, created_at, updated_at)
+        \\VALUES (3, 2, 3, 0, 'V', 'Field', 't', 't');
+    );
+    try database.exec(test_insert_decision ++
+        \\(4, 3, 'Deep?', 2, 1, 'work-server', 't', NULL, NULL, NULL, NULL, '');
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
+        \\  (4, 0, 'Up', 'Cost'), (4, 1, 'Down', 'Cost');
+        \\INSERT INTO decision_rollup (ancestor, open, decision) VALUES
+        \\  (3, 1, 4), (2, 1, 4), (1, 1, 4), (0, 1, 4);
+        \\INSERT INTO decision_total (ticket, open, count) VALUES (3, 1, 1);
+        \\UPDATE decision_total SET count = count + 1 WHERE ticket IN (0, 1, 2) AND open = 1;
+        \\UPDATE sqlite_sequence SET seq = 9 WHERE name = 'decision';
+    );
     inline for (test_decision_tables) |table| {
         try database.exec("CREATE TEMP TABLE before_" ++ table ++ " AS SELECT * FROM " ++ table);
     }
@@ -1323,15 +1348,15 @@ test "migration 12 keeps every decision and lets one be on the board" {
     inline for (test_decision_tables) |table| {
         try test_rows_unchanged(&database, table);
     }
-    try std.testing.expectEqual(2, try test_row_count(&database, "decision"));
-    try std.testing.expect(try foreign_keys_read(&database));
+    try std.testing.expectEqual(3, try test_row_count(&database, "decision"));
+    try std.testing.expectEqual(.on, try migrate_apply_foreign_keys_read(&database));
 
     try database.exec(test_insert_decision ++
         "(NULL, NULL, 'On the board?', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, '')");
     var board_decision = try database.prepare("SELECT number FROM decision WHERE ticket IS NULL");
     defer board_decision.finalize();
     try std.testing.expectEqual(.row, try board_decision.step());
-    try std.testing.expectEqual(4, board_decision.column_integer(0));
+    try std.testing.expectEqual(10, board_decision.column_integer(0));
     try std.testing.expectEqual(.done, try board_decision.step());
 
     // A ticket that is not there is still refused, and so is a fraction.
@@ -1344,8 +1369,10 @@ test "migration 12 keeps every decision and lets one be on the board" {
         database.exec("UPDATE decision SET option_count = 2.5 WHERE number = 1"),
     );
 
-    // TL-2's decisions go with it, found through the index made again; the
-    // one on the board stays.
+    // TL-3's and TL-2's decisions go with them, found through the index made
+    // again; the one on the board stays. TL-3 goes first: a ticket with a
+    // sub-ticket cannot be removed.
+    try database.exec("DELETE FROM ticket WHERE number = 3");
     const remove = "DELETE FROM ticket WHERE number = 2";
     try std.testing.expect(try testing.plan_names(&database, remove, "decision_ticket"));
     try database.exec(remove);
@@ -1618,7 +1645,7 @@ test "a migration run with foreign keys off rebuilds a referenced table and keep
     try migrate(&database, &list, &diagnostics);
     try std.testing.expectEqual(2, try schema_version(&database));
     try std.testing.expectEqual(1, try test_row_count(&database, "child"));
-    try std.testing.expect(try foreign_keys_read(&database));
+    try std.testing.expectEqual(.on, try migrate_apply_foreign_keys_read(&database));
     // The child's reference names the rebuilt table, and still holds.
     try database.exec("DELETE FROM parent");
     try std.testing.expectEqual(0, try test_row_count(&database, "child"));
@@ -1646,7 +1673,7 @@ test "a migration run with foreign keys off that breaks a reference is refused a
     try std.testing.expectEqual(1, try test_row_count(&database, "parent"));
     try std.testing.expectEqual(1, try test_row_count(&database, "child"));
     try std.testing.expectEqual(1, try test_history_count(&database));
-    try std.testing.expect(try foreign_keys_read(&database));
+    try std.testing.expectEqual(.on, try migrate_apply_foreign_keys_read(&database));
 }
 
 // The migrator puts back the setting the connection had, off included, as a
@@ -1663,7 +1690,7 @@ test "a migration run with foreign keys off leaves a connection without them as 
     } };
     var diagnostics: Diagnostics = .{};
     try migrate(&database, &list, &diagnostics);
-    try std.testing.expect(!try foreign_keys_read(&database));
+    try std.testing.expectEqual(.off, try migrate_apply_foreign_keys_read(&database));
 }
 
 test "a first migration that fails leaves a new file empty, so it is still a new board" {

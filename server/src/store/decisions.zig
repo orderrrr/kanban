@@ -1,7 +1,7 @@
 //! The decisions: questions agents ask the operator on a ticket or on the
-//! board. The changes
-//! each run in one transaction on the writer: their checks in the order of
-//! `board.refusal.order`, then their writes, then the commit, or nothing at
+//! board. The changes each run in one transaction on the writer: their checks
+//! in the order of `board.refusal.order`, then their writes, then the commit,
+//! or nothing at
 //! all. The reads each run in one read transaction.
 
 const std = @import("std");
@@ -22,7 +22,7 @@ const testing = @import("testing.zig");
 /// What an agent gives to ask the operator a question on a ticket or on the
 /// board: the texts as given, which `ask` cleans.
 pub const Ask = struct {
-    place: Place,
+    place: AskPlace,
     question: []const u8,
     /// Each option's label and cost as given; exactly one is recommended.
     options: []const board.decision.Option,
@@ -32,12 +32,12 @@ pub const Ask = struct {
 
 /// Where a question is asked: on the board itself, or on a ticket by its
 /// number.
-pub const Place = union(enum) {
+pub const AskPlace = union(enum) {
     board,
     ticket: u32,
 
     /// On ticket `number`, or on the board when it is null.
-    pub fn of(number: ?u32) Place {
+    pub fn of(number: ?u32) AskPlace {
         const ticket = number orelse return .board;
         std.debug.assert(ticket >= 1);
         std.debug.assert(ticket <= board.limits.generated_number_max);
@@ -45,7 +45,7 @@ pub const Place = union(enum) {
     }
 
     /// The ticket's number, or null on the board.
-    pub fn ticket_number(place: *const Place) ?u32 {
+    pub fn ticket_number(place: *const AskPlace) ?u32 {
         return switch (place.*) {
             .board => null,
             .ticket => |number| number: {
@@ -345,7 +345,8 @@ fn total_take(
 /// Moves `decision`'s roll-up rows to the state `target`, and 1 from the
 /// other state's total to this one's on each ticket they are under, the
 /// board included. A sound file has one row for its ticket, each ticket above
-/// it and the board, all in the other state; any other count is `Corrupt`.
+/// it and the board, or the board's alone for a decision on the board, all in
+/// the other state; any other count is `Corrupt`.
 fn state_move(
     writer: *Connection,
     decision: *const Decision,
@@ -452,7 +453,7 @@ fn insert_locked(
 /// board. A ticket not on the board is `NotFound`.
 fn insert_locked_ancestors(
     writer: *Connection,
-    place: *const Place,
+    place: *const AskPlace,
     buffer: *[lookup.ancestor_count_max]u32,
 ) (error{NotFound} || Connection.Error)![]const u32 {
     std.debug.assert(writer.database.in_transaction());
@@ -473,7 +474,7 @@ fn insert_locked_ancestors(
 /// its number. On the board its ticket is null.
 fn decision_insert(
     writer: *Connection,
-    place: *const Place,
+    place: *const AskPlace,
     cleaned: *const Cleaned,
     now: *const time.Time,
 ) Connection.Error!u32 {

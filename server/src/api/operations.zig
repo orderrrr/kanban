@@ -335,7 +335,8 @@ pub fn list_decisions(
     return result;
 }
 
-/// Decision `number`, with its options and its ticket's name.
+/// Decision `number`, with its options and its ticket's name, or none on the
+/// board.
 pub fn get_decision(
     reader: *store.Connection,
     result_slot: *Worker.Result,

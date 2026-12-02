@@ -31,7 +31,10 @@ pub const Place = union(enum) {
     pub fn ticket_number(place: *const Place) ?u32 {
         return switch (place.*) {
             .board => null,
-            .ticket => |*ticket| ticket.number,
+            .ticket => |*ticket| number: {
+                std.debug.assert(ticket.number >= 1);
+                break :number ticket.number;
+            },
         };
     }
 };

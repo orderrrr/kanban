@@ -466,11 +466,11 @@ pub fn decision_record(
 
 /// Where a new decision goes: on the ticket `ticket` names, or on the board
 /// when it is null. An ID that is not a ticket's is `InvalidId`.
-fn decision_place(ticket: ?[]const u8) error{InvalidId}!store.decisions.Place {
+fn decision_place(ticket: ?[]const u8) error{InvalidId}!store.decisions.AskPlace {
+    const id = ticket orelse return .board;
     // A route never gives an empty part of a path.
-    if (ticket) |id| std.debug.assert(id.len >= 1);
-    const number: ?u32 = if (ticket) |id| try board.ticket_id.parse(id) else null;
-    return .of(number);
+    std.debug.assert(id.len >= 1);
+    return .of(try board.ticket_id.parse(id));
 }
 
 /// `GET /api/search?q=`: the best tickets for the text `q`, at most
@@ -1537,6 +1537,9 @@ test "a decision is asked and one recorded on the board, each with no ticket" {
     const read = try board_test.send(.GET, "/api/decisions/D-1", null);
     try std.testing.expectEqual(200, read.status);
     try std.testing.expect(std.mem.startsWith(u8, read.body, head));
+    const top_open = try board_test.send(.GET, "/api/levels/top/decisions/open", null);
+    try std.testing.expectEqual(200, top_open.status);
+    try std.testing.expect(std.mem.startsWith(u8, top_open.body, "{\"decisions\":[" ++ head));
 
     const record = "{\"question\":\"How?\",\"options\":" ++ options ++
         ",\"agent\":\"b\",\"answer\":{\"option\":0},\"note\":\"\"}";
@@ -1569,6 +1572,8 @@ test "a decision is asked and one recorded on the board, each with no ticket" {
             ",\"askedBy\":\"a\"}", 422, "blank" },
         .{ .POST, "/api/decisions", "{\"question\":\"Q\",\"options\":" ++ one ++
             ",\"askedBy\":\"a\"}", 422, "bad_options" },
+        .{ .POST, "/api/decisions/recorded", "{\"question\":\"Q\",\"options\":" ++ options ++
+            ",\"agent\":\"b\",\"answer\":{\"option\":2},\"note\":\"\"}", 422, "bad_answer" },
     });
 }
 
