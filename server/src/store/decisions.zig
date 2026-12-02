@@ -168,9 +168,9 @@ fn decide_locked(
     std.debug.assert(ended == .done);
     try state_move(writer, decision, .decided);
 
-    const ticket = decision.ticket;
+    const ticket = decision.place.ticket_number();
     if (!try read(writer, number, decision)) return error.Corrupt;
-    std.debug.assert(decision.ticket == ticket);
+    std.debug.assert(std.meta.eql(decision.place.ticket_number(), ticket));
     std.debug.assert(decision.state.decided.by == .operator);
     std.debug.assert(std.mem.eql(u8, &decision.state.decided.at, now));
     std.debug.assert(answer_same(&decision.state.decided.answer, &cleaned));
@@ -245,9 +245,9 @@ fn reopen_locked(writer: *Connection, number: u32, decision: *Decision) ReopenEr
     std.debug.assert(ended == .done);
     try state_move(writer, decision, .open);
 
-    const ticket = decision.ticket;
+    const ticket = decision.place.ticket_number();
     if (!try read(writer, number, decision)) return error.Corrupt;
-    std.debug.assert(decision.ticket == ticket);
+    std.debug.assert(std.meta.eql(decision.place.ticket_number(), ticket));
     std.debug.assert(decision.state == .open);
 }
 
@@ -322,7 +322,7 @@ fn state_move(
     target: board.decision.State,
 ) Connection.Error!void {
     std.debug.assert(writer.database.in_transaction());
-    std.debug.assert(decision.ticket >= 1);
+    if (decision.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     const target_open: i64 = @intFromBool(target == .open);
     const source: board.decision.State = if (target == .open) .decided else .open;
     var tickets_buffer: [board.limits.depth_max + 1]i64 = undefined;
@@ -339,9 +339,15 @@ fn state_move(
         tickets_buffer[moved] = try row.integer(statement, 0);
         moved += 1;
     } else unreachable; // The length check returns before a pass past the end.
-    // Its ticket, each ticket above it, and the board.
-    const depth = try lookup.depth_of(writer, decision.ticket) orelse return error.Corrupt;
-    const rollup_count: u32 = @as(u32, depth) + 1;
+    // Its ticket, each ticket above it, and the board; on the board, the
+    // board's alone.
+    const rollup_count: u32 = switch (decision.place) {
+        .board => 1,
+        .ticket => |*ticket| rollup_count: {
+            const depth = try lookup.depth_of(writer, ticket.number) orelse return error.Corrupt;
+            break :rollup_count @as(u32, depth) + 1;
+        },
+    };
     std.debug.assert(rollup_count <= tickets_buffer.len);
     if (moved != rollup_count) return error.Corrupt;
     for (tickets_buffer[0..moved]) |ticket| {
@@ -404,7 +410,7 @@ fn insert_locked(
 
     // The decision read back is the one written, at a number never given before.
     if (!try read(writer, number, decision)) return error.Corrupt;
-    std.debug.assert(decision.ticket == request.ticket);
+    std.debug.assert(decision.place.ticket.number == request.ticket);
     std.debug.assert(std.mem.eql(u8, decision.question.slice(), cleaned.question));
     std.debug.assert(decision.option_count == cleaned.option_count);
     std.debug.assert(decision.recommended == cleaned.recommended());
@@ -843,7 +849,7 @@ pub fn get(reader: *Connection, number: u32, decision: *Decision) GetError!void 
     std.debug.assert(number >= 1);
     try reader.read(get_snapshot, .{ number, decision });
     std.debug.assert(decision.number == number);
-    std.debug.assert(decision.ticket >= 1);
+    if (decision.place.ticket_number()) |ticket| std.debug.assert(ticket >= 1);
     std.debug.assert(decision.recommended < decision.option_count);
 }
 
@@ -909,8 +915,8 @@ test "a decision reads back by its number, with its options and its ticket's nam
     var decision: Decision = undefined;
     try get(&store.readers[0], 1, &decision);
     try std.testing.expectEqual(1, decision.number);
-    try std.testing.expectEqual(2, decision.ticket);
-    try std.testing.expectEqualStrings("Form", decision.ticket_name.slice());
+    try std.testing.expectEqual(2, decision.place.ticket.number);
+    try std.testing.expectEqualStrings("Form", decision.place.ticket.name.slice());
     try std.testing.expectEqualStrings("Where?", decision.question.slice());
     try std.testing.expectEqual(2, decision.options_slice().len);
     try std.testing.expectEqualStrings("There", decision.options[1].label.slice());
@@ -1000,7 +1006,7 @@ test "a decision is asked at the top and at depth 3, and counts as open up its t
     };
     try ask(&store, &top, &testing.now, &decision);
     try std.testing.expectEqual(1, decision.number);
-    try std.testing.expectEqual(1, decision.ticket);
+    try std.testing.expectEqual(1, decision.place.ticket.number);
     try std.testing.expectEqualStrings("Where should the board go?", decision.question.slice());
     try std.testing.expectEqualStrings("Default folder", decision.options[0].label.slice());
     try std.testing.expectEqualStrings("Slower.", decision.options[1].cost.slice());
@@ -1015,7 +1021,7 @@ test "a decision is asked at the top and at depth 3, and counts as open up its t
     try std.testing.expectEqual(2, decision.number);
     var read_back: Decision = undefined;
     try get(&store.readers[0], 2, &read_back);
-    try std.testing.expectEqual(3, read_back.ticket);
+    try std.testing.expectEqual(3, read_back.place.ticket.number);
     try std.testing.expectEqualStrings(decision.question.slice(), read_back.question.slice());
 
     const Expected = struct { ticket: i64, open: u32 };
@@ -1657,7 +1663,7 @@ test "a remove under a damaged decision total is Corrupt and removes nothing" {
         try store.writer.database.exec(damage);
         try std.testing.expectError(error.Corrupt, tickets.remove(&store, 2));
         try get(&store.readers[0], 1, &decision);
-        try std.testing.expectEqual(2, decision.ticket);
+        try std.testing.expectEqual(2, decision.place.ticket.number);
         const board_totals = try test_totals(&store, Statements.ticket_board);
         try std.testing.expectEqual(1, board_totals.open);
     }
@@ -1715,8 +1721,8 @@ test "a decision at depth 32 is listed on every ticket above it and on the board
         try std.testing.expectEqual(1, page.totals.open);
         try std.testing.expectEqual(0, page.totals.decided);
         const listed = &page.decisions[0];
-        try std.testing.expectEqual(board.limits.depth_max, listed.ticket);
-        try std.testing.expectEqualStrings("Level", listed.ticket_name.slice());
+        try std.testing.expectEqual(board.limits.depth_max, listed.place.ticket.number);
+        try std.testing.expectEqualStrings("Level", listed.place.ticket.name.slice());
         try std.testing.expectEqualStrings("Another disk", listed.options[1].label.slice());
         try list(&store.readers[0], &.{ .ticket = scope, .state = .decided, .after = null }, &page);
         try std.testing.expectEqual(0, page.decision_count);
@@ -1834,7 +1840,7 @@ test "a list and its totals keep to their scope" {
     var page: Page = undefined;
     try list(&store.readers[0], &.{ .ticket = 1, .state = .open, .after = null }, &page);
     try std.testing.expectEqual(1, page.decision_count);
-    try std.testing.expectEqual(1, page.decisions[0].ticket);
+    try std.testing.expectEqual(1, page.decisions[0].place.ticket.number);
     try std.testing.expectEqual(1, page.totals.open);
     try list(&store.readers[0], &.{ .ticket = null, .state = .open, .after = null }, &page);
     try std.testing.expectEqual(2, page.decision_count);

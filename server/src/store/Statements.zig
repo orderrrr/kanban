@@ -320,10 +320,11 @@ pub const sql = std.enums.EnumArray(Name, [:0]const u8).init(.{
 });
 
 /// The start of a page of decisions rolled up under ticket ?1 (or
-/// `ticket_board`), each with its ticket's name, as `Decision` reads them.
+/// `ticket_board`), each with its ticket's name, or none on the board, as
+/// `Decision` reads them.
 const decision_page = "SELECT " ++ Decision.columns ++ " FROM decision_rollup " ++
-    "JOIN decision ON decision.number = decision_rollup.decision " ++
-    "JOIN ticket ON ticket.number = decision.ticket WHERE decision_rollup.ancestor = ?1 ";
+    "JOIN decision ON decision.number = decision_rollup.decision " ++ Decision.ticket_join ++
+    "WHERE decision_rollup.ancestor = ?1 ";
 
 /// A place: the tickets with one parent (?1, 0 at the top) in one stage (?2).
 const place = "coalesce(parent, 0) = ?1 AND stage = ?2";

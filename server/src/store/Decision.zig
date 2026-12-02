@@ -10,9 +10,7 @@ const time = @import("time.zig");
 const Text = @import("Text.zig").Text;
 
 number: u32,
-/// The ticket the decision is on, and its name.
-ticket: u32,
-ticket_name: Text(board.limits.name_bytes_max),
+place: Place,
 question: Text(board.limits.question_bytes_max),
 /// The first `option_count` are the decision's options, in the order asked.
 options: [board.limits.decision_option_count_max]Option,
@@ -23,6 +21,26 @@ recommended: u8,
 asked_by: Text(board.limits.name_bytes_max),
 asked_at: time.Time,
 state: State,
+
+/// Where a decision is: on the board itself, or on a ticket.
+pub const Place = union(enum) {
+    board,
+    ticket: TicketPlace,
+
+    /// The ticket's number, or null on the board.
+    pub fn ticket_number(place: *const Place) ?u32 {
+        return switch (place.*) {
+            .board => null,
+            .ticket => |*ticket| ticket.number,
+        };
+    }
+};
+
+/// The ticket a decision is on, and its name.
+pub const TicketPlace = struct {
+    number: u32,
+    name: Text(board.limits.name_bytes_max),
+};
 
 /// One option of a decision.
 pub const Option = struct {
@@ -93,12 +111,13 @@ const column_names = [_][]const u8{
     "asked_at", "decided_at", "chosen",   "other",        "decided_by_agent", "note",
 };
 /// What `read` takes, in its order: the decision's columns, then its ticket's
-/// name, for a `SELECT` that joins `decision` to its `ticket`, as `select`
-/// does.
+/// name, for a `SELECT` that joins `decision` to its `ticket` as `select`
+/// does: a left join, as a decision on the board has no ticket.
 pub const columns = columns_list("decision.") ++ ", ticket.name";
+/// The join that gives each decision its ticket's name, or none on the board.
+pub const ticket_join = "LEFT JOIN ticket ON ticket.number = decision.ticket ";
 /// A read of decisions with their tickets' names; a `WHERE` follows.
-pub const select = "SELECT " ++ columns ++ " FROM decision " ++
-    "JOIN ticket ON ticket.number = decision.ticket ";
+pub const select = "SELECT " ++ columns ++ " FROM decision " ++ ticket_join;
 /// How many columns `read` takes: the decision's, then the ticket's name.
 pub const column_count: u16 = column_names.len + 1;
 /// The columns `read_options` takes, in its order, for a `SELECT` of one
@@ -137,7 +156,7 @@ fn columns_list(comptime prefix: []const u8) []const u8 {
 /// `read_options`. A row the store could not have written is `Corrupt`.
 pub fn read(decision: *Decision, statement: *const sqlite.Statement) error{Corrupt}!void {
     decision.number = try row.number(statement, 0);
-    decision.ticket = try row.number(statement, 1);
+    try decision.place_read(statement);
     try decision.question.read(statement, 2, board.text.clean_question);
     const option_count = try row.integer(statement, 3);
     if (option_count < board.limits.decision_option_count_min) return error.Corrupt;
@@ -157,10 +176,26 @@ pub fn read(decision: *Decision, statement: *const sqlite.Statement) error{Corru
         decision.state = .{ .decided = undefined };
         try decision.state.decided.read(statement, decision.option_count);
     }
-    try decision.ticket_name.read(statement, 12, board.text.clean_name);
     std.debug.assert(decision.option_count >= board.limits.decision_option_count_min);
     std.debug.assert(decision.option_count <= board.limits.decision_option_count_max);
     std.debug.assert(decision.recommended < decision.option_count);
+}
+
+/// Fills `decision.place` from columns 1 (the ticket) and 12 (its name): no
+/// ticket is the board, with no name. A ticket number with no name is a
+/// ticket not on the board, which the left join leaves without one.
+fn place_read(decision: *Decision, statement: *const sqlite.Statement) error{Corrupt}!void {
+    const name_null = statement.column_type(12) == .null;
+    if (statement.column_type(1) == .null) {
+        // The join matches no ticket to a null number, whatever the file holds.
+        std.debug.assert(name_null);
+        decision.place = .board;
+        return;
+    }
+    if (name_null) return error.Corrupt;
+    decision.place = .{ .ticket = .{ .number = try row.number(statement, 1), .name = undefined } };
+    try decision.place.ticket.name.read(statement, 12, board.text.clean_name);
+    std.debug.assert(decision.place.ticket.number >= 1);
 }
 
 /// An option's index in `column`: 0 to one below `option_count`.
@@ -244,8 +279,8 @@ test "an open decision reads back with its options" {
     var decision: Decision = undefined;
     try test_read(&database, &decision);
     try std.testing.expectEqual(3, decision.number);
-    try std.testing.expectEqual(2, decision.ticket);
-    try std.testing.expectEqualStrings("Form", decision.ticket_name.slice());
+    try std.testing.expectEqual(2, decision.place.ticket.number);
+    try std.testing.expectEqualStrings("Form", decision.place.ticket.name.slice());
     try std.testing.expectEqualStrings("Where should the board go?", decision.question.slice());
     try std.testing.expectEqual(2, decision.options_slice().len);
     try std.testing.expectEqualStrings("Another disk", decision.options[1].label.slice());
@@ -290,9 +325,28 @@ test "a decided decision reads back with its answer, who and note" {
     try std.testing.expectEqualStrings("Chosen for speed.", by_agent.note.slice());
 }
 
+// A decision with no ticket is on the board, and reads back with no ticket
+// name.
+test "a decision on no ticket reads back as on the board" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try test_board(&database);
+    try database.exec(test_insert ++
+        \\(1, NULL, 'Where?', 2, 0, 'work-server', '2026-11-25T09:12:00.000Z',
+        \\ NULL, NULL, NULL, NULL, '');
+        \\INSERT INTO decision_option (decision, option_index, label, cost) VALUES
+        \\  (1, 0, 'Here', 'None.'), (1, 1, 'There', 'Some.');
+    );
+    var decision: Decision = undefined;
+    try test_read(&database, &decision);
+    try std.testing.expect(decision.place == .board);
+    try std.testing.expectEqualStrings("Where?", decision.question.slice());
+}
+
 // Each row breaks one thing the store keeps to, one row at a time. The
 // checks of migration 6 are off: another program might write any of these.
-// A decision on no ticket is not here: the join to its ticket leaves it out.
+// A ticket number with no ticket is among them: the join finds no name.
 test "a decision row the store could not have written is Corrupt" {
     var database = try sqlite.Database.open(":memory:", .read_write_create);
     defer database.close();
@@ -327,6 +381,8 @@ test "a decision row the store could not have written is Corrupt" {
         "(1, 1, 'Q', 2, 0, 'a', " ++ at ++ ", " ++ at ++ ", 0, NULL, '', '')",
         "(1, 1, 'Q', 2, 0, 'a', " ++ at ++ ", " ++ at ++ ", 0, NULL, NULL, ' x')",
         "(1, 1, 'Q', 2, 0, 'a', " ++ at ++ ", 'soon', 0, NULL, NULL, '')",
+        // On a ticket that is not on the board.
+        "(1, 9, 'Q', 2, 0, 'a', " ++ at ++ ", NULL, NULL, NULL, NULL, '')",
     };
     for (damaged) |values| {
         try database.exec("DELETE FROM decision");

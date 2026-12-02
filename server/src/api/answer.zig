@@ -252,12 +252,12 @@ fn decision_totals(json: *Json, given: *const decisions.Totals) Json.Error!void 
 }
 
 /// A decision: `{ id, ticketId, ticketName, question, options, askedBy,
-/// askedAt, state }`. Each option is `{ label, cost, recommended }`. `state` is
+/// askedAt, state }`, with `ticketId` and `ticketName` null for a decision on
+/// the board. Each option is `{ label, cost, recommended }`. `state` is
 /// `{ open: true }`, or `{ open: false, answer, decidedBy, decidedAt, note }`
 /// with `answer` as `{ option: n }` or `{ other: "text" }` and `decidedBy` as
 /// `{ operator: true }` or `{ agent: "name" }`.
 pub fn decision(json: *Json, given: *const Decision) Json.Error!void {
-    std.debug.assert(given.ticket >= 1);
     std.debug.assert(given.option_count >= board.limits.decision_option_count_min);
     std.debug.assert(given.option_count <= board.limits.decision_option_count_max);
     std.debug.assert(given.recommended < given.option_count);
@@ -271,10 +271,21 @@ pub fn decision(json: *Json, given: *const Decision) Json.Error!void {
     try json.beginObject();
     try json.objectField("id");
     try decision_id(json, given.number);
-    try json.objectField("ticketId");
-    try ticket_id(json, given.ticket);
-    try json.objectField("ticketName");
-    try text(json, given.ticket_name.slice());
+    switch (given.place) {
+        .board => {
+            try json.objectField("ticketId");
+            try json.write(null);
+            try json.objectField("ticketName");
+            try json.write(null);
+        },
+        .ticket => |*ticket_place| {
+            std.debug.assert(ticket_place.number >= 1);
+            try json.objectField("ticketId");
+            try ticket_id(json, ticket_place.number);
+            try json.objectField("ticketName");
+            try text(json, ticket_place.name.slice());
+        },
+    }
     try json.objectField("question");
     try text(json, given.question.slice());
     try json.objectField("options");
@@ -680,8 +691,8 @@ const testing = struct {
     /// second recommended.
     fn decision_make(made: *Decision, number: u32) void {
         made.number = number;
-        made.ticket = 80;
-        made.ticket_name.set("Disk");
+        made.place = .{ .ticket = .{ .number = 80, .name = undefined } };
+        made.place.ticket.name.set("Disk");
         made.question.set(text_raw);
         made.option_count = 2;
         made.recommended = 1;

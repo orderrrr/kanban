@@ -366,7 +366,7 @@ pub fn ask_decision(
         changes.end_committed();
     }
     std.debug.assert(result.number >= 1);
-    std.debug.assert(result.ticket == request.ticket);
+    std.debug.assert(result.place.ticket.number == request.ticket);
     std.debug.assert(result.state == .open);
     return result;
 }
@@ -388,7 +388,7 @@ pub fn record_decision(
         changes.end_committed();
     }
     std.debug.assert(result.number >= 1);
-    std.debug.assert(result.ticket == request.ask.ticket);
+    std.debug.assert(result.place.ticket.number == request.ask.ticket);
     std.debug.assert(result.state.decided.by == .agent);
     // The answer kept is of the kind given.
     switch (request.answer) {

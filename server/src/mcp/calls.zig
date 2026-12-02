@@ -394,7 +394,7 @@ pub fn ask_decision(
         &call.worker.result,
         &request,
     ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
-    std.debug.assert(decision.ticket == number);
+    std.debug.assert(decision.place.ticket.number == number);
     return .{ .value = .{ .decision = decision } };
 }
 
@@ -423,7 +423,7 @@ pub fn record_decision(
         &call.worker.result,
         &request,
     ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
-    std.debug.assert(decision.ticket == number);
+    std.debug.assert(decision.place.ticket.number == number);
     return .{ .value = .{ .decision = decision } };
 }
 
