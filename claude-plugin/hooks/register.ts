@@ -36,11 +36,10 @@ export const register: Register = (on, options) => {
     const moved = movedTicket(result.text)
     if (moved === null) return result
     // A ticket that takes over needs its trail, so a later move of a
-    // ticket above it keeps the session ticket. Without the board's trail,
-    // the parent alone.
-    let trail = parentOnly(moved)
-    const { value: before = null } = await $.state.get(sessionTicketKey)
-    if (takesOver(before, moved)) {
+    // ticket above it keeps the session ticket. It is read from the board
+    // once, and only when needed; without it, the parent alone.
+    let trail: string[] | null = null
+    const readTrail = async (): Promise<string[]> => {
       const fetch: Fetch = (url, init) => $.http.fetch(url, init)
       const read = await withinTime(
         (ms, sleepOptions) => $.clock.sleep(ms, sleepOptions),
@@ -48,18 +47,24 @@ export const register: Register = (on, options) => {
         trailOf(fetch, boardUrl, moved.id),
         { kind: 'failed', reason: 'the board did not answer in time' },
       )
-      if (read.kind === 'read') trail = read.trail
-      else
-        $.ui.log(`kanban: only the parent of ${moved.id} is known: ${read.reason}`, { to: 'debug' })
+      if (read.kind === 'read') return read.trail
+      $.ui.log(
+        `kanban: the trail of ${moved.id} is not known, so its parent alone: ${read.reason}`,
+        {
+          to: 'debug',
+        },
+      )
+      return parentOnly(moved)
     }
     // Moves sent in one message may run at once: write only over the value
-    // read, and read again when another move wrote first.
+    // read, and read again when another move wrote first. That move may
+    // change whether this one takes over, so each try decides again.
     let isSaved = false
     for (let tries = 0; tries < stateWriteTriesMax && !isSaved; tries += 1) {
       const { value: current = null, version } = await $.state.get(sessionTicketKey)
-      const written = await $.state.set(sessionTicketKey, ticketAfterMove(current, moved, trail), {
-        ifVersion: version,
-      })
+      if (takesOver(current, moved) && trail === null) trail = await readTrail()
+      const after = ticketAfterMove(current, moved, trail ?? parentOnly(moved))
+      const written = await $.state.set(sessionTicketKey, after, { ifVersion: version })
       isSaved = written.isSet
     }
     if (!isSaved) {

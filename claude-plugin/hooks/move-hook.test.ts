@@ -48,14 +48,14 @@ async function boardAnswer(
 }
 
 // The engine beneath the plugin: each `move_ticket` call takes the next
-// answer; `$.state` lives in memory with a version. `race`, when given, is
-// written by another move right after each of the hook's first `reads`
-// reads. The board answers as `board` says, and the clock is mocked. The
+// answer; `$.state` lives in memory with a version, from `race.initial`
+// when given. `race.value`, when given, is written by another move right
+// after each of the hook's first `reads` reads. The board answers as `board` says, and the clock is mocked. The
 // debug log is kept.
 function host(
   on: On,
   answers: MoveResult[],
-  race?: { value: unknown; reads: number },
+  race?: { value: unknown; reads: number; initial?: unknown },
   board: Board = 'up',
 ): {
   stored: () => unknown
@@ -65,7 +65,7 @@ function host(
   clock: ReturnType<typeof mock.clock>
 } {
   const clock = mock.clock(on)
-  let stored: unknown
+  let stored: unknown = race?.initial
   let version = 0
   let racesLeft = race?.reads ?? 0
   let tries = 0
@@ -155,10 +155,11 @@ describe('the move hook', () => {
     )
     await $.tool.call(move('TL-12', 'in_progress'))
     expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10'] })
+    // A failing fetch beneath reaches the plugin as the engine's own error.
     expect(engine.logged.length).toBe(1)
     expect(
       engine.logged[0]!.startsWith(
-        'kanban: only the parent of TL-12 is known: the board was not reached: ',
+        'kanban: the trail of TL-12 is not known, so its parent alone: the board was not reached: ',
       ),
     ).toBe(true)
   })
@@ -188,7 +189,7 @@ describe('the move hook', () => {
     await pending
     expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10'] })
     expect(engine.logged).toEqual([
-      'kanban: only the parent of TL-12 is known: the board did not answer in time',
+      'kanban: the trail of TL-12 is not known, so its parent alone: the board did not answer in time',
     ])
   })
 
@@ -223,18 +224,29 @@ describe('the move hook', () => {
   test('a write that lost to another move reads again', async ($, on) => {
     const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
       value: { id: 'TL-12', trail: ['TL-10'] },
-      reads: 2, // The read before the trail, then the first try's.
+      reads: 1,
     })
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.tries()).toBe(2)
     expect(engine.stored()).toEqual({ id: 'TL-13', trail: ['TL-10', 'TL-2'] })
   })
 
+  test('reads the trail when another move makes this one take over', async ($, on) => {
+    const engine = host(on, [{ text: movedText('TL-12', 'in_progress', 'TL-10') }], {
+      initial: { id: 'TL-14', trail: ['TL-12', 'TL-10', 'TL-2'] },
+      value: { id: 'TL-20', trail: [] },
+      reads: 1,
+    })
+    await $.tool.call(move('TL-12', 'in_progress'))
+    expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10', 'TL-2'] })
+    expect(engine.reads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-12'])
+  })
+
   test('a write that loses three times stops and logs it', async ($, on) => {
     const racing = { id: 'TL-12', trail: ['TL-10'] }
     const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
       value: racing,
-      reads: 4, // The read before the trail, then each try's.
+      reads: 3,
     })
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.tries()).toBe(3)

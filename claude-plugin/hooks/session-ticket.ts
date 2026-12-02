@@ -25,7 +25,7 @@ export function ticketAfterMove(
   trail: readonly string[],
 ): SessionTicket | null {
   if (takesOver(current, moved)) return { id: moved.id, trail: [...trail] }
-  if (moved.column === 'in_progress') return current
+  if (moved.column === 'in_progress') return current // The session ticket or one above it.
   if (current === null || current.id !== moved.id) return current
   // The ticket is done or paused; the ticket above it, often still In
   // progress, takes the questions that come after it (a milestone's gate).

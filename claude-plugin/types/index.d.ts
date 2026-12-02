@@ -2,7 +2,7 @@
 // progress, or the ticket above it that took over when it left In progress.
 // `trail` holds the tickets above it, nearest first, read from the board
 // when the ticket moved to In progress, so a later move of one of them is
-// not taken as a new ticket. When the board did not answer in time, it
+// not taken as a new ticket. When the board did not give the trail, it
 // holds the parent alone.
 export type SessionTicket = { id: string; trail: string[] }
 
