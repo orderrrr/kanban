@@ -97,7 +97,9 @@ Sort every open question first.
   - 2 to 6 options, each with a one-line cost, exactly one `recommended`;
   - `answer`: an option's index from 0, or `other` text;
   - `note`: why;
-  - `agent`: your name (32 characters).
+  - `agent`: your name (32 characters);
+  - `ticket_id`: your ticket. When you have no ticket, leave it out: the
+    decision then goes on the board itself.
 - **Ask the operator** only for real decisions: scope, behaviour the
   operator would notice, a real trade-off, or work beyond the approved
   plan.
@@ -106,9 +108,10 @@ Sort every open question first.
     end of its label. In each option's description, say what it does, then
     "Cost: …" in one line.
   - With the kanban plugin, the question also goes on your ticket as a
-    decision, and the operator's answer is recorded there. The tool result
-    then ends with a line such as `Board: D-41 on TL-12 answered.` Act on
-    it like this:
+    decision, or on the board itself when you have no ticket. The
+    operator's answer is recorded there. The tool result then ends with a
+    line such as `Board: D-41 on TL-12 answered.` or
+    `Board: D-42 on the board answered.` Act on it like this:
     - "answered", or "left open" with nothing after it: do not record it.
       The plugin already did.
     - "is not on the board" with no request to record after it: the
@@ -121,7 +124,9 @@ Sort every open question first.
       that same question, name it in your note, so the operator can see
       both.
   - When the operator is not at the terminal, or the question can wait,
-    use `ask_decision` on the ticket, with `asked_by` set to your name.
+    use `ask_decision` on your ticket, with `asked_by` set to your name.
+    When you have no ticket, leave `ticket_id` out: the decision goes on
+    the board itself.
     Continue with other work, and read the answer later with
     `get_decision` or `list_decisions`.
 

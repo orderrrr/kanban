@@ -4,8 +4,9 @@ A Claude Code plugin for the kanban board. It has two parts:
 
 - **A mod (hooks).** Each question an agent asks the operator with the
   AskUserQuestion tool also becomes an open decision on the board, on the
-  ticket the session works on. When the operator answers in the terminal,
-  the answer is recorded on that decision. The board keeps every decision.
+  ticket the session works on, or on the board itself when there is none.
+  When the operator answers in the terminal, the answer is recorded on
+  that decision. The board keeps every decision.
 - **A skill, `kanban`.** It teaches an agent how to use the board: find or
   create its ticket, move it through the columns, comment with commits and
   reviews, decide or ask, search, and the board's limits.
@@ -19,16 +20,18 @@ A Claude Code plugin for the kanban board. It has two parts:
    parent does not replace it. When the ticket leaves In progress, its
    parent takes over (a top-level ticket clears it).
 2. When the model calls AskUserQuestion, the mod starts one ask for each
-   question with options, on the session's ticket, or on the Inbox ticket
-   when the session has none. It does not wait: the dialog opens at once.
-   If the ticket is gone, the ask goes to the Inbox ticket, when there is
-   one.
+   question with options, on the session's ticket. When the session has
+   no ticket, the decision goes on the board itself, with no ticket: it
+   shows in the top-level Decisions panel, marked "on the board". It does
+   not wait: the dialog opens at once. If the ticket is gone, the ask goes
+   to the board.
 3. After the operator answers, the mod records each answer: a label is that
    option, any other text is an "Other" answer. The result waits for the
    board at most 2 seconds; an ask that lands later sends no answer.
 4. The model's result ends with one line, such as
-   `Board: D-41 on TL-12 answered.` The skill tells the agent not to record
-   that decision again. A rejected dialog, or one that closed itself,
+   `Board: D-41 on TL-12 answered.` or
+   `Board: D-42 on the board answered.` The skill tells the agent not to
+   record that decision again. A rejected dialog, or one that closed itself,
    leaves its decisions open.
 5. When the board is down or slow, the dialog and the operator's answers do
    not change; the result gains one line. The line says what is not on the
@@ -55,16 +58,15 @@ plugin yet (TL-243).
 | Option | Default | What it is |
 |---|---|---|
 | `boardUrl` | `http://127.0.0.1:4180` | Where the board's HTTP API answers. |
-| `inboxTicket` | empty | The ID of the ticket that takes a question when the session works on no ticket. Empty: such questions are not mirrored. |
 
-Set them in the `/config` menu, or in `~/.claude/settings.json` under
-`pluginConfigs.kanban.options`. Put each value under `options`. The
+Set it in the `/config` menu, or in `~/.claude/settings.json` under
+`pluginConfigs.kanban.options`. Put the value under `options`. The
 plugin does not read a value placed directly under `pluginConfigs.kanban`,
 and the option keeps its default:
 
 ```json
 "pluginConfigs": {
-  "kanban": { "options": { "inboxTicket": "TL-295" } }
+  "kanban": { "options": { "boardUrl": "http://127.0.0.1:4211" } }
 }
 ```
 
@@ -78,9 +80,7 @@ The operator installs it once, for every session:
    the `env` of `~/.claude/settings.json`, for example
    `"CLAUDE_CODE_PLUGIN_DIRS": "/abs/path/to/kanban/claude-plugin"`. To try
    it in one session first, start `claude --plugin-dir <that path>`.
-3. Make a top-level ticket named "Inbox" on the board, and set
-   `inboxTicket` to its ID (see Options).
-4. In a session, move a ticket to In progress, ask one question, and
+3. In a session, move a ticket to In progress, ask one question, and
    answer it. Check that the decision shows as answered on that ticket,
    and that the session shows a `Board: … answered.` line.
 
@@ -101,7 +101,8 @@ From this folder:
   contract check.
 - Prettier with `.prettierrc`.
 - The contract check sends every ask and answer the fixtures give to a real
-  server on a scratch port and file, never the live board:
+  server on a scratch port and file, never the live board, once on a
+  ticket and once on the board, and asks once on a removed ticket:
   `node checks/contract.mjs <server binary> 4211`.
 - The skill's eval cases are in `skills/kanban/evals/`. Each has the board
   it starts from in `files/board.json`: a runner (not in this repo) creates
