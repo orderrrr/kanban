@@ -17,7 +17,7 @@ pub const site_none: Site = .{
     .web = null,
     .io = std.testing.io,
     .mcp = null,
-    .search_limits = .full,
+    .search_limits = .{},
 };
 pub const host = "Host: 127.0.0.1:4180\r\n";
 pub const json = "Content-Type: application/json\r\n";

@@ -190,7 +190,7 @@ pub const table = [_]Tool{
             board.limits.search_query_chars_min,
             board.search.word_chars_indexed_min,
             board.limits.search_row_count_max,
-            board.limits.search_milliseconds_max,
+            board.limits.search_ms_max,
         }),
         .input_schema = object("\"query\":{\"type\":\"string\"}", "\"query\""),
         .effect = .read,

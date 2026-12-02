@@ -349,8 +349,8 @@ fn snippet_cut(
 pub const Page = struct {
     results: [result_count_max]Result,
     result_count: u32,
-    /// The search stopped at its cap (rule 9) with rows left to read, so older
-    /// matches may be missing.
+    /// The search stopped early, at its row cap (rule 9) with rows left to
+    /// read or at its time limit (rule 10), so older matches may be missing.
     capped: bool,
     work: Work,
 
@@ -497,32 +497,29 @@ const index_row_count_max = board.limits.ticket_count_max + board.limits.comment
 pub const SearchError = error{TooLong} || Connection.Error;
 
 /// How far one search may go: at most `row_count_max` rows of the index
-/// (rule 9) and at most `milliseconds_max` of time (rule 10).
+/// (rule 9) and at most `ms_max` of time (rule 10). Each defaults to the
+/// board's own limit; the server takes less only for a test, to reach a
+/// limit on a small board.
 pub const Limits = struct {
-    row_count_max: u32,
-    milliseconds_max: u32,
-
-    /// The board's own limits. The server takes less only for a test, to
-    /// reach a limit on a small board.
-    pub const full: Limits = .{
-        .row_count_max = board.limits.search_row_count_max,
-        .milliseconds_max = board.limits.search_milliseconds_max,
-    };
+    row_count_max: u32 = board.limits.search_row_count_max,
+    ms_max: u32 = board.limits.search_ms_max,
 
     /// Whether each is within the board's own: a row cap of at least 1, and
     /// a time limit of 0 or more (0 stops at the first look at the clock).
     pub fn valid(limits: Limits) bool {
         if (limits.row_count_max < 1) return false;
-        if (limits.row_count_max > full.row_count_max) return false;
-        return limits.milliseconds_max <= full.milliseconds_max;
+        if (limits.row_count_max > board.limits.search_row_count_max) return false;
+        return limits.ms_max <= board.limits.search_ms_max;
     }
 };
 
 /// The steps of SQLite's virtual machine between two looks at the clock. On
 /// the full board FTS5's work in a slow search came to about 250 looks a
-/// second (measured for item 28), so a search stops within about 4 ms of its
-/// limit and reads the clock rarely. A short statement, such as a ticket's
-/// read, takes fewer steps than this and is never stopped.
+/// second (measured with the time limit added), so a search stops a few ms
+/// after its limit on average, and reads the clock rarely. SQLite counts
+/// the steps of each statement over all its runs, so a look can come in any
+/// statement of the search, a ticket's read too; an interrupt anywhere in
+/// `fill` is handled.
 const progress_instruction_count: u31 = 1000;
 
 /// The time a search must end by, as its progress handler sees it.
@@ -554,8 +551,8 @@ pub fn search(
     page.work.row_count = 0;
     if (!try page.work.query.parse(text)) return;
     const started_at = std.Io.Clock.awake.now(io);
-    const duration = std.Io.Duration.fromMilliseconds(limits.milliseconds_max);
-    var deadline: Deadline = .{ .io = io, .at = started_at.addDuration(duration) };
+    const duration_max = std.Io.Duration.fromMilliseconds(limits.ms_max);
+    var deadline: Deadline = .{ .io = io, .at = started_at.addDuration(duration_max) };
     try reader.read(search_snapshot, .{ page, limits.row_count_max, &deadline });
     std.debug.assert(page.result_count <= result_count_max);
     std.debug.assert(page.work.row_count <= limits.row_count_max);
@@ -572,14 +569,23 @@ fn search_snapshot(
 ) Connection.Error!void {
     std.debug.assert(page.result_count == 0);
     const database = &reader.database;
+
     database.progress_handler_set(Deadline, deadline, progress_instruction_count);
     defer database.progress_handler_clear();
+
     page.fill(reader, row_count_max) catch |fill_error| switch (fill_error) {
         // Rule 10: the time ran out inside a statement. The page keeps the
-        // results it had; one that was being read is not counted.
-        error.Interrupt => page.capped = true,
+        // results it had; one that was being read is not counted. A search
+        // at its row cap returns at once, so it was not capped before.
+        error.Interrupt => {
+            std.debug.assert(!page.capped);
+            page.capped = true;
+            return;
+        },
         else => |failure| return failure,
     };
+    // Rule 9: a search capped by rows read every row it could first.
+    if (page.capped) std.debug.assert(page.work.row_count == row_count_max);
 }
 
 /// A row of the index: a ticket's own, by its number, or a comment's.
@@ -778,14 +784,6 @@ fn test_comment(store: *Store, number: u32, text: []const u8) !u32 {
 /// and the marks.
 const TestExpected = struct { ticket: u32, field: Field, exact: bool, marks: []const Mark };
 
-/// The limits of a search that stops only at row cap `row_count_max`.
-fn test_limits_rows(row_count_max: u32) Limits {
-    return .{
-        .row_count_max = row_count_max,
-        .milliseconds_max = board.limits.search_milliseconds_max,
-    };
-}
-
 /// Searches `store` for `text` and checks the results are `expected`, in order.
 fn test_expect_search(
     store: *Store,
@@ -793,7 +791,7 @@ fn test_expect_search(
     text: []const u8,
     expected: []const TestExpected,
 ) !void {
-    try search(&store.readers[0], std.testing.io, text, .full, page);
+    try search(&store.readers[0], std.testing.io, text, .{}, page);
     errdefer std.debug.print("query: {s}\n", .{text});
     try std.testing.expectEqual(expected.len, page.result_count);
     for (expected, page.slice()) |want, *got| {
@@ -863,7 +861,7 @@ test "a query is read from 3 to 100 characters, has a word of 3, and past 100 is
     try test_expect_search(&store, &page, longest, &.{
         .{ .ticket = 1, .field = .name, .exact = true, .marks = &.{.{ .start = 5, .end = 8 }} },
     });
-    const too_long = search(&store.readers[0], std.testing.io, longest ++ "x", .full, &page);
+    const too_long = search(&store.readers[0], std.testing.io, longest ++ "x", .{}, &page);
     try std.testing.expectError(error.TooLong, too_long);
 }
 
@@ -939,7 +937,7 @@ test "quotes and FTS5 operators in a query are plain text" {
         } },
     });
     const queries = [_][]const u8{ "NEAR(a b)", "x OR y*", "^col:", "\"\"\"", "AND AND", "{name}" };
-    for (queries) |query| try search(&store.readers[0], std.testing.io, query, .full, &page);
+    for (queries) |query| try search(&store.readers[0], std.testing.io, query, .{}, &page);
 }
 
 test "a removed ticket's text and a removed comment's are not found" {
@@ -991,7 +989,7 @@ test "a search gives the 50 newest of more matching tickets" {
     var page: Page = undefined;
 
     for (0..board.limits.search_result_count_max + 1) |_| _ = try test_ticket(&store, "Login", "");
-    try search(&store.readers[0], std.testing.io, "login", .full, &page);
+    try search(&store.readers[0], std.testing.io, "login", .{}, &page);
     try std.testing.expectEqual(board.limits.search_result_count_max, page.result_count);
     const newest = board.limits.search_result_count_max + 1;
     try std.testing.expectEqual(newest, page.results[0].ticket_number);
@@ -1012,7 +1010,7 @@ test "the cap counts the rows read over both passes" {
     _ = try test_ticket(&store, "Backup", "");
     _ = try test_ticket(&store, "Backup", "");
     for ([_]u32{ 4, 3 }) |cap| {
-        try search(&store.readers[0], std.testing.io, "backup", test_limits_rows(cap), &page);
+        try search(&store.readers[0], std.testing.io, "backup", .{ .row_count_max = cap }, &page);
         try std.testing.expectEqual(cap == 3, page.capped);
         try std.testing.expectEqual(2, page.result_count);
         try std.testing.expectEqual(2, page.results[0].ticket_number);
@@ -1031,7 +1029,7 @@ test "a capped search gives the newest matches it read" {
     var page: Page = undefined;
 
     for (0..5) |_| _ = try test_ticket(&store, "Backup", "");
-    try search(&store.readers[0], std.testing.io, "backup", test_limits_rows(4), &page);
+    try search(&store.readers[0], std.testing.io, "backup", .{ .row_count_max = 4 }, &page);
     try std.testing.expect(page.capped);
     try std.testing.expectEqual(4, page.result_count);
     for (page.slice(), [_]u32{ 5, 4, 3, 2 }) |*result, number| {
@@ -1051,7 +1049,7 @@ test "a page that fills at the cap is not capped" {
 
     const count = board.limits.search_result_count_max;
     for (0..count + 1) |_| _ = try test_ticket(&store, "Login", "");
-    try search(&store.readers[0], std.testing.io, "login", test_limits_rows(count), &page);
+    try search(&store.readers[0], std.testing.io, "login", .{ .row_count_max = count }, &page);
     try std.testing.expectEqual(count, page.result_count);
     try std.testing.expect(!page.capped);
 }
@@ -1082,7 +1080,7 @@ test "a search past its time limit stops with the matches it found" {
     var page: Page = undefined;
 
     try test_time_board(&store);
-    const limits: Limits = .{ .row_count_max = Limits.full.row_count_max, .milliseconds_max = 0 };
+    const limits: Limits = .{ .ms_max = 0 };
     try search(&store.readers[0], std.testing.io, "comment q", limits, &page);
     try std.testing.expect(page.capped);
     try std.testing.expect(page.result_count <= 3);
@@ -1091,14 +1089,14 @@ test "a search past its time limit stops with the matches it found" {
         try std.testing.expectEqual(number, result.ticket_number);
     }
     // Within its limits the same search reads every row, and is not capped.
-    try search(&store.readers[0], std.testing.io, "comment q", .full, &page);
+    try search(&store.readers[0], std.testing.io, "comment q", .{}, &page);
     try std.testing.expect(!page.capped);
     try std.testing.expectEqual(3, page.result_count);
 }
 
-// After a search its time stopped, the reader's progress handler is gone: a
-// statement of many more steps than `progress_instruction_count` runs to its
-// end on it.
+// After any search, one its time stopped too, the reader's progress handler
+// is gone; after the stopped one a statement of many more steps than
+// `progress_instruction_count` runs to its end on the reader.
 test "a search clears its time limit from the reader, a stopped search too" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -1108,11 +1106,24 @@ test "a search clears its time limit from the reader, a stopped search too" {
     var page: Page = undefined;
 
     try test_time_board(&store);
-    const limits: Limits = .{ .row_count_max = Limits.full.row_count_max, .milliseconds_max = 0 };
-    try search(&store.readers[0], std.testing.io, "comment q", limits, &page);
-    try std.testing.expect(page.capped);
+    // One search that ends within its limits, and one stopped by its time.
     const reader = &store.readers[0];
+    try search(reader, std.testing.io, "comment q", .{}, &page);
+    try std.testing.expect(!page.capped);
+    try std.testing.expect(!reader.database.progress_handler_active);
+    const limits: Limits = .{ .ms_max = 0 };
+    try search(reader, std.testing.io, "comment q", limits, &page);
+    try std.testing.expect(page.capped);
+    try test_steps_run(reader);
+}
+
+/// Runs a statement of 100,000 steps and more on `reader` to its end: after
+/// a stopped search, the connection still answers, and no handler with a
+/// past deadline is left to stop it.
+fn test_steps_run(reader: *Connection) !void {
     try std.testing.expect(!reader.database.in_transaction());
+    try std.testing.expect(!reader.database.progress_handler_active);
+
     var count = try reader.database.prepare("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL " ++
         "SELECT i + 1 FROM n WHERE i < 100000) SELECT count(*) FROM n");
     defer count.finalize();

@@ -35,7 +35,7 @@ test "a running server answers server/discover over TCP" {
         .io = io,
         .clock = store.time.clock_real,
         .workers = workers,
-        .search_limits = .full,
+        .search_limits = .{},
     });
     defer server.stop();
 

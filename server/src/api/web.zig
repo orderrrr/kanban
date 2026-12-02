@@ -258,7 +258,7 @@ const test_web = struct {
                 .web = web,
                 .io = std.testing.io,
                 .mcp = null,
-                .search_limits = .full,
+                .search_limits = .{},
             };
             var request_buffer: [2048]u8 = undefined;
             const format = "GET {s} HTTP/1.1\r\n{s}\r\n";

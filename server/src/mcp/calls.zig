@@ -92,15 +92,12 @@ pub fn search_tickets(
     const Arguments = arguments.SearchTickets;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "search_tickets");
-    const searched: api.operations.Searched = .{
-        .text = given.query.value,
-        .limits = call.site.search_limits,
-    };
     const page = api.operations.search(
         call.reader,
         call.site.io,
         &call.worker.result,
-        &searched,
+        given.query.value,
+        call.site.search_limits,
     ) catch |cause| return refused_or_fault(cause, null);
     std.debug.assert(page.result_count <= board.limits.search_result_count_max);
     return .{ .value = .{ .search_page = page } };
@@ -1226,7 +1223,7 @@ test "search_tickets says when it stopped at its time limit" {
 
     try board_test.add_ticket(null, "Report");
     for (0..1000) |_| try board_test.add_comment(1, "A comment");
-    board_test.search_limits.milliseconds_max = 0;
+    board_test.search_limits.ms_max = 0;
     var stopped = try board_test.call("search_tickets", "{\"query\":\"comment q\"}");
     defer stopped.deinit();
     const page = (try stopped.structured()).object;

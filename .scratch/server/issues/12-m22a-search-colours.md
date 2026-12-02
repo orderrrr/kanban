@@ -182,7 +182,8 @@ word of 3 or more; the Unicode version of the lower-case table.
 10. **The time limit** (the operator, 01/12/2026, after item 27's
    measurement; M22a.28). A search also stops once it has run 5 s, inside
    FTS5's own work too, and answers with the results it has by then, with
-   `capped: true`, as at the cap. The page's client waits 10 s, so a
+   `capped: true`, as at the cap. The bench's client waits 10 s, as does
+   the server's socket timeout (the page waits until an answer comes), so a
    stopped search still answers well inside that. Which results a search
    gives by its time limit depends on the machine's load; the cap (rule 9)
    does not.
@@ -386,9 +387,10 @@ Added after the server gate (the operator, 01/12/2026), board TL-274:
   first:
   - a. `sqlite`: `error.Interrupt` for `SQLITE_INTERRUPT`, and
     `Database.progress_handler_set` and `progress_handler_clear`. Tests: a
-    handler that says stop interrupts a statement inside FTS5's work; the
+    handler that says stop interrupts a statement (that it reaches FTS5's
+    own reads was measured for item 28); the
     connection runs a statement after it; a cleared handler is not called.
-  - b. `board.limits.search_milliseconds_max` (5,000) with its reason (the
+  - b. `board.limits.search_ms_max` (5,000) with its reason (the
     client waits 10 s).
   - c. `store.search.Limits` (the row cap and the time limit) in place of
     the row cap alone; `search` takes it and `io`, sets a progress handler
@@ -399,8 +401,9 @@ Added after the server gate (the operator, 01/12/2026), board TL-274:
     search with no limit after it; the handler is cleared after a search,
     an interrupted one too; no limit hit is not capped.
   - d. The test seam: `--search-milliseconds <0 to 5,000>` on the binary
-    (default the limit), kept with the row cap in `Site` and `McpCall` as
-    `store.search.Limits`. Tests: the flag's parse and bounds; the route and
+    (default the limit), kept with the row cap in `Site` as
+    `store.search.Limits`; `McpCall` borrows the `Site` (decided in the
+    reviews: its limits and its io go together). Tests: the flag's parse and bounds; the route and
     `search_tickets` with a limit of 0.
   - e. `search_tickets`'s description names the time limit.
   - f. Docs: rule 10, design sections 3, 6 and 7, the web CHANGELOG (the
@@ -1095,3 +1098,83 @@ and the reviews' commit after it.
 - **Round 9** (over round 8's fix). mr-review, STYLE.md and TIGER_STYLE:
   nothing new. The reviews end here.
 
+## Item 28: the search time limit
+
+Done on 02/12/2026 in the worktree `m22a-time`, from main at `cee13cd`,
+rebased onto `193fb05` (board TL-297). Commits: `M22a.28: a time limit on a
+search` and the reviews' commit after it.
+
+- **Decided.** The limit is `board.limits.search_ms_max` (5,000), with its
+  reason: a client waits 10 s (the bench's, and the server's socket
+  timeout; the page waits until an answer comes). `store.search.Limits`
+  holds the row cap and the time limit, each defaulting to the board's own
+  (STYLE.md 3.6; TIGER_STYLE's call-site rule speaks of library options).
+  `Site` keeps the limits and `McpCall` borrows the `Site`, as the limits
+  and the io their time is read through go together. The test seam is
+  `--search-milliseconds <0 to 5000>`; 0 stops a search at the handler's
+  first look. The handler looks at the clock every 1,000 steps of SQLite's
+  virtual machine; its first look's place depends on the reader's earlier
+  work, so the tests check what holds whatever the load: a search past its
+  limit is `capped` and keeps only the newest matches, the reader answers
+  after it, and no handler is left after any search.
+- **Measured before building.** A Python probe on a clone of the full
+  board with a progress handler every 1,000 steps: the fuzzy index queries
+  of "commentary" on the name, ID and description columns, which take 1 to
+  5 s and give no row, were stopped at 0.5 s, the handler called about 250
+  times a second inside FTS5's reads. A handler with no clock added no time
+  to FTS5's queries (1.4 s with it, 1.5 s without).
+- **Measured** (curl over HTTP, ReleaseSafe, a `cp -c` clone of
+  `board-v11-t999680-l32-p50-c10.db`, port 4209, before = main `193fb05`,
+  after = this item; two sets, before and after taking turns, load average
+  3 to 4):
+
+  | Search | Before | After |
+  |---|---|---|
+  | "commentary" | 7.2, 3.7, 3.6, 3.6 s (capped by rows, 0 found) | 4.3, 3.7, 3.7, 3.6 s (capped, 0 found) |
+  | "comment q" | 8.5, 6.3, 6.3, 6.4 s (capped by rows, 0 found) | 5.0 s each of four (capped, 0 found) |
+  | "TL-100000" | 2.4, 1.9, 1.9, 1.8 s (50, not capped) | 1.8, 1.8, 1.8, 2.0 s (50, not capped) |
+
+  Under load (load average 40 to 56, other work on the machine), every one
+  of these took longer: "commentary" and "comment q" stopped at 5.0 s, and
+  "TL-100000" took 5.2 to 7.4 s before; after, two of three runs stopped
+  at 5.0 s with 1 result, capped, and one gave its 50 in 4.9 s. So under
+  load a search for an ID can show "Showing the newest matches only" with
+  one result.
+- **Tests.** `zig build test` exits 0. `npm run check`: 0 errors, 0
+  warnings. `npm test`: 1,424 passed. `search.mjs`: 28 checks pass in
+  Chromium and Zen, on port 4209 with a private copy of `browser.mjs`
+  (ports 9415 and 9416).
+- **Round 1** (`mr-review`, `STYLE.md`, `TIGER_STYLE.md` on the server;
+  `mr-review` with `WEB_STYLE.md` on the web docs). STYLE.md: a
+  parameter-bag `operations.Searched` (removed); `Limits.full` and a test
+  constructor in place of field defaults (defaults now). TIGER_STYLE: a
+  line over 100 columns; the lost row-cap postcondition (now asserted in
+  `search_snapshot`, with `!capped` before an interrupt); `Page.capped`'s
+  comment; `milliseconds` where the code says `ms`; one handler at a time
+  asserted (`progress_handler_active`); test and local names. mr-review:
+  probe G asserted equal runs that a time limit can stop differently (it
+  now counts capped runs); "a short statement is never stopped" was false
+  (SQLite counts a statement's steps over its runs; the comment and design
+  say so); the sqlite test's name claimed "inside FTS5"; rule 10's wait
+  named the page; the `Interrupt` doc named a search; a test for a search
+  within its limits. Web: two comments said `capped` means only the row cap.
+- **Round 2.** STYLE.md and the web: nothing new. TIGER_STYLE: an alias in
+  `routes.search`; `close` asserts no handler is left; the test helper
+  checks the flag; the `Limits` doc; a joined line. mr-review: the test now
+  checks the flag after each search; probe G's and design's wording; plan
+  item 28a's test wording.
+- **Round 3.** STYLE.md: a nested `if`. mr-review: a failed expectation in
+  the sqlite test could leave the handler set and stop the whole run at
+  `close` (now a block with `defer`); a stale test comment; a check made
+  twice; probe G stopped checking after one capped run. TIGER_STYLE: blank
+  lines round the handler's set and clear; the field defaults (kept,
+  above); the file's test openings (kept, as every test opens so).
+- **Round 4.** STYLE.md: nothing new. TIGER_STYLE: a blank line before a
+  `prepare`; a compound negated condition (now two guard clauses, which
+  also meet STYLE.md 5.4). mr-review: two comments.
+- **Round 5.** STYLE.md: nothing new. TIGER_STYLE: the first stop checks
+  exactly one handler call. mr-review: a plan item named in a code comment
+  (and one more found in `search.zig`).
+- **Round 6.** STYLE.md and TIGER_STYLE: nothing new. mr-review: nothing
+  new (it checked in SQLite's source that the handler is called once); a
+  comment's wrap, rewrapped. The reviews end here.

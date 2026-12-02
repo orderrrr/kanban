@@ -92,7 +92,7 @@ pub const search_row_count_max: u32 = 100_000;
 /// full board, holding a request thread. A client waits 10 s for an answer
 /// (the bench's, and the server's own socket timeout), so 5 s leaves a
 /// stopped search time to answer within it (the operator, 01/12/2026).
-pub const search_milliseconds_max: u32 = 5_000;
+pub const search_ms_max: u32 = 5_000;
 
 /// UTF-8 takes at most 4 bytes for one code point, so each of these holds
 /// any text within its limit in characters.

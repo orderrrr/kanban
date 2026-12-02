@@ -473,8 +473,13 @@ pub fn search(
     var text_buffer: [Query.value_bytes_max]u8 = undefined;
     const text = try query.required(.q, &text_buffer);
     if (!std.unicode.utf8ValidateSlice(text)) return error.Malformed;
-    const searched: operations.Searched = .{ .text = text, .limits = site.search_limits };
-    const result = try operations.search(reader, site.io, &worker.result, &searched);
+    const result = try operations.search(
+        reader,
+        site.io,
+        &worker.result,
+        text,
+        site.search_limits,
+    );
     std.debug.assert(result.result_count <= board.limits.search_result_count_max);
     try respond_json(request, .ok, result, answer.search_page);
 }
@@ -538,7 +543,7 @@ const test_routes = struct {
             // It only counts changes: its thread never runs.
             board_test.streams = .{ .io = std.testing.io };
             test_http.changes_init(&board_test.changes, &board_test.store, &board_test.streams);
-            board_test.search_limits = .full;
+            board_test.search_limits = .{};
             return board_test;
         }
 
@@ -1225,7 +1230,7 @@ test "a search says when it stopped at its time limit" {
     var comment: store.Comment = undefined;
     const now = &store.testing.now;
     for (0..1000) |_| try store.comments.add(&board_test.store, 1, "A comment", now, &comment);
-    board_test.search_limits.milliseconds_max = 0;
+    board_test.search_limits.ms_max = 0;
     const stopped = try board_test.get("/api/search?q=comment%20q");
     try std.testing.expectEqual(200, stopped.status);
     try std.testing.expectEqualStrings("{\"results\":[],\"capped\":true}", stopped.body);

@@ -9,8 +9,7 @@ const c = @import("sqlite3");
 /// - `Full`: the disk is full; the operator must free space.
 /// - `CantOpen` and `ReadOnly`: a wrong path or wrong permissions, found at start-up.
 /// - `Corrupt`: the file is damaged; the operator must stop and restore a copy.
-/// - `Interrupt`: a progress handler stopped the statement; a search ends
-///   there with what it found.
+/// - `Interrupt`: a progress handler stopped the statement.
 /// Every other failure is logged and reported as a server fault, so they share
 /// `Other`.
 pub const Error = error{ Busy, Constraint, Full, CantOpen, ReadOnly, Corrupt, Interrupt, Other };

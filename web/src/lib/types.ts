@@ -289,8 +289,8 @@ export type SearchMatch =
 	| { in: 'comment'; text: string; marks: Mark[]; commentId: string; at: string };
 
 // A search's results, the best first, one for each ticket at most. `capped`
-// says the search stopped at `searchRowsMax` rows with more to read, so older
-// matches may be missing.
+// says the search stopped early, at `searchRowsMax` rows of the index with
+// more to read or at the server's time limit, so older matches may be missing.
 export interface SearchPage {
 	results: SearchResult[];
 	capped: boolean;

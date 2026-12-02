@@ -8,6 +8,8 @@ const Statement = @import("Statement.zig");
 const testing = @import("testing.zig");
 
 handle: *c.sqlite3,
+/// Whether a progress handler is set: one at a time.
+progress_handler_active: bool = false,
 
 /// The SQLite release in `vendor/sqlite`.
 pub const version = "3.54.1";
@@ -75,6 +77,7 @@ pub fn open(path: [:0]const u8, mode: Mode) errors.Error!Database {
 /// Closes the connection. Every statement must be finalized first: SQLite
 /// refuses to close a connection with one open, and that is a fault in this code.
 pub fn close(database: *Database) void {
+    std.debug.assert(!database.progress_handler_active);
     const code = c.sqlite3_close(database.handle);
     std.debug.assert(code == c.SQLITE_OK);
     database.* = undefined;
@@ -421,6 +424,7 @@ pub fn progress_handler_set(
     instruction_count: u31,
 ) void {
     std.debug.assert(instruction_count >= 1);
+    std.debug.assert(!database.progress_handler_active);
     const Handler = struct {
         fn call(raw: ?*anyopaque) callconv(.c) c_int {
             const handler_context: *Context = @ptrCast(@alignCast(raw.?));
@@ -428,11 +432,14 @@ pub fn progress_handler_set(
         }
     };
     c.sqlite3_progress_handler(database.handle, instruction_count, Handler.call, context);
+    database.progress_handler_active = true;
 }
 
 /// Stops the calls `progress_handler_set` started.
 pub fn progress_handler_clear(database: *Database) void {
+    std.debug.assert(database.progress_handler_active);
     c.sqlite3_progress_handler(database.handle, 0, null, null);
+    database.progress_handler_active = false;
 }
 
 /// SQLite's message about the most recent call on this connection, for the
@@ -780,46 +787,51 @@ test "the linked library has FTS5, which the search index needs" {
 }
 
 /// A progress handler for the tests: it counts its calls, and says stop from
-/// call `stop_at` on.
+/// call `call_count_stop` on.
 const TestProgress = struct {
     call_count: u32 = 0,
-    stop_at: u32,
+    call_count_stop: u32,
 
     pub fn on_progress(progress: *TestProgress) bool {
         progress.call_count += 1;
-        return progress.call_count >= progress.stop_at;
+        return progress.call_count >= progress.call_count_stop;
     }
 };
 
 // A search index of 2,000 rows, each "comment" and its number; a match on a
-// common trigram reads them all inside FTS5, where the handler is called too.
-test "a progress handler that says stop interrupts a statement, inside FTS5 too" {
+// common trigram reads them all. (That FTS5's own reads reach the handler as
+// well was measured on the full board, not proved here.)
+test "a progress handler that says stop interrupts a statement" {
     var database = try Database.open(":memory:", .read_write_create);
     defer database.close();
 
     try database.exec("CREATE VIRTUAL TABLE note USING fts5(text, tokenize = 'trigram');" ++
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " ++
         "INSERT INTO note SELECT 'comment ' || i FROM n");
+
     var count = try database.prepare("SELECT count(*) FROM note WHERE note MATCH '\"omm\"'");
     defer count.finalize();
 
-    var progress: TestProgress = .{ .stop_at = 1 };
-    database.progress_handler_set(TestProgress, &progress, 1);
-    try std.testing.expectError(error.Interrupt, count.step());
-    try std.testing.expect(progress.call_count >= 1);
-    count.reset();
-    // Stopped later, inside the match's own work, it is interrupted as well.
-    progress = .{ .stop_at = 50 };
-    try std.testing.expectError(error.Interrupt, count.step());
-    try std.testing.expectEqual(50, progress.call_count);
-    count.reset();
+    var progress: TestProgress = .{ .call_count_stop = 1 };
+    {
+        database.progress_handler_set(TestProgress, &progress, 1);
+        defer database.progress_handler_clear();
+
+        try std.testing.expectError(error.Interrupt, count.step());
+        try std.testing.expectEqual(1, progress.call_count);
+        count.reset();
+        // Stopped later, at the handler's 50th call, it is interrupted as well.
+        progress = .{ .call_count_stop = 50 };
+        try std.testing.expectError(error.Interrupt, count.step());
+        try std.testing.expectEqual(50, progress.call_count);
+        count.reset();
+    }
 
     // Cleared, the handler is not called, and the connection answers.
-    database.progress_handler_clear();
-    const calls = progress.call_count;
+    const call_count_cleared = progress.call_count;
     try std.testing.expectEqual(.row, try count.step());
     try std.testing.expectEqual(2000, count.column_integer(0));
-    try std.testing.expectEqual(calls, progress.call_count);
+    try std.testing.expectEqual(call_count_cleared, progress.call_count);
 }
 
 /// What the tests' WAL hook saw: each commit's pages, the largest, the

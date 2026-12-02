@@ -297,22 +297,21 @@ pub fn remove_comment(changes: *Changes, number: u32) store.comments.RemoveError
     }
 }
 
-/// A search: its text (valid UTF-8) and how far it may go.
-pub const Searched = struct { text: []const u8, limits: store.search.Limits };
-
-/// The best tickets for `searched`, best first, at most
-/// `board.limits.search_result_count_max`; its time is read through `io`.
+/// The best tickets for the search `text` (valid UTF-8), best first, at most
+/// `board.limits.search_result_count_max`, within `limits`; its time is read
+/// through `io`.
 pub fn search(
     reader: *store.Connection,
     io: std.Io,
     result_slot: *Worker.Result,
-    searched: *const Searched,
+    text: []const u8,
+    limits: store.search.Limits,
 ) store.search.SearchError!*const store.search.Page {
-    std.debug.assert(std.unicode.utf8ValidateSlice(searched.text));
-    std.debug.assert(searched.limits.valid());
+    std.debug.assert(std.unicode.utf8ValidateSlice(text));
+    std.debug.assert(limits.valid());
     result_slot.* = .{ .search_page = undefined };
     const result = &result_slot.search_page;
-    try store.search.search(reader, io, searched.text, searched.limits, result);
+    try store.search.search(reader, io, text, limits, result);
     std.debug.assert(result.result_count <= board.limits.search_result_count_max);
     return result;
 }

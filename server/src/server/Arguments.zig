@@ -46,7 +46,7 @@ pub const usage = std.fmt.comptimePrint(
         api.limits.port_min,
         std.math.maxInt(u16),
         board.limits.search_row_count_max,
-        board.limits.search_milliseconds_max,
+        board.limits.search_ms_max,
     },
 );
 
@@ -90,16 +90,15 @@ pub fn parse(arguments: []const [:0]const u8) error{Usage}!Arguments {
         if (flags.port != null) return error.Usage;
         if (flags.web != null) return error.Usage;
         if (flags.search_row_count_max != null) return error.Usage;
-        if (flags.search_milliseconds_max != null) return error.Usage;
+        if (flags.search_ms_max != null) return error.Usage;
         break :mode .check;
     } else .{ .serve = .{
         .port = flags.port orelse api.limits.port_default,
         .web = flags.web,
         .search_limits = .{
             .row_count_max = flags.search_row_count_max orelse
-                store.search.Limits.full.row_count_max,
-            .milliseconds_max = flags.search_milliseconds_max orelse
-                store.search.Limits.full.milliseconds_max,
+                board.limits.search_row_count_max,
+            .ms_max = flags.search_ms_max orelse board.limits.search_ms_max,
         },
     } };
     const given: Arguments = .{
@@ -130,7 +129,7 @@ const Flags = struct {
     port: ?u16 = null,
     web: ?[:0]const u8 = null,
     search_row_count_max: ?u32 = null,
-    search_milliseconds_max: ?u32 = null,
+    search_ms_max: ?u32 = null,
     check: bool = false,
 
     /// Reads `value` for `flag`, a flag that takes one. A flag given twice,
@@ -156,8 +155,8 @@ const Flags = struct {
             if (flags.search_row_count_max != null) return error.Usage;
             flags.search_row_count_max = try api.arguments.number_parse(u32, value);
         } else if (std.mem.eql(u8, flag, "--search-milliseconds")) {
-            if (flags.search_milliseconds_max != null) return error.Usage;
-            flags.search_milliseconds_max = try api.arguments.number_parse(u32, value);
+            if (flags.search_ms_max != null) return error.Usage;
+            flags.search_ms_max = try api.arguments.number_parse(u32, value);
         } else {
             return error.Usage;
         }
@@ -218,12 +217,12 @@ test "the search cap is the cap unless --search-rows gives fewer" {
 // 0 ms stops a search at its first look at the clock, for a test.
 test "the search time limit is 5 s unless --search-milliseconds gives less" {
     const default = try Arguments.parse(&.{ "--db", "board.db" });
-    const limit = board.limits.search_milliseconds_max;
-    try std.testing.expectEqual(limit, default.mode.serve.search_limits.milliseconds_max);
+    const limit = board.limits.search_ms_max;
+    try std.testing.expectEqual(limit, default.mode.serve.search_limits.ms_max);
     const least = try Arguments.parse(&.{ "--db", "board.db", "--search-milliseconds", "0" });
-    try std.testing.expectEqual(0, least.mode.serve.search_limits.milliseconds_max);
+    try std.testing.expectEqual(0, least.mode.serve.search_limits.ms_max);
     const most = try Arguments.parse(&.{ "--search-milliseconds", "5000", "--db", "board.db" });
-    try std.testing.expectEqual(limit, most.mode.serve.search_limits.milliseconds_max);
+    try std.testing.expectEqual(limit, most.mode.serve.search_limits.ms_max);
 }
 
 test "a check is read with the file and its readers" {
@@ -241,7 +240,7 @@ test "the most arguments are read" {
     });
     try std.testing.expectEqualStrings("w", given.mode.serve.web.?);
     try std.testing.expectEqual(5, given.mode.serve.search_limits.row_count_max);
-    try std.testing.expectEqual(7, given.mode.serve.search_limits.milliseconds_max);
+    try std.testing.expectEqual(7, given.mode.serve.search_limits.ms_max);
 }
 
 test "wrong arguments are a usage error" {
@@ -290,8 +289,13 @@ test "wrong arguments are a usage error" {
         &.{ "--db", "board.db", "--verbose" },
         // One argument past the most.
         &.{
-            "--db",          "board.db", "--readers",             "8", "--port",  "4180", "--web", "w",
-            "--search-rows", "5",        "--search-milliseconds", "7", "--check", "x",
+            "--db",                  "board.db",
+            "--readers",             "8",
+            "--port",                "4180",
+            "--web",                 "w",
+            "--search-rows",         "5",
+            "--search-milliseconds", "7",
+            "--check",               "x",
         },
     };
     for (wrong) |arguments| {

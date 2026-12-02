@@ -44,10 +44,10 @@
 	let active = $state(0);
 
 	const results = $derived(shown.kind === 'results' ? shown.results : []);
-	// A search that stopped at its cap may miss older matches.
+	// A search that stopped early may miss older matches.
 	const cappedLine = 'Showing the newest matches only';
 	// What a screen reader hears of the search as it changes: how many were
-	// found, or nothing found, and whether it stopped at its cap. A failure is
+	// found, or nothing found, and whether it stopped early. A failure is
 	// read out as an alert.
 	const status = $derived.by(() => {
 		if (shown.kind === 'short' || shown.kind === 'failed') return '';

@@ -155,7 +155,7 @@ pub const Board = struct {
             .clock = clock_fixed,
         };
         board_test.id_next = 1;
-        board_test.search_limits = .full;
+        board_test.search_limits = .{};
         return board_test;
     }
 

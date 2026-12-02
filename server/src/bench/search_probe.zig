@@ -20,9 +20,10 @@
 //!   too, which is not timed here;
 //! - the time of the slowest searches, on the first clone after its rounds:
 //!   a word whose halves are in every name or every comment but which
-//!   matches none, so the search reads every row its halves find. At full
-//!   size one may outlast a client's 10 s wait, so it is timed here, on the
-//!   store, and not in the bench's search case;
+//!   matches none, so the search reads every row its halves find. They are
+//!   searched as the server searches, within its row cap and time limit (5
+//!   s): a run stopped by either is counted as capped; one stopped by the
+//!   time limit takes about the limit's time, not the whole search's;
 //! - the index's size on the first clone, from `dbstat`, last, as reading
 //!   it walks the index's pages.
 //!
@@ -140,10 +141,11 @@ fn probe_run(
     clones.times_print();
     for (scan_queries) |query| {
         const scan = try scan_run(io, &clones.kept.board_store.readers[0], query, page);
-        std.debug.print("  search \"{s}\": {d} found{s}, {d} to {d} us\n", .{
+        std.debug.print("  search \"{s}\": {d} found, {d} of {d} capped, {d} to {d} us\n", .{
             query,
             scan.result_count,
-            if (scan.capped) " (capped)" else "",
+            scan.capped_count,
+            scan_sample_count,
             scan.duration_microseconds_min,
             scan.duration_microseconds_max,
         });
@@ -429,13 +431,14 @@ const Clone = struct {
     }
 };
 
-/// The shortest and longest time of one slow search, what it found, and
-/// whether it stopped at the cap.
+/// The shortest and longest time of one slow search, what its first run
+/// found, and how many of its runs stopped early, at its row cap or its time
+/// limit.
 const Scan = struct {
     duration_microseconds_min: u32,
     duration_microseconds_max: u32,
     result_count: u32,
-    capped: bool,
+    capped_count: u32,
 };
 
 /// Runs `query` `scan_sample_count` times on `reader`, through `page`.
@@ -448,22 +451,28 @@ fn scan_run(
     std.debug.assert(query.len >= 1);
     const duration_microseconds_first = try scan_run_once(io, reader, query, page);
     const result_count = page.result_count;
-    const capped = page.capped;
+    const capped_first = page.capped;
+    var capped_count: u32 = @intFromBool(capped_first);
     var duration_microseconds_min = duration_microseconds_first;
     var duration_microseconds_max = duration_microseconds_first;
     for (1..scan_sample_count) |_| {
         const duration_microseconds = try scan_run_once(io, reader, query, page);
         duration_microseconds_min = @min(duration_microseconds_min, duration_microseconds);
         duration_microseconds_max = @max(duration_microseconds_max, duration_microseconds);
-        // The same search on the same board finds the same.
+        capped_count += @intFromBool(page.capped);
+        // The same search on the same board finds the same, unless a run
+        // stopped early: `capped` does not say which limit stopped it, and
+        // how far a run stopped by its time limit got depends on the load.
+        if (capped_first) continue;
+        if (page.capped) continue;
         std.debug.assert(page.result_count == result_count);
-        std.debug.assert(page.capped == capped);
     }
+    std.debug.assert(capped_count <= scan_sample_count);
     const scan: Scan = .{
         .duration_microseconds_min = duration_microseconds_min,
         .duration_microseconds_max = duration_microseconds_max,
         .result_count = result_count,
-        .capped = capped,
+        .capped_count = capped_count,
     };
     std.debug.assert(scan.duration_microseconds_min <= scan.duration_microseconds_max);
     return scan;
@@ -478,7 +487,7 @@ fn scan_run_once(
 ) !u32 {
     std.debug.assert(query.len >= 1);
     const started_at = std.Io.Clock.awake.now(io);
-    try store.search.search(reader, io, query, .full, page);
+    try store.search.search(reader, io, query, .{}, page);
     const duration_microseconds = Histogram.microseconds_since(io, started_at);
     std.debug.assert(page.result_count <= board.limits.search_result_count_max);
     return duration_microseconds;
@@ -547,7 +556,7 @@ test "probe G's steps on a small board" {
     for (scan_queries) |query| {
         const scan = try scan_run(io, &clones.kept.board_store.readers[0], query, page);
         try std.testing.expectEqual(0, scan.result_count);
-        try std.testing.expect(!scan.capped);
+        try std.testing.expectEqual(0, scan.capped_count);
     }
     const index_bytes = try write_probe.integer_read(database_kept, index_bytes_sql);
     try std.testing.expect(index_bytes >= 1);
