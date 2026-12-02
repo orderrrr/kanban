@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 01/12/2026 (all 12 items; real decision 1 as recommended: the card shows the total only, worded "N comments" as now). Gate passed 02/12/2026; waiting for the deploy and the operator's sign-off. Built on branch `tl267` (worktree `~/wrk/devex/kanban-worktrees/tl267`).
+Status: plan approved by the operator on 01/12/2026 (all 12 items; real decision 1 as recommended: the card shows the total only, worded "N comments" as now). Gate passed 02/12/2026. Resolved: deployed as 948b685 (TL-2 shows 364 on its card and when opened), and the operator signed it off on 02/12/2026. Built on branch `tl267` (worktree `~/wrk/devex/kanban-worktrees/tl267`).
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-267 (under TL-2), In progress.
