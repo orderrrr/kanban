@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 02/12/2026 (all 21 items; real decision 1 as recommended: a removed ticket's decisions are still removed with it). Built on branch `tl299` (worktree `~/wrk/devex/kanban-worktrees/tl299`). Item 20 (merge, deploy, TL-295, nix settings) is the main agent's, after the gate.
+Status: resolved 02/12/2026: all 21 items built, gates passed, merged (24fbf7d), deployed with migration 12 and pushed. plan approved by the operator on 02/12/2026 (all 21 items; real decision 1 as recommended: a removed ticket's decisions are still removed with it). Built on branch `tl299` (worktree `~/wrk/devex/kanban-worktrees/tl299`). Item 20 (merge, deploy, TL-295, nix settings) is the main agent's, after the gate.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-299 "Board-level decisions" (under TL-2), In progress.
