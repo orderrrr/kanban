@@ -184,12 +184,14 @@ CREATE TABLE totals (
 INSERT INTO totals VALUES (1, 0, 0);
 
 -- Migration 6: decisions, questions agents ask the operator on a ticket.
+-- Migration 12 (TL-299) rebuilt the table so `ticket` may be NULL: a
+-- decision on the board itself, with no ticket.
 -- Open while `decided_at` is NULL; decided, it has exactly one of `chosen`
 -- (an option's index) and `other` (words). `decided_by_agent` is NULL for
--- the operator. (The CHECKs that tie these together are in 0006.)
+-- the operator. (The CHECKs that tie these together are in 0006, made again in 0012.)
 CREATE TABLE decision (
   number INTEGER PRIMARY KEY AUTOINCREMENT,   -- "D-" || number
-  ticket INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  ticket INTEGER REFERENCES ticket(number) ON DELETE CASCADE,  -- NULL on the board
   question TEXT NOT NULL, option_count INTEGER NOT NULL, recommended INTEGER NOT NULL,
   asked_by TEXT NOT NULL, asked_at TEXT NOT NULL,
   decided_at TEXT, chosen INTEGER, other TEXT, decided_by_agent TEXT,
@@ -231,10 +233,11 @@ Notes:
   - The counts check in the tests (`testing.count_checks`, the ninth query) compares each ticket's totals with a count of the tree below it, both ways: a total that is wrong or missing, and a total with no ticket below it in that stage.
 - **Decisions (migration 6, M21b):** a decision is asked on a ticket (open), or recorded by an agent already decided.
   - Asking or recording writes one `decision_rollup` row for its ticket, each ticket above it and the board (ticket 0, `Statements.ticket_board`), and adds 1 to the matching `decision_total` rows: at most 33 of each.
+  - **On the board (migration 12, TL-299):** a decision may have no ticket (`ticket` NULL). It has one roll-up row, the board's, so it is listed and counted at the top level only, and the top level's open and decided totals (the board's) take it in. The store's `Decision.place` and `decisions.Place` are sum types, the board or a ticket. The reads join `ticket` with a left join; a ticket number with no ticket is `Corrupt`. A ticket's removal still removes its own decisions; none moves to the board (the operator's decision, 02/12/2026).
   - Deciding or reopening moves those rows and 1 on each total from one state to the other. Removing a ticket takes its own totals off every ticket above it and the board, after checking them against its decisions.
   - A level's open and decided totals, and each card's open total, are one lookup by key each. A page of a scope's open (oldest first) or decided (newest first) decisions reads one index range of `decision_rollup`.
   - The counts check compares the roll-up rows with each decision's chain and state, the totals with the roll-up rows, and finds totals of removed tickets.
-- **Whole numbers (migration 8, TL-206):** SQLite keeps 2.5 as REAL in an `INTEGER` column, and 2.5 passes a `BETWEEN` CHECK. Triggers refuse a value that is not an integer in each column whose CHECK is a range: `ticket.depth`, `ticket.stage`, `stage_total.stage`, `decision.option_count` and `decision_option.option_index`. They fire before an insert, and before an update of those columns only. The `BETWEEN` CHECKs stay and bound the range. Changing the CHECKs would rebuild the tables, and with `foreign_keys` on inside the migration's transaction, dropping `ticket` would delete its comments, totals and decisions (decided 26/11/2026). The store binds integers, so only another program can write a fraction; the row readers read one as `Corrupt`.
+- **Whole numbers (migration 8, TL-206):** SQLite keeps 2.5 as REAL in an `INTEGER` column, and 2.5 passes a `BETWEEN` CHECK. Triggers refuse a value that is not an integer in each column whose CHECK is a range: `ticket.depth`, `ticket.stage`, `stage_total.stage`, `decision.option_count` and `decision_option.option_index`. They fire before an insert, and before an update of those columns only. The `BETWEEN` CHECKs stay and bound the range. Changing the CHECKs would rebuild the tables, and with `foreign_keys` on inside the migration's transaction, dropping `ticket` would delete its comments, totals and decisions (decided 26/11/2026). Since TL-299 a migration can run with foreign keys off (see "Migrations"), which migration 12 uses to rebuild `decision`; it makes the two `decision.option_count` triggers again. The store binds integers, so only another program can write a fraction; the row readers read one as `Corrupt`.
 - **Ticket colour (migration 7, M22a):** `ticket.colour` is a nullable integer with a CHECK that it is one of 0 to 5 (`IN`, not `BETWEEN`, so a fraction is refused too), the six colours in `board.Colour`'s order; null is none. A level read and a ticket read give it.
 - **The search index (migrations 9 and 10, M22a):** `ticket_search` is an FTS5 table with the trigram tokenizer, contentless, over text folded to simple lower case by `search_fold`. It has one row per ticket (its name, ID and description; rowid the ticket's number) and one per comment (rowid the ticket's number × 2^27 plus the comment's number), so reading rowids highest first gives the newest ticket first, and its newest comment first. Migration 10's five triggers keep it in the same transaction as each create, rename, description, removal and comment add or remove. `search_fold` is the server's own SQL function, so a ticket created, renamed or described, or a comment added, by another program (the `sqlite3` tool, a script) fails with "no such function: search_fold".
 - **The search read (`store.search`, M22a.7):** one read transaction. It runs an exact pass, then a fuzzy pass, over the name, ID, description and comment columns in that order, newest first, until it has 50 tickets. The index proposes candidates by trigrams (for the fuzzy pass, either half of a word of 5 or more); the search rules then check each candidate's text and give its marks and snippet.
@@ -285,6 +288,7 @@ The operator asked that a move changes one row, not every ticket next to it. So 
      Each migration adds its row in its own transaction. At start, under the write lock, the server fills any missing rows up to `user_version` from the current files: this gives a board migrated before the table its history (a warning is logged when a table that was there already lacked rows). It then refuses to start if a migration's SQL has changed since it ran (`MigrationChanged`, exit 1, one log line naming the file), and refuses a history it did not write (`SchemaUnknown`, with words): an object named `schema_migrations` in any letter case that is not exactly this table (a view, or a table with other text), a trigger on it, a row past `user_version`, a missing row, a checksum that is not SHA-256 hex, or a wrong row count (rows written with the CHECKs off). A migration whose history row is refused fails with it. A refusal changes nothing in the file's schema or rows. `applied_at` comes from SQLite's clock, as the migrator takes no clock (decided 25/11/2026). Also decided 25/11/2026: the check takes the write lock on every start, as a board has one server; and the fill is kept even when a later step refuses the start (for example `CopyExists`), as it only adds rows that are true.
 - Before it migrates a file that already has data (`user_version` > 0), the server copies the file with `VACUUM INTO '<file>.before-<n>'`. A failed migration then loses nothing.
 - Migrations only go forward. To undo one, a new migration reverses it.
+- **A migration with foreign keys off (TL-299):** `foreign_keys = .off` is for a migration that rebuilds a table other tables reference, the way SQLite's ALTER TABLE page gives. With foreign keys on, dropping the old table would delete its rows first, and the cascades would take the rows that reference them. The migrator turns them off before the migration's transaction (SQLite cannot change them inside one), runs `PRAGMA foreign_key_check` before the commit, and puts the connection's setting back after, on a failure too. A row that points at a missing row refuses the migration as `ForeignKeyBroken` (exit 1, words that name the two tables), and the migration is undone. Migration 12 is the first; it also carries `sqlite_sequence` over, so a decision number is never given twice.
 - Tests run the migrations on an empty file and on a file at each earlier version. They check the schema that all the migrations make against a snapshot (`vendor/snapshot`). The snapshot runs the SQL files directly, so it leaves out `schema_migrations`.
 
 ### First data
@@ -552,6 +556,8 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 | `DELETE /api/comments/{id}` | `removeComment` | | `204` |
 | `POST /api/tickets/{id}/decisions` | `askDecision` | `{ question, options, askedBy }` | `201`, `Decision` |
 | `POST /api/tickets/{id}/decisions/recorded` | `recordDecision` | `{ question, options, agent, answer, note? }` | `201`, `Decision` |
+| `POST /api/decisions` | `askDecision` with a null ticket (TL-299 web items) | `{ question, options, askedBy }` | `201`, `Decision` on the board (TL-299) |
+| `POST /api/decisions/recorded` | `recordDecision` with a null ticket (TL-299 web items) | `{ question, options, agent, answer, note? }` | `201`, `Decision` on the board (TL-299) |
 | `GET /api/levels/{top or id}/decisions/{open or decided}?after=D-n` | `listDecisions` | | `DecisionPage` |
 | `GET /api/decisions/{id}` | none (MCP's `get_decision`) | | `Decision` |
 | `PUT /api/decisions/{id}/answer` | `decide` | `{ answer }` | `Decision`, decided by the operator |
@@ -575,6 +581,7 @@ Every API route takes and gives JSON (`Content-Type: application/json`), but for
 - `ColumnPage`: `{ cards, next }`. `next` is the cursor text, or `null` at the column's end. The column route takes `after=` or `first=`. Both names, neither, a count of 0 or over 2,000, or a count not in plain digits (`01`, `1e3`, `+5`) is a malformed request (`400`). The cursor is `<number>.<rekey_count>.<key>`, in `0-9`, `A-Z`, `a-z` and `.` only; clients treat it as opaque and send it back as `after=`.
 - The ticket route: the `Ticket` and `trail: [{ id, name }]`, from the top down to its parent.
 - `CommentPage`: `{ comments, next }`. Each comment is `{ id, ticketId, ticketName, text, at }`: `ticketName` is the name of the ticket the comment is on, which can be one below the ticket asked for. `next` is the last comment's ID (`C-n`) for `before=`, or `null` at the end. A `POST` of a comment answers the `TicketComment` alone, with no `ticketName`: the comment is on the ticket posted to, whose name the client has.
+- `Decision` (M21b): `{ id, ticketId, ticketName, question, options, askedBy, askedAt, state }`. On the board (TL-299) `ticketId` and `ticketName` are both `null`; on a ticket both are strings.
 - A `PUT` answers `200` with the `Ticket`; a create `201`; a removal `204` with no body and no length.
 - A JSON answer has no length: it ends when the connection closes.
 
@@ -659,8 +666,8 @@ Built in M17 (the `mcp` module). The decisions of 24/11/2026 are recorded on the
 | `list_comments` | `ticket_id`, `before?` (a `next`) | 50 comments, newest first, rolled up, each with its ticket's name, and the next cursor. |
 | `add_comment` | `ticket_id`, `text` | The comment. |
 | `remove_comment` | `id` | None; the text is "Removed C-n." |
-| `ask_decision` | `ticket_id`, `question`, `options`, `asked_by` | The new open decision. |
-| `record_decision` | `ticket_id`, `question`, `options`, `agent`, `answer`, `note?` | The decision, decided by the agent. |
+| `ask_decision` | `ticket_id?`, `question`, `options`, `asked_by` | The new open decision; on the board when `ticket_id` is left out (TL-299). |
+| `record_decision` | `ticket_id?`, `question`, `options`, `agent`, `answer`, `note?` | The decision, decided by the agent; on the board when `ticket_id` is left out (TL-299). |
 | `list_decisions` | `parent?`, `state` (`open` or `decided`), `after?` | 20 decisions and the next cursor, with the scope's counts. |
 | `get_decision` | `id` | The decision. |
 
