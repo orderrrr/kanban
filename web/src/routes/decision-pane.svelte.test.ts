@@ -66,8 +66,8 @@ describe('the decisions pane', () => {
 		const pane = await openPane(api);
 		await fireEvent.click(pane.getByRole('tab', { name: /^Decided/ }));
 		const decision = within(await pane.findByRole('article', { name: 'Which board?' }));
-		// A decided decision's line names only where it is: who asked shows on
-		// open decisions alone.
+		// A decided decision's line names only where it is: who asked, and when,
+		// shows on open decisions alone.
 		expect(decision.getByText('on the board')).toBeTruthy();
 		expect(decision.queryByRole('link')).toBeNull();
 	});
