@@ -1,0 +1,344 @@
+# TL-299: board-level decisions
+
+Type: task
+Labels: wayfinder:task
+Mode: HITL
+Status: plan written 02/12/2026, waiting for the operator's approval. No code yet: the plan adds a migration that runs on the live board.
+Assignee: nmcintosh
+Parent: [server design](../design.md)
+Board: TL-299 "Board-level decisions" (under TL-2), In progress.
+Blocked by: the operator's approval of this plan and of the real decision below.
+Replaces: [the TL-0 Inbox plan](19-tl299-inbox-tl0.md), set aside by the operator before any code.
+
+## Goal
+
+A decision may belong to the board itself, with no ticket (decided by the
+operator, 02/12/2026). It shows in the top-level Decisions panel, marked
+"on the board" where a decision on a ticket shows its ticket. The kanban
+plugin asks there when its session has no ticket, and its `inboxTicket`
+option goes. Then the old Inbox, TL-295 with its test decision D-4, is
+removed from the live board and the nix setting is dropped.
+
+## Done when
+
+- `zig build test` passes, with tests that a board at version 11 migrates
+  with every decision, option, roll-up row and total the same and the next
+  decision number unchanged, and that a decision with no ticket is asked,
+  recorded, listed, read, decided and reopened, counting only on the board.
+- `npm run check` and `npm test` pass, with the contract suite run against
+  the fake and the real binary: a decision asked on the board is listed at
+  the top level only, counts in the top level's open count, and reads back
+  with `ticketId` and `ticketName` null. The Decisions panel shows "on the
+  board" for it.
+- The plugin's tests pass, and its contract check asks on the board when
+  the session has no ticket and when its ticket is gone.
+- The migration ran on a `.backup` copy of the live board first (item 19),
+  with the numbers on TL-299.
+- On 4180 after the deploy: a question from a session with no ticket lands
+  in the top-level Decisions panel marked "on the board"; TL-295 and D-4 are
+  gone; `pluginConfigs.kanban` is gone from the nix settings.
+- The gate is passed (the Zig gate for the server items, the web gate for
+  the web and plugin items) until a round finds nothing new. TL-299 is
+  resolved only after the operator signs it off.
+
+## Findings (02/12/2026, main da549a0)
+
+### The roll-ups already have a board row
+
+- `decision_rollup` (migration 6) holds one row per decision for its ticket,
+  each ticket above it, and the board (ancestor 0, `Statements.ticket_board`).
+  `decision_total` keeps the counts the same way, with ticket 0 as the board.
+  Neither table has a foreign key to `ticket`, so the board row needs no
+  ticket.
+- A decision with no ticket then needs exactly one roll-up row, the board's,
+  and adds 1 to the board's total. Nothing new is needed in those tables, and
+  no migration of their rows.
+- **The top level's open count is the board's total.** `levels.zig` reads
+  `totals_read(reader, parent orelse ticket_board)`, so the header's count
+  and the panel's tabs at the top count a board-level decision with no change.
+  The level read's check that the cards' open decisions add up to at most the
+  parent's still holds: the board's total is the cards' sum plus the
+  board-level decisions.
+- `list_decisions` with no parent reads the board's roll-up rows, so it
+  would list a board-level decision, but for the join below.
+- `state_move` (decide and reopen) expects `depth_of(ticket) + 1` roll-up
+  rows; a board-level decision has 1.
+- The live event streams count changes and name no ticket, so they need no
+  change.
+
+### The decision table needs its ticket
+
+- `decision.ticket` is `INTEGER NOT NULL REFERENCES ticket(number) ON DELETE
+  CASCADE` (migration 6). SQLite cannot drop a `NOT NULL` with `ALTER
+  TABLE`; the table must be rebuilt.
+- `decision_option` and `decision_rollup` reference `decision` with `ON
+  DELETE CASCADE`. With foreign keys on, `DROP TABLE decision` deletes every
+  row first and the cascades empty both tables. Migration 8's comment says
+  this is why it added triggers in place of a rebuild.
+- SQLite's documented rebuild (`ALTER TABLE` page, "Making Other Kinds Of
+  Table Schema Changes") turns foreign keys off, rebuilds, runs
+  `PRAGMA foreign_key_check` and commits. `PRAGMA foreign_keys` cannot change
+  inside a transaction, and the migrator (`migrate_apply`) runs each
+  migration inside its own `BEGIN IMMEDIATE`. So the migrator needs a way to
+  run one migration with foreign keys off.
+- The rebuild must keep the `sqlite_sequence` row: `AUTOINCREMENT` never
+  gives a number twice, and a copy of the rows records only the highest
+  number still on the board, not the highest ever given.
+- Migration 8's two triggers on `decision.option_count` and the index
+  `decision_ticket` go with the old table and must be made again.
+
+### Reads leave a board-level decision out
+
+- `Decision.select` and the decision pages (`Statements.zig`) use `JOIN
+  ticket ON ticket.number = decision.ticket`: an inner join, so a decision
+  with no ticket is never read. `Decision.zig` has a test that says so ("A
+  decision on no ticket is not here").
+- `Decision` holds `ticket: u32` and `ticket_name`. `answer.decision` writes
+  `ticketId` and `ticketName` as strings. `decisions.Ask.ticket` is a `u32`,
+  and about 12 assertions say a decision's ticket is `>= 1`.
+
+### The ways in
+
+- **HTTP:** `POST /api/tickets/{id}/decisions` asks and
+  `POST /api/tickets/{id}/decisions/recorded` records (`route.zig`).
+  `/api/decisions` has only `GET /api/decisions/{id}` and the answer's
+  `PUT` and `DELETE`; a `POST` there is free.
+- **MCP:** `ask_decision` and `record_decision` require `ticket_id`.
+  `get_decision` and `list_decisions` share `answer.decision`.
+- **Web:** `types.ts`'s `Decision` and `StoredDecision` take `ticketId` as
+  a ticket ID and `ticketName` as a clean name; `api.ts`, `http-api.ts` and
+  the fake ask on a ticket. `DecisionPane.svelte` shows
+  `<TicketLink id={decision.ticketId} name={decision.ticketName} />` in each
+  decision's meta line.
+- **Plugin:** `register.ts` asks on the session's ticket, else on
+  `inboxTicket`; with neither it asks nothing and adds `noTicketLine`
+  ("…the plugin's inboxTicket option is empty…"). `mirror.ts`'s
+  `askOnBoard` asks on the ticket, then once on the Inbox when the ticket is
+  gone (`not_found`). `plugin.json` declares `inboxTicket`; the README's
+  set-up step 3 makes an Inbox ticket; `checks/contract.mjs` makes one with
+  `create_ticket`; `skills/kanban/SKILL.md` says to `ask_decision` "on the
+  ticket".
+- **The plugin loads from the main checkout:** the nix settings set
+  `CLAUDE_CODE_PLUGIN_DIRS` to `~/wrk/devex/ticket-lifetime/kanban/claude-plugin`.
+  The plugin change goes live for each new session as soon as it is on main,
+  whether or not 4180 runs the new server.
+- **Live:** `~/.local/share/kanban/board.db`, in WAL mode. TL-295 "Inbox" is
+  at the top level with no comments and one decision, D-4, a test of the
+  question box ("Nothing, test only", 02/12/2026). The nix settings
+  (`~/opt/nix-config/dotfiles/claude/settings.json`) hold
+  `pluginConfigs.kanban.options.inboxTicket = "TL-295"` and nothing else
+  under `pluginConfigs`.
+
+## The design
+
+- **The migrator runs a migration with foreign keys off when it says so.**
+  `Migration` gets a field `foreign_keys: enum { on, off }`, `on` for 1 to
+  11. For `off`, `migrate_apply` runs `PRAGMA foreign_keys = OFF` before its
+  transaction, runs `PRAGMA foreign_key_check` after the migration's SQL and
+  before the commit (any row refuses the migration as `ForeignKeyBroken` and
+  rolls it back), and runs `PRAGMA foreign_keys = ON` after, on success and
+  on failure.
+- **Migration 12** (`0012_decision_board.sql`, foreign keys off): makes
+  `decision_rebuilt` as migration 6's `decision` with `ticket INTEGER
+  REFERENCES ticket(number) ON DELETE CASCADE` (null for the board), copies
+  every row, carries the `sqlite_sequence` value over, drops `decision`,
+  renames the new table to `decision`, and makes the index `decision_ticket`
+  and migration 8's two triggers again. `decision_option` and
+  `decision_rollup` keep their text `REFERENCES decision(number)`, which then
+  names the new table.
+- **The store:** a decision's place is a sum type, `Place = union(enum) {
+  board, ticket: u32 }`, in `decisions.Ask`; `Decision` holds `place:
+  union(enum) { board, ticket: struct { number, name } }`. A board-level ask
+  checks no ticket, writes `ticket` null, adds one roll-up row (the board)
+  and 1 to the board's total. `state_move` expects 1 roll-up row for the
+  board, `depth + 1` for a ticket. The reads use `LEFT JOIN ticket`; a row
+  with a ticket number and no ticket name is `Corrupt`.
+- **HTTP:** `POST /api/decisions` asks on the board and
+  `POST /api/decisions/recorded` records on the board, with the same bodies
+  and refusals as the ticket routes (no `not_found`). A decision's shape
+  gives `ticketId: null, ticketName: null` on the board.
+- **MCP:** `ticket_id` becomes optional in `ask_decision` and
+  `record_decision`: left out, the decision is on the board. The four
+  decision tools' descriptions say so, and that `ticketId` null means on the
+  board.
+- **Web:** `Decision.ticketId` and `ticketName` are both strings or both
+  null. `askDecision` and `recordDecision` take a ticket ID or null. The
+  fake keeps board-level decisions under the top level only. The panel shows
+  "on the board" in place of the ticket link.
+- **Plugin:** a session with no ticket asks on the board; a session whose
+  ticket is gone asks once more on the board. The answer lines name "the
+  board" where they name a ticket, for example `Board: D-41 on the board
+  answered.` `inboxTicket` goes from `plugin.json`, `register.ts`, the
+  README and the tests; `noTicketLine` goes.
+- **Live steps (the main agent's, after the gate):** deploy main to 4180
+  (the migrator copies the file to `board.db.before-12` first); remove
+  TL-295, which removes D-4 by the cascade; remove `pluginConfigs` from the
+  nix settings; the operator runs `hms`.
+
+## Seams
+
+- Server: the migrator and its tests on a file at each earlier version; the
+  store's decisions, seen through `decisions.zig`'s tests and the counts
+  check; the level read's totals; the answer writer; the routes; the MCP
+  tool table snapshot.
+- HTTP and MCP: the contract suite (fake and real binary).
+- Web: `decision-shapes.test.ts`, `http-api.test.ts`,
+  `fake-decisions.test.ts`, `board/decisions.test.ts` and the panel's tests.
+- Plugin: `question-hook.test.ts`, `board.test.ts`, the tests of `mirror.ts`,
+  and `checks/contract.mjs` against a real binary.
+- Work goes on in the worktree `~/wrk/devex/kanban-worktrees/tl299`, branch
+  `tl299`.
+
+## Plan
+
+Each item gets its reviews (Zig items: `mr-review`, `STYLE.md` and
+`TIGER_STYLE.md`; web and plugin items: `mr-review`, `code-style` and
+`WEB_STYLE.md`; each in its own subagent), its findings applied and its own
+commit (`TL-299.1: …`). Tests come first (the `tdd` skill).
+
+Server:
+
+- [ ] 1. **Migrations with foreign keys off.** The `foreign_keys` field and
+  `migrate_apply`'s steps. Tests with a test list of migrations: a rebuild
+  of a referenced table keeps its child rows; a migration that leaves a
+  broken reference is refused as `ForeignKeyBroken`, changes nothing, and
+  leaves foreign keys on; foreign keys are on after a good one.
+- [ ] 2. **Migration 12.** Tests: a version-11 file with open and decided
+  decisions at depth 3, with options and notes, migrates with every row of
+  `decision`, `decision_option`, `decision_rollup` and `decision_total` the
+  same; after the highest decision was removed, the next one still gets a
+  new number; a ticket remove still removes its decisions; a row with a null
+  ticket is taken; the triggers refuse an `option_count` of 2.5; the schema
+  snapshot is updated.
+- [ ] 3. **A decision's place in the read.** `Decision.place`, `LEFT JOIN`
+  in `select` and the pages, the `Corrupt` case. Tests in `Decision.zig`: a
+  null ticket reads as the board (the old "not here" test turns round); a
+  ticket number whose ticket is missing is `Corrupt`.
+- [ ] 4. **Ask and record on the board.** `decisions.Ask.place`, the one
+  roll-up row and the board's total. Tests in `decisions.zig`: a board-level
+  ask and a board-level record are listed at the top in their state, in no
+  ticket's list, and count in the board's totals and in the top level's
+  level read, not on any card; the counts check passes.
+- [ ] 5. **Decide and reopen on the board.** `state_move` with one roll-up
+  row. Tests: deciding and reopening a board-level decision moves 1 between
+  the board's totals; a second roll-up row for it is `Corrupt`.
+- [ ] 6. **The answer.** `answer.decision` writes `ticketId` and
+  `ticketName` null on the board; JSON test.
+- [ ] 7. **The routes.** `POST /api/decisions` and
+  `POST /api/decisions/recorded`. Tests in `route.zig` and the HTTP tests:
+  201 with the decision; refusals as the ticket routes give them;
+  `GET /api/decisions/{id}` and the top level's page give it back.
+- [ ] 8. **MCP.** `ticket_id` optional in `ask_decision` and
+  `record_decision`; the four tools' descriptions; the snapshot. MCP tests:
+  an ask with no `ticket_id` is on the board; `get_decision` gives
+  `ticketId` null.
+- [ ] 9. **Design.** Section 3 (the nullable `ticket`, the board-level
+  roll-up, the migrator's foreign-keys-off rule, migration 8's note), section
+  6 (the two routes, the decision shape), section 7 (the tools).
+
+Web:
+
+- [ ] 10. **Types.** `Decision` and `StoredDecision` with `ticketId` and
+  `ticketName` both null on the board. Tests in `decision-shapes.test.ts`:
+  both null passes; one null and one set fails.
+- [ ] 11. **The HTTP client.** `askDecision` and `recordDecision` with a
+  ticket ID or null; null posts to `/api/decisions`. Tests in
+  `http-api.test.ts`.
+- [ ] 12. **The fake.** Board-level decisions roll up to the top level only.
+  Tests in `fake-decisions.test.ts`.
+- [ ] 13. **Contract cases**, against the fake and the real binary: a
+  board-level ask is listed at the top only, counts in the top level's open
+  count, reads back with null ticket, is decided and reopened; a board-level
+  record is listed as decided.
+- [ ] 14. **The panel.** `DecisionPane.svelte` shows "on the board" in place
+  of the ticket link. Test with the fake: a board-level decision's meta
+  line reads "on the board" and has no link.
+- [ ] 15. **Docs.** The web changelog and `web/BRIEF.md` if it says a
+  decision is always on a ticket.
+
+Plugin:
+
+- [ ] 16. **Ask on the board.** `askOnBoard` takes a ticket or none: none
+  posts to `/api/decisions`; a gone ticket asks once more on the board.
+  `Asked` and `Outcome` name the place; the answer lines say "on the board".
+  Tests in the mirror's and the hook's tests.
+- [ ] 17. **`inboxTicket` goes.** `plugin.json`, `register.ts`,
+  `noTicketLine` and their tests: a session with no ticket asks on the
+  board.
+- [ ] 18. **README, skill and contract check.** The README's options and
+  set-up lose the Inbox; `SKILL.md` says `ask_decision` goes on your ticket,
+  or on the board with no `ticket_id` when you have none;
+  `checks/contract.mjs` asks on the board in place of a made Inbox, and
+  after a ticket is removed.
+
+Last:
+
+- [ ] 19. **Try it on a copy of the live board.** Copy the live file with
+  `sqlite3 ~/.local/share/kanban/board.db ".backup '<scratchpad>/live/board.db'"`
+  (SQLite's online backup: it only reads the source, and 4180 keeps
+  running). Record the decision, option and roll-up counts, the board's
+  totals, and the highest decision number and its `sqlite_sequence` value.
+  Start the branch's binary on the copy on port 4231, with the PID kept.
+  Check: the log says migration 12 ran; `board.db.before-12` is there;
+  `PRAGMA integrity_check` and `foreign_key_check` give nothing wrong; the
+  counts and totals are the same; D-4 is on TL-295 as before; a board-level
+  ask through `POST /api/decisions` gets the next number, shows in the
+  top-level panel marked "on the board", and counts in the top level's open
+  count; the plugin's contract check passes against it. The numbers and the
+  migration's time go on TL-299. Kill that PID; delete the copy.
+- [ ] 20. **Live steps** (the main agent's, after the gate and the
+  operator's sign-off of the trial): deploy main to 4180 at once after the
+  merge, as the plugin loads from main; check a board-level ask; remove
+  TL-295 (D-4 goes with it); remove `pluginConfigs` from
+  `~/opt/nix-config/dotfiles/claude/settings.json`; the operator runs `hms`;
+  a question from a session with no ticket lands on the board.
+- [ ] 21. **The gate.** The Zig gate over items 1 to 9 and the web gate over
+  items 10 to 18, until a round finds nothing new.
+
+## Decided (the operator may change any of them)
+
+- **A table rebuild with foreign keys off, as SQLite documents it.** The
+  other way, editing the schema text in `sqlite_schema` with
+  `writable_schema`, needs no copy but changes the file's schema by hand,
+  and the store's checks could not see a mistake in it. The rebuild copies a
+  few rows live and is checked by `foreign_key_check` before the commit.
+- **The migrator's switch is per migration.** Turning foreign keys off for
+  every migration would change what migrations 1 to 11 did on a new file.
+- **No change to the roll-up tables.** The board row (ancestor 0) is already
+  there for every decision; a board-level decision has only that row.
+- **The place is a sum type, not a nullable ticket and a nullable name.**
+  One field cannot hold a ticket number without its name, or a name without
+  a number (`code-style`: sum types over parallel optionals).
+- **`record_decision` takes the board too.** The plugin tells an agent with
+  no ticket to record the operator's answers with `record_decision`; with a
+  required ticket, it has nowhere to record them.
+- **New routes `POST /api/decisions` and `POST /api/decisions/recorded`.**
+  The decision routes already live under `/api/decisions`, and a `POST`
+  there is free. The ticket routes stay as they are.
+- **The panel shows "on the board" as plain text.** The top-level panel is
+  the only place a board-level decision shows, so a link would lead to the
+  page already open.
+- **A gone ticket falls back to the board.** It replaces the Inbox fallback,
+  so a question is never lost because a ticket was removed.
+- **The plugin's option goes, with no replacement setting.** A decision on
+  the board needs no ticket, so there is nothing left to set.
+- **Plugin and server land together.** The plugin loads from the main
+  checkout, so a plugin on main that posts to `/api/decisions` fails against
+  an old 4180 until the deploy. The deploy follows the merge at once; a
+  session that asks in between gets "is not on the board" and records the
+  answer itself, as today on any board failure.
+
+## Real decisions for the operator
+
+1. **The decisions of a removed ticket.** Recommended: removing a ticket
+   still removes its decisions, as today.
+   - Why: it keeps this ticket to what the operator asked for. A ticket is
+     removed only after its sub-tickets, on purpose, and its decisions were
+     about it. The migration keeps `ON DELETE CASCADE` as it is.
+   - Cost: a removed ticket's decisions, answered or not, are gone, as they
+     are today.
+   - The other way: a removed ticket's decisions move to the board, so the
+     record stays. It needs an update in the ticket remove (the roll-up rows
+     of the ticket and its ancestors go, the board's stay), a change to
+     `ticket_remove_totals`, the page's words for the remove, and tests:
+     about 3 more items, and behaviour the operator would see.

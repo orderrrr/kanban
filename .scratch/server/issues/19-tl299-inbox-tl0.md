@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 02/12/2026 (all 19 items; real decisions 1 to 4 as recommended: a real TL-0; every board by migration 14; TL-0 cannot be removed; TL-295 with D-4 removed after the deploy). Built on branch `tl299` (worktree `~/wrk/devex/kanban-worktrees/tl299`). Item 18 (the deploy, the TL-295 remove and the `inboxTicket` change) is the main agent's, after the gate.
+Status: set aside by the operator on 02/12/2026, before any code: no Inbox ticket and no TL-0. Board-level decisions replace it ([19-tl299-board-decisions.md](19-tl299-board-decisions.md)). The plan was approved earlier the same day (all 19 items; real decisions 1 to 4 as recommended).
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-299 (under TL-2), In progress.
