@@ -325,8 +325,9 @@ pub const table = [_]Tool{
     .{
         .name = "ask_decision",
         .title = "Ask the operator to decide",
-        .description = "Asks the operator a question on a ticket, when the choice is " ++
-            "theirs to make: scope, behaviour they would notice, or a real trade-off. " ++
+        .description = "Asks the operator a question on a ticket, or on the board " ++
+            "itself when `ticket_id` is left out, when the choice is theirs to make: " ++
+            "scope, behaviour they would notice, or a real trade-off. " ++
             "Give 2 to 6 options, each with a one-line cost, exactly one recommended, " ++
             "and your name as `asked_by`. The decision stays open until the operator " ++
             "answers on the board; read it later with `get_decision` or " ++
@@ -335,7 +336,7 @@ pub const table = [_]Tool{
             "\"ticket_id\":" ++ ticket_id ++ ",\"question\":{\"type\":\"string\"}," ++
                 "\"options\":" ++ decision_options ++ ",\"asked_by\":{\"type\":\"string\"," ++
                 "\"description\":\"The asking agent's name.\"}",
-            "\"ticket_id\",\"question\",\"options\",\"asked_by\"",
+            "\"question\",\"options\",\"asked_by\"",
         ),
         .effect = .change,
         .idempotent = false,
@@ -347,14 +348,14 @@ pub const table = [_]Tool{
         .description = "Records a decision you made yourself, already decided by you, " ++
             "when you were sure enough not to ask: the operator sees it on the board " ++
             "and can reopen it. Give the question and options as `ask_decision` takes " ++
-            "them, your name as `agent`, the `answer` you chose, and a `note` with why. " ++
-            "Gives the decision.",
+            "them, your name as `agent`, the `answer` you chose, and a `note` with why; " ++
+            "with no `ticket_id`, it is on the board itself. Gives the decision.",
         .input_schema = object(
             "\"ticket_id\":" ++ ticket_id ++ ",\"question\":{\"type\":\"string\"}," ++
                 "\"options\":" ++ decision_options ++ ",\"agent\":{\"type\":\"string\"," ++
                 "\"description\":\"Your name.\"},\"answer\":" ++ decision_answer ++
                 ",\"note\":{\"type\":\"string\",\"description\":\"Why, in a line or two.\"}",
-            "\"ticket_id\",\"question\",\"options\",\"agent\",\"answer\"",
+            "\"question\",\"options\",\"agent\",\"answer\"",
         ),
         .effect = .change,
         .idempotent = false,
@@ -367,7 +368,9 @@ pub const table = [_]Tool{
             "(`parent`) and on every ticket below it, or on the whole board when " ++
             "`parent` is left out: open ones oldest first, decided ones newest first, " ++
             "after the decision `after` (the `next` of the last page read). Gives the " ++
-            "decisions, the next cursor, and the open and decided counts.",
+            "decisions, the next cursor, and the open and decided counts. A decision on " ++
+            "the board itself, with a null `ticketId` and `ticketName`, is listed only " ++
+            "when `parent` is left out.",
         .input_schema = object(
             "\"parent\":" ++ ticket_id ++ ",\"state\":{\"type\":\"string\"," ++
                 "\"enum\":[\"open\",\"decided\"]},\"after\":" ++ decision_id,
@@ -381,7 +384,8 @@ pub const table = [_]Tool{
         .name = "get_decision",
         .title = "Read a decision",
         .description = "Reads one decision: its question and options, who asked, and, " ++
-            "once decided, the answer, who decided, when, and the note. Use it to see " ++
+            "once decided, the answer, who decided, when, and the note; `ticketId` and " ++
+            "`ticketName` are null for a decision on the board itself. Use it to see " ++
             "whether the operator has answered a decision you asked.",
         .input_schema = object("\"id\":" ++ decision_id, "\"id\""),
         .effect = .read,

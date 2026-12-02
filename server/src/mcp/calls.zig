@@ -382,9 +382,9 @@ pub fn ask_decision(
     const Arguments = arguments.AskDecision;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "ask_decision");
-    const number = ticket_required(given.ticket_id) catch return invalid_id;
+    const number = ticket_number(given.ticket_id) catch return invalid_id;
     const request: store.decisions.Ask = .{
-        .place = .{ .ticket = number },
+        .place = .of(number),
         .question = given.question.value,
         .options = given.options.items(),
         .asked_by = given.asked_by.value,
@@ -393,8 +393,8 @@ pub fn ask_decision(
         call.changes,
         &call.worker.result,
         &request,
-    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
-    std.debug.assert(decision.place.ticket.number == number);
+    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    std.debug.assert(std.meta.eql(decision.place.ticket_number(), number));
     return .{ .value = .{ .decision = decision } };
 }
 
@@ -407,10 +407,10 @@ pub fn record_decision(
     const Arguments = arguments.RecordDecision;
     const given = arguments.parse(Arguments, call.body, parse_arena) orelse
         return bad_arguments(Arguments, "record_decision");
-    const number = ticket_required(given.ticket_id) catch return invalid_id;
+    const number = ticket_number(given.ticket_id) catch return invalid_id;
     const request: store.decisions.Record = .{
         .ask = .{
-            .place = .{ .ticket = number },
+            .place = .of(number),
             .question = given.question.value,
             .options = given.options.items(),
             .asked_by = given.agent.value,
@@ -422,8 +422,8 @@ pub fn record_decision(
         call.changes,
         &call.worker.result,
         &request,
-    ) catch |cause| return refused_or_fault(cause, .{ .ticket = number });
-    std.debug.assert(decision.place.ticket.number == number);
+    ) catch |cause| return refused_or_fault(cause, ticket_of(number));
+    std.debug.assert(std.meta.eql(decision.place.ticket_number(), number));
     return .{ .value = .{ .decision = decision } };
 }
 
@@ -1154,6 +1154,43 @@ test "set_ticket_colour sets and clears a ticket's colour" {
     defer cleared.deinit();
     const colour = (try cleared.structured()).object.get("colour").?;
     try std.testing.expectEqual(.null, std.meta.activeTag(colour));
+}
+
+// A decision asked with no `ticket_id` is on the board: `get_decision` reads
+// it back with a null ticket and ticket name, and `list_decisions` lists it
+// at the top level only. A record with no `ticket_id` is on the board too.
+test "ask_decision and record_decision with no ticket_id are on the board" {
+    const board_test = try test_mcp.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const options = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}," ++
+        "{\"label\":\"B\",\"cost\":\"C\",\"recommended\":false}]";
+    var asked = try board_test.call("ask_decision", "{\"question\":\"Q\",\"options\":" ++
+        options ++ ",\"asked_by\":\"a\"}");
+    defer asked.deinit();
+    try std.testing.expectEqualStrings("D-1", (try asked.structured()).object.get("id").?.string);
+
+    var read = try board_test.call("get_decision", "{\"id\":\"D-1\"}");
+    defer read.deinit();
+    const decision = (try read.structured()).object;
+    try std.testing.expectEqual(.null, std.meta.activeTag(decision.get("ticketId").?));
+    try std.testing.expectEqual(.null, std.meta.activeTag(decision.get("ticketName").?));
+
+    var top = try board_test.call("list_decisions", "{\"state\":\"open\"}");
+    defer top.deinit();
+    const top_decisions = (try top.structured()).object.get("decisions").?.array.items;
+    try std.testing.expectEqual(1, top_decisions.len);
+    var under = try board_test.call("list_decisions", "{\"parent\":\"TL-1\",\"state\":\"open\"}");
+    defer under.deinit();
+    const under_decisions = (try under.structured()).object.get("decisions").?.array.items;
+    try std.testing.expectEqual(0, under_decisions.len);
+
+    var recorded = try board_test.call("record_decision", "{\"question\":\"Q\",\"options\":" ++
+        options ++ ",\"agent\":\"a\",\"answer\":{\"option\":0}}");
+    defer recorded.deinit();
+    const record = (try recorded.structured()).object;
+    try std.testing.expectEqual(.null, std.meta.activeTag(record.get("ticketId").?));
 }
 
 // A colour in the route's error order: a malformed argument (a number, or no

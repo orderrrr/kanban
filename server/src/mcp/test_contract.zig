@@ -216,6 +216,23 @@ const success_cases = [_]Case{
             "\"note\":\"Why\"}",
     },
     .{
+        .method = .POST,
+        .target = "/api/decisions",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++ ",\"askedBy\":\"a\"}",
+        .tool = "ask_decision",
+        .arguments = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
+            ",\"asked_by\":\"a\"}",
+    },
+    .{
+        .method = .POST,
+        .target = "/api/decisions/recorded",
+        .body = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
+            ",\"agent\":\"a\",\"answer\":{\"option\":0},\"note\":\"Why\"}",
+        .tool = "record_decision",
+        .arguments = "{\"question\":\"Q\",\"options\":" ++ decision_options ++
+            ",\"agent\":\"a\",\"answer\":{\"option\":0},\"note\":\"Why\"}",
+    },
+    .{
         .method = .GET,
         .target = "/api/levels/top",
         .body = null,

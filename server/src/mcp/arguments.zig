@@ -97,9 +97,10 @@ pub const ListComments = struct { ticket_id: Text, before: ?Text = null };
 pub const AddComment = struct { ticket_id: Text, text: Text };
 /// `remove_comment`.
 pub const RemoveComment = struct { id: Text };
-/// `ask_decision`: a question on a ticket, with its options.
+/// `ask_decision`: a question on a ticket, or on the board when `ticket_id` is
+/// left out, with its options.
 pub const AskDecision = struct {
-    ticket_id: Text,
+    ticket_id: ?Text = null,
     question: Text,
     options: api.body.Options,
     asked_by: Text,
@@ -133,10 +134,11 @@ pub const DecisionState = struct {
     }
 };
 
-/// `record_decision`: an agent's own decision, recorded decided by it; the
-/// note may be left out.
+/// `record_decision`: an agent's own decision, recorded decided by it, on a
+/// ticket or, when `ticket_id` is left out, on the board; the note may be left
+/// out.
 pub const RecordDecision = struct {
-    ticket_id: Text,
+    ticket_id: ?Text = null,
     question: Text,
     options: api.body.Options,
     agent: Text,
