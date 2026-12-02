@@ -3,11 +3,11 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan written 02/12/2026, waiting for the operator's approval. No code yet: the plan adds a migration that runs on the live board.
+Status: plan approved by the operator on 02/12/2026 (all 21 items; real decision 1 as recommended: a removed ticket's decisions are still removed with it). Built on branch `tl299` (worktree `~/wrk/devex/kanban-worktrees/tl299`). Item 20 (merge, deploy, TL-295, nix settings) is the main agent's, after the gate.
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-299 "Board-level decisions" (under TL-2), In progress.
-Blocked by: the operator's approval of this plan and of the real decision below.
+Blocked by: none.
 Replaces: [the TL-0 Inbox plan](19-tl299-inbox-tl0.md), set aside by the operator before any code.
 
 ## Goal
