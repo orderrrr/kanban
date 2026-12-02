@@ -205,12 +205,12 @@ fn handle_route_api_decision(
         .decision_reopen => |id| {
             try routes.decision_reopen(served.changes, served.worker, request, query, id);
         },
-        .decision_ask => |id| {
-            const change: routes.Change = .{ .id = id, .body_text = body };
+        .decision_ask => |at| {
+            const change: routes.NewDecision = .{ .ticket = at.ticket, .body_text = body };
             try routes.decision_ask(served.changes, served.worker, request, query, &change);
         },
-        .decision_record => |id| {
-            const change: routes.Change = .{ .id = id, .body_text = body };
+        .decision_record => |at| {
+            const change: routes.NewDecision = .{ .ticket = at.ticket, .body_text = body };
             try routes.decision_record(served.changes, served.worker, request, query, &change);
         },
         // `handle_route` serves `.events`, `.web` and `.mcp`; `handle_route_api` the rest.

@@ -162,6 +162,9 @@ fn ticket_get_write(json: *answer.Json, given: *const Worker.TicketTrail) answer
 /// What a change to one ticket sends: the ID in its path and its body. One
 /// struct, so the two texts cannot be swapped.
 pub const Change = struct { id: []const u8, body_text: []const u8 };
+/// A new decision's request: its ticket's ID from the path, or null on the
+/// board, and its body.
+pub const NewDecision = struct { ticket: ?[]const u8, body_text: []const u8 };
 
 /// `POST /api/tickets`: makes a ticket from `{ name, schedule, parent }`.
 pub fn ticket_create(
@@ -415,18 +418,18 @@ pub fn decision_reopen(
 }
 
 /// `POST /api/tickets/{id}/decisions`: asks `{ question, options, askedBy }`
-/// on the ticket.
+/// on the ticket; `POST /api/decisions` asks it on the board.
 pub fn decision_ask(
     changes: *Changes,
     worker: *Worker,
     request: *Request,
     query: *const Query,
-    change: *const Change,
+    change: *const NewDecision,
 ) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Ask, change.body_text, &worker.parse_buffer);
     const ask: store.decisions.Ask = .{
-        .place = .{ .ticket = try board.ticket_id.parse(change.id) },
+        .place = try decision_place(change.ticket),
         .question = given.question.value,
         .options = given.options.items(),
         .asked_by = given.askedBy.value,
@@ -436,19 +439,20 @@ pub fn decision_ask(
 }
 
 /// `POST /api/tickets/{id}/decisions/recorded`: records `{ question, options,
-/// agent, answer, note }`, an agent's own decision, on the ticket.
+/// agent, answer, note }`, an agent's own decision, on the ticket;
+/// `POST /api/decisions/recorded` records it on the board.
 pub fn decision_record(
     changes: *Changes,
     worker: *Worker,
     request: *Request,
     query: *const Query,
-    change: *const Change,
+    change: *const NewDecision,
 ) RouteError!void {
     try query.expect_empty();
     const given = try body.parse(body.Record, change.body_text, &worker.parse_buffer);
     const record: store.decisions.Record = .{
         .ask = .{
-            .place = .{ .ticket = try board.ticket_id.parse(change.id) },
+            .place = try decision_place(change.ticket),
             .question = given.question.value,
             .options = given.options.items(),
             .asked_by = given.agent.value,
@@ -458,6 +462,15 @@ pub fn decision_record(
     };
     const result = try operations.record_decision(changes, &worker.result, &record);
     try respond_json(request, .created, result, answer.decision);
+}
+
+/// Where a new decision goes: on the ticket `ticket` names, or on the board
+/// when it is null. An ID that is not a ticket's is `InvalidId`.
+fn decision_place(ticket: ?[]const u8) error{InvalidId}!store.decisions.Place {
+    // A route never gives an empty part of a path.
+    if (ticket) |id| std.debug.assert(id.len >= 1);
+    const number: ?u32 = if (ticket) |id| try board.ticket_id.parse(id) else null;
+    return .of(number);
 }
 
 /// `GET /api/search?q=`: the best tickets for the text `q`, at most
@@ -1502,6 +1515,61 @@ test "a decision is asked and one recorded, each answering with the decision" {
         "\"answer\":{\"other\":\"Wait\"},\"decidedBy\":{\"agent\":\"work-kanban\"}," ++
         "\"decidedAt\":\"2026-11-23T10:00:00.000Z\",\"note\":\"Why\"}}";
     try std.testing.expectEqualStrings(recorded_json, recorded.body);
+}
+
+// A decision asked on the board and one an agent records there each answer
+// `201` with the decision, with a null ticket and ticket name; each reads back
+// by its ID and at the top level. Another method or path under
+// `/api/decisions` is malformed, and the texts and options are refused as on
+// a ticket.
+test "a decision is asked and one recorded on the board, each with no ticket" {
+    const board_test = try test_routes.Board.create();
+    defer board_test.destroy();
+
+    try board_test.add_ticket(null, "Login");
+    const options = "[{\"label\":\"Here\",\"cost\":\"Slow.\",\"recommended\":true}," ++
+        "{\"label\":\"There\",\"cost\":\"Costs more.\",\"recommended\":false}]";
+    const ask = "{\"question\":\"Where?\",\"options\":" ++ options ++ ",\"askedBy\":\"a\"}";
+    const asked = try board_test.send(.POST, "/api/decisions", ask);
+    try std.testing.expectEqual(201, asked.status);
+    const head = "{\"id\":\"D-1\",\"ticketId\":null,\"ticketName\":null,\"question\":\"Where?\",";
+    try std.testing.expect(std.mem.startsWith(u8, asked.body, head));
+    const read = try board_test.send(.GET, "/api/decisions/D-1", null);
+    try std.testing.expectEqual(200, read.status);
+    try std.testing.expect(std.mem.startsWith(u8, read.body, head));
+
+    const record = "{\"question\":\"How?\",\"options\":" ++ options ++
+        ",\"agent\":\"b\",\"answer\":{\"option\":0},\"note\":\"\"}";
+    const recorded = try board_test.send(.POST, "/api/decisions/recorded", record);
+    try std.testing.expectEqual(201, recorded.status);
+    const recorded_head = "{\"id\":\"D-2\",\"ticketId\":null,\"ticketName\":null,";
+    try std.testing.expect(std.mem.startsWith(u8, recorded.body, recorded_head));
+    const top = try board_test.send(.GET, "/api/levels/top/decisions/decided", null);
+    try std.testing.expectEqual(200, top.status);
+    try std.testing.expect(std.mem.startsWith(u8, top.body, "{\"decisions\":[" ++ recorded_head));
+    // Neither is on TL-1, the board's one ticket, in either state.
+    for ([_][]const u8{ "open", "decided" }) |state| {
+        var target_buffer: [64]u8 = undefined;
+        const target = try std.fmt.bufPrint(&target_buffer, "/api/levels/TL-1/decisions/{s}", .{
+            state,
+        });
+        const under = try board_test.send(.GET, target, null);
+        try std.testing.expectEqual(200, under.status);
+        try std.testing.expect(std.mem.startsWith(u8, under.body, "{\"decisions\":[],"));
+    }
+
+    const one = "[{\"label\":\"A\",\"cost\":\"C\",\"recommended\":true}]";
+    try expect_refusals(board_test, &.{
+        .{ .POST, "/api/decisions?x=1", ask, 400, "" },
+        .{ .GET, "/api/decisions", null, 400, "" },
+        .{ .PUT, "/api/decisions", ask, 400, "" },
+        .{ .POST, "/api/decisions/D-1", ask, 400, "" },
+        .{ .POST, "/api/decisions/recorded/more", record, 400, "" },
+        .{ .POST, "/api/decisions", "{\"question\":\" \",\"options\":" ++ options ++
+            ",\"askedBy\":\"a\"}", 422, "blank" },
+        .{ .POST, "/api/decisions", "{\"question\":\"Q\",\"options\":" ++ one ++
+            ",\"askedBy\":\"a\"}", 422, "bad_options" },
+    });
 }
 
 // The order on an ask and a record: a malformed body or query, then a bad

@@ -42,10 +42,12 @@ pub const Route = union(enum) {
     comment_add: []const u8,
     /// `DELETE /api/comments/{id}`.
     comment_remove: []const u8,
-    /// `POST /api/tickets/{id}/decisions`.
-    decision_ask: []const u8,
-    /// `POST /api/tickets/{id}/decisions/recorded`.
-    decision_record: []const u8,
+    /// `POST /api/tickets/{id}/decisions`, or `POST /api/decisions` on the
+    /// board.
+    decision_ask: DecisionAt,
+    /// `POST /api/tickets/{id}/decisions/recorded`, or
+    /// `POST /api/decisions/recorded` on the board.
+    decision_record: DecisionAt,
     /// `GET /api/search`.
     search,
     /// `GET /api/events`: the event stream, handed to the stream pool.
@@ -61,6 +63,8 @@ pub const Route = union(enum) {
     pub const Column = struct { parent: ?[]const u8, stage: board.Stage };
     /// The open or the decided decisions on a level's ticket and below it.
     pub const DecisionList = struct { parent: ?[]const u8, state: board.decision.State };
+    /// Where a new decision goes: its ticket's ID, or null for the board.
+    pub const DecisionAt = struct { ticket: ?[]const u8 };
     /// A request's route and its query.
     pub const Parsed = struct { route: Route, query: Query };
 
@@ -179,10 +183,10 @@ fn match_ticket(method: std.http.Method, parts: []const Part) error{Malformed}!R
     const field = parts[1];
     if (std.mem.eql(u8, field, "decisions")) {
         if (method != .POST) return error.Malformed;
-        if (parts.len == 2) return .{ .decision_ask = id };
+        if (parts.len == 2) return .{ .decision_ask = .{ .ticket = id } };
         if (parts.len != 3) return error.Malformed;
         if (!std.mem.eql(u8, parts[2], "recorded")) return error.Malformed;
-        return .{ .decision_record = id };
+        return .{ .decision_record = .{ .ticket = id } };
     }
     if (parts.len != 2) return error.Malformed;
     if (std.mem.eql(u8, field, "comments")) return switch (method) {
@@ -211,6 +215,14 @@ fn match_comment(method: std.http.Method, parts: []const Part) error{Malformed}!
 /// The decision routes, from the parts after `decisions`.
 fn match_decision(method: std.http.Method, parts: []const Part) error{Malformed}!Route {
     std.debug.assert(parts.len < part_count_max);
+    // A new decision on the board: `POST /api/decisions` and
+    // `POST /api/decisions/recorded`.
+    if (method == .POST) {
+        if (parts.len == 0) return .{ .decision_ask = .{ .ticket = null } };
+        if (parts.len != 1) return error.Malformed;
+        if (!std.mem.eql(u8, parts[0], "recorded")) return error.Malformed;
+        return .{ .decision_record = .{ .ticket = null } };
+    }
     if (parts.len == 0) return error.Malformed;
     const id = parts[0];
     std.debug.assert(id.len >= 1);
@@ -261,6 +273,14 @@ test "each API route is read from its method and path" {
     try expect_route(.GET, "/api/decisions/D-3", .{ .decision_get = "D-3" });
     try expect_route(.PUT, "/api/decisions/D-3/answer", .{ .decision_decide = "D-3" });
     try expect_route(.DELETE, "/api/decisions/D-3/answer", .{ .decision_reopen = "D-3" });
+    const on_ticket: Route.DecisionAt = .{ .ticket = "TL-4" };
+    const on_board: Route.DecisionAt = .{ .ticket = null };
+    try expect_route(.POST, "/api/tickets/TL-4/decisions", .{ .decision_ask = on_ticket });
+    try expect_route(.POST, "/api/decisions", .{ .decision_ask = on_board });
+    try expect_route(.POST, "/api/tickets/TL-4/decisions/recorded", .{
+        .decision_record = on_ticket,
+    });
+    try expect_route(.POST, "/api/decisions/recorded", .{ .decision_record = on_board });
     try expect_route(.GET, "/api/events", .events);
 }
 

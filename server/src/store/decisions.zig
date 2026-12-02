@@ -36,6 +36,14 @@ pub const Place = union(enum) {
     board,
     ticket: u32,
 
+    /// On ticket `number`, or on the board when it is null.
+    pub fn of(number: ?u32) Place {
+        const ticket = number orelse return .board;
+        std.debug.assert(ticket >= 1);
+        std.debug.assert(ticket <= board.limits.generated_number_max);
+        return .{ .ticket = ticket };
+    }
+
     /// The ticket's number, or null on the board.
     pub fn ticket_number(place: *const Place) ?u32 {
         return switch (place.*) {
