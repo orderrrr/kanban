@@ -7,7 +7,9 @@ import { join } from 'node:path';
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // What a check calls: evaluate, navigate, setViewport, screenshot, pointerTo,
-// quickPointerTo, clickAt, pressMoveRelease, press, release, and close.
+// quickPointerTo, clickAt, pressMoveRelease, press, release, key, type, and
+// close. `key` presses one named key (one of `keyCodes`); `type` types text
+// into what has focus.
 // `press` and `release` hold the left button down between them, so a check
 // can move with `quickPointerTo` and look at the page while a card is
 // carried. A failure seen during a press is put in `page.failures`.
@@ -105,6 +107,17 @@ async function openChromium(scratch) {
 		await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 		held = false;
 	};
+	page.key = async (name) => {
+		const { code, windows } = keyCodes[name];
+		for (const type of ['rawKeyDown', 'keyUp']) {
+			await send('Input.dispatchKeyEvent', { type, key: name, code, windowsVirtualKeyCode: windows });
+		}
+		await pause(150);
+	};
+	page.type = async (text) => {
+		await send('Input.insertText', { text });
+		await pause(150);
+	};
 }
 
 async function openZen(scratch) {
@@ -188,7 +201,34 @@ async function openZen(scratch) {
 			{ type: 'pointerUp', button: 0 }
 		]);
 	};
+	const keys = (values) =>
+		send('input.performActions', {
+			context,
+			actions: [{ type: 'key', id: 'keyboard', actions: values.flatMap((value) => [
+				{ type: 'keyDown', value },
+				{ type: 'keyUp', value }
+			]) }]
+		});
+	page.key = async (name) => {
+		await keys([keyCodes[name].webdriver]);
+		await pause(150);
+	};
+	page.type = async (text) => {
+		await keys([...text]);
+		await pause(150);
+	};
 }
+
+// The keys a check can press, with the codes each protocol wants.
+const keyCodes = {
+	ArrowLeft: { code: 'ArrowLeft', windows: 37, webdriver: '\uE012' },
+	ArrowUp: { code: 'ArrowUp', windows: 38, webdriver: '\uE013' },
+	ArrowRight: { code: 'ArrowRight', windows: 39, webdriver: '\uE014' },
+	ArrowDown: { code: 'ArrowDown', windows: 40, webdriver: '\uE015' },
+	Enter: { code: 'Enter', windows: 13, webdriver: '\uE007' },
+	Escape: { code: 'Escape', windows: 27, webdriver: '\uE00C' },
+	Tab: { code: 'Tab', windows: 9, webdriver: '\uE004' }
+};
 
 
 export async function openBrowser(name, scratch) {
