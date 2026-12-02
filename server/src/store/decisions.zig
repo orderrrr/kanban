@@ -1591,6 +1591,56 @@ test "a decision missing a roll-up row is Corrupt to decide" {
     try std.testing.expectEqual(0, totals.decided);
 }
 
+// A decision on the board is decided and reopened like any other: each moves
+// it between the board's totals, its only roll-up row. A second roll-up row,
+// on a ticket, makes it Corrupt to decide, as a missing row does for a
+// decision on a ticket.
+test "a decision on the board is decided and reopened on the board's totals alone" {
+    var directory = testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try testing.chain_make(&store, 1);
+
+    var decision: Decision = undefined;
+    var question = test_question;
+    question.place = .board;
+    try ask(&store, &question, &testing.now, &decision);
+    const answer: board.decision.Answer = .{ .option_index = 0 };
+    try decide(&store, 1, &answer, &testing.now, &decision);
+    try std.testing.expect(decision.place == .board);
+    var totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(0, totals.open);
+    try std.testing.expectEqual(1, totals.decided);
+    try testing.expect_counts(&store);
+
+    try reopen(&store, 1, &decision);
+    try std.testing.expect(decision.place == .board);
+    totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(1, totals.open);
+    try std.testing.expectEqual(0, totals.decided);
+    try testing.expect_counts(&store);
+
+    // TL-1 has a total too, so only the count of roll-up rows can make the
+    // decide Corrupt.
+    try store.writer.database.exec(
+        \\INSERT INTO decision_rollup (ancestor, open, decision) VALUES (1, 1, 1);
+        \\INSERT INTO decision_total (ticket, open, count) VALUES (1, 1, 1);
+    );
+    try std.testing.expectError(error.Corrupt, decide(&store, 1, &answer, &testing.now, &decision));
+    // The refused decide changed nothing. The counts check is not run: the
+    // file is damaged on purpose.
+    try get(&store.readers[0], 1, &decision);
+    try std.testing.expect(decision.state == .open);
+    totals = try test_totals(&store, Statements.ticket_board);
+    try std.testing.expectEqual(1, totals.open);
+    try std.testing.expectEqual(0, totals.decided);
+    totals = try test_totals(&store, 1);
+    try std.testing.expectEqual(1, totals.open);
+}
+
 // D-1 decided by the operator and D-2 recorded by an agent, both on TL-2, are
 // each reopened: answer, who and note are cleared, and each moves from
 // decided back to open on TL-2, TL-1 and the board. Reopening an open one
