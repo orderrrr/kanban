@@ -1113,8 +1113,7 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 		});
 	});
 
-	// Until the server can ask on the board, these run against the fake only.
-	describe.skipIf(target === serverTarget)('decisions on the board', () => {
+	describe('decisions on the board', () => {
 		it("lists and counts a decision on the board at the top level only, beside a ticket's", async () => {
 			const { api } = await target.start();
 			await chain(api, 2);
