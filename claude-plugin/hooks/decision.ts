@@ -22,7 +22,7 @@ const otherAnswerCharsMax = 2_000
 
 // Whether the board can hold the question as a decision: only a question
 // with options can.
-export function isDecision(question: Question): boolean {
+function isDecision(question: Question): boolean {
   return question.options.length > 0
 }
 
