@@ -4,7 +4,7 @@ Type: task
 Labels: wayfinder:task
 Mode: HITL
 Status: plan approved by the operator on 26/11/2026, as written, with light tints only. Server items
-  1 to 12: work-decisions. Web items 13 to 26: work-web (items 24 and 25 wait for the server items on main).
+  1 to 12: work-decisions. Web items 13 to 26: work-web (items 24 and 25 wait for the server items on main). Resolved: items 1 to 28 done, web and server gates passed; the operator signed it off on 02/12/2026 (search bounded by a 100,000-row cap and a 5 s limit).
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-179 (under TL-2), with items M22a.1 to M22a.26 as TL-180 to TL-205 in To do.
