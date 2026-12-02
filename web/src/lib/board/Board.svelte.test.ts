@@ -940,8 +940,9 @@ describe('a level with more tickets than it has loaded', () => {
 			const onEdit = vi.fn(async () => true);
 			renderWideLevel({ onEdit });
 			// The carried card is at 1840 to 1940, as it was pressed 150px
-			// below its top. Before the scroll it would land at 19, before the
-			// last row in sight; the scroll brings one more row up past it.
+			// below its top. Before the scroll it would land at 18, after every
+			// middle its top has passed; the 180px scroll brings two more rows
+			// up past its bottom.
 			await hold('Moving', ...nearToDoBottom);
 			frames.run(13);
 			window.dispatchEvent(new PointerEvent('pointerup', { isPrimary: true }));

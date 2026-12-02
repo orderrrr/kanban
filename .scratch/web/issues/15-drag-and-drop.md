@@ -299,3 +299,8 @@ At low load this branch reads about 12% slower in Zen. The likely cause, not pro
 - `docs/WEB_STYLE.md`: no findings.
 
 Commit "TL-271 gate round 3".
+- `mr-review` (run on round 2's commit, reported late under the machine's load): (1) the same inert-test tie, fixed above. (2) V5's edge-scroll test comment still gave the middle rule's numbers ("it would land at 19"). By the top rule it lands at 18 before the scroll, and the 180 px scroll brings two rows up past its bottom, to 20; the expected 20 was right. Comment fixed (commit "TL-271 gate round 3, a comment"). (3) Zen's edge scroll: this branch's readings at low load (792, 793) are under the check's floor of 800 px a second, so `drag-scroll.mjs` fails its first part in Zen even at low load, against 901 on main. Open for the operator; see "Zen's edge scroll".
+
+### Round 4
+
+On "TL-271 gate round 3": `code-style` and `docs/WEB_STYLE.md`, no findings. (`code-style` noted, outside this change, that the check's `pointerX` and `pointerY` put the axis last while `xBetween` and `yLine` put it first.)
