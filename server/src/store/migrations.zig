@@ -14,12 +14,21 @@ const time = @import("time.zig");
 const search = @import("search.zig");
 
 /// One schema change: its number, which `user_version` records once it has run,
-/// the file its SQL comes from, and its SQL.
+/// the file its SQL comes from, its SQL, and whether it runs with foreign keys
+/// on, as the store's writer has them, or off.
 pub const Migration = struct {
     number: u31,
     file: []const u8,
     sql: [:0]const u8,
+    foreign_keys: ForeignKeys = .on,
 };
+
+/// Whether a migration runs with foreign keys on or off. Off is for a
+/// migration that rebuilds a table other tables reference: with them on,
+/// dropping the old table deletes its rows first, and the cascades take the
+/// rows that reference them. SQLite's way to rebuild such a table turns them
+/// off, rebuilds it, and checks every reference before the commit.
+pub const ForeignKeys = enum { on, off };
 
 /// Every migration, in the order they run.
 pub const all = [_]Migration{
@@ -69,8 +78,11 @@ comptime {
 /// - `CopyExists`: the copy made before a migration is already there, from an
 ///   earlier attempt, and is kept rather than overwritten;
 /// - `MigrationChanged`: a migration's SQL is not the SQL that ran on the
-///   file, so the schema may not be what this binary expects.
-pub const Error = sqlite.Error || error{ SchemaNewer, SchemaUnknown, CopyExists, MigrationChanged };
+///   file, so the schema may not be what this binary expects;
+/// - `ForeignKeyBroken`: a migration run with foreign keys off left a row
+///   that points at a missing row, so it was undone.
+pub const Error = sqlite.Error ||
+    error{ SchemaNewer, SchemaUnknown, CopyExists, MigrationChanged, ForeignKeyBroken };
 
 /// The history of the migrations run on a file: each one's number, the
 /// SHA-256 of its SQL as lower-case hex, and when it ran. The migrator owns
@@ -627,10 +639,71 @@ fn copy_exists(copy_path: [:0]const u8, diagnostics: *Diagnostics) sqlite.Error!
     return true;
 }
 
-/// Runs one migration and records its number, together or not at all.
-/// SQLite's words about a failure go in `diagnostics` before the rollback, which
-/// would replace them.
+/// Runs one migration and records its number, together or not at all. One
+/// marked to run with foreign keys off turns them off first, as SQLite cannot
+/// change them inside a transaction, and puts the connection's setting back
+/// after, on a failure too.
 fn migrate_apply(
+    writer: *sqlite.Database,
+    migration: *const Migration,
+    diagnostics: *Diagnostics,
+) Error!void {
+    std.debug.assert(!writer.in_transaction());
+    switch (migration.foreign_keys) {
+        .on => try migrate_apply_transaction(writer, migration, diagnostics),
+        .off => {
+            const foreign_keys_before = try foreign_keys_read(writer);
+            try migrate_apply_foreign_keys_write(writer, false);
+            migrate_apply_transaction(writer, migration, diagnostics) catch |apply_error| {
+                // A failed rollback leaves the transaction open, and the caller
+                // then closes the connection, which drops the setting anyway.
+                if (writer.in_transaction()) return apply_error;
+                // The migration's own failure is the one to report. If putting
+                // the setting back fails as well, the log says so; the caller
+                // closes the connection after the error, so no later write
+                // runs with foreign keys off.
+                migrate_apply_foreign_keys_write(
+                    writer,
+                    foreign_keys_before,
+                ) catch |setting_error| {
+                    log.Logger.warn("foreign keys not put back after migration {d}: {t}", .{
+                        migration.number,
+                        setting_error,
+                    }, @src());
+                };
+                return apply_error;
+            };
+            try migrate_apply_foreign_keys_write(writer, foreign_keys_before);
+        },
+    }
+    std.debug.assert(!writer.in_transaction());
+}
+
+/// Whether foreign keys are on for `database`.
+fn foreign_keys_read(database: *sqlite.Database) sqlite.Error!bool {
+    var setting = try database.prepare("PRAGMA foreign_keys");
+    defer setting.finalize();
+
+    const first = try setting.step();
+    std.debug.assert(first == .row);
+    const value = setting.column_integer(0);
+    const second = try setting.step();
+    std.debug.assert(second == .done);
+    std.debug.assert(value == 0 or value == 1);
+    return value == 1;
+}
+
+/// Turns foreign keys on or off for `database`, outside a transaction: inside
+/// one SQLite ignores the setting without a word.
+fn migrate_apply_foreign_keys_write(database: *sqlite.Database, on: bool) sqlite.Error!void {
+    std.debug.assert(!database.in_transaction());
+    try database.exec(if (on) "PRAGMA foreign_keys = ON" else "PRAGMA foreign_keys = OFF");
+}
+
+/// The part of `migrate_apply` with the migration's own setting in place:
+/// the transaction. SQLite's words about a failure go in `diagnostics` before
+/// the rollback, which would replace them.
+fn migrate_apply_transaction(
     writer: *sqlite.Database,
     migration: *const Migration,
     diagnostics: *Diagnostics,
@@ -648,7 +721,7 @@ fn migrate_apply(
     ) catch unreachable; // The buffer holds the prefix, every `u31` and the zero.
 
     try writer.begin_immediate();
-    migrate_apply_locked(writer, migration, set_version) catch |apply_error| {
+    migrate_apply_locked(writer, migration, set_version, diagnostics) catch |apply_error| {
         var context_buffer: [context_prefix.len + version_digits_max]u8 = undefined;
         const context = std.fmt.bufPrint(&context_buffer, context_prefix ++ "{d}", .{
             migration.number,
@@ -671,12 +744,14 @@ fn migrate_apply(
     std.debug.assert(schema_version_after == migration.number);
 }
 
-/// The part of `migrate_apply` inside its transaction: the check under the
-/// lock, the migration, its history row, its number and the commit.
+/// The part of `migrate_apply_transaction` inside its transaction: the check
+/// under the lock, the migration, the reference check for a migration run with
+/// foreign keys off, its history row, its number and the commit.
 fn migrate_apply_locked(
     writer: *sqlite.Database,
     migration: *const Migration,
     set_version: [:0]const u8,
+    diagnostics: *Diagnostics,
 ) Error!void {
     std.debug.assert(writer.in_transaction());
     std.debug.assert(migration.number >= 1);
@@ -689,12 +764,43 @@ fn migrate_apply_locked(
     try writer.exec(migration.sql);
     // A migration must not end its own transaction.
     std.debug.assert(writer.in_transaction());
+    switch (migration.foreign_keys) {
+        // SQLite checked each reference as the migration wrote it.
+        .on => {},
+        .off => try migrate_apply_foreign_keys_check(writer, migration.number, diagnostics),
+    }
     // A new file skips `history_check`, so its first migration makes the table.
     try writer.exec(history_create);
     const checksum_hex = checksum(migration.sql);
     try history_add(writer, history_insert, migration.number, &checksum_hex);
     try writer.exec(set_version);
     try writer.commit();
+}
+
+/// Refuses, as `ForeignKeyBroken`, a file in which a row points at a missing
+/// row, naming the first such table in `diagnostics`: the check SQLite's way
+/// to rebuild a table runs before its commit.
+fn migrate_apply_foreign_keys_check(
+    writer: *sqlite.Database,
+    migration_number: u31,
+    diagnostics: *Diagnostics,
+) Error!void {
+    std.debug.assert(writer.in_transaction());
+    std.debug.assert(migration_number >= 1);
+    var broken = try writer.prepare("PRAGMA foreign_key_check");
+    defer broken.finalize();
+
+    switch (try broken.step()) {
+        .done => return,
+        .row => {},
+    }
+    // Each row: the table, the row's rowid, the table it points at, and the key.
+    diagnostics.record("migration {d}: a row of {s} points at a missing row of {s}", .{
+        migration_number,
+        broken.column_text(0),
+        broken.column_text(2),
+    });
+    return error.ForeignKeyBroken;
 }
 
 /// Makes the newest schema in `database` by running every migration's SQL, with
@@ -1375,6 +1481,99 @@ test "a migration that fails leaves the file at its old version" {
     // history row.
     try std.testing.expectError(error.Other, database.exec("INSERT INTO second VALUES (7)"));
     try std.testing.expectEqual(1, try test_history_count(&database));
+}
+
+/// A first migration that makes a table `parent` and a table `child` whose
+/// rows go with their parent's, with one of each, for the tests of a
+/// migration run with foreign keys off.
+const test_parent_child: Migration = .{
+    .number = 1,
+    .file = "0001_parent_child.sql",
+    .sql = "CREATE TABLE parent (number INTEGER PRIMARY KEY);" ++
+        "CREATE TABLE child (parent INTEGER NOT NULL " ++
+        "REFERENCES parent(number) ON DELETE CASCADE);" ++
+        "INSERT INTO parent VALUES (1); INSERT INTO child VALUES (1);",
+};
+
+/// How many rows `table` holds.
+fn test_row_count(database: *sqlite.Database, comptime table: []const u8) !i64 {
+    var rows = try database.prepare("SELECT count(*) FROM " ++ table);
+    defer rows.finalize();
+
+    try std.testing.expectEqual(.row, try rows.step());
+    const count = rows.column_integer(0);
+    try std.testing.expectEqual(.done, try rows.step());
+    return count;
+}
+
+// A table that other tables reference can only be rebuilt with foreign keys
+// off: with them on, dropping the old table deletes its rows first, and the
+// cascade takes the rows that reference them. A migration marked to run with
+// them off keeps those rows, and the connection's setting is back after it.
+test "a migration run with foreign keys off rebuilds a referenced table and keeps its children" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    // As the store's writer has it.
+    try database.exec("PRAGMA foreign_keys = ON");
+    const list = [_]Migration{ test_parent_child, .{
+        .number = 2,
+        .file = "0002_parent_rebuilt.sql",
+        .sql = "CREATE TABLE parent_rebuilt (number INTEGER PRIMARY KEY, name TEXT);" ++
+            "INSERT INTO parent_rebuilt (number) SELECT number FROM parent;" ++
+            "DROP TABLE parent; ALTER TABLE parent_rebuilt RENAME TO parent;",
+        .foreign_keys = .off,
+    } };
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, &list, &diagnostics);
+    try std.testing.expectEqual(2, try schema_version(&database));
+    try std.testing.expectEqual(1, try test_row_count(&database, "child"));
+    try std.testing.expect(try foreign_keys_read(&database));
+    // The child's reference names the rebuilt table, and still holds.
+    try database.exec("DELETE FROM parent");
+    try std.testing.expectEqual(0, try test_row_count(&database, "child"));
+}
+
+// The check before the commit refuses a migration that leaves a row pointing
+// at nothing, which foreign keys turned off would let through: the file stays
+// at its old version with its rows, and the setting is back.
+test "a migration run with foreign keys off that breaks a reference is refused and undone" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    try database.exec("PRAGMA foreign_keys = ON");
+    const list = [_]Migration{ test_parent_child, .{
+        .number = 2,
+        .file = "0002_parent_emptied.sql",
+        .sql = "DELETE FROM parent;",
+        .foreign_keys = .off,
+    } };
+    var diagnostics: Diagnostics = .{};
+    try std.testing.expectError(error.ForeignKeyBroken, migrate(&database, &list, &diagnostics));
+    const expected = "migration 2: a row of child points at a missing row of parent";
+    try std.testing.expectEqualStrings(expected, diagnostics.text().?);
+    try std.testing.expectEqual(1, try schema_version(&database));
+    try std.testing.expectEqual(1, try test_row_count(&database, "parent"));
+    try std.testing.expectEqual(1, try test_row_count(&database, "child"));
+    try std.testing.expectEqual(1, try test_history_count(&database));
+    try std.testing.expect(try foreign_keys_read(&database));
+}
+
+// The migrator puts back the setting the connection had, off included, as a
+// bare `Database.open` in the tests has it.
+test "a migration run with foreign keys off leaves a connection without them as it was" {
+    var database = try sqlite.Database.open(":memory:", .read_write_create);
+    defer database.close();
+
+    const list = [_]Migration{ test_parent_child, .{
+        .number = 2,
+        .file = "0002_nothing.sql",
+        .sql = "SELECT 1;",
+        .foreign_keys = .off,
+    } };
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, &list, &diagnostics);
+    try std.testing.expect(!try foreign_keys_read(&database));
 }
 
 test "a first migration that fails leaves a new file empty, so it is still a new board" {

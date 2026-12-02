@@ -284,6 +284,9 @@ fn run_log_open_error(path: [:0]const u8, open_error: store.Store.Error, found: 
         error.NotABoard => "check the --db path",
         error.MigrationChanged => "put that migration file back as it was when it ran, " ++
             "and make the change in a new migration",
+        error.ForeignKeyBroken => "that migration was undone; find the rows with " ++
+            "PRAGMA foreign_key_check on the file and fix or remove them, or report the " ++
+            "migration, then move the copy made before it away and start again",
         else => null,
     };
     if (found) |text| std.debug.assert(text.len > 0);
