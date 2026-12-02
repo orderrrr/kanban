@@ -50,7 +50,7 @@ async function boardAnswer(
 // The engine beneath the plugin: each `move_ticket` call takes the next
 // answer; `$.state` lives in memory with a version, from `race.initial`
 // when given. `race.value`, when given, is written by another move right
-// after each of the hook's first `reads` reads. The board answers as
+// after each of the hook's first `reads` state reads. The board answers as
 // `board` says, and the clock is mocked. The debug log is kept.
 function host(
   on: On,
@@ -61,7 +61,7 @@ function host(
   stored: () => unknown
   tries: () => number
   logged: string[]
-  reads: string[]
+  boardReads: string[]
   clock: ReturnType<typeof mock.clock>
 } {
   const clock = mock.clock(on)
@@ -70,13 +70,13 @@ function host(
   let racesLeft = race?.reads ?? 0
   let tries = 0
   const logged: string[] = []
-  const reads: string[] = []
+  const boardReads: string[] = []
   on('ui.log', (_, e) => {
     logged.push(e.text)
     return { value: undefined }
   })
   on('http.fetch', async (_, e) => {
-    reads.push(e.url)
+    boardReads.push(e.url)
     return { value: await boardAnswer(e.url, board, clock) }
   })
   on('tool.call', () => {
@@ -103,7 +103,7 @@ function host(
     version += 1
     return { value: { isSet: true, version } }
   })
-  return { stored: () => stored, tries: () => tries, logged, reads, clock }
+  return { stored: () => stored, tries: () => tries, logged, boardReads, clock }
 }
 
 function move(id: string, column: string, agentId?: string) {
@@ -137,13 +137,13 @@ describe('the move hook', () => {
     ])
     await $.tool.call(move('TL-12', 'in_progress'))
     await $.tool.call(move('TL-10', 'in_progress'))
-    expect(engine.reads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-12'])
+    expect(engine.boardReads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-12'])
   })
 
   test('does not read the board for a move out of In progress', async ($, on) => {
     const engine = host(on, [{ text: movedText('TL-12', 'done', 'TL-10') }])
     await $.tool.call(move('TL-12', 'done'))
-    expect(engine.reads).toEqual([])
+    expect(engine.boardReads).toEqual([])
   })
 
   test('with the board down, knows only the parent, and logs why', async ($, on) => {
@@ -222,7 +222,7 @@ describe('the move hook', () => {
     expect(engine.stored()).toBeUndefined()
   })
 
-  test('a write that lost to another move reads again', async ($, on) => {
+  test('a write that lost to another move reads the state again, and the trail once', async ($, on) => {
     const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
       value: { id: 'TL-12', trail: ['TL-10'] },
       reads: 1,
@@ -230,7 +230,7 @@ describe('the move hook', () => {
     await $.tool.call(move('TL-13', 'in_progress'))
     expect(engine.tries()).toBe(2)
     expect(engine.stored()).toEqual({ id: 'TL-13', trail: ['TL-10', 'TL-2'] })
-    expect(engine.reads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-13'])
+    expect(engine.boardReads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-13'])
   })
 
   test('reads the trail when another move makes this one take over', async ($, on) => {
@@ -241,7 +241,7 @@ describe('the move hook', () => {
     })
     await $.tool.call(move('TL-12', 'in_progress'))
     expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10', 'TL-2'] })
-    expect(engine.reads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-12'])
+    expect(engine.boardReads).toEqual(['http://127.0.0.1:4180/api/tickets/TL-12'])
   })
 
   test('a write that loses three times stops and logs it', async ($, on) => {
