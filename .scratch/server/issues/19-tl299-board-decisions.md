@@ -376,3 +376,5 @@ A `.backup` copy taken at 18:35; the live file was only read. Before: version 11
 - Deferred (before this ticket): the `remove_ticket` tool's description does not say a ticket's decisions go with it.
 
 **Round 2** (over b9bc65e, the three reviews again). STYLE.md: no findings. Applied: both `ticket_number` methods assert the upper bound too, as `AskPlace.of` does (TIGER_STYLE.md); the restore's doc comment covers a failed write after a migration that succeeded, when the `errdefer` tries once more (TIGER_STYLE.md and mr-review); the module comment of `decisions.zig` rewrapped.
+
+**Round 3** (over 7f30cd1, the three reviews again): no new findings; `zig build test` exits 0. The server half of the gate has passed (02/12/2026). TL-299 waits for the web and plugin branches' gates, the main agent's merge and deploy (item 20), and the operator's sign-off.
