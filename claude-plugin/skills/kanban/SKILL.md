@@ -98,8 +98,9 @@ Sort every open question first.
   - `answer`: an option's index from 0, or `other` text;
   - `note`: why;
   - `agent`: your name (32 characters);
-  - `ticket_id`: your ticket. When you have no ticket, leave it out: the
-    decision then goes on the board itself.
+  - `ticket_id`: your ticket. Every piece of work has a ticket (section
+    1). Leave `ticket_id` out only for a question that belongs to no
+    ticket: the decision then goes on the board itself.
 - **Ask the operator** only for real decisions: scope, behaviour the
   operator would notice, a real trade-off, or work beyond the approved
   plan.
@@ -125,8 +126,9 @@ Sort every open question first.
       both.
   - When the operator is not at the terminal, or the question can wait,
     use `ask_decision` on your ticket, with `asked_by` set to your name.
-    When you have no ticket, leave `ticket_id` out: the decision goes on
-    the board itself.
+    Every piece of work has a ticket (section 1). Leave `ticket_id` out
+    only for a question that belongs to no ticket: the decision then goes
+    on the board itself.
     Continue with other work, and read the answer later with
     `get_decision` or `list_decisions`.
 

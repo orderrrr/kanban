@@ -64,6 +64,11 @@ async function createTicket(name) {
   return reply.body.id
 }
 
+// The decision as the board keeps it.
+async function decisionKept(id) {
+  return (await fetch(`${boardUrl}/api/decisions/${encodeURIComponent(id)}`)).json()
+}
+
 // Asks the question on `ticket` (null: on the board) and records its answer
 // with the hook's own functions, and checks what the board kept.
 async function askAndAnswer(ticket, question, answers) {
@@ -75,16 +80,15 @@ async function askAndAnswer(ticket, question, answers) {
     `ask refused: ${question.question.slice(0, 40)}: ${JSON.stringify(asked)}`,
   )
   if (asked.kind !== 'asked') return
+  const opened = await decisionKept(asked.decision)
+  check(opened.ticketId === ticket, `kept on ${ticket ?? 'the board'}: ${opened.ticketId}`)
+  check(opened.question === ask.question, `question kept: ${opened.question.slice(0, 40)}`)
+  check(JSON.stringify(opened.options) === JSON.stringify(ask.options), 'options kept')
   const answer = answers === null ? null : toAnswer(question, answers)
   if (answer === null) return
   const outcome = await recordAnswer(fetchLikeEngine, boardUrl, asked, answer)
   check(outcome.kind === 'answered', `answer refused: ${JSON.stringify(outcome)}`)
-  const decision = await (
-    await fetch(`${boardUrl}/api/decisions/${encodeURIComponent(asked.decision)}`)
-  ).json()
-  check(decision.ticketId === ticket, `kept on ${ticket ?? 'the board'}: ${decision.ticketId}`)
-  check(decision.question === ask.question, `question kept: ${decision.question.slice(0, 40)}`)
-  check(JSON.stringify(decision.options) === JSON.stringify(ask.options), 'options kept')
+  const decision = await decisionKept(asked.decision)
   check(decision.state.open === false, 'decided')
   check(
     JSON.stringify(decision.state.answer) === JSON.stringify(answer),
@@ -115,16 +119,6 @@ try {
   await boardReady(server)
   const ticket = await createTicket('Contract check')
 
-  // On a ticket, and on the board for a session with no ticket.
-  for (const place of [ticket, null]) {
-    for (const recorded of allRecorded) {
-      const answered = answersOf(recorded.result)
-      for (const question of recorded.input.questions) {
-        await askAndAnswer(place, question, answered)
-      }
-    }
-  }
-
   // These texts are cut to each limit: a question of 500, a label of 100, a
   // cost of 200 and an "other" answer of 2,000.
   const atLimits = {
@@ -136,7 +130,17 @@ try {
       { label: 'Short', description: 'Cost: ' + 'k'.repeat(250) },
     ],
   }
-  await askAndAnswer(ticket, atLimits, { [atLimits.question]: 'o'.repeat(2_500) })
+
+  // On a ticket, and on the board for a session with no ticket.
+  for (const ticketOrBoard of [ticket, null]) {
+    for (const recorded of allRecorded) {
+      const answered = answersOf(recorded.result)
+      for (const question of recorded.input.questions) {
+        await askAndAnswer(ticketOrBoard, question, answered)
+      }
+    }
+    await askAndAnswer(ticketOrBoard, atLimits, { [atLimits.question]: 'o'.repeat(2_500) })
+  }
 
   // A removed ticket: the ask goes to the board.
   const removed = await createTicket('Removed')
@@ -144,16 +148,17 @@ try {
     method: 'DELETE',
   })
   check(removal.ok, `ticket removed: ${removal.status}`)
-  const asked = await askOnBoard(
-    fetchLikeEngine,
-    boardUrl,
-    removed,
-    toAsk(atLimits, 'claude-contract'),
-  )
+  const limitsAsk = toAsk(atLimits, 'claude-contract')
+  if (limitsAsk === null) throw new Error('the limits question has options, so it is asked')
+  const asked = await askOnBoard(fetchLikeEngine, boardUrl, removed, limitsAsk)
   check(
     asked.kind === 'asked' && asked.ticket === null,
     `ask on a removed ticket goes to the board: ${JSON.stringify(asked)}`,
   )
+  if (asked.kind === 'asked') {
+    const decision = await decisionKept(asked.decision)
+    check(decision.ticketId === null, `kept on the board: ${decision.ticketId}`)
+  }
 } finally {
   server.kill('SIGTERM')
   await exited
