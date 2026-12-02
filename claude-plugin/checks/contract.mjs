@@ -66,10 +66,10 @@ async function createTicket(name) {
 
 // Asks the question and records its answer with the hook's own functions,
 // and checks what the board kept.
-async function askAndAnswer(ticket, inbox, question, answers) {
+async function askAndAnswer(ticket, question, answers) {
   const ask = toAsk(question, 'claude-contract')
   if (ask === null) return
-  const asked = await askOnBoard(fetchLikeEngine, boardUrl, ticket, inbox, ask)
+  const asked = await askOnBoard(fetchLikeEngine, boardUrl, ticket, ask)
   check(
     asked.kind === 'asked',
     `ask refused: ${question.question.slice(0, 40)}: ${JSON.stringify(asked)}`,
@@ -113,12 +113,11 @@ const exited = new Promise((resolve) => {
 try {
   await boardReady(server)
   const ticket = await createTicket('Contract check')
-  const inbox = await createTicket('Inbox')
 
   for (const recorded of allRecorded) {
     const answered = answersOf(recorded.result)
     for (const question of recorded.input.questions) {
-      await askAndAnswer(ticket, inbox, question, answered)
+      await askAndAnswer(ticket, question, answered)
     }
   }
 
@@ -133,19 +132,18 @@ try {
       { label: 'Short', description: 'Cost: ' + 'k'.repeat(250) },
     ],
   }
-  await askAndAnswer(ticket, inbox, atLimits, { [atLimits.question]: 'o'.repeat(2_500) })
+  await askAndAnswer(ticket, atLimits, { [atLimits.question]: 'o'.repeat(2_500) })
 
-  // A removed ticket: the ask goes to the Inbox.
+  // A removed ticket: the ask goes to the board.
   const asked = await askOnBoard(
     fetchLikeEngine,
     boardUrl,
     'TL-999',
-    inbox,
     toAsk(atLimits, 'claude-contract'),
   )
   check(
-    asked.kind === 'asked' && asked.ticket === inbox,
-    `ask on a missing ticket goes to the Inbox: ${JSON.stringify(asked)}`,
+    asked.kind === 'asked' && asked.ticket === null,
+    `ask on a missing ticket goes to the board: ${JSON.stringify(asked)}`,
   )
 } finally {
   server.kill('SIGTERM')

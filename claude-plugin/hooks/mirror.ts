@@ -5,39 +5,42 @@ import type { Answer, Ask } from './decision.ts'
 // operator's answer on it, and says what became of each question in one
 // line for the model.
 
+// A decision's ticket ID, or null for a decision on the board itself, with
+// no ticket (as the board's `ticketId`).
+export type TicketOrBoard = string | null
+
 // One question's decision on the board, or why it is not there.
 export type Asked =
-  { kind: 'asked'; decision: string; ticket: string } | { kind: 'failed'; reason: string }
+  { kind: 'asked'; decision: string; ticket: TicketOrBoard } | { kind: 'failed'; reason: string }
 
-// Asks on `ticket`, and once more on the Inbox when that ticket is gone
-// (removed since the session moved it).
+// Asks on `ticket`, or on the board with none, and once more on the board
+// when that ticket is gone (removed since the session moved it).
 export async function askOnBoard(
   fetch: Fetch,
   boardUrl: string,
-  ticket: string,
-  inbox: string | null,
+  ticket: TicketOrBoard,
   ask: Ask,
 ): Promise<Asked> {
   const reply = await boardFetch(fetch, boardUrl, askRequest(ticket, ask))
   const isGone = reply.kind === 'refused' && reply.code === 'not_found'
-  if (isGone && inbox !== null && inbox !== ticket) {
-    return askedFrom(await boardFetch(fetch, boardUrl, askRequest(inbox, ask)), inbox)
+  if (isGone && ticket !== null) {
+    const asked = askedFrom(await boardFetch(fetch, boardUrl, askRequest(null, ask)), null)
+    if (asked.kind === 'asked') return asked
+    return { kind: 'failed', reason: `${ticket} is gone, and ${asked.reason}` }
   }
   return askedFrom(reply, ticket)
 }
 
-function askRequest(ticket: string, ask: Ask): BoardRequest {
-  return {
-    method: 'POST',
-    path: `/api/tickets/${encodeURIComponent(ticket)}/decisions`,
-    body: ask,
-  }
+function askRequest(ticket: TicketOrBoard, ask: Ask): BoardRequest {
+  const path =
+    ticket === null ? '/api/decisions' : `/api/tickets/${encodeURIComponent(ticket)}/decisions`
+  return { method: 'POST', path, body: ask }
 }
 
-function askedFrom(reply: BoardReply, ticket: string): Asked {
+function askedFrom(reply: BoardReply, ticket: TicketOrBoard): Asked {
   if (reply.kind === 'failed') return reply
   if (reply.kind === 'refused')
-    return { kind: 'failed', reason: `${ticket} refused it: ${reply.code}` }
+    return { kind: 'failed', reason: `${ticketOrBoardName(ticket)} refused it: ${reply.code}` }
   const decision = decisionId(reply.body)
   if (decision === null) return { kind: 'failed', reason: 'an answer with no decision ID' }
   return { kind: 'asked', decision, ticket }
@@ -53,10 +56,10 @@ function decisionId(body: unknown): string | null {
 export type Outcome =
   | { kind: 'skipped' } // No options, so no decision.
   | { kind: 'missing'; reason: string } // Not on the board: failed, or no answer in time.
-  | { kind: 'open'; decision: string; ticket: string }
-  | { kind: 'unrecorded'; decision: string; ticket: string; reason: string }
-  | { kind: 'unconfirmed'; decision: string; ticket: string } // Answer sent, no reply in time.
-  | { kind: 'answered'; decision: string; ticket: string }
+  | { kind: 'open'; decision: string; ticket: TicketOrBoard }
+  | { kind: 'unrecorded'; decision: string; ticket: TicketOrBoard; reason: string }
+  | { kind: 'unconfirmed'; decision: string; ticket: TicketOrBoard } // Answer sent, no reply in time.
+  | { kind: 'answered'; decision: string; ticket: TicketOrBoard }
 
 // What a question is before its answer is recorded: not on the board, open,
 // or open with its answer sent but not yet confirmed (the board may still
@@ -117,20 +120,22 @@ export function boardLine(outcomes: readonly Outcome[], isAnswered: boolean): st
 }
 
 function phrase(outcome: Outcome, number: number): string[] {
+  if (outcome.kind === 'skipped') return []
+  if (outcome.kind === 'missing') return [`question ${number} is not on the board`]
+  const named = `${outcome.decision} on ${ticketOrBoardName(outcome.ticket)}`
   switch (outcome.kind) {
-    case 'skipped':
-      return []
-    case 'missing':
-      return [`question ${number} is not on the board`]
     case 'open':
-      return [`${outcome.decision} on ${outcome.ticket} left open`]
+      return [`${named} left open`]
     case 'unrecorded':
-      return [`${outcome.decision} on ${outcome.ticket} left open, its answer not recorded`]
+      return [`${named} left open, its answer not recorded`]
     case 'unconfirmed':
-      return [
-        `${outcome.decision} on ${outcome.ticket} answered but not confirmed (check it with get_decision)`,
-      ]
+      return [`${named} answered but not confirmed (check it with get_decision)`]
     case 'answered':
-      return [`${outcome.decision} on ${outcome.ticket} answered`]
+      return [`${named} answered`]
   }
+}
+
+// The ticket's ID, or "the board" for a decision with no ticket.
+function ticketOrBoardName(ticket: TicketOrBoard): string {
+  return ticket ?? 'the board'
 }

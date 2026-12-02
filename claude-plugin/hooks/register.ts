@@ -56,8 +56,8 @@ export const register: Register = (on, options) => {
   })
 
   // Each question becomes an open decision on the session's ticket, or on
-  // the Inbox, while the dialog is open; the operator's answers are then
-  // recorded on them.
+  // the Inbox, while the dialog is open (on the board when that ticket is
+  // gone); the operator's answers are then recorded on them.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const { value: current = null } = await $.state.get(sessionTicketKey)
     const ticket = current?.id ?? inbox
@@ -74,7 +74,7 @@ export const register: Register = (on, options) => {
     // options is not asked (its ask is null).
     const asks = e.questions.map((question) => {
       const ask = toAsk(question, askedBy)
-      const asking = ask === null ? null : askOnBoard(fetch, boardUrl, ticket, inbox, ask)
+      const asking = ask === null ? null : askOnBoard(fetch, boardUrl, ticket, ask)
       return { question, asking }
     })
 

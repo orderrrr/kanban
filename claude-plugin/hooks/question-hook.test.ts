@@ -152,45 +152,30 @@ describe('the AskUserQuestion hook: asking', () => {
     expect(result.result).toEqual(labelAnswer.result.result)
   })
 
-  test(
-    'asks once more on the Inbox when the ticket is gone',
-    { options: { inboxTicket: 'TL-5' } },
-    async ($, on) => {
-      mock.clock(on)
-      const reply: Reply = (sent) =>
-        sent.url.includes('/TL-12/')
-          ? answer(404, { code: 'not_found' })
-          : answer(201, { id: 'D-1' })
-      const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
-      await $.tool.call(call(labelAnswer))
-      expect(engine.asks().map((each) => each.url)).toEqual([
-        'http://127.0.0.1:4180/api/tickets/TL-12/decisions',
-        'http://127.0.0.1:4180/api/tickets/TL-5/decisions',
-      ])
-    },
-  )
-
-  test('does not ask again when the ticket is gone and there is no Inbox', async ($, on) => {
+  test('asks once more on the board when the ticket is gone', async ($, on) => {
     mock.clock(on)
-    const reply: Reply = () => answer(404, { code: 'not_found' })
+    const reply: Reply = (sent) =>
+      sent.url.includes('/TL-12/') ? answer(404, { code: 'not_found' }) : asking()(sent)
     const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
-    await $.tool.call(call(labelAnswer))
-    expect(engine.sent.length).toBe(1)
-    expect(engine.logged).toEqual(['kanban: TL-12 refused it: not_found'])
+    const result = await $.tool.call(call(labelAnswer))
+    expect(engine.asks().map((each) => each.url)).toEqual([
+      'http://127.0.0.1:4180/api/tickets/TL-12/decisions',
+      'http://127.0.0.1:4180/api/decisions',
+    ])
+    expect(result.context).toEqual(['Board: D-1 on the board answered.'])
   })
 
-  test(
-    'does not ask again when the gone ticket is the Inbox',
-    { options: { inboxTicket: 'TL-5' } },
-    async ($, on) => {
-      mock.clock(on)
-      const reply: Reply = () => answer(404, { code: 'not_found' })
-      const engine = host(on, { ticket: null, reply, dialog: labelAnswer.result })
-      await $.tool.call(call(labelAnswer))
-      expect(engine.sent.length).toBe(1)
-      expect(engine.logged).toEqual(['kanban: TL-5 refused it: not_found'])
-    },
-  )
+  test("logs the board's refusal when the ticket is gone", async ($, on) => {
+    mock.clock(on)
+    const reply: Reply = (sent) =>
+      sent.url.includes('/TL-12/')
+        ? answer(404, { code: 'not_found' })
+        : answer(422, { code: 'bad_options' })
+    const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
+    await $.tool.call(call(labelAnswer))
+    expect(engine.sent.length).toBe(2)
+    expect(engine.logged).toEqual(['kanban: TL-12 is gone, and the board refused it: bad_options'])
+  })
 
   test('opens the dialog before the board answers', async ($, on) => {
     const clock = mock.clock(on)

@@ -5,7 +5,8 @@ import type { BuiltinToolInputs, ToolCallResult } from 'claude-code'
 
 export type Question = BuiltinToolInputs['AskUserQuestion']['questions'][number]
 
-// The body of `POST /api/tickets/{id}/decisions`.
+// The body of `POST /api/tickets/{id}/decisions`, and of `POST /api/decisions`
+// for a decision on the board.
 export type Ask = { question: string; options: AskOption[]; askedBy: string }
 export type AskOption = { label: string; cost: string; recommended: boolean }
 
