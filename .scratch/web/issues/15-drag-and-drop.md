@@ -291,7 +291,7 @@ Commit "TL-271 gate round 2". The board tests (376) and `npm run check` pass.
 | 14 to 21 | 735 | 898 |
 | 30 to 60 | 627, 848, 413, 156, 0 | 838, 1055, 893 |
 
-At low load this branch reads about 12% slower in Zen. The likely cause, not proven: each frame of the edge scroll now reads every row's computed transform (`middlesOf` through `glideDown`), and Gecko is slower at this than Chromium. A run with that read taken out could not be measured cleanly under the load at the time. The other nine parts of `drag-scroll.mjs` pass in Zen, and so does every other check.
+At low load this branch reads about 12% slower in Zen, under the check's floor of 800 px a second, so the check's first part fails in Zen. The first guess was the read of every row's computed transform each frame (`middlesOf` through `glideDown`). A third server on port 4209 served this branch with that read taken out, in turns with the other two: branch 417 and 624, without the read 204 and 531, main 816 and 929 (load 24 to 84). So the read is probably not the cause, and the cause is not found. The machine's load made cleaner runs impossible. The other nine parts of `drag-scroll.mjs` pass in Zen, and every other check passes in both browsers. This is open for the operator: accept and record it, or look for the cause in a follow-up on a quiet machine before landing.
 
 ### Round 3
 
