@@ -1115,9 +1115,8 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 
 	// Until the server can ask on the board, these run against the fake only.
 	describe.skipIf(target === serverTarget)('decisions on the board', () => {
-		it("asks a decision on the board, listed and counted at the top level only beside a ticket's, and kept on reload", async () => {
-			const board = await target.start();
-			const { api } = board;
+		it("lists and counts a decision on the board at the top level only, beside a ticket's", async () => {
+			const { api } = await target.start();
 			await chain(api, 2);
 			const onTicket = await api.askDecision('TL-2', 'Which ticket?', options, 'agent-a');
 			const asked = await api.askDecision(null, '  Which board?  ', options, 'agent-a');
@@ -1140,9 +1139,13 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 			expect(level.decisions).toEqual({ open: 2, decided: 0 });
 			expect(level.columns.backlog.cards.map((card) => card.openDecisions)).toEqual([1]);
 			expect((await api.getLevel('TL-1')).decisions).toEqual({ open: 1, decided: 0 });
+		});
+
+		it('keeps a decision on the board after a reload, still with no ticket', async () => {
+			const board = await target.start();
+			const asked = await board.api.askDecision(null, 'Which board?', options, 'agent-a');
 			const again = await board.reload();
-			const reread = await again.listDecisions(null, 'open', null);
-			expect(reread.decisions).toEqual([onTicket, asked]);
+			expect((await again.listDecisions(null, 'open', null)).decisions).toEqual([asked]);
 		});
 
 		it('refuses a decision on the board by the same text and option rules', async () => {
