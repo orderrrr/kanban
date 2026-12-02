@@ -111,11 +111,11 @@ export interface Api {
 	// Returns the open or the decided decisions on the ticket `scope` and every
 	// ticket below it (the whole board when `scope` is null),
 	// `decisionPageDecisions` at a time, each with its ticket's name (null on
-	// the board): open ones
-	// oldest first, decided ones newest first, both by decision number, so a
-	// cursor orders the decisions after it. `after` is null for the first
-	// page, or the `next` an earlier page gave. A page also gives the scope's
-	// counts. An `after` that is not a decision ID is a malformed request.
+	// the board): open ones oldest first, decided ones newest first, both by
+	// decision number, so a cursor orders the decisions after it. `after` is
+	// null for the first page, or the `next` an earlier page gave. A page also
+	// gives the scope's counts. An `after` that is not a decision ID is a
+	// malformed request.
 	listDecisions(
 		scope: string | null,
 		tab: DecisionTab,

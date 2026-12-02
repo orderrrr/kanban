@@ -1024,6 +1024,18 @@ describe('the decision requests', () => {
 				).api.recordDecision(null, 'Where?', options, 'agent-a', { option: 0 }, '')
 		],
 		[
+			'a record on a ticket answered on the board',
+			() =>
+				stubFetch(
+					json(201, {
+						...decided,
+						ticketId: null,
+						ticketName: null,
+						state: { ...decided.state, decidedBy: { agent: 'agent-a' } }
+					})
+				).api.recordDecision('TL-1', 'Where?', options, 'agent-a', { option: 0 }, '')
+		],
+		[
 			'a record answered by another agent',
 			() =>
 				stubFetch(

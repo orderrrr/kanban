@@ -139,9 +139,8 @@ export function createFakeApi(
 	}
 
 	// Checks the decision limit, then adds a decision on `ticketId` (null for
-	// the board) in `state`,
-	// asked at `askedAt`, and gives it. The caller has checked everything else,
-	// in the error order.
+	// the board) in `state`, asked at `askedAt`, and gives it. The caller has
+	// checked everything else, in the error order.
 	function addDecision(
 		ticketId: string | null,
 		texts: DecisionTexts,
