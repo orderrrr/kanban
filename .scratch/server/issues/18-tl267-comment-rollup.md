@@ -295,3 +295,9 @@ The branch was rebased onto main after TL-272 (819a438). TL-272 changed `list_co
 - TIGER_STYLE.md, nits: a card at exactly the board's limit reads (applied, in the read-back test); `CardCase.count` renamed `comment_count` (applied).
 - mr-review (web) and code-style, nit: four copies of the two-card level fixture in `level-shapes.test.ts` (applied: one `twoCards` helper).
 - Deferred (before this branch): the open-decisions check has the same split, the server per card and `isLevel` by sum. Fixing it would change the decisions code outside TL-267; it is left for the operator to schedule.
+
+**Round 2** (over 7d5a135 and dc7ecd3's web change):
+- STYLE.md: no findings.
+- TIGER_STYLE.md, should: no test made the top level `Corrupt` by the sum. Applied: two top-level tickets set to the board's limit are `Corrupt` together and read once one is 0 (each card alone passes `TicketCard.read`, so only the sum check refuses them).
+- TIGER_STYLE.md and mr-review, nits: the `comment_total_max` local now unused in the loop is gone (the check calls `card_comment_total_max()`, as the assert does); the test is renamed "cards counting more comments than their parent, alone or together, are Corrupt".
+- Web (mr-review, WEB_STYLE.md 1.4, code-style): `twoCards`' `second` parameter only set `openDecisions: 0`, which changed no result. Applied: dropped.

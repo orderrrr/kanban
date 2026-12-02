@@ -461,7 +461,6 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             if (level_parent.progress.get(stage) < counts.get(stage)) return error.Corrupt;
         }
     }
-    const comment_total_max = level.card_comment_total_max();
     var cards_comment_total: u64 = 0;
     for (std.enums.values(board.Stage)) |stage| {
         const column = level.columns.getPtr(stage);
@@ -481,7 +480,7 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
             cards_comment_total += card.comment_total;
         }
     }
-    if (cards_comment_total > comment_total_max) return error.Corrupt;
+    if (cards_comment_total > level.card_comment_total_max()) return error.Corrupt;
 }
 
 /// Reads ticket `number` into `ticket`, or `NotFound`.
@@ -993,7 +992,7 @@ test "a card on a column page counts the comments below it" {
 // comment that its parent 1 does not, so the level under 1 is `Corrupt`.
 // Once 1 counts it too, the level serves again, until a second sub-ticket
 // counts one more as well.
-test "a card counting more comments than its parent is Corrupt" {
+test "cards counting more comments than their parent, alone or together, are Corrupt" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
     var store: Store = undefined;
@@ -1018,6 +1017,30 @@ test "a card counting more comments than its parent is Corrupt" {
     try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
     try store.writer.database.exec("UPDATE ticket SET comment_total = 2 WHERE number = 1");
     try get_level(reader, 1, &level);
+    try std.testing.expectEqual(2, level.columns.getPtr(.backlog).page.card_count);
+}
+
+// Two top-level tickets each set by SQL to the board's limit: each card reads,
+// but together they count more comments than the board can hold, so the top
+// level is `Corrupt`. With one set back to 0, it serves again.
+test "cards at the top counting more comments than the board's limit are Corrupt" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+    var store: Store = undefined;
+    try testing.store_open(&store, &directory);
+    defer store.close();
+
+    try test_backlog(&store, 2);
+    const reader = &store.readers[0];
+    var level: Level = undefined;
+    const level_top: ?u32 = null;
+    try store.writer.database.exec(std.fmt.comptimePrint(
+        "UPDATE ticket SET comment_total = {d}",
+        .{board.limits.comment_count_max},
+    ));
+    try std.testing.expectError(error.Corrupt, get_level(reader, level_top, &level));
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 0 WHERE number = 2");
+    try get_level(reader, level_top, &level);
     try std.testing.expectEqual(2, level.columns.getPtr(.backlog).page.card_count);
 }
 

@@ -68,8 +68,8 @@ function changed(value: object, key: string, to: unknown): object {
 
 // The level with a second card, TL-8, beside the first in In progress, and
 // `changes` to its fields. Its progress leaves room for both cards, so only
-// what a test changes can refuse it. `second` changes the second card.
-function twoCards(changes: object, second: object = {}): object {
+// what a test changes can refuse it.
+function twoCards(changes: object): object {
 	return {
 		...level,
 		parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
@@ -78,7 +78,7 @@ function twoCards(changes: object, second: object = {}): object {
 			...level.columns,
 			in_progress: {
 				count: 120,
-				cards: [card, { ...card, id: 'TL-8', rank: 'V003', ...second }],
+				cards: [card, { ...card, id: 'TL-8', rank: 'V003' }],
 				next: '1.0.V003'
 			}
 		}
@@ -137,7 +137,7 @@ describe('isLevel', () => {
 	});
 
 	it("takes two cards whose comments together are exactly their parent's", () => {
-		expect(isLevel(twoCards({ parentCommentCount: 4 }, { openDecisions: 0 }))).toBe(true);
+		expect(isLevel(twoCards({ parentCommentCount: 4 }))).toBe(true);
 	});
 
 	it('takes a column whose count is exactly the cards it gives', () => {
@@ -177,7 +177,7 @@ describe('isLevel', () => {
 		['a card with more comments than its parent', changed(level, 'parentCommentCount', 1)],
 		[
 			"two cards with more comments together than their parent's",
-			twoCards({ parentCommentCount: 3 }, { openDecisions: 0 })
+			twoCards({ parentCommentCount: 3 })
 		],
 		['no progress field', changed(level, 'parentProgress', undefined)],
 		['no progress under a parent', changed(level, 'parentProgress', null)],
