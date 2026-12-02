@@ -1113,6 +1113,79 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 		});
 	});
 
+	// Until the server can ask on the board, these run against the fake only.
+	describe.skipIf(target === serverTarget)('decisions on the board', () => {
+		it('asks a decision on the board, listed and counted at the top level only', async () => {
+			const board = await target.start();
+			const { api } = board;
+			await chain(api, 2);
+			const asked = await api.askDecision(null, '  Which board?  ', options, 'agent-a');
+			expect(asked).toMatchObject({
+				ticketId: null,
+				ticketName: null,
+				question: 'Which board?',
+				askedBy: 'agent-a',
+				state: { open: true }
+			});
+			const top = await api.listDecisions(null, 'open', null);
+			expect(top.decisions).toEqual([asked]);
+			expect(top.counts).toEqual({ open: 1, decided: 0 });
+			for (const scope of ['TL-1', 'TL-2']) {
+				const page = await api.listDecisions(scope, 'open', null);
+				expect(page.decisions).toEqual([]);
+				expect(page.counts).toEqual({ open: 0, decided: 0 });
+			}
+			const level = await api.getLevel(null);
+			expect(level.decisions).toEqual({ open: 1, decided: 0 });
+			expect(level.columns.backlog.cards.map((card) => card.openDecisions)).toEqual([0]);
+			expect((await api.getLevel('TL-1')).decisions).toEqual({ open: 0, decided: 0 });
+			const again = await board.reload();
+			expect((await again.listDecisions(null, 'open', null)).decisions).toEqual([asked]);
+		});
+
+		it('decides and reopens a decision on the board, still with no ticket', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const asked = await api.askDecision(null, 'Which board?', options, 'agent-a');
+			const decided = await api.decide(asked.id, { option: 1 });
+			expect(decided).toMatchObject({
+				ticketId: null,
+				ticketName: null,
+				state: { open: false, answer: { option: 1 }, decidedBy: { operator: true } }
+			});
+			expect((await api.listDecisions(null, 'decided', null)).decisions).toEqual([decided]);
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
+			expect(await api.reopen(asked.id)).toEqual(asked);
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 1, decided: 0 });
+		});
+
+		it('records a decision on the board, listed as decided at the top level only', async () => {
+			const { api } = await target.start();
+			await topLevelTickets(api, 1);
+			const recorded = await api.recordDecision(
+				null,
+				'Which board?',
+				options,
+				'agent-b',
+				{ option: 0 },
+				'The live one.'
+			);
+			expect(recorded).toMatchObject({
+				ticketId: null,
+				ticketName: null,
+				state: {
+					open: false,
+					answer: { option: 0 },
+					decidedBy: { agent: 'agent-b' },
+					note: 'The live one.'
+				}
+			});
+			expect((await api.listDecisions(null, 'decided', null)).decisions).toEqual([recorded]);
+			expect((await api.listDecisions('TL-1', 'decided', null)).decisions).toEqual([]);
+			expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
+		});
+	});
+
 	describe('malformed decision requests', () => {
 		it('are refused before any rule', async () => {
 			const { api } = await target.start();
