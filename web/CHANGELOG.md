@@ -101,6 +101,11 @@ All notable changes to the kanban board's front end (`web`). Versions follow [Se
   - The pane reads again with the level when the board changes elsewhere, one read at a time,
     and after a decide or a reopen it waits for that read rather than moving anything itself.
   - Open decisions do not stop a move to Done.
+  - A decision may be on the board itself, with no ticket (TL-299): an agent with no ticket asks
+    there. It shows only in the top level's pane, marked "on the board" in place of its ticket,
+    and counts only in the top level's count. `askDecision` and `recordDecision` take a ticket
+    ID or null, which posts to `/api/decisions` and `/api/decisions/recorded`; such a
+    decision's `ticketId` and `ticketName` are both null.
 - Search (M22a): a Search button in every view's header (an icon, with its keys in its tip), and
   Cmd+K on a Mac or Ctrl+K elsewhere (not in a text field), open a search over the page.
   - It finds ticket names, IDs, descriptions and comments as the operator types, once the query
