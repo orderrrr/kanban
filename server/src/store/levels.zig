@@ -382,9 +382,9 @@ pub const Level = struct {
     /// it, or, at the top, on the whole board.
     decisions: decisions.Totals,
 
-    /// The most comments a card on the level can count: its parent's total,
-    /// or at the top the board's limit, as a card counts only comments on
-    /// and below its own ticket.
+    /// The most comments the level's cards can count together: its parent's
+    /// total, or at the top the board's limit, as a card counts only comments
+    /// on and below its own ticket, and two cards' tickets do not overlap.
     fn card_comment_total_max(level: *const Level) u32 {
         const total_max = if (level.parent) |*level_parent|
             level_parent.comment_total
@@ -422,17 +422,19 @@ pub fn get_level(reader: *Connection, parent: ?u32, level: *Level) ReadError!voi
         std.debug.assert(level.parent == null);
         std.debug.assert(level.trail.step_count == 0);
     }
-    const comment_total_max = level.card_comment_total_max();
+    var cards_comment_total: u64 = 0;
     for (&level.columns.values) |*column| {
         std.debug.assert(column.page.card_count <= column.count);
         // Every card is in the level's scope, so it counts no more open
-        // decisions than the level, and no more comments than the parent (at
-        // the top, the board's limit); the read refused any other as `Corrupt`.
+        // decisions than the level, and the cards together count no more
+        // comments than the parent (at the top, the board's limit); the read
+        // refused any other as `Corrupt`.
         for (column.page.cards[0..column.page.card_count]) |*card| {
             std.debug.assert(card.decision_open_count <= level.decisions.open);
-            std.debug.assert(card.comment_total <= comment_total_max);
+            cards_comment_total += card.comment_total;
         }
     }
+    std.debug.assert(cards_comment_total <= level.card_comment_total_max());
 }
 
 /// The part of `get_level` inside its read transaction.
@@ -460,6 +462,7 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
         }
     }
     const comment_total_max = level.card_comment_total_max();
+    var cards_comment_total: u64 = 0;
     for (std.enums.values(board.Stage)) |stage| {
         const column = level.columns.getPtr(stage);
         column.count = counts.get(stage);
@@ -470,13 +473,15 @@ fn get_level_snapshot(reader: *Connection, parent: ?u32, level: *Level) ReadErro
         }, board.limits.level_page_card_count);
         // A card's open decisions and comments are on the level's ticket or
         // below it, so a sound file never counts more open decisions on a card
-        // than on the level, nor more comments than on the parent (at the top,
-        // the board's limit).
+        // than on the level. Two cards' tickets do not overlap, so the cards
+        // together count no more comments than the parent (at the top, the
+        // board's limit).
         for (column.page.cards[0..column.page.card_count]) |*card| {
             if (card.decision_open_count > level.decisions.open) return error.Corrupt;
-            if (card.comment_total > comment_total_max) return error.Corrupt;
+            cards_comment_total += card.comment_total;
         }
     }
+    if (cards_comment_total > comment_total_max) return error.Corrupt;
 }
 
 /// Reads ticket `number` into `ticket`, or `NotFound`.
@@ -984,9 +989,10 @@ test "a card on a column page counts the comments below it" {
     try testing.expect_counts(&store);
 }
 
-// A damaged card total written by SQL, on a chain of 2: 2's card counts a
+// Damaged card totals written by SQL, on a chain of 2: 2's card counts a
 // comment that its parent 1 does not, so the level under 1 is `Corrupt`.
-// Once 1 counts it too, the level serves again.
+// Once 1 counts it too, the level serves again, until a second sub-ticket
+// counts one more as well.
 test "a card counting more comments than its parent is Corrupt" {
     var directory = sqlite.testing.temporary_directory();
     defer directory.cleanup();
@@ -1002,6 +1008,17 @@ test "a card counting more comments than its parent is Corrupt" {
     try store.writer.database.exec("UPDATE ticket SET comment_total = 1 WHERE number = 1");
     try get_level(reader, 1, &level);
     try std.testing.expectEqual(1, level.columns.getPtr(.backlog).page.cards[0].comment_total);
+
+    // A second sub-ticket, 3, also counting 1: each card is within 1's total,
+    // but the two do not overlap, so together they count more than 1 does.
+    var made: Ticket = undefined;
+    const second: tickets.New = .{ .parent = 1, .name = "Card", .dates = null };
+    try tickets.create(&store, &second, &testing.now, &made);
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 1 WHERE number = 3");
+    try std.testing.expectError(error.Corrupt, get_level(reader, 1, &level));
+    try store.writer.database.exec("UPDATE ticket SET comment_total = 2 WHERE number = 1");
+    try get_level(reader, 1, &level);
+    try std.testing.expectEqual(2, level.columns.getPtr(.backlog).page.card_count);
 }
 
 // Damaged stage totals written by SQL, on a chain of 2: a total past the

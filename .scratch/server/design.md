@@ -350,7 +350,7 @@ The whole board at 1,000,000 tickets would be over 100 MB of JSON. So reads are 
 - **Card data:** each ticket in a column is a `TicketCard`:
   - the `Ticket` without its description;
   - `progress`: the tickets below it at any depth, by stage, from `stage_total`;
-  - `commentCount`: the comments on it and on every ticket below it, from `ticket.comment_total`, as `parentCommentCount` counts them. It is a column of the card's own row, so it costs no lookup. A card past the board's limit is `Corrupt`, and so, on a `getLevel` page, is a card that counts more than the level's parent;
+  - `commentCount`: the comments on it and on every ticket below it, from `ticket.comment_total`, as `parentCommentCount` counts them. It is a column of the card's own row, so it costs no lookup. A card past the board's limit is `Corrupt`, and so, on a `getLevel` page, are cards that together count more than the level's parent (two cards' tickets do not overlap);
   - `rank`, the position key. Clients may only compare it. The page does not use it: placing a ticket by `rank` among loaded cards comes with the event kinds, which are outside M23 (section 5).
 - **The cursor** holds the number and the `rank` of the last ticket returned, and the column's re-key count (`stage_count.rekey_count`, migration 2) when the page was read.
   - While the count is the same, every key the page saw is still in place, so the next page starts after the cursor's key. Paging never skips or repeats a ticket that did not move, even when the cursor's own ticket moves.

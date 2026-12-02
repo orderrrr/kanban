@@ -554,17 +554,17 @@ test "get_level gives each card's comment count over every ticket below" {
         card_count: u32,
         index: u32,
         id: []const u8,
-        count: i64,
+        comment_count: i64,
     };
     const cases = [_]CardCase{
-        .{ .arguments = "{}", .card_count = 2, .index = 0, .id = "TL-1", .count = 1 },
-        .{ .arguments = "{}", .card_count = 2, .index = 1, .id = "TL-4", .count = 0 },
+        .{ .arguments = "{}", .card_count = 2, .index = 0, .id = "TL-1", .comment_count = 1 },
+        .{ .arguments = "{}", .card_count = 2, .index = 1, .id = "TL-4", .comment_count = 0 },
         .{
             .arguments = "{\"parent\":\"TL-1\"}",
             .card_count = 1,
             .index = 0,
             .id = "TL-2",
-            .count = 1,
+            .comment_count = 1,
         },
     };
     for (cases) |case| {
@@ -578,7 +578,7 @@ test "get_level gives each card's comment count over every ticket below" {
         try std.testing.expectEqualStrings(case.id, card.get("id").?.string);
         const count = card.get("commentCount").?;
         try std.testing.expect(count == .integer);
-        try std.testing.expectEqual(case.count, count.integer);
+        try std.testing.expectEqual(case.comment_count, count.integer);
     }
 }
 

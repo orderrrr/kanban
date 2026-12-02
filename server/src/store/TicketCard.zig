@@ -98,6 +98,11 @@ test "a ticket row reads back into a TicketCard" {
         \\(8, NULL, 1, 1, printf('%.64c', 'V'), 'Longest key', NULL, NULL, '', 0, 't', 't');
         \\UPDATE ticket SET colour = 4, comment_total = 12 WHERE number = 7;
     );
+    // The second row counts exactly the board's limit, the most a card reads.
+    try database.exec(std.fmt.comptimePrint(
+        "UPDATE ticket SET comment_total = {d} WHERE number = 8",
+        .{board.limits.comment_count_max},
+    ));
     var rows = try database.prepare("SELECT " ++ columns ++ " FROM ticket ORDER BY number");
     defer rows.finalize();
 
@@ -118,6 +123,7 @@ test "a ticket row reads back into a TicketCard" {
     try std.testing.expectEqual(.row, try rows.step());
     try card.read(&rows, progress, 0);
     try std.testing.expectEqual(board.limits.rank_bytes_max, card.rank().len);
+    try std.testing.expectEqual(board.limits.comment_count_max, card.comment_total);
     try std.testing.expectEqual(null, card.colour);
 }
 
