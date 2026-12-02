@@ -66,6 +66,25 @@ function changed(value: object, key: string, to: unknown): object {
 	return copy;
 }
 
+// The level with a second card, TL-8, beside the first in In progress, and
+// `changes` to its fields. Its progress leaves room for both cards, so only
+// what a test changes can refuse it. `second` changes the second card.
+function twoCards(changes: object, second: object = {}): object {
+	return {
+		...level,
+		parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
+		...changes,
+		columns: {
+			...level.columns,
+			in_progress: {
+				count: 120,
+				cards: [card, { ...card, id: 'TL-8', rank: 'V003', ...second }],
+				next: '1.0.V003'
+			}
+		}
+	};
+}
+
 describe('isTicketCard', () => {
 	it('takes a whole card', () => {
 		expect(isTicketCard(card)).toBe(true);
@@ -110,20 +129,7 @@ describe('isLevel', () => {
 	});
 
 	it("takes two cards whose open decisions together are exactly their level's", () => {
-		const both = {
-			...level,
-			parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
-			decisions: { open: 2, decided: 5 },
-			columns: {
-				...level.columns,
-				in_progress: {
-					count: 120,
-					cards: [card, { ...card, id: 'TL-8', rank: 'V003' }],
-					next: '1.0.V003'
-				}
-			}
-		};
-		expect(isLevel(both)).toBe(true);
+		expect(isLevel(twoCards({ decisions: { open: 2, decided: 5 } }))).toBe(true);
 	});
 
 	it('takes a card with exactly as many comments as its parent', () => {
@@ -131,20 +137,7 @@ describe('isLevel', () => {
 	});
 
 	it("takes two cards whose comments together are exactly their parent's", () => {
-		const both = {
-			...level,
-			parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
-			parentCommentCount: 4,
-			columns: {
-				...level.columns,
-				in_progress: {
-					count: 120,
-					cards: [card, { ...card, id: 'TL-8', rank: 'V003', openDecisions: 0 }],
-					next: '1.0.V003'
-				}
-			}
-		};
-		expect(isLevel(both)).toBe(true);
+		expect(isLevel(twoCards({ parentCommentCount: 4 }, { openDecisions: 0 }))).toBe(true);
 	});
 
 	it('takes a column whose count is exactly the cards it gives', () => {
@@ -172,20 +165,7 @@ describe('isLevel', () => {
 		],
 		[
 			"two cards with more open decisions together than their level's",
-			{
-				...level,
-				// The progress leaves room for both cards, so only the decisions refuse it.
-				parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
-				decisions: { open: 1, decided: 5 },
-				columns: {
-					...level.columns,
-					in_progress: {
-						count: 120,
-						cards: [card, { ...card, id: 'TL-8', rank: 'V003' }],
-						next: '1.0.V003'
-					}
-				}
-			}
+			twoCards({ decisions: { open: 1, decided: 5 } })
 		],
 		[
 			'a top-level card with more open decisions than the board',
@@ -197,20 +177,7 @@ describe('isLevel', () => {
 		['a card with more comments than its parent', changed(level, 'parentCommentCount', 1)],
 		[
 			"two cards with more comments together than their parent's",
-			{
-				...level,
-				// The progress leaves room for both cards, so only the comments refuse it.
-				parentProgress: { backlog: 9, todo: 9, in_progress: 200, done: 9 },
-				parentCommentCount: 3,
-				columns: {
-					...level.columns,
-					in_progress: {
-						count: 120,
-						cards: [card, { ...card, id: 'TL-8', rank: 'V003', openDecisions: 0 }],
-						next: '1.0.V003'
-					}
-				}
-			}
+			twoCards({ parentCommentCount: 3 }, { openDecisions: 0 })
 		],
 		['no progress field', changed(level, 'parentProgress', undefined)],
 		['no progress under a parent', changed(level, 'parentProgress', null)],

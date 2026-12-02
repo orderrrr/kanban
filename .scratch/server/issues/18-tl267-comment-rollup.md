@@ -283,3 +283,15 @@ Changed from the plan, to keep each commit green: item 1 renamed the field in `a
   | One-level next page (10 ms) | 0.36 ms: met |
 
   Start-up 0.339 s and memory 146.2 MiB on the full board: met. The run's result is "missed" for two change kinds this ticket does not touch: `move_last` p99 92.91 ms and `description` p99 7.06 ms (target 5 ms). TL-267 changes no write; the deploy to 4180 and its TL-2 check are the main agent's.
+
+## Gate
+
+The branch was rebased onto main after TL-272 (819a438). TL-272 changed `list_column` to take the page's card count, so one TL-267 test call was fixed after the rebase (8a49f12).
+
+**Round 1** (over `819a438..8a49f12`; server: mr-review, STYLE.md, TIGER_STYLE.md; web: mr-review, code-style, WEB_STYLE.md):
+- STYLE.md and WEB_STYLE.md: no findings.
+- mr-review (server), should: the server checked each card against the parent, but `isLevel` checks the cards' sum, so a damaged file could give a 200 that the page refuses with no `Corrupt` logged. Applied: the level read adds the first page's card totals over all four columns and refuses a sum over the parent's total (at the top, the board's limit); `get_level` asserts the sum; the test adds a second sub-ticket whose total makes the sum too high (proved red first); the design says so.
+- mr-review (server), nit: the top-level assert in `card_comment_total_max` repeats its `else`. Kept: TIGER_STYLE.md asked for it in round 3 (two assertions per function); it documents the top's bound.
+- TIGER_STYLE.md, nits: a card at exactly the board's limit reads (applied, in the read-back test); `CardCase.count` renamed `comment_count` (applied).
+- mr-review (web) and code-style, nit: four copies of the two-card level fixture in `level-shapes.test.ts` (applied: one `twoCards` helper).
+- Deferred (before this branch): the open-decisions check has the same split, the server per card and `isLevel` by sum. Fixing it would change the decisions code outside TL-267; it is left for the operator to schedule.
