@@ -43,6 +43,7 @@ pub const all = [_]Migration{
     embedded(9, "0009_ticket_search.sql"),
     embedded(10, "0010_ticket_search_triggers.sql"),
     embedded(11, "0011_ticket_search_automerge.sql"),
+    embedded_foreign_keys_off(12, "0012_decision_board.sql"),
 };
 
 /// The migration `number` with the SQL of `file` in `migrations/`. The file's
@@ -52,6 +53,16 @@ fn embedded(comptime number: u31, comptime file: []const u8) Migration {
     comptime std.debug.assert(std.mem.startsWith(u8, file, prefix));
     comptime std.debug.assert(std.mem.endsWith(u8, file, ".sql"));
     return .{ .number = number, .file = file, .sql = @embedFile("migrations/" ++ file) };
+}
+
+/// `embedded`, for a migration that runs with foreign keys off
+/// (`ForeignKeys`).
+fn embedded_foreign_keys_off(comptime number: u31, comptime file: []const u8) Migration {
+    comptime var migration = embedded(number, file);
+    comptime std.debug.assert(migration.foreign_keys == .on);
+    migration.foreign_keys = .off;
+    comptime std.debug.assert(migration.foreign_keys == .off);
+    return migration;
 }
 
 comptime {
@@ -1262,6 +1273,85 @@ test "migration 6 adds the decision tables and keeps their rows to the rules" {
             return failure;
         };
     }
+}
+
+/// Expects `table` to hold the same rows as its temporary copy
+/// `before_<table>`: none in one that is not in the other.
+fn test_rows_unchanged(database: *sqlite.Database, comptime table: []const u8) !void {
+    var changed = try database.prepare("SELECT (SELECT count(*) FROM (SELECT * FROM " ++
+        table ++ " EXCEPT SELECT * FROM before_" ++ table ++ ")) + (SELECT count(*) FROM " ++
+        "(SELECT * FROM before_" ++ table ++ " EXCEPT SELECT * FROM " ++ table ++ "))");
+    defer changed.finalize();
+
+    try std.testing.expectEqual(.row, try changed.step());
+    try std.testing.expectEqual(0, changed.column_integer(0));
+    try std.testing.expectEqual(.done, try changed.step());
+}
+
+/// The decision tables, whose rows migration 12 keeps.
+const test_decision_tables = .{
+    "decision",
+    "decision_option",
+    "decision_rollup",
+    "decision_total",
+};
+
+// Migration 12 rebuilds `decision` so that its ticket may be NULL, for a
+// decision on the board. Every row of the decision tables is the same after
+// it, the next decision still gets a number never given (D-3 was the last,
+// and is gone), a ticket's removal still takes its decisions with their
+// options and roll-up rows, and migration 8's triggers are back.
+test "migration 12 keeps every decision and lets one be on the board" {
+    var directory = sqlite.testing.temporary_directory();
+    defer directory.cleanup();
+
+    // A file, not memory: a file with data is copied before it is migrated.
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = sqlite.testing.temporary_path(&buffer, &directory, "board.db");
+    var database = try sqlite.Database.open(path, .read_write_create);
+    defer database.close();
+
+    try test_board_at_6(&database);
+    var diagnostics: Diagnostics = .{};
+    try migrate(&database, all[0..11], &diagnostics);
+    try database.exec("DELETE FROM decision WHERE number = 3");
+    inline for (test_decision_tables) |table| {
+        try database.exec("CREATE TEMP TABLE before_" ++ table ++ " AS SELECT * FROM " ++ table);
+    }
+    try migrate(&database, all[0..12], &diagnostics);
+    try std.testing.expectEqual(12, try schema_version(&database));
+    inline for (test_decision_tables) |table| {
+        try test_rows_unchanged(&database, table);
+    }
+    try std.testing.expectEqual(2, try test_row_count(&database, "decision"));
+    try std.testing.expect(try foreign_keys_read(&database));
+
+    try database.exec(test_insert_decision ++
+        "(NULL, NULL, 'On the board?', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, '')");
+    var board_decision = try database.prepare("SELECT number FROM decision WHERE ticket IS NULL");
+    defer board_decision.finalize();
+    try std.testing.expectEqual(.row, try board_decision.step());
+    try std.testing.expectEqual(4, board_decision.column_integer(0));
+    try std.testing.expectEqual(.done, try board_decision.step());
+
+    // A ticket that is not there is still refused, and so is a fraction.
+    try std.testing.expectError(error.Constraint, database.exec(test_insert_decision ++
+        "(NULL, 9, 'Q', 2, 0, 'a', 't', NULL, NULL, NULL, NULL, '')"));
+    try std.testing.expectError(error.Constraint, database.exec(test_insert_decision ++
+        "(NULL, NULL, 'Q', 2.5, 0, 'a', 't', NULL, NULL, NULL, NULL, '')"));
+    try std.testing.expectError(
+        error.Constraint,
+        database.exec("UPDATE decision SET option_count = 2.5 WHERE number = 1"),
+    );
+
+    // TL-2's decisions go with it, found through the index made again; the
+    // one on the board stays.
+    const remove = "DELETE FROM ticket WHERE number = 2";
+    try std.testing.expect(try testing.plan_names(&database, remove, "decision_ticket"));
+    try database.exec(remove);
+    try std.testing.expectEqual(1, try test_row_count(&database, "decision"));
+    try std.testing.expectEqual(0, try test_row_count(&database, "decision_option"));
+    try std.testing.expectEqual(0, try test_row_count(&database, "decision_rollup"));
 }
 
 // A board at version 6, with tickets, is migrated to 7: each ticket has no

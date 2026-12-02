@@ -32,9 +32,10 @@ CREATE TABLE comment_rollup (
 ) WITHOUT ROWID
 
 table decision
-CREATE TABLE decision (
+CREATE TABLE "decision" (
   number           INTEGER PRIMARY KEY AUTOINCREMENT,
-  ticket           INTEGER NOT NULL REFERENCES ticket(number) ON DELETE CASCADE,
+  -- NULL on the board.
+  ticket           INTEGER REFERENCES ticket(number) ON DELETE CASCADE,
   question         TEXT NOT NULL,
   -- How many `decision_option` rows it has, so a read knows when its options
   -- end and the CHECKs below can bound `recommended` and `chosen`.
