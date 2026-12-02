@@ -293,6 +293,25 @@ Commit "TL-271 gate round 2". The board tests (376) and `npm run check` pass.
 
 At low load this branch reads about 12% slower in Zen, under the check's floor of 800 px a second, so the check's first part fails in Zen. The first guess was the read of every row's computed transform each frame (`middlesOf` through `glideDown`). A third server on port 4209 served this branch with that read taken out, in turns with the other two: branch 417 and 624, without the read 204 and 531, main 816 and 929 (load 24 to 84). So the read is probably not the cause, and the cause is not found. The machine's load made cleaner runs impossible. The other nine parts of `drag-scroll.mjs` pass in Zen, and every other check passes in both browsers. This is open for the operator: accept and record it, or look for the cause in a follow-up on a quiet machine before landing.
 
+#### TL-298: measured again on a quiet machine (02/12/2026)
+
+The operator landed TL-271 and ticketed this as TL-298. Two detached worktrees, built with `zig build -Doptimize=ReleaseSafe` and `npm run build`: main before TL-271 (ce4251a) on port 4214 and main after it (e4ffc55, which holds TL-271 at f4f4623) on port 4215, each with its own board file. Headless Zen through a private copy of `browser.mjs` on debugging ports 9421 and 9422. `drag-scroll.mjs` ran in Zen against each in turns, 7 runs each. The load average (1 minute) was read before each run, and a run waited while it was over 10.
+
+| Run | Load | Before TL-271 (px a second) | Load | After TL-271 (px a second) |
+|---|---|---|---|---|
+| 1 | 9.3 | 954 | 8.1 | 951 |
+| 2 | 6.0 | 900 | 5.2 | 954 |
+| 3 | 5.6 | 902 | 5.1 | 1007 |
+| 4 | 4.0 | 954 | 3.5 | 1000 |
+| 5 | 6.3 | 1007 | 4.6 | 950 |
+| 6 | 3.7 | 844 | 3.2 | 1007 |
+| 7 | 3.1 | 1004 | 2.9 | 897 |
+| Mean | | 938 | | 967 |
+
+Every run passed all ten parts of the check, on both builds. The readings fall in steps of about 50 px a second (844, 897 to 902, 950 to 954, 1000 to 1007): the check reads the scroll over one 300 ms window, so one frame more or less in that window moves the rate by a step. After TL-271 is not slower than before it; its mean is 3% higher, within one step. So the 12% read during TL-271's gate (792 and 793 against 901) was the machine's load, not the change. No cause to find and no code change. TL-298 closed.
+
+Note for a later comparison: TL-271's branch started from bbb168e, not ce4251a, so ce4251a to e4ffc55 also holds TL-272 (rows out of sight not drawn), TL-291 and TL-267. As main after TL-271 is not slower, this does not change the result.
+
 ### Round 3
 
 - `code-style`: (1) the inert test still told its two cases apart only at a tie (its top, 150, on Wide 2's resting middle). It now carries to 320 (top 170): counted, the leaving card would land it at 2; left out, it lands at 1. (2) Web 6.1 again in the check: `grabOffset` and `lineY` are `offsetGrab` and `yLine`.
