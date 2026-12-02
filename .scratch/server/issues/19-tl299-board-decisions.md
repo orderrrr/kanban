@@ -465,6 +465,42 @@ at the end; validate warns only about the marketplace install line).
   (`hooks/session-ticket.ts`) ignores only a move of the direct parent.
   An agent that moves a sub-ticket, its parent and then its grandparent
   to In progress (as the skill's section 2 says) has its questions go on
-  the grandparent. Needs its own ticket.
-  **Open:** the contract check against the real binary waits for the
-  server items (1 to 8) on a branch to rebase onto.
+  the grandparent. Fixed under TL-301 on this branch: the session ticket
+  keeps its whole trail, read from `GET /api/tickets/{id}` when it takes
+  over, so a move of any ticket above it, in any order, keeps it.
+  **Contract check on the real binary** (02/12/2026): `tl299-plugin`
+  rebased onto `tl299` (06beacd); the server built with `zig build` (cache
+  in the scratchpad); `node checks/contract.mjs <binary> 4233` passed in
+  1.3 s on a new board at schema 12, and the scratch server stopped
+  cleanly.
+
+## TL-301 record (plugin, on this branch)
+
+TL-301 "Plugin: ancestor move steals Qs", found in item 18's round 6.
+Commits a918092 (the fix) and review fixes 0456331, 20309c9, f3ea1aa,
+2e64202 and the round 4 fix, on `tl299-plugin` after the rebase.
+
+- **The fix.** The session ticket is `{ id, trail }`, the trail nearest
+  first, read from `GET /api/tickets/{id}` when a ticket takes over
+  (`takesOver`). A move of the session ticket or any ticket above it, in
+  any order, keeps it; a hand-over goes to the next ticket up with the
+  rest of the trail. When the board does not give the trail (down,
+  refused, no trail, or no answer in 2 s) the parent alone is kept and the
+  debug log says why. The state key is `sessionTicketWithTrail`, so a
+  session open across the change starts from its next move. `boardFetch`
+  takes a GET. Tests: a three-level fixture in all six orders, hand-overs,
+  the board down, hung and slow, races. The contract check reads a trail
+  from the real server.
+- **Reviews** (mr-review, code-style, WEB_STYLE TS), 5 rounds, no
+  must-fix. Round 1: comments brought up to date; one fallback, chosen and
+  logged by the move hook alone; the board read only when the ticket takes
+  over; tests for a refused read, a board just inside 2 s, all six orders,
+  no read out of In progress. Round 2: each write try decides take-over on
+  the state it read, so a concurrent move cannot leave the parent alone
+  unlogged (a race test). Rounds 3 and 4: a test that the trail is read
+  once; README wording; names (`boardReads`). Round 5: one comment word,
+  applied; nothing else.
+- **Decided.** A repeat move of the session ticket keeps its stored trail
+  (no board read). No test with three concurrent moves through the hook.
+- Checks: tsc, 116 tests, validate; contract check on the real `tl299`
+  binary passed again after the last fix.
