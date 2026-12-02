@@ -209,7 +209,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 		},
 
 		async askDecision(ticketId, question, options, askedBy) {
-			const path = `${ticketPath(ticketId)}/decisions`;
+			const path = decisionsOn(ticketId);
 			const body = { question, options: optionFields(options), askedBy };
 			return decisionChange('POST', path, body, (decision) => {
 				const asker = decision.askedBy === trimText(askedBy);
@@ -217,7 +217,7 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 			});
 		},
 		async recordDecision(ticketId, question, options, agent, answer, note) {
-			const path = `${ticketPath(ticketId)}/decisions/recorded`;
+			const path = `${decisionsOn(ticketId)}/recorded`;
 			const body = {
 				question,
 				options: optionFields(options),
@@ -324,6 +324,12 @@ export function createHttpApi(fetch: HttpFetch, openEvents: OpenEvents, pageVers
 // Gives the ticket's path.
 function ticketPath(id: string): string {
 	return `/api/tickets/${pathPart(id)}`;
+}
+
+// Gives where new decisions on the ticket `ticketId` are posted, or on the
+// board when it is null.
+function decisionsOn(ticketId: string | null): string {
+	return ticketId === null ? '/api/decisions' : `${ticketPath(ticketId)}/decisions`;
 }
 
 function decisionPath(id: string): string {

@@ -865,6 +865,30 @@ describe('the decision requests', () => {
 		]);
 	});
 
+	it('asks a decision on the board, with no ticket', async () => {
+		const onBoard = { ...open, ticketId: null, ticketName: null };
+		const { api, sent } = stubFetch(json(201, onBoard));
+		expect(await api.askDecision(null, 'Where should it go?', options, 'agent-a')).toEqual(onBoard);
+		const body = { question: 'Where should it go?', options, askedBy: 'agent-a' };
+		expect(sent).toEqual([{ path: '/api/decisions', options: jsonOptions('POST', body) }]);
+	});
+
+	it("records an agent's own decision on the board", async () => {
+		const byAgent = {
+			...decided,
+			ticketId: null,
+			ticketName: null,
+			state: { ...decided.state, decidedBy: { agent: 'agent-a' } }
+		};
+		const { api, sent } = stubFetch(json(201, byAgent));
+		const answer = { option: 0 };
+		expect(
+			await api.recordDecision(null, 'Where should it go?', options, 'agent-a', answer, '')
+		).toEqual(byAgent);
+		const body = { question: 'Where should it go?', options, agent: 'agent-a', answer, note: '' };
+		expect(sent).toEqual([{ path: '/api/decisions/recorded', options: jsonOptions('POST', body) }]);
+	});
+
 	it('fails an answer to an ask that is not an open decision on that ticket as a fault', async () => {
 		const elsewhere = stubFetch(json(201, { ...open, ticketId: 'TL-9' }));
 		await expectFault(
@@ -977,6 +1001,27 @@ describe('the decision requests', () => {
 						state: { ...decided.state, decidedBy: { agent: 'agent-a' } }
 					})
 				).api.recordDecision('TL-1', 'Where?', options, 'agent-a', { option: 0 }, '')
+		],
+		[
+			'an ask on the board answered on a ticket',
+			() => stubFetch(json(201, open)).api.askDecision(null, 'Where?', options, 'agent-a')
+		],
+		[
+			'an ask on a ticket answered on the board',
+			() =>
+				stubFetch(json(201, { ...open, ticketId: null, ticketName: null })).api.askDecision(
+					'TL-1',
+					'Where?',
+					options,
+					'agent-a'
+				)
+		],
+		[
+			'a record on the board answered on a ticket',
+			() =>
+				stubFetch(
+					json(201, { ...decided, state: { ...decided.state, decidedBy: { agent: 'agent-a' } } })
+				).api.recordDecision(null, 'Where?', options, 'agent-a', { option: 0 }, '')
 		],
 		[
 			'a record answered by another agent',

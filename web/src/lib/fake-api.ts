@@ -128,18 +128,22 @@ export function createFakeApi(
 		board = next;
 	}
 
-	// Gives a copy of `decision` as the API gives it, with its ticket's name.
+	// Gives a copy of `decision` as the API gives it, with its ticket's name,
+	// or null on the board.
 	function given(decision: StoredDecision): Decision {
 		const copy = structuredClone(decision);
+		// Each return sets `ticketId` again: TypeScript does not narrow a spread
+		// by a check on one of its fields.
 		if (copy.ticketId === null) return { ...copy, ticketId: null, ticketName: null };
 		return { ...copy, ticketId: copy.ticketId, ticketName: findTicket(board, copy.ticketId).name };
 	}
 
-	// Checks the decision limit, then adds a decision on `ticketId` in `state`,
+	// Checks the decision limit, then adds a decision on `ticketId` (null for
+	// the board) in `state`,
 	// asked at `askedAt`, and gives it. The caller has checked everything else,
 	// in the error order.
 	function addDecision(
-		ticketId: string,
+		ticketId: string | null,
 		texts: DecisionTexts,
 		askedAt: string,
 		state: DecisionState
@@ -360,7 +364,7 @@ export function createFakeApi(
 
 		async askDecision(ticketId, question, options, askedBy) {
 			requireDecisionRequest(ticketId, question, options, askedBy);
-			findTicket(board, ticketId);
+			if (ticketId !== null) findTicket(board, ticketId);
 			const texts = cleanDecisionTexts(question, options, askedBy, '', []);
 			checkOptions(texts.options);
 			return addDecision(ticketId, texts, now().toISOString(), { open: true });
@@ -370,7 +374,7 @@ export function createFakeApi(
 			requireDecisionRequest(ticketId, question, options, agent);
 			requireAnswer(answer);
 			requireString(note, 'note');
-			findTicket(board, ticketId);
+			if (ticketId !== null) findTicket(board, ticketId);
 			const texts = cleanDecisionTexts(question, options, agent, note, answerRules(answer));
 			checkOptions(texts.options);
 			// The texts above have refused a blank or long "Other" answer, so only

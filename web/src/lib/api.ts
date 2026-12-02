@@ -86,19 +86,22 @@ export interface Api {
 	addComment(ticketId: string, text: string): Promise<TicketComment>;
 	removeComment(id: string): Promise<void>;
 
-	// Asks the operator a question on a ticket, as the agent `askedBy`. The
-	// decision starts open, stamped with the time the API received it, and
-	// gets the next `D-` ID. Its options are fixed from then on.
+	// Asks the operator a question on the ticket `ticketId`, or on the board
+	// itself when it is null, as the agent `askedBy`. The decision starts open,
+	// stamped with the time the API received it, and gets the next `D-` ID. Its
+	// options are fixed from then on. A decision on the board is in the whole
+	// board's decisions only, in no ticket's.
 	askDecision(
-		ticketId: string,
+		ticketId: string | null,
 		question: string,
 		options: DecisionOption[],
 		askedBy: string
 	): Promise<Decision>;
-	// Records a decision the agent `agent` made itself: a new decision that
-	// starts decided with `answer` and `note` (which may be empty).
+	// Records a decision the agent `agent` made itself, on the ticket
+	// `ticketId` or on the board when it is null: a new decision that starts
+	// decided with `answer` and `note` (which may be empty).
 	recordDecision(
-		ticketId: string,
+		ticketId: string | null,
 		question: string,
 		options: DecisionOption[],
 		agent: string,
@@ -107,7 +110,8 @@ export interface Api {
 	): Promise<Decision>;
 	// Returns the open or the decided decisions on the ticket `scope` and every
 	// ticket below it (the whole board when `scope` is null),
-	// `decisionPageDecisions` at a time, each with its ticket's name: open ones
+	// `decisionPageDecisions` at a time, each with its ticket's name (null on
+	// the board): open ones
 	// oldest first, decided ones newest first, both by decision number, so a
 	// cursor orders the decisions after it. `after` is null for the first
 	// page, or the `next` an earlier page gave. A page also gives the scope's
