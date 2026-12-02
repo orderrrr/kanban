@@ -41,6 +41,18 @@ describe('boardFetch', () => {
     ])
   })
 
+  test('sends a GET with no body', async () => {
+    const board = answering(200, '{"id":"TL-1"}')
+    const reply = await boardFetch(board.fetch, boardUrl, {
+      method: 'GET',
+      path: '/api/tickets/TL-1',
+    })
+    expect(reply).toEqual({ kind: 'done', body: { id: 'TL-1' } })
+    expect(board.sent).toEqual([
+      { url: 'http://127.0.0.1:4211/api/tickets/TL-1', init: { method: 'GET' } },
+    ])
+  })
+
   test('gives the code of a refusal', async () => {
     const board = answering(422, '{"code":"bad_options"}')
     expect(await boardFetch(board.fetch, boardUrl, ask)).toEqual({

@@ -10,9 +10,9 @@ import {
   recordAnswer,
   type Outcome,
 } from './mirror.ts'
-import { movedTicket, ticketAfterMove } from './session-ticket.ts'
+import { movedTicket, ticketAfterMove, trailOf } from './session-ticket.ts'
 
-const sessionTicketKey = { plugin: 'kanban', key: 'sessionTicket' } as const
+const sessionTicketKey = { plugin: 'kanban', key: 'sessionTrail' } as const
 
 // How often a move's write is tried when another write came first.
 const stateWriteTriesMax = 3
@@ -34,12 +34,25 @@ export const register: Register = (on, options) => {
     if (result.text === undefined) return result
     const moved = movedTicket(result.text)
     if (moved === null) return result
+    // The trail lets a later move of a ticket above it keep the session
+    // ticket. A board that does not answer in time gives the parent alone.
+    const fetch: Fetch = (url, init) => $.http.fetch(url, init)
+    const parentOnly = moved.parent === null ? [] : [moved.parent]
+    const trail =
+      moved.column === 'in_progress'
+        ? await withinTime(
+            (ms, sleepOptions) => $.clock.sleep(ms, sleepOptions),
+            boardWaitMsMax,
+            trailOf(fetch, boardUrl, moved),
+            parentOnly,
+          )
+        : []
     // Moves sent in one message may run at once: write only over the value
     // read, and read again when another move wrote first.
     let isSaved = false
     for (let tries = 0; tries < stateWriteTriesMax && !isSaved; tries += 1) {
       const { value: current = null, version } = await $.state.get(sessionTicketKey)
-      const written = await $.state.set(sessionTicketKey, ticketAfterMove(current, moved), {
+      const written = await $.state.set(sessionTicketKey, ticketAfterMove(current, moved, trail), {
         ifVersion: version,
       })
       isSaved = written.isSet

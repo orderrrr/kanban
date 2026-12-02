@@ -16,9 +16,12 @@ A Claude Code plugin for the kanban board. It has two parts:
 1. The session's ticket is the last ticket the main thread moved to In
    progress with the kanban MCP tool `move_ticket`. The board's MCP server
    must be connected under the name `kanban` (tools `mcp__kanban__*`), or
-   the mod never sees the moves. A move of that ticket's
-   parent does not replace it. When the ticket leaves In progress, its
-   parent takes over (a top-level ticket clears it).
+   the mod never sees the moves. A move of a ticket in its trail (its
+   parent, the parent's parent, and so on) does not replace it, in any
+   order of moves: the mod reads the trail from the board when the ticket
+   moves to In progress (when the board does not answer in 2 seconds, it
+   knows only the parent). When the ticket leaves In progress, the ticket
+   above it takes over (a top-level ticket clears it).
 2. When the model calls AskUserQuestion, the mod starts one ask for each
    question with options, on the session's ticket. When the session has
    no ticket, the decision goes on the board itself, with no ticket: it
@@ -105,7 +108,8 @@ From this folder:
 - Prettier with `.prettierrc`.
 - The contract check sends every ask and answer the fixtures give to a real
   server on a scratch port and file, never the live board, once on a
-  ticket and once on the board, and asks once on a removed ticket:
+  ticket and once on the board, asks once on a removed ticket, and reads
+  a ticket's trail as the move hook does:
   `node checks/contract.mjs <server binary> 4211`.
 - The skill's eval cases are in `skills/kanban/evals/`. Each has the board
   it starts from in `files/board.json`: a runner (not in this repo) creates

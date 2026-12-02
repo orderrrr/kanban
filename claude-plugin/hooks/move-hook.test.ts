@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { HttpResponse, On } from 'claude-code'
 
 // The board's answer to a move, as the kanban MCP tool gives it.
 function movedText(id: string, column: string, parent: string | null): string {
@@ -16,15 +16,47 @@ function movedText(id: string, column: string, parent: string | null): string {
 
 type MoveResult = { text: string; isError?: true } | { deny: string }
 
+// Each ticket's trail as the board gives it, top first: TL-12 and TL-13
+// under TL-10 under TL-2.
+const trails: Record<string, string[]> = {
+  'TL-12': ['TL-2', 'TL-10'],
+  'TL-13': ['TL-2', 'TL-10'],
+  'TL-10': ['TL-2'],
+  'TL-2': [],
+}
+
+// The board beneath the plugin: it answers a ticket read with its trail,
+// or `board` says it is down or hung.
+function boardAnswer(url: string, board: 'up' | 'down' | 'hung'): Promise<HttpResponse> {
+  if (board === 'hung') return new Promise(() => {})
+  if (board === 'down') return Promise.reject(new Error('connection refused'))
+  const id = url.split('/').at(-1)!
+  const trail = trails[id]!.map((each) => ({ id: each, name: 'A ticket' }))
+  return Promise.resolve({
+    status: 200,
+    ok: true,
+    headers: {},
+    text: JSON.stringify({ id, trail }),
+  })
+}
+
 // The engine beneath the plugin: each `move_ticket` call takes the next
 // answer; `$.state` lives in memory with a version. `race`, when given, is
 // written by another move right after each of the hook's first `reads`
-// reads. The debug log is kept.
+// reads. The board answers as `board` says, and the clock is mocked. The
+// debug log is kept.
 function host(
   on: On,
   answers: MoveResult[],
   race?: { value: unknown; reads: number },
-): { stored: () => unknown; tries: () => number; logged: string[] } {
+  board: 'up' | 'down' | 'hung' = 'up',
+): {
+  stored: () => unknown
+  tries: () => number
+  logged: string[]
+  clock: ReturnType<typeof mock.clock>
+} {
+  const clock = mock.clock(on)
   let stored: unknown
   let version = 0
   let racesLeft = race?.reads ?? 0
@@ -34,6 +66,7 @@ function host(
     logged.push(e.text)
     return { value: undefined }
   })
+  on('http.fetch', async (_, e) => ({ value: await boardAnswer(e.url, board) }))
   on('tool.call', () => {
     const answer = answers.shift()!
     if ('deny' in answer) return answer
@@ -58,7 +91,7 @@ function host(
     version += 1
     return { value: { isSet: true, version } }
   })
-  return { stored: () => stored, tries: () => tries, logged }
+  return { stored: () => stored, tries: () => tries, logged, clock }
 }
 
 function move(id: string, column: string, agentId?: string) {
@@ -70,7 +103,43 @@ describe('the move hook', () => {
   test('a move to In progress becomes the session ticket', async ($, on) => {
     const engine = host(on, [{ text: movedText('TL-12', 'in_progress', 'TL-10') }])
     await $.tool.call(move('TL-12', 'in_progress'))
-    expect(engine.stored()).toEqual({ id: 'TL-12', parent: 'TL-10' })
+    expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10', 'TL-2'] })
+  })
+
+  test('keeps the sub-ticket when its grandparent and then its parent move', async ($, on) => {
+    const engine = host(on, [
+      { text: movedText('TL-12', 'in_progress', 'TL-10') },
+      { text: movedText('TL-2', 'in_progress', null) },
+      { text: movedText('TL-10', 'in_progress', 'TL-2') },
+    ])
+    await $.tool.call(move('TL-12', 'in_progress'))
+    await $.tool.call(move('TL-2', 'in_progress'))
+    await $.tool.call(move('TL-10', 'in_progress'))
+    expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10', 'TL-2'] })
+  })
+
+  test('with the board down, knows only the parent', async ($, on) => {
+    const engine = host(
+      on,
+      [{ text: movedText('TL-12', 'in_progress', 'TL-10') }],
+      undefined,
+      'down',
+    )
+    await $.tool.call(move('TL-12', 'in_progress'))
+    expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10'] })
+  })
+
+  test('with the board hung, knows only the parent after 2 s', async ($, on) => {
+    const engine = host(
+      on,
+      [{ text: movedText('TL-12', 'in_progress', 'TL-10') }],
+      undefined,
+      'hung',
+    )
+    const pending = $.tool.call(move('TL-12', 'in_progress'))
+    await engine.clock.advance(2_000)
+    await pending
+    expect(engine.stored()).toEqual({ id: 'TL-12', trail: ['TL-10'] })
   })
 
   test('reads the session ticket it holds: the sub-ticket done hands over to its parent', async ($, on) => {
@@ -80,7 +149,7 @@ describe('the move hook', () => {
     ])
     await $.tool.call(move('TL-12', 'in_progress'))
     await $.tool.call(move('TL-12', 'done'))
-    expect(engine.stored()).toEqual({ id: 'TL-10', parent: null })
+    expect(engine.stored()).toEqual({ id: 'TL-10', trail: ['TL-2'] })
   })
 
   test('a refused move changes nothing, even when its text reads as a ticket', async ($, on) => {
@@ -103,15 +172,15 @@ describe('the move hook', () => {
 
   test('a write that lost to another move reads again', async ($, on) => {
     const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
-      value: { id: 'TL-12', parent: 'TL-10' },
+      value: { id: 'TL-12', trail: ['TL-10'] },
       reads: 1,
     })
     await $.tool.call(move('TL-13', 'in_progress'))
-    expect(engine.stored()).toEqual({ id: 'TL-13', parent: 'TL-10' })
+    expect(engine.stored()).toEqual({ id: 'TL-13', trail: ['TL-10', 'TL-2'] })
   })
 
   test('a write that loses three times stops and logs it', async ($, on) => {
-    const racing = { id: 'TL-12', parent: 'TL-10' }
+    const racing = { id: 'TL-12', trail: ['TL-10'] }
     const engine = host(on, [{ text: movedText('TL-13', 'in_progress', 'TL-10') }], {
       value: racing,
       reads: 3,

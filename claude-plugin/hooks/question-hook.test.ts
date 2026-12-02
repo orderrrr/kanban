@@ -48,7 +48,7 @@ function host(
   const sent: Sent[] = []
   const logged: string[] = []
   const order: string[] = []
-  const ticket = setting.ticket === null ? null : { id: setting.ticket, parent: null }
+  const ticket = setting.ticket === null ? null : { id: setting.ticket, trail: [] }
   on('state.get', () => ({ value: { value: ticket, version: 1 } }))
   on('session.id', () => ({ value: sessionId }))
   on('ui.log', (_, e) => {

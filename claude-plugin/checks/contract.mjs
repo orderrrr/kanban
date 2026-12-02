@@ -14,6 +14,7 @@ import { boardFetch } from '../hooks/board.ts'
 import { answersOf, toAnswer, toAsk } from '../hooks/decision.ts'
 import { allRecorded } from '../hooks/fixtures.ts'
 import { askOnBoard, recordAnswer } from '../hooks/mirror.ts'
+import { trailOf } from '../hooks/session-ticket.ts'
 
 const [serverPath, portText = '4211'] = process.argv.slice(2)
 if (serverPath === undefined) {
@@ -54,11 +55,11 @@ async function boardReady(server) {
   throw new Error('the scratch server did not start')
 }
 
-async function createTicket(name) {
+async function createTicket(name, parent = null) {
   const reply = await boardFetch(fetchLikeEngine, boardUrl, {
     method: 'POST',
     path: '/api/tickets',
-    body: { name, schedule: null, parent: null },
+    body: { name, schedule: null, parent },
   })
   if (reply.kind !== 'done') throw new Error(`could not create a ticket: ${JSON.stringify(reply)}`)
   return reply.body.id
@@ -144,6 +145,19 @@ try {
     }
     await askAndAnswer(ticketOrBoard, atLimits, { [atLimits.question]: 'o'.repeat(2_500) })
   }
+
+  // The trail the move hook reads, nearest first.
+  const middle = await createTicket('Middle', ticket)
+  const bottom = await createTicket('Bottom', middle)
+  const trail = await trailOf(fetchLikeEngine, boardUrl, {
+    id: bottom,
+    column: 'in_progress',
+    parent: middle,
+  })
+  check(
+    JSON.stringify(trail) === JSON.stringify([middle, ticket]),
+    `trail read: ${JSON.stringify(trail)}`,
+  )
 
   // A removed ticket: the ask goes to the board.
   const removed = await createTicket('Removed')

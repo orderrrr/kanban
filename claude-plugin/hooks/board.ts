@@ -7,7 +7,8 @@ import type { EngineInterface, HttpResponse, JsonValue } from 'claude-code'
 export type Fetch = EngineInterface['http']['fetch']
 export type Sleep = EngineInterface['clock']['sleep']
 
-export type BoardRequest = { method: 'POST' | 'PUT'; path: string; body: JsonValue }
+export type BoardRequest =
+  { method: 'GET'; path: string } | { method: 'POST' | 'PUT'; path: string; body: JsonValue }
 
 // What the board did with a request: done with its answer's body, refused
 // with the board's error code, or failed (not reached, or an answer that is
@@ -22,14 +23,17 @@ export async function boardFetch(
   boardUrl: string,
   request: BoardRequest,
 ): Promise<BoardReply> {
-  const body = JSON.stringify(request.body)
+  const init =
+    request.method === 'GET'
+      ? { method: request.method }
+      : {
+          method: request.method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(request.body),
+        }
   let response: HttpResponse
   try {
-    response = await fetch(boardUrl + request.path, {
-      method: request.method,
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    })
+    response = await fetch(boardUrl + request.path, init)
   } catch (error) {
     return { kind: 'failed', reason: `the board was not reached: ${String(error)}` }
   }
