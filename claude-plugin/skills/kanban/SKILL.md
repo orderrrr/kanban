@@ -109,8 +109,8 @@ Sort every open question first.
     end of its label. In each option's description, say what it does, then
     "Cost: …" in one line.
   - With the kanban plugin, the question also goes on your ticket as a
-    decision. When the session has no ticket In progress, or its ticket
-    is gone, it goes on the board itself. The operator's answer is
+    decision. When this session has not moved a ticket to In progress,
+    or its ticket is gone, it goes on the board itself. The operator's answer is
     recorded there. The tool result then ends with a
     line such as `Board: D-41 on TL-12 answered.` or
     `Board: D-42 on the board answered.` Act on it like this:

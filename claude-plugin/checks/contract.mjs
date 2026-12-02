@@ -162,6 +162,10 @@ try {
     const decision = await decisionKept(asked.decision)
     check(decision.ticketId === null, `kept on the board: ${decision.ticketId}`)
   }
+} catch (error) {
+  // A stop part way: say what failed before it, too.
+  if (failures.length > 0) console.error(`failed before the stop:\n${failures.join('\n')}`)
+  throw error
 } finally {
   server.kill('SIGTERM')
   await exited
