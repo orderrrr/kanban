@@ -274,6 +274,11 @@ describe('the decision limit', () => {
 			'bad_answer'
 		);
 		await expectRefused(api.askDecision('TL-1', 'Where?', options, 'agent-a'), 'decision_limit');
+		await expectRefused(api.askDecision(null, 'Where?', options, 'agent-a'), 'decision_limit');
+		await expectRefused(
+			api.recordDecision(null, 'Where?', options, 'agent-a', { option: 0 }, ''),
+			'decision_limit'
+		);
 	});
 });
 

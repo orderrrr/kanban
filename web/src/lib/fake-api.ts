@@ -531,9 +531,9 @@ function savedDecisions(
 	if (new Set(decisions.map((decision) => decision.id)).size !== decisions.length) return null;
 	const highest = Math.max(0, ...decisions.map((decision) => decisionNumber(decision.id)));
 	if (next <= highest) return null;
-	const onBoard = (decision: StoredDecision) =>
+	const placed = (decision: StoredDecision) =>
 		decision.ticketId === null || board.tickets.some((ticket) => ticket.id === decision.ticketId);
-	if (!decisions.every(onBoard)) return null;
+	if (!decisions.every(placed)) return null;
 	return { decisions, decisionNumberNext: next };
 }
 
