@@ -9,19 +9,23 @@ import { boardFetch, parsedJson, type Fetch } from './board.ts'
 // A ticket as `move_ticket` gives it after the move.
 export type Moved = { id: string; column: string; parent: string | null }
 
+// Whether `moved` becomes the session ticket: a move to In progress of a
+// ticket that is not the session ticket or a ticket above it.
+export function takesOver(current: SessionTicket | null, moved: Moved): boolean {
+  if (moved.column !== 'in_progress') return false
+  if (current === null) return true
+  return current.id !== moved.id && !current.trail.includes(moved.id)
+}
+
 // The session ticket after `moved`. `trail` is the moved ticket's trail,
-// nearest first; it is read only when the moved ticket takes over.
+// nearest first; it is used only when the moved ticket takes over.
 export function ticketAfterMove(
   current: SessionTicket | null,
   moved: Moved,
   trail: readonly string[],
 ): SessionTicket | null {
-  if (moved.column === 'in_progress') {
-    if (current === null) return { id: moved.id, trail: [...trail] }
-    // The session ticket, or a ticket above it, keeps the session ticket.
-    if (current.id === moved.id || current.trail.includes(moved.id)) return current
-    return { id: moved.id, trail: [...trail] }
-  }
+  if (takesOver(current, moved)) return { id: moved.id, trail: [...trail] }
+  if (moved.column === 'in_progress') return current
   if (current === null || current.id !== moved.id) return current
   // The ticket is done or paused; the ticket above it, often still In
   // progress, takes the questions that come after it (a milestone's gate).
@@ -30,18 +34,27 @@ export function ticketAfterMove(
   return { id: above, trail: rest }
 }
 
-// The moved ticket's trail as the board gives it, nearest first, or its
-// parent alone when the board does not give it.
-export async function trailOf(fetch: Fetch, boardUrl: string, moved: Moved): Promise<string[]> {
-  const parentOnly = moved.parent === null ? [] : [moved.parent]
+// A ticket's trail as the board gave it, nearest first, or why it did not.
+export type TrailRead = { kind: 'read'; trail: string[] } | { kind: 'failed'; reason: string }
+
+export async function trailOf(fetch: Fetch, boardUrl: string, id: string): Promise<TrailRead> {
   const reply = await boardFetch(fetch, boardUrl, {
     method: 'GET',
-    path: `/api/tickets/${encodeURIComponent(moved.id)}`,
+    path: `/api/tickets/${encodeURIComponent(id)}`,
   })
-  if (reply.kind !== 'done') return parentOnly
+  if (reply.kind === 'failed') return reply
+  if (reply.kind === 'refused') {
+    return { kind: 'failed', reason: `the board refused to read ${id}: ${reply.code}` }
+  }
   const ids = trailIds(reply.body)
-  if (ids === null) return parentOnly
-  return ids.reverse() // The board gives it top first.
+  if (ids === null) return { kind: 'failed', reason: `the board gave ${id} with no trail` }
+  return { kind: 'read', trail: ids.reverse() } // The board gives it top first.
+}
+
+// The trail when the board does not give it: the moved ticket's parent
+// alone, or none at the top.
+export function parentOnly(moved: Moved): string[] {
+  return moved.parent === null ? [] : [moved.parent]
 }
 
 // The IDs in a ticket read's `trail`, or null when it has none.

@@ -2,10 +2,10 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { HttpResponse } from 'claude-code'
 import type { SessionTicket } from '../types'
 import type { Fetch } from './board.ts'
-import { movedTicket, ticketAfterMove, trailOf, type Moved } from './session-ticket.ts'
+import { movedTicket, takesOver, ticketAfterMove, trailOf, type Moved } from './session-ticket.ts'
 
 // Three levels: TL-12 under TL-10 under TL-2, at the top. Each with its
-// trail as the board gives it, nearest first.
+// trail nearest first, as `trailOf` gives it.
 const sub = { id: 'TL-12', parent: 'TL-10', trail: ['TL-10', 'TL-2'] }
 const parent = { id: 'TL-10', parent: 'TL-2', trail: ['TL-2'] }
 const grandparent = { id: 'TL-2', parent: null, trail: [] }
@@ -100,7 +100,6 @@ function answering(status: number, body: unknown): { fetch: Fetch; urls: string[
 }
 
 const boardUrl = 'http://127.0.0.1:4211'
-const subTicket = { id: 'TL-12', column: 'in_progress', parent: 'TL-10' }
 
 describe('trailOf', () => {
   test("reads the ticket's trail from the board, nearest first", async () => {
@@ -112,26 +111,52 @@ describe('trailOf', () => {
         { id: 'TL-10', name: 'Milestone' },
       ],
     })
-    expect(await trailOf(board.fetch, boardUrl, subTicket)).toEqual(['TL-10', 'TL-2'])
+    expect(await trailOf(board.fetch, boardUrl, 'TL-12')).toEqual({
+      kind: 'read',
+      trail: ['TL-10', 'TL-2'],
+    })
     expect(board.urls).toEqual(['http://127.0.0.1:4211/api/tickets/TL-12'])
   })
 
-  test('gives the parent alone when the board does not answer', async () => {
+  test('says why when the board is not reached', async () => {
     const fetch: Fetch = async () => {
       throw new Error('connection refused')
     }
-    expect(await trailOf(fetch, boardUrl, subTicket)).toEqual(['TL-10'])
+    expect(await trailOf(fetch, boardUrl, 'TL-12')).toEqual({
+      kind: 'failed',
+      reason: 'the board was not reached: Error: connection refused',
+    })
   })
 
-  test('gives the parent alone when the answer has no trail', async () => {
-    const board = answering(200, { id: 'TL-12', trail: [{ name: 'No ID' }] })
-    expect(await trailOf(board.fetch, boardUrl, subTicket)).toEqual(['TL-10'])
-  })
-
-  test('gives an empty trail for a top-level ticket the board does not answer for', async () => {
+  test('says why when the board refuses', async () => {
     const board = answering(404, { code: 'not_found' })
-    const top = { id: 'TL-2', column: 'in_progress', parent: null }
-    expect(await trailOf(board.fetch, boardUrl, top)).toEqual([])
+    expect(await trailOf(board.fetch, boardUrl, 'TL-12')).toEqual({
+      kind: 'failed',
+      reason: 'the board refused to read TL-12: not_found',
+    })
+  })
+
+  test('says why when the answer has no trail', async () => {
+    const board = answering(200, { id: 'TL-12', trail: [{ name: 'No ID' }] })
+    expect(await trailOf(board.fetch, boardUrl, 'TL-12')).toEqual({
+      kind: 'failed',
+      reason: 'the board gave TL-12 with no trail',
+    })
+  })
+})
+
+describe('takesOver', () => {
+  test('a move to In progress of a ticket the session does not know takes over', () => {
+    expect(takesOver(sessionTicket, { id: 'TL-13', column: 'in_progress', parent: 'TL-10' })).toBe(
+      true,
+    )
+    expect(takesOver(null, moved(sub, 'in_progress'))).toBe(true)
+  })
+
+  test('the session ticket, a ticket above it, or a move to another column does not', () => {
+    expect(takesOver(sessionTicket, moved(sub, 'in_progress'))).toBe(false)
+    expect(takesOver(sessionTicket, moved(grandparent, 'in_progress'))).toBe(false)
+    expect(takesOver(null, moved(sub, 'done'))).toBe(false)
   })
 })
 

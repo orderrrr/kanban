@@ -10,15 +10,16 @@ import {
   recordAnswer,
   type Outcome,
 } from './mirror.ts'
-import { movedTicket, ticketAfterMove, trailOf } from './session-ticket.ts'
+import { movedTicket, parentOnly, takesOver, ticketAfterMove, trailOf } from './session-ticket.ts'
 
-const sessionTicketKey = { plugin: 'kanban', key: 'sessionTrail' } as const
+const sessionTicketKey = { plugin: 'kanban', key: 'sessionTicketWithTrail' } as const
 
 // How often a move's write is tried when another write came first.
 const stateWriteTriesMax = 3
 
-// How long the tool's result may wait for the board once the operator has
-// answered. The dialog itself never waits for the board.
+// How long a hook waits for the board: for the trail after a move, and for
+// the answers once the operator has answered. The dialog itself never
+// waits for the board.
 const boardWaitMsMax = 2_000
 
 export const register: Register = (on, options) => {
@@ -34,19 +35,23 @@ export const register: Register = (on, options) => {
     if (result.text === undefined) return result
     const moved = movedTicket(result.text)
     if (moved === null) return result
-    // The trail lets a later move of a ticket above it keep the session
-    // ticket. A board that does not answer in time gives the parent alone.
-    const fetch: Fetch = (url, init) => $.http.fetch(url, init)
-    const parentOnly = moved.parent === null ? [] : [moved.parent]
-    const trail =
-      moved.column === 'in_progress'
-        ? await withinTime(
-            (ms, sleepOptions) => $.clock.sleep(ms, sleepOptions),
-            boardWaitMsMax,
-            trailOf(fetch, boardUrl, moved),
-            parentOnly,
-          )
-        : []
+    // A ticket that takes over needs its trail, so a later move of a
+    // ticket above it keeps the session ticket. Without the board's trail,
+    // the parent alone.
+    let trail = parentOnly(moved)
+    const { value: before = null } = await $.state.get(sessionTicketKey)
+    if (takesOver(before, moved)) {
+      const fetch: Fetch = (url, init) => $.http.fetch(url, init)
+      const read = await withinTime(
+        (ms, sleepOptions) => $.clock.sleep(ms, sleepOptions),
+        boardWaitMsMax,
+        trailOf(fetch, boardUrl, moved.id),
+        { kind: 'failed', reason: 'the board did not answer in time' },
+      )
+      if (read.kind === 'read') trail = read.trail
+      else
+        $.ui.log(`kanban: only the parent of ${moved.id} is known: ${read.reason}`, { to: 'debug' })
+    }
     // Moves sent in one message may run at once: write only over the value
     // read, and read again when another move wrote first.
     let isSaved = false

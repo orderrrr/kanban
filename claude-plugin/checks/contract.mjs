@@ -149,14 +149,10 @@ try {
   // The trail the move hook reads, nearest first.
   const middle = await createTicket('Middle', ticket)
   const bottom = await createTicket('Bottom', middle)
-  const trail = await trailOf(fetchLikeEngine, boardUrl, {
-    id: bottom,
-    column: 'in_progress',
-    parent: middle,
-  })
+  const read = await trailOf(fetchLikeEngine, boardUrl, bottom)
   check(
-    JSON.stringify(trail) === JSON.stringify([middle, ticket]),
-    `trail read: ${JSON.stringify(trail)}`,
+    JSON.stringify(read) === JSON.stringify({ kind: 'read', trail: [middle, ticket] }),
+    `trail read: ${JSON.stringify(read)}`,
   )
 
   // A removed ticket: the ask goes to the board.
