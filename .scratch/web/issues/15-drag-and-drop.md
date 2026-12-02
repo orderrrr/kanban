@@ -307,3 +307,7 @@ On "TL-271 gate round 3": `code-style` and `docs/WEB_STYLE.md`, no findings. (`c
 `mr-review` on round 3's commit: (1) the test "opens the gap in a column just entered where the next move keeps it" checked only the drop, which lands at 1 under either opening rule, so it could not fail. It now reads the gap's place among To do's rows after entering and again after a 1 px move. With the old middle rule put back it fails (the gap opens at 2); with the top rule it passes. (2) Zen's edge scroll still has no decision on record: see "Zen's edge scroll" and the report. (3) Round 3's `mr-review` result was missing from the record; it is the late report above.
 
 Commit "TL-271 gate round 4". The board tests (376) pass.
+
+### Round 5
+
+On "TL-271 gate round 4": `docs/WEB_STYLE.md`, no findings. `mr-review` (pass) and `code-style`, one nit each, the same: two tests found the gap row with the same expression. Now one `gapPlace()` helper beside `toDoList()`, whose comment says it gives -1 when To do has no gap. Commit "TL-271 gate round 5". `npm run check` and the Board tests (60) pass.

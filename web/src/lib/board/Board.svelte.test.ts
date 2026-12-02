@@ -688,6 +688,13 @@ describe('a level with more tickets than it has loaded', () => {
 		return within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
 	}
 
+	// The gap's place among To do's rows, -1 when To do has no gap.
+	function gapPlace(): number {
+		return within(toDoList())
+			.getAllByRole('listitem')
+			.findIndex((row) => within(row).queryByText('Drop here') !== null);
+	}
+
 	it('lands a card by where the cards rest, not where a glide draws them', async () => {
 		useScrollingLayout();
 		const onEdit = vi.fn(async () => true);
@@ -773,11 +780,6 @@ describe('a level with more tickets than it has loaded', () => {
 	it('opens the gap in a column just entered where the next move keeps it', async () => {
 		useScrollingLayout();
 		renderWideLevel();
-		// Gives the gap's place among To do's rows.
-		const gapPlace = () =>
-			within(toDoList())
-				.getAllByRole('listitem')
-				.findIndex((row) => within(row).queryByText('Drop here') !== null);
 		// Entered at 120 to 220: the gap opens after Wide 1, and a 1px move
 		// keeps it there.
 		await press('Moving', 10, [
@@ -824,9 +826,7 @@ describe('a level with more tickets than it has loaded', () => {
 			[700, 30],
 			[450, 100]
 		]);
-		const gap = within(toDoList())
-			.getAllByRole('listitem')
-			.find((row) => within(row).queryByText('Drop here') !== null);
+		const gap = within(toDoList()).getAllByRole('listitem')[gapPlace()];
 		if (gap === undefined) throw new Error('no gap opened in To do');
 		// A list starts its cards' glides by measuring every row, the gap
 		// among them; nothing else measures the gap while it holds still.
