@@ -1115,10 +1115,11 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 
 	// Until the server can ask on the board, these run against the fake only.
 	describe.skipIf(target === serverTarget)('decisions on the board', () => {
-		it('asks a decision on the board, listed and counted at the top level only, and kept on reload', async () => {
+		it("asks a decision on the board, listed and counted at the top level only beside a ticket's, and kept on reload", async () => {
 			const board = await target.start();
 			const { api } = board;
 			await chain(api, 2);
+			const onTicket = await api.askDecision('TL-2', 'Which ticket?', options, 'agent-a');
 			const asked = await api.askDecision(null, '  Which board?  ', options, 'agent-a');
 			expect(asked).toMatchObject({
 				ticketId: null,
@@ -1128,19 +1129,20 @@ describe.each([fakeTarget, serverTarget])('$name', (target) => {
 				state: { open: true }
 			});
 			const top = await api.listDecisions(null, 'open', null);
-			expect(top.decisions).toEqual([asked]);
-			expect(top.counts).toEqual({ open: 1, decided: 0 });
+			expect(top.decisions).toEqual([onTicket, asked]);
+			expect(top.counts).toEqual({ open: 2, decided: 0 });
 			for (const scope of ['TL-1', 'TL-2']) {
 				const page = await api.listDecisions(scope, 'open', null);
-				expect(page.decisions).toEqual([]);
-				expect(page.counts).toEqual({ open: 0, decided: 0 });
+				expect(page.decisions).toEqual([onTicket]);
+				expect(page.counts).toEqual({ open: 1, decided: 0 });
 			}
 			const level = await api.getLevel(null);
-			expect(level.decisions).toEqual({ open: 1, decided: 0 });
-			expect(level.columns.backlog.cards.map((card) => card.openDecisions)).toEqual([0]);
-			expect((await api.getLevel('TL-1')).decisions).toEqual({ open: 0, decided: 0 });
+			expect(level.decisions).toEqual({ open: 2, decided: 0 });
+			expect(level.columns.backlog.cards.map((card) => card.openDecisions)).toEqual([1]);
+			expect((await api.getLevel('TL-1')).decisions).toEqual({ open: 1, decided: 0 });
 			const again = await board.reload();
-			expect((await again.listDecisions(null, 'open', null)).decisions).toEqual([asked]);
+			const reread = await again.listDecisions(null, 'open', null);
+			expect(reread.decisions).toEqual([onTicket, asked]);
 		});
 
 		it('refuses a decision on the board by the same text and option rules', async () => {
