@@ -26,7 +26,7 @@ export async function askOnBoard(
   if (isGone && ticket !== null) {
     const asked = askedFrom(await boardFetch(fetch, boardUrl, askRequest(null, ask)), null)
     if (asked.kind === 'asked') return asked
-    return { kind: 'failed', reason: `${ticket} is gone, and ${asked.reason}` }
+    return { kind: 'failed', reason: `${ticket} is gone; ${asked.reason}` }
   }
   return askedFrom(reply, ticket)
 }
@@ -42,7 +42,7 @@ function askedFrom(reply: BoardReply, ticket: TicketOrBoard): Asked {
   if (reply.kind === 'refused')
     return { kind: 'failed', reason: `${ticketOrBoardName(ticket)} refused it: ${reply.code}` }
   const decision = decisionId(reply.body)
-  if (decision === null) return { kind: 'failed', reason: 'an answer with no decision ID' }
+  if (decision === null) return { kind: 'failed', reason: 'the board gave no decision ID' }
   return { kind: 'asked', decision, ticket }
 }
 

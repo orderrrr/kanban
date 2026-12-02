@@ -69,7 +69,7 @@ describe('boardFetch', () => {
     const board = answering(404, '')
     expect(await boardFetch(board.fetch, boardUrl, ask)).toEqual({
       kind: 'failed',
-      reason: 'answered 404',
+      reason: 'the board answered 404',
     })
   })
 
@@ -77,7 +77,7 @@ describe('boardFetch', () => {
     const board = answering(422, '<html>')
     expect(await boardFetch(board.fetch, boardUrl, ask)).toEqual({
       kind: 'failed',
-      reason: 'answered 422',
+      reason: 'the board answered 422',
     })
   })
 
@@ -85,7 +85,7 @@ describe('boardFetch', () => {
     const board = answering(400, '')
     expect(await boardFetch(board.fetch, boardUrl, ask)).toEqual({
       kind: 'failed',
-      reason: 'answered 400',
+      reason: 'the board answered 400',
     })
   })
 
@@ -93,7 +93,7 @@ describe('boardFetch', () => {
     const board = answering(200, '<html>')
     expect(await boardFetch(board.fetch, boardUrl, ask)).toEqual({
       kind: 'failed',
-      reason: 'answered 200 with a body that is not JSON',
+      reason: 'the board answered 200 with a body that is not JSON',
     })
   })
 
@@ -102,7 +102,10 @@ describe('boardFetch', () => {
       throw new Error('connection refused')
     }
     const reply = await boardFetch(fetch, boardUrl, ask)
-    expect(reply).toEqual({ kind: 'failed', reason: 'not reached: Error: connection refused' })
+    expect(reply).toEqual({
+      kind: 'failed',
+      reason: 'the board was not reached: Error: connection refused',
+    })
   })
 })
 

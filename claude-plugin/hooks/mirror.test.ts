@@ -86,7 +86,16 @@ describe('askOnBoard', () => {
     })
     expect(await askOnBoard(fake.fetch, boardUrl, 'TL-12', ask)).toEqual({
       kind: 'failed',
-      reason: 'TL-12 is gone, and the board refused it: bad_options',
+      reason: 'TL-12 is gone; the board refused it: bad_options',
+    })
+  })
+
+  test('says the ticket is gone when the board is not reached', async () => {
+    const fake = board({ '/api/tickets/TL-12/decisions': gone })
+    expect(await askOnBoard(fake.fetch, boardUrl, 'TL-12', ask)).toEqual({
+      kind: 'failed',
+      reason:
+        'TL-12 is gone; the board was not reached: Error: the fake board has no answer for /api/decisions',
     })
   })
 

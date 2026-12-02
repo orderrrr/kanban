@@ -31,7 +31,7 @@ export async function boardFetch(
       body,
     })
   } catch (error) {
-    return { kind: 'failed', reason: `not reached: ${String(error)}` }
+    return { kind: 'failed', reason: `the board was not reached: ${String(error)}` }
   }
   return replyOf(response)
 }
@@ -75,13 +75,16 @@ function replyOf(response: HttpResponse): BoardReply {
   const body = parsedJson(response.text)
   if (response.ok) {
     if (body === undefined) {
-      return { kind: 'failed', reason: `answered ${response.status} with a body that is not JSON` }
+      return {
+        kind: 'failed',
+        reason: `the board answered ${response.status} with a body that is not JSON`,
+      }
     }
     return { kind: 'done', body }
   }
   const isRefusal = response.status === 404 || response.status === 409 || response.status === 422
   if (isRefusal && isCoded(body)) return { kind: 'refused', code: body.code }
-  return { kind: 'failed', reason: `answered ${response.status}` }
+  return { kind: 'failed', reason: `the board answered ${response.status}` }
 }
 
 function isCoded(body: unknown): body is { code: string } {

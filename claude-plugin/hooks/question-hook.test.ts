@@ -151,7 +151,7 @@ describe('the AskUserQuestion hook: asking', () => {
     const engine = host(on, { ticket: 'TL-12', reply, dialog: labelAnswer.result })
     await $.tool.call(call(labelAnswer))
     expect(engine.sent.length).toBe(2)
-    expect(engine.logged).toEqual(['kanban: TL-12 is gone, and the board refused it: bad_options'])
+    expect(engine.logged).toEqual(['kanban: TL-12 is gone; the board refused it: bad_options'])
   })
 
   test('opens the dialog before the board answers', async ($, on) => {
@@ -270,7 +270,7 @@ describe('the AskUserQuestion hook: recording', () => {
     ])
     // A failing fetch beneath reaches the plugin as the engine's own error.
     expect(engine.logged.length).toBe(1)
-    expect(engine.logged[0]!.startsWith('kanban: not reached: ')).toBe(true)
+    expect(engine.logged[0]!.startsWith('kanban: the board was not reached: ')).toBe(true)
   })
 
   test('with the board hung, gives the result 2 s after the answer', async ($, on) => {
