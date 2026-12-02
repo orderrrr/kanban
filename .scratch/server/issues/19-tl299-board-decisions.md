@@ -259,7 +259,7 @@ Web:
     predicate was named `onBoard`, which means no ticket elsewhere (renamed
     `onKnownTicketOrBoard`); the decision limit tested on the board. Round 2
     (with item 13): nothing new.
-- [ ] 13. **Contract cases**, against the fake and the real binary: a
+- [x] 13. **Contract cases**, against the fake and the real binary: a
   board-level ask is listed at the top only, counts in the top level's open
   count, reads back with null ticket, is decided and reopened; a board-level
   record is listed as decided.
@@ -270,6 +270,14 @@ Web:
     bad_answer); the reload in the case's name. Round 2: a ticket's decision
     beside the board's, so the top count must add both. Round 3: the reload
     check split into its own case so each name says one thing.
+  - Rebased onto `tl299` (06beacd) on 02/12/2026; the skip went in 17e8ee7. All
+    five board cases pass against the real binary; full `npm test` 1485 passed,
+    none skipped. Browser check (own server on 4232, private copy of
+    `browser.mjs` on 9423 and 9424), Chromium and Zen: a decision asked through
+    `POST /api/decisions` and one through MCP `ask_decision` with no `ticket_id`
+    read "on the board · asked by …" with no link in the top-level pane; a
+    ticket's decision keeps its link; the header counts all three. Reviews of
+    17e8ee7 (all three): nothing.
 - [x] 14. **The panel.** `DecisionPane.svelte` shows "on the board" in place
   of the ticket link. Test with the fake: a board-level decision's meta
   line reads "on the board" and has no link.
