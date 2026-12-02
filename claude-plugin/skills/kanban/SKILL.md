@@ -108,13 +108,14 @@ Sort every open question first.
     time. Put the recommended option first, with "(Recommended)" at the
     end of its label. In each option's description, say what it does, then
     "Cost: …" in one line.
-  - With the kanban plugin, the question also goes as a decision on the
-    last ticket the main agent of this session moved to In progress. When
-    that ticket leaves In progress, its parent takes the questions. When
-    there is no such ticket, or the ticket is gone, the question goes on
-    the board itself. The operator's answer is recorded there. The tool
-    result then ends with a line such as `Board: D-41 on TL-12 answered.`
-    or `Board: D-42 on the board answered.` Act on it like this:
+  - With the kanban plugin, the question also goes on a ticket as a
+    decision: the ticket you moved to In progress (section 2), or a
+    ticket above it after yours leaves In progress. When the plugin
+    follows no ticket for this session, the question goes on the board
+    itself. The operator's answer is recorded there. The tool result then
+    ends with a line that names where it went, such as
+    `Board: D-41 on TL-12 answered.` or
+    `Board: D-42 on the board answered.` Act on it like this:
     - "answered", or "left open" with nothing after it: do not record it.
       The plugin already did.
     - "is not on the board" with no request to record after it: the
