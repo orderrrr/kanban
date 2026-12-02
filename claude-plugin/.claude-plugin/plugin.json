@@ -9,12 +9,6 @@
       "title": "Board URL",
       "description": "Where the kanban board's HTTP API answers.",
       "default": "http://127.0.0.1:4180"
-    },
-    "inboxTicket": {
-      "type": "string",
-      "title": "Inbox ticket",
-      "description": "The ID of the ticket that takes a question when the session works on no ticket. Empty: such questions are not mirrored.",
-      "default": ""
     }
   }
 }

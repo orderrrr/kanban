@@ -16,7 +16,7 @@ export function ticketAfterMove(current: SessionTicket | null, moved: Moved): Se
   }
   if (current === null || current.id !== moved.id) return current
   // The sub-ticket is done or paused; its parent, often still In progress, takes
-  // the questions that come after it (a milestone's gate), not the Inbox.
+  // the questions that come after it (a milestone's gate), not the board.
   if (current.parent === null) return null
   return { id: current.parent, parent: null }
 }

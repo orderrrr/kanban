@@ -1,12 +1,11 @@
 import type { Register, ToolCallResult } from 'claude-code'
 import { withinTime, type Fetch } from './board.ts'
-import { answersOf, isDecision, toAnswer, toAsk } from './decision.ts'
+import { answersOf, toAnswer, toAsk } from './decision.ts'
 import {
   askOnBoard,
   boardLine,
   isNotOnBoard,
   notAnsweredInTime,
-  noTicketLine,
   outcomeOfAsk,
   recordAnswer,
   type Outcome,
@@ -24,8 +23,6 @@ const boardWaitMsMax = 2_000
 
 export const register: Register = (on, options) => {
   const boardUrl = String(options.boardUrl).replace(/\/+$/, '') // Paths start with a slash.
-  const inboxText = String(options.inboxTicket).trim()
-  const inbox = inboxText === '' ? null : inboxText // The option has no "unset" but empty.
 
   // The main thread's moves say which ticket the session works on; a
   // subagent's work is its own and does not move the session's questions.
@@ -56,18 +53,11 @@ export const register: Register = (on, options) => {
   })
 
   // Each question becomes an open decision on the session's ticket, or on
-  // the Inbox, while the dialog is open (on the board when that ticket is
-  // gone); the operator's answers are then recorded on them.
+  // the board when the session has none or its ticket is gone, while the
+  // dialog is open; the operator's answers are then recorded on them.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const { value: current = null } = await $.state.get(sessionTicketKey)
-    const ticket = current?.id ?? inbox
-    if (ticket === null) {
-      $.ui.log('kanban: no session ticket and the inboxTicket option is empty', { to: 'debug' })
-      const result = await next(e)
-      if (answersOf(result) === null) return result
-      if (!e.questions.some(isDecision)) return result
-      return withContext(result, noTicketLine)
-    }
+    const ticket = current?.id ?? null
     const askedBy = `claude-${(await $.session.id()).slice(0, 8)}`
     const fetch: Fetch = (url, init) => $.http.fetch(url, init)
     // Started, not awaited: the dialog opens at once. A question without

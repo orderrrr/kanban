@@ -110,27 +110,13 @@ describe('the AskUserQuestion hook: asking', () => {
     expect(engine.sent).toEqual([])
   })
 
-  test(
-    'asks on the Inbox when the session has no ticket',
-    { options: { inboxTicket: 'TL-5' } },
-    async ($, on) => {
-      mock.clock(on)
-      const engine = host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
-      await $.tool.call(call(labelAnswer))
-      expect(engine.sent[0]?.url).toBe('http://127.0.0.1:4180/api/tickets/TL-5/decisions')
-    },
-  )
-
-  test(
-    "asks on the session's ticket, not the Inbox, when there are both",
-    { options: { inboxTicket: 'TL-5' } },
-    async ($, on) => {
-      mock.clock(on)
-      const engine = host(on, { ticket: 'TL-12', reply: asking(), dialog: labelAnswer.result })
-      await $.tool.call(call(labelAnswer))
-      expect(engine.sent[0]?.url).toBe('http://127.0.0.1:4180/api/tickets/TL-12/decisions')
-    },
-  )
+  test('asks on the board when the session has no ticket', async ($, on) => {
+    mock.clock(on)
+    const engine = host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
+    const result = await $.tool.call(call(labelAnswer))
+    expect(engine.asks().map((each) => each.url)).toEqual(['http://127.0.0.1:4180/api/decisions'])
+    expect(result.context).toEqual(['Board: D-1 on the board answered.'])
+  })
 
   test(
     'drops a slash at the end of the board URL',
@@ -142,15 +128,6 @@ describe('the AskUserQuestion hook: asking', () => {
       expect(engine.sent[0]?.url).toBe('http://127.0.0.1:4211/api/tickets/TL-12/decisions')
     },
   )
-
-  test('asks nothing, and logs why, with no ticket and no Inbox', async ($, on) => {
-    mock.clock(on)
-    const engine = host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
-    const result = await $.tool.call(call(labelAnswer))
-    expect(engine.sent).toEqual([])
-    expect(engine.logged).toEqual(['kanban: no session ticket and the inboxTicket option is empty'])
-    expect(result.result).toEqual(labelAnswer.result.result)
-  })
 
   test('asks once more on the board when the ticket is gone', async ($, on) => {
     mock.clock(on)
@@ -337,29 +314,6 @@ describe('the AskUserQuestion hook: recording', () => {
     expect(result.context).toEqual([
       'Board: D-7 on TL-12 answered but not confirmed (check it with get_decision).',
     ])
-  })
-
-  test('with no ticket, tells the model nothing is on the board', async ($, on) => {
-    mock.clock(on)
-    host(on, { ticket: null, reply: asking(), dialog: labelAnswer.result })
-    const result = await $.tool.call(call(labelAnswer))
-    expect(result.context).toEqual([
-      "Board: this session has no ticket and the plugin's inboxTicket option is empty, so nothing is on the board. Record the answers that are not on the board with record_decision.",
-    ])
-  })
-
-  test('with no ticket and a rejected dialog, adds no line', async ($, on) => {
-    mock.clock(on)
-    host(on, { ticket: null, reply: asking(), dialog: rejected.result })
-    const result = await $.tool.call(call(rejected))
-    expect(result.context).toBeUndefined()
-  })
-
-  test('with no ticket and no question with options, adds no line', async ($, on) => {
-    mock.clock(on)
-    host(on, { ticket: null, reply: asking(), dialog: textAnswer.result })
-    const result = await $.tool.call(call(textAnswer))
-    expect(result.context).toBeUndefined()
   })
 
   test('a rejected dialog with the board down asks for no record', async ($, on) => {
