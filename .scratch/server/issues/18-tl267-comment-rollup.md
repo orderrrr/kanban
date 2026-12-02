@@ -3,7 +3,7 @@
 Type: task
 Labels: wayfinder:task
 Mode: HITL
-Status: plan approved by the operator on 01/12/2026 (all 12 items; real decision 1 as recommended: the card shows the total only, worded "N comments" as now). Built on branch `tl267` (worktree `~/wrk/devex/kanban-worktrees/tl267`).
+Status: plan approved by the operator on 01/12/2026 (all 12 items; real decision 1 as recommended: the card shows the total only, worded "N comments" as now). Gate passed 02/12/2026; waiting for the deploy and the operator's sign-off. Built on branch `tl267` (worktree `~/wrk/devex/kanban-worktrees/tl267`).
 Assignee: nmcintosh
 Parent: [server design](../design.md)
 Board: TL-267 (under TL-2), In progress.
@@ -301,3 +301,5 @@ The branch was rebased onto main after TL-272 (819a438). TL-272 changed `list_co
 - TIGER_STYLE.md, should: no test made the top level `Corrupt` by the sum. Applied: two top-level tickets set to the board's limit are `Corrupt` together and read once one is 0 (each card alone passes `TicketCard.read`, so only the sum check refuses them).
 - TIGER_STYLE.md and mr-review, nits: the `comment_total_max` local now unused in the loop is gone (the check calls `card_comment_total_max()`, as the assert does); the test is renamed "cards counting more comments than their parent, alone or together, are Corrupt".
 - Web (mr-review, WEB_STYLE.md 1.4, code-style): `twoCards`' `second` parameter only set `openDecisions: 0`, which changed no result. Applied: dropped.
+
+**Round 3** (over db46bb2): mr-review, STYLE.md and TIGER_STYLE.md (server), and mr-review, WEB_STYLE.md and code-style (web): no new findings. The gate has passed (02/12/2026). TL-267 waits for the operator's sign-off and the main agent's deploy to 4180, with its TL-2 check.
