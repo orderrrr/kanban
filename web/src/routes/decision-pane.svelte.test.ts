@@ -50,6 +50,16 @@ describe('the decisions pane', () => {
 		]);
 	});
 
+	it('says a decision on the board is on the board, with no link', async () => {
+		const api = fakeApi();
+		await api.askDecision(null, 'Which board?', options, 'agent-a');
+		const pane = await openPane(api);
+		const article = await pane.findByRole('article', { name: 'Which board?' });
+		const decision = within(article);
+		expect(decision.getByText(/^on the board · asked by agent-a ·/)).toBeTruthy();
+		expect(decision.queryByRole('link')).toBeNull();
+	});
+
 	it('shows the tabs with their counts, and a decided decision on the Decided tab', async () => {
 		const api = fakeApi();
 		await api.askDecision('TL-2', 'Still open?', options, 'agent-a');

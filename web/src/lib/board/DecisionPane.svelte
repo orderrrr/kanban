@@ -167,7 +167,11 @@
 			>
 				<div class="asked">
 					<p class="meta">
-						{#if decision.ticketId !== null}
+						<!-- The top level is the only place a decision on the board shows, so
+							a link to it would lead to the page already open. -->
+						{#if decision.ticketId === null}
+							on the board
+						{:else}
 							<TicketLink id={decision.ticketId} name={decision.ticketName} />
 						{/if}
 						{#if decision.state.open}
