@@ -1,6 +1,6 @@
 # Board snapshot
 
-`board.db` is a copy of the live board, taken on 02/12/2026 so the work can move to another machine. It holds only the kanban project's tickets (TL-2 and everything below it) and the Inbox (TL-295). Tickets for other work were removed from the copy through the server's own remove, so every count stays right.
+`board.db` is a copy of the live board, taken on 02/12/2026 so the work can move to another machine. It holds only the kanban project's tickets (TL-2 and everything below it), at schema version 12. Tickets for other work were removed from the copy through the server's own remove, so every count stays right.
 
 To use it on another machine, build the server (see `server/BRIEF.md`), copy the file to where the server keeps its board, and start the server on it:
 
