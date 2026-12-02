@@ -45,6 +45,7 @@ const decidedState = {
 	note: ''
 };
 const decided = { ...open, state: decidedState };
+const onBoard = { ...open, ticketId: null, ticketName: null };
 
 // Returns a copy of `value` with `key` set to `to`; `undefined` takes the key
 // out.
@@ -146,6 +147,11 @@ describe('isDecision', () => {
 		expect(isDecision({ ...open, state: byAgent })).toBe(true);
 	});
 
+	it('takes a decision on the board, with no ticket ID and no ticket name', () => {
+		expect(isDecision(onBoard)).toBe(true);
+		expect(isDecision({ ...onBoard, state: decidedState })).toBe(true);
+	});
+
 	it('takes every text at its limit', () => {
 		const atLimit = {
 			...open,
@@ -211,6 +217,9 @@ describe('isDecision', () => {
 		['a malformed ID', changed(open, 'id', 'D-0')],
 		['a ticket ID that is not one', changed(open, 'ticketId', 'D-80')],
 		['a blank ticket name', changed(open, 'ticketName', ' ')],
+		['a ticket ID with no ticket name', changed(open, 'ticketName', null)],
+		['a ticket name with no ticket ID', changed(onBoard, 'ticketName', 'File cache')],
+		['no ticket name on the board', changed(onBoard, 'ticketName', undefined)],
 		['a ticket name past its limit', changed(open, 'ticketName', 't'.repeat(textCharsMax + 1))],
 		['no question', changed(open, 'question', undefined)],
 		['a blank question', changed(open, 'question', '')],

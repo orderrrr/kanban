@@ -1,7 +1,15 @@
 import type { Api } from './api';
 import { searchBoard } from './fake-search';
 import { seedComments, seedTickets } from './seed';
-import { childrenOf, columnPage, familyOf, levelOf, placeAt, trailTo } from './tickets';
+import {
+	childrenOf,
+	columnPage,
+	familyOf,
+	isDecisionIn,
+	levelOf,
+	placeAt,
+	trailTo
+} from './tickets';
 import type {
 	Answer,
 	CommentPage,
@@ -122,7 +130,9 @@ export function createFakeApi(
 
 	// Gives a copy of `decision` as the API gives it, with its ticket's name.
 	function given(decision: StoredDecision): Decision {
-		return { ...structuredClone(decision), ticketName: findTicket(board, decision.ticketId).name };
+		const copy = structuredClone(decision);
+		if (copy.ticketId === null) return { ...copy, ticketId: null, ticketName: null };
+		return { ...copy, ticketId: copy.ticketId, ticketName: findTicket(board, copy.ticketId).name };
 	}
 
 	// Checks the decision limit, then adds a decision on `ticketId` in `state`,
@@ -386,9 +396,7 @@ export function createFakeApi(
 				if (!isDecisionId(after)) throw new MalformedRequest('after is not a decision ID');
 			}
 			const family = scope === null ? null : familyOf(board.tickets, findTicket(board, scope).id);
-			const inScope = board.decisions.filter(
-				(decision) => family === null || family.has(decision.ticketId)
-			);
+			const inScope = board.decisions.filter((decision) => isDecisionIn(decision, family));
 			const open = inScope.filter((decision) => decision.state.open);
 			// Decision numbers only grow, so open ones run oldest first by number
 			// and decided ones newest first.

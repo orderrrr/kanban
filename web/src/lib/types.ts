@@ -296,19 +296,11 @@ export interface SearchPage {
 	capped: boolean;
 }
 
-// A decision is a question an agent asks on a ticket, for the operator to decide. Its
-// options are fixed when it is asked; exactly one is recommended.
-export interface Decision {
-	id: string;
-	ticketId: string;
-	ticketName: string;
-	question: string;
-	options: DecisionOption[];
-	askedBy: string;
-	// This is when the agent asked it, as UTC in the form `Date.toISOString` gives.
-	askedAt: string;
-	state: DecisionState;
-}
+// A decision is a question an agent asks on a ticket, or on the board itself,
+// for the operator to decide. Its options are fixed when it is asked; exactly
+// one is recommended. On the board, its ticket's ID and name are both null.
+export type Decision = StoredDecision &
+	({ ticketId: string; ticketName: string } | { ticketId: null; ticketName: null });
 
 // An option is one choice a decision offers, with what it costs in one line.
 export interface DecisionOption {
@@ -317,8 +309,18 @@ export interface DecisionOption {
 	recommended: boolean;
 }
 
-// This is a decision as a store keeps it: its ticket's name is read when it is given.
-export type StoredDecision = Omit<Decision, 'ticketName'>;
+// This is a decision as a store keeps it: its ticket's name is read when it is
+// given. `ticketId` is null for a decision on the board.
+export interface StoredDecision {
+	id: string;
+	ticketId: string | null;
+	question: string;
+	options: DecisionOption[];
+	askedBy: string;
+	// This is when the agent asked it, as UTC in the form `Date.toISOString` gives.
+	askedAt: string;
+	state: DecisionState;
+}
 
 // A decision is open, or decided with one answer: who decided, when, and a
 // note, which may be empty.
@@ -521,7 +523,10 @@ function isPagedComment(value: unknown): value is PagedComment {
 
 export function isDecision(value: unknown): value is Decision {
 	if (!isStoredDecision(value)) return false;
-	return 'ticketName' in value && isCleanName(value.ticketName);
+	if (!('ticketName' in value)) return false;
+	// A decision on the board has no ticket, so no ticket name.
+	if (value.ticketId === null) return value.ticketName === null;
+	return isCleanName(value.ticketName);
 }
 
 // Says whether `value` is a decision without its ticket's name, as a store
@@ -529,13 +534,18 @@ export function isDecision(value: unknown): value is Decision {
 export function isStoredDecision(value: unknown): value is StoredDecision {
 	if (typeof value !== 'object' || value === null) return false;
 	if (!('id' in value) || typeof value.id !== 'string' || !isDecisionId(value.id)) return false;
-	if (!('ticketId' in value) || typeof value.ticketId !== 'string' || !isTicketId(value.ticketId))
-		return false;
+	if (!('ticketId' in value) || !isDecisionTicketId(value.ticketId)) return false;
 	if (!('question' in value) || !isCleanText(value.question, questionCharsMax)) return false;
 	if (!('options' in value) || !isOptions(value.options)) return false;
 	if (!('askedBy' in value) || !isCleanName(value.askedBy)) return false;
 	if (!('askedAt' in value) || !isTime(value.askedAt)) return false;
 	return 'state' in value && isDecisionState(value.state, value.options.length);
+}
+
+// Says whether `value` is a decision's ticket ID: a ticket's ID, or null for
+// a decision on the board.
+function isDecisionTicketId(value: unknown): value is string | null {
+	return value === null || (typeof value === 'string' && isTicketId(value));
 }
 
 export function isDecisionPage(value: unknown): value is DecisionPage {

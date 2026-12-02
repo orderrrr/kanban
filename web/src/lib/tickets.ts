@@ -145,10 +145,18 @@ function commentCountIn(comments: TicketComment[], family: Set<string>): number 
 	return comments.filter((comment) => family.has(comment.ticketId)).length;
 }
 
+// Says whether `decision` is on one of the tickets of `family`, or on the
+// whole board when `family` is null. A decision on the board itself is only
+// in the whole board.
+export function isDecisionIn(decision: StoredDecision, family: Set<string> | null): boolean {
+	if (family === null) return true;
+	return decision.ticketId !== null && family.has(decision.ticketId);
+}
+
 // Gives how many `decisions` are open and decided on the tickets of `family`,
 // or on the whole board when `family` is null.
 function decisionCounts(decisions: StoredDecision[], family: Set<string> | null): DecisionCounts {
-	const inScope = decisions.filter((decision) => family === null || family.has(decision.ticketId));
+	const inScope = decisions.filter((decision) => isDecisionIn(decision, family));
 	const open = inScope.filter((decision) => decision.state.open).length;
 	return { open, decided: inScope.length - open };
 }

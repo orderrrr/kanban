@@ -167,7 +167,9 @@
 			>
 				<div class="asked">
 					<p class="meta">
-						<TicketLink id={decision.ticketId} name={decision.ticketName} />
+						{#if decision.ticketId !== null}
+							<TicketLink id={decision.ticketId} name={decision.ticketName} />
+						{/if}
 						{#if decision.state.open}
 							· asked by {decision.askedBy} ·
 							<Moment at={decision.askedAt} />
