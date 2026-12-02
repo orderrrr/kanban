@@ -83,9 +83,9 @@ The operator installs it once, for every session:
 3. In a session, move a ticket to In progress, ask one question, and
    answer it. Check that the decision shows as answered on that ticket,
    and that the session shows a `Board: … answered.` line.
-4. Move that ticket out of In progress, ask one more question, and answer
-   it. Check that it shows in the top-level Decisions panel, marked "on
-   the board".
+4. In a new session, before it moves any ticket, ask one question and
+   answer it. Check that it shows in the top-level Decisions panel, marked
+   "on the board".
 
 The skill loads as `kanban:kanban`.
 
