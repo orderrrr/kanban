@@ -311,3 +311,7 @@ Commit "TL-271 gate round 4". The board tests (376) pass.
 ### Round 5
 
 On "TL-271 gate round 4": `docs/WEB_STYLE.md`, no findings. `mr-review` (pass) and `code-style`, one nit each, the same: two tests found the gap row with the same expression. Now one `gapPlace()` helper beside `toDoList()`, whose comment says it gives -1 when To do has no gap. Commit "TL-271 gate round 5". `npm run check` and the Board tests (60) pass.
+
+### Round 6
+
+On "TL-271 gate round 5": `mr-review`, no findings (pass). `docs/WEB_STYLE.md` (Web 6.2): the helper's comment had no verb; now "Gives ...". `code-style` (Style 4.3, absent is not a magic value): `gapPlace()` gave -1 for no gap, and the glide test indexed rows with it. It now gives null, and the test checks for null before it reads the row. Commit "TL-271 gate round 6". `npm run check` and the Board tests (60) pass.

@@ -688,11 +688,12 @@ describe('a level with more tickets than it has loaded', () => {
 		return within(screen.getByRole('region', { name: 'To do' })).getByRole('list');
 	}
 
-	// The gap's place among To do's rows, -1 when To do has no gap.
-	function gapPlace(): number {
-		return within(toDoList())
+	// Gives the gap's place among To do's rows, or null when To do has no gap.
+	function gapPlace(): number | null {
+		const place = within(toDoList())
 			.getAllByRole('listitem')
 			.findIndex((row) => within(row).queryByText('Drop here') !== null);
+		return place === -1 ? null : place;
 	}
 
 	it('lands a card by where the cards rest, not where a glide draws them', async () => {
@@ -826,8 +827,9 @@ describe('a level with more tickets than it has loaded', () => {
 			[700, 30],
 			[450, 100]
 		]);
-		const gap = within(toDoList()).getAllByRole('listitem')[gapPlace()];
-		if (gap === undefined) throw new Error('no gap opened in To do');
+		const place = gapPlace();
+		if (place === null) throw new Error('no gap opened in To do');
+		const gap = within(toDoList()).getAllByRole('listitem')[place];
 		// A list starts its cards' glides by measuring every row, the gap
 		// among them; nothing else measures the gap while it holds still.
 		const measure = vi.mocked(Element.prototype.getBoundingClientRect);
