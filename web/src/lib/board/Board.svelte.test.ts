@@ -772,22 +772,22 @@ describe('a level with more tickets than it has loaded', () => {
 
 	it('opens the gap in a column just entered where the next move keeps it', async () => {
 		useScrollingLayout();
-		const onEdit = vi.fn(async () => true);
-		renderWideLevel({ onEdit });
-		// Entered at 120 to 220, then moved 1px: the gap stays after Wide 1.
-		await carryGrabbed('Moving', 10, [
+		renderWideLevel();
+		// Gives the gap's place among To do's rows.
+		const gapPlace = () =>
+			within(toDoList())
+				.getAllByRole('listitem')
+				.findIndex((row) => within(row).queryByText('Drop here') !== null);
+		// Entered at 120 to 220: the gap opens after Wide 1, and a 1px move
+		// keeps it there.
+		await press('Moving', 10, [
 			[700, 30],
-			[450, 130],
-			[450, 131]
+			[450, 130]
 		]);
-		await vi.waitFor(() =>
-			expect(onEdit).toHaveBeenCalledWith({
-				kind: 'moveTicket',
-				ticketId: 'TL-1',
-				column: 'todo',
-				index: 1
-			})
-		);
+		expect(gapPlace()).toBe(1);
+		await moveTo(450, 131);
+		expect(gapPlace()).toBe(1);
+		window.dispatchEvent(new PointerEvent('pointercancel', { isPrimary: true }));
 	});
 
 	it.each([
