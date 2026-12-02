@@ -514,8 +514,8 @@ function withColours(value: unknown): unknown {
 
 // Gives the saved decisions and the next decision number, or none for a board
 // saved before decisions, or null when they are not ones this code writes:
-// each well formed, on a ticket that is there, with unique IDs, and a next
-// number above every one used.
+// each well formed, on a ticket that is there or on the board, with unique
+// IDs, and a next number above every one used.
 function savedDecisions(
 	board: Omit<Board, 'decisions' | 'decisionNumberNext'>
 ): Pick<Board, 'decisions' | 'decisionNumberNext'> | null {
@@ -531,10 +531,9 @@ function savedDecisions(
 	if (new Set(decisions.map((decision) => decision.id)).size !== decisions.length) return null;
 	const highest = Math.max(0, ...decisions.map((decision) => decisionNumber(decision.id)));
 	if (next <= highest) return null;
-	if (
-		!decisions.every((decision) => board.tickets.some((ticket) => ticket.id === decision.ticketId))
-	)
-		return null;
+	const onBoard = (decision: StoredDecision) =>
+		decision.ticketId === null || board.tickets.some((ticket) => ticket.id === decision.ticketId);
+	if (!decisions.every(onBoard)) return null;
 	return { decisions, decisionNumberNext: next };
 }
 
@@ -711,7 +710,8 @@ function requireDecisionRequest(
 	options: unknown,
 	name: unknown
 ): void {
-	requireString(ticketId, 'ticketId');
+	// A decision on the board has no ticket.
+	if (ticketId !== null) requireString(ticketId, 'ticketId');
 	requireString(question, 'question');
 	requireString(name, 'name');
 	if (!Array.isArray(options)) throw new MalformedRequest('options is not a list');

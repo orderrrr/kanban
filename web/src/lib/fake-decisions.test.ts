@@ -592,3 +592,114 @@ describe('removing a ticket with decisions', () => {
 		await expectRefused(api.decide('D-1', { option: 0 }), 'not_found');
 	});
 });
+
+describe('a decision on the board', () => {
+	it('asks an open decision on the board, with no ticket', async () => {
+		const { api } = emptyApi();
+		const decision = await api.askDecision(null, ' Where? ', options, 'agent-a');
+		expect(decision).toEqual({
+			id: 'D-1',
+			ticketId: null,
+			ticketName: null,
+			question: 'Where?',
+			options,
+			askedBy: 'agent-a',
+			askedAt: at,
+			state: { open: true }
+		});
+		expect(isDecision(decision)).toBe(true);
+	});
+
+	it("is listed and counted at the top level only, on no ticket and in no card's count", async () => {
+		const { api } = emptyApi();
+		await nested(api);
+		await ask(api, 'TL-3');
+		const onBoard = (await api.askDecision(null, 'Where?', options, 'agent-a')).id;
+		expect(await ids(api, null, 'open')).toEqual(['D-1', onBoard]);
+		for (const scope of ['TL-1', 'TL-2', 'TL-3', 'TL-4']) {
+			expect(await ids(api, scope, 'open')).not.toContain(onBoard);
+		}
+		const top = await api.getLevel(null);
+		expect(top.decisions).toEqual({ open: 2, decided: 0 });
+		const cards = top.columns.backlog.cards.map((card) => [card.id, card.openDecisions]);
+		expect(cards).toEqual([
+			['TL-1', 1],
+			['TL-4', 0]
+		]);
+		expect((await api.getLevel('TL-1')).decisions).toEqual({ open: 1, decided: 0 });
+	});
+
+	it('records a decided decision on the board, listed as decided at the top level', async () => {
+		const { api } = emptyApi();
+		await api.createTicket('Top', null, null);
+		const decision = await api.recordDecision(
+			null,
+			'Where?',
+			options,
+			'agent-a',
+			{ option: 1 },
+			'Cheaper.'
+		);
+		expect(decision.ticketId).toBeNull();
+		expect(decision.ticketName).toBeNull();
+		expect(decision.state).toEqual({
+			open: false,
+			answer: { option: 1 },
+			decidedBy: { agent: 'agent-a' },
+			decidedAt: at,
+			note: 'Cheaper.'
+		});
+		expect(await ids(api, null, 'decided')).toEqual([decision.id]);
+		expect(await ids(api, 'TL-1', 'decided')).toEqual([]);
+		expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
+	});
+
+	it('is decided and reopened, moving between the top level tabs', async () => {
+		const { api } = emptyApi();
+		const id = (await api.askDecision(null, 'Where?', options, 'agent-a')).id;
+		const decided = await api.decide(id, { option: 0 });
+		expect(decided.ticketId).toBeNull();
+		expect((await api.getLevel(null)).decisions).toEqual({ open: 0, decided: 1 });
+		expect(await ids(api, null, 'decided')).toEqual([id]);
+		expect((await api.reopen(id)).state).toEqual({ open: true });
+		expect((await api.getLevel(null)).decisions).toEqual({ open: 1, decided: 0 });
+	});
+
+	it('refuses texts and options as an ask on a ticket does, with no ticket to refuse', async () => {
+		const { api } = emptyApi();
+		await expectRefused(api.askDecision(null, ' ', options, 'agent-a'), 'blank');
+		await expectRefused(api.askDecision(null, 'Where?', [recommended], 'agent-a'), 'bad_options');
+		await expectRefused(
+			api.recordDecision(null, 'Where?', options, 'agent-a', { option: 2 }, ''),
+			'bad_answer'
+		);
+	});
+
+	it('fails a ticket that is neither an ID nor null as malformed', async () => {
+		const { api } = emptyApi();
+		await expect(
+			// @ts-expect-error The ticket is neither an ID nor null.
+			api.askDecision(7, 'Where?', options, 'agent-a')
+		).rejects.toBeInstanceOf(MalformedRequest);
+		await expect(
+			// @ts-expect-error The ticket is neither an ID nor null.
+			api.recordDecision(undefined, 'Where?', options, 'agent-a', { option: 0 }, '')
+		).rejects.toBeInstanceOf(MalformedRequest);
+	});
+
+	it('keeps a decision on the board after a reload, and when a ticket is removed', async () => {
+		const { api, storage } = emptyApi();
+		await api.createTicket('Top', null, null);
+		const id = (await api.askDecision(null, 'Where?', options, 'agent-a')).id;
+		await api.removeTicket('TL-1');
+		const again = createFakeApi(storage, today, clock);
+		expect(await ids(again, null, 'open')).toEqual([id]);
+		expect((await again.listDecisions(null, 'open', null)).decisions[0]?.ticketName).toBeNull();
+	});
+
+	it('loads a saved decision on the board', async () => {
+		const api = savedDecisionsApi([{ ...savedDecision('D-1'), ticketId: null }], 2);
+		expect(await ids(api, null, 'open')).toEqual(['D-1']);
+		expect(await ids(api, 'TL-1', 'open')).toEqual([]);
+	});
+});
